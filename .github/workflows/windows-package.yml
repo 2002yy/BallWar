@@ -19,6 +19,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
+      - name: Disable checkout line-ending conversion on disposable runner
+        shell: pwsh
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
