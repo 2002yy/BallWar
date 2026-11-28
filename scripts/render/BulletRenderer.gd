@@ -14,6 +14,14 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 	var color: Color = s.get("color", Color.WHITE)
 	var radius: float = float(s.get("radius", 5.0))
 
+	var heavy_energy: float = s.get("heavy_energy", 0.0)
+	if heavy_energy > 0.0:
+		c.draw_circle(Vector2.ZERO, radius, Color(0.10, 0.12, 0.16))
+		c.draw_circle(Vector2.ZERO, radius * 0.72, color.lightened(0.15))
+		c.draw_arc(Vector2.ZERO, radius * 0.86, -PI * 0.5, -PI * 0.5 + TAU * heavy_energy,
+			24, color.lightened(0.75), 1.8, true)
+		return
+
 	if bool(s.get("velocity_round", false)):
 		var heading: Vector2 = s.get("heading", Vector2.RIGHT)
 		c.draw_line(-heading * radius * 2.4, heading * radius, Color(0.10, 0.12, 0.16), radius * 1.65, true)

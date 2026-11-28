@@ -26,8 +26,10 @@ func resolve(bullets: Array, pool: BulletPool) -> void:
 		_largest_radius = maxf(_largest_radius, bullet.physical_radius)
 
 	var hits := {}
+	var heavy_contacts: Array[Vector3] = []
 	for i in range(bullets.size()):
 		var a: Bullet = bullets[i]
+		var is_heavy := a.type_id == WeaponRuleset.BulletType.HEAVY
 		var finish := a.global_position
 		var reach := Vector2.ONE * (a.physical_radius + _largest_radius + max_travel)
 		var first := _bucket_of(a.prev_position.min(finish) - reach)
@@ -41,15 +43,69 @@ func resolve(bullets: Array, pool: BulletPool) -> void:
 					if j <= i:
 						continue
 					var b: Bullet = bullets[j]
-					if a.faction_id != b.faction_id and _collides(a, b):
+					if a.faction_id == b.faction_id:
+						continue
+					if is_heavy or b.type_id == WeaponRuleset.BulletType.HEAVY:
+						var entry := _contact_fraction(a, b)
+						if is_finite(entry):
+							heavy_contacts.append(Vector3(entry, i, j))
+						continue
+					if _collides(a, b):
 						if a.collision_mass <= b.collision_mass:
 							hits[i] = a
 						if b.collision_mass <= a.collision_mass:
 							hits[j] = b
 
+	if not heavy_contacts.is_empty():
+		_settle_heavy_contacts(heavy_contacts, bullets, hits)
 	for bullet in hits.values():
 		pool.recycle_bullet(bullet)
 	removed_projectiles += hits.size()
+
+# Keep the normal/velocity snapshot rules. Surviving heavy contacts resolve first
+# by time of impact, then by the two indices in the fixed-step snapshot.
+func _settle_heavy_contacts(contacts: Array[Vector3], bullets: Array, hits: Dictionary) -> void:
+	contacts.sort_custom(func(a: Vector3, b: Vector3) -> bool:
+		if a.x != b.x:
+			return a.x < b.x
+		if a.y != b.y:
+			return a.y < b.y
+		return a.z < b.z
+	)
+	for contact in contacts:
+		var i := int(contact.y)
+		var j := int(contact.z)
+		if hits.has(i) or hits.has(j):
+			continue
+		var a: Bullet = bullets[i]
+		var b: Bullet = bullets[j]
+		if a.collision_mass == b.collision_mass:
+			hits[i] = a
+			hits[j] = b
+		elif a.collision_mass > b.collision_mass:
+			hits[j] = b
+			if a.spend_capture_budget():
+				hits[i] = a
+		else:
+			hits[i] = a
+			if b.spend_capture_budget():
+				hits[j] = b
+
+func _contact_fraction(a: Bullet, b: Bullet) -> float:
+	var start := a.prev_position - b.prev_position
+	var finish := a.global_position - b.global_position
+	var movement := finish - start
+	var radius := a.physical_radius + b.physical_radius
+	var gap := start.length_squared() - radius * radius
+	if gap <= 0.0:
+		return 0.0
+	var length_sq := movement.length_squared()
+	var dot := start.dot(movement)
+	var discriminant := dot * dot - length_sq * gap
+	if length_sq <= 0.0 or dot >= 0.0 or discriminant < 0.0:
+		return INF
+	var entry := (-dot - sqrt(discriminant)) / length_sq
+	return entry if entry <= 1.0 else INF
 
 func _collides(a: Bullet, b: Bullet) -> bool:
 	var start := a.prev_position - b.prev_position

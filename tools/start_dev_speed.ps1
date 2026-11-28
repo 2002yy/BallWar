@@ -12,7 +12,9 @@ param(
     [switch]$CollisionLab,
     [switch]$CollisionFixture,
     [switch]$VelocityLab,
-    [switch]$VelocityFixture
+    [switch]$VelocityFixture,
+    [switch]$HeavyLab,
+    [switch]$HeavyFixture
 )
 $ErrorActionPreference = 'Stop'
 if ($CheckControls -and $CheckBattleTools) {
@@ -24,10 +26,12 @@ if ($fortressMode -and $breachMode) {
     throw 'Select one experimental map at a time.'
 }
 $velocityMode = $VelocityLab -or $VelocityFixture
-if ($velocityMode -and ($CollisionLab -or $CollisionFixture)) {
+$heavyMode = $HeavyLab -or $HeavyFixture
+$collisionOnly = $CollisionLab -or $CollisionFixture
+if (($velocityMode -and $collisionOnly) -or ($heavyMode -and ($velocityMode -or $collisionOnly))) {
     throw 'Select one experimental weapon ruleset at a time.'
 }
-$collisionMode = $CollisionLab -or $CollisionFixture -or $velocityMode
+$collisionMode = $collisionOnly -or $velocityMode -or $heavyMode
 if ($collisionMode -and ($fortressMode -or $breachMode)) {
     throw 'The collision experiment uses the classic map.'
 }
@@ -60,7 +64,9 @@ if ($breachMode) {
 if ($FortressFixture -or $BreachFixture) {
     $gameArgs += '--construction-fixture'
 }
-if ($velocityMode) {
+if ($heavyMode) {
+    $gameArgs += '--heavy-lab'
+} elseif ($velocityMode) {
     $gameArgs += '--velocity-lab'
 } elseif ($collisionMode) {
     $gameArgs += '--collision-lab'
@@ -70,6 +76,9 @@ if ($CollisionFixture) {
 }
 if ($VelocityFixture) {
     $gameArgs += '--velocity-fixture'
+}
+if ($HeavyFixture) {
+    $gameArgs += '--heavy-fixture'
 }
 & $engine --path $project @flags -- @gameArgs
 exit $LASTEXITCODE

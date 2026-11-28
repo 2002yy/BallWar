@@ -5,11 +5,20 @@ class_name Bullet
 const BulletRendererScript = preload("res://scripts/render/BulletRenderer.gd")
 
 const MAX_RESTORE_TRAIL_POINTS: int = 3
+const HEAVY_INITIAL_ENERGY: int = 10
 
 var type_id: int = WeaponRuleset.BulletType.STANDARD
 var capture_budget: int = 1
 var collision_mass: float = 1.0
-var turret_damage: int = GameConfig.BULLET_DAMAGE
+var turret_damage: int:
+	get:
+		match type_id:
+			WeaponRuleset.BulletType.HEAVY:
+				return capture_budget * 2
+			WeaponRuleset.BulletType.VELOCITY:
+				return 2
+			_:
+				return GameConfig.BULLET_DAMAGE
 var physical_radius: float = GameConfig.BULLET_RADIUS
 var prev_position: Vector2
 var controlled_by_pool: bool = false
@@ -47,13 +56,7 @@ func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, n
 	if battlefield != null:
 		_cached_map_size = float(battlefield.grid_size) * float(battlefield.cell_size)
 	target_turrets = new_target_turrets
-	var velocity_round := projectile_type == WeaponRuleset.BulletType.VELOCITY
-	type_id = WeaponRuleset.BulletType.VELOCITY if velocity_round else WeaponRuleset.BulletType.STANDARD
-	speed = 324.0 if velocity_round else GameConfig.BULLET_SPEED
-	physical_radius = 3.0 if velocity_round else GameConfig.BULLET_RADIUS
-	collision_mass = 0.6 if velocity_round else 1.0
-	capture_budget = 2 if velocity_round else 1
-	turret_damage = 2 if velocity_round else GameConfig.BULLET_DAMAGE
+	_apply_projectile_profile(projectile_type)
 	last_cell = Vector2i(-999, -999)
 	age = 0.0
 	if random_source == null:
@@ -67,6 +70,34 @@ func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, n
 	_notify_trail_segments_if_needed(previous_segments)
 	_request_trail_redraw()
 	queue_redraw()
+
+func _apply_projectile_profile(projectile_type: int) -> void:
+	type_id = WeaponRuleset.BulletType.STANDARD
+	speed = GameConfig.BULLET_SPEED
+	physical_radius = GameConfig.BULLET_RADIUS
+	collision_mass = 1.0
+	capture_budget = 1
+	match projectile_type:
+		WeaponRuleset.BulletType.VELOCITY:
+			type_id = projectile_type
+			speed = 324.0
+			physical_radius = 3.0
+			collision_mass = 0.6
+			capture_budget = 2
+		WeaponRuleset.BulletType.HEAVY:
+			type_id = projectile_type
+			speed = 75.6
+			physical_radius = 10.0
+			collision_mass = 6.0
+			capture_budget = HEAVY_INITIAL_ENERGY
+
+# The heavy round uses its capture budget as its only energy reserve.
+# Return true when the final point has been spent.
+func spend_capture_budget() -> bool:
+	capture_budget -= 1
+	if type_id == WeaponRuleset.BulletType.HEAVY:
+		queue_redraw()
+	return capture_budget <= 0
 
 func set_trail_layer(new_trail_layer) -> void:
 	trail_layer = new_trail_layer
@@ -243,10 +274,8 @@ func resolve_tick() -> void:
 
 	last_cell = cell
 	var result = battlefield.apply_bullet(cell, faction_id)
-	if result == "HIT_ENEMY_CELL":
-		capture_budget -= 1
-		if capture_budget <= 0:
-			_despawn()
+	if result == "HIT_ENEMY_CELL" and spend_capture_budget():
+		_despawn()
 
 func _stabilize_bounce_direction(raw_direction: Vector2) -> Vector2:
 	# v1.9.28：防止正上/正下/正左/正右方向在边界之间无限来回弹。
@@ -337,21 +366,28 @@ func _update_visual_trace(delta: float) -> void:
 	_request_trail_redraw()
 
 func _try_hit_enemy_turret() -> bool:
+	var damage := turret_damage
+	if damage <= 0:
+		return false
+	var hit_radius := GameConfig.TURRET_HIT_RADIUS
+	if type_id == WeaponRuleset.BulletType.HEAVY:
+		hit_radius += physical_radius
+	var hit_radius_sq := hit_radius * hit_radius
 	for slot in target_turrets:
 		var turret = target_turrets[slot]
 		if turret == null or turret.faction_id == faction_id:
 			continue
 		if turret.is_destroyed:
 			continue
-		var hit_radius_sq: float = GameConfig.TURRET_HIT_RADIUS * GameConfig.TURRET_HIT_RADIUS
 		if global_position.distance_squared_to(turret.global_position) <= hit_radius_sq:
-			if turret.receive_projectile_hit(faction_id, turret_damage):
+			if turret.receive_projectile_hit(faction_id, damage):
 				return true
 	return false
 
 func _visual_radius() -> float:
 	if battlefield != null:
-		return minf(physical_radius, float(battlefield.cell_size) * 0.42)
+		var cell_fraction := 0.8 if type_id == WeaponRuleset.BulletType.HEAVY else 0.42
+		return minf(physical_radius, float(battlefield.cell_size) * cell_fraction)
 	return physical_radius
 
 func _draw() -> void:
@@ -359,6 +395,7 @@ func _draw() -> void:
 		"color": GameConfig.faction_color(faction_id),
 		"radius": _visual_radius(),
 		"velocity_round": type_id == WeaponRuleset.BulletType.VELOCITY,
+		"heavy_energy": float(capture_budget) / HEAVY_INITIAL_ENERGY if type_id == WeaponRuleset.BulletType.HEAVY else 0.0,
 		"heading": direction,
 		"simple": simple_draw,
 		"reduce": reduce_visual_effects,

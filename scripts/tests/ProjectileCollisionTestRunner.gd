@@ -63,6 +63,7 @@ func _run() -> void:
 	t.eq(pool.inactive_bullets.size(), 16, "reused projectiles return once to the pool")
 
 	_check_velocity(main, t)
+	_check_heavy(main, t)
 	main.queue_free()
 	await process_frame
 	t.report("ProjectileCollisionTestRunner")
@@ -134,6 +135,85 @@ func _check_velocity(main, t: TestAssert) -> void:
 	var attacker: Bullet = pool.spawn_bullet(BLUE, target.global_position, Vector2.LEFT, field, {RED: target}, velocity)
 	t.that(attacker._try_hit_enemy_turret(), "a velocity projectile can hit a turret")
 	t.eq(target.health, health - 2, "the fast round deals two damage")
+
+func _check_heavy(main, t: TestAssert) -> void:
+	main.velocity_lab_enabled = false
+	main.heavy_lab_enabled = true
+	main._start_game(40, true, false)
+	var heavy_type := WeaponRuleset.BulletType.HEAVY
+	var standard := WeaponRuleset.BulletType.STANDARD
+	var field: Battlefield = main.runtime.battlefield
+	var pool: BulletPool = main.runtime.bullet_pool
+	var chamber: ControlChamber = main.runtime.chambers[BLUE]
+	var turret: Turret = main.runtime.turrets[BLUE]
+	t.eq(main.runtime.match_config.weapon_ruleset_id, WeaponRuleset.HEAVY_LAB_ID, "heavy rounds have a dedicated experimental ruleset")
+	t.eq(main._build_volley(23), {heavy_type: 2, standard: 3}, "23 firepower buys two heavy rounds and three normal rounds")
+	t.eq(main._build_volley(9), {standard: 9}, "firepower under the heavy threshold remains standard")
+	t.that(not main._save_game_progress().ok, "the heavy lab cannot write normal saves")
+	main._on_chamber_release_requested(BLUE, 23, chamber)
+	t.eq(chamber.locked_remaining, 5, "the chamber tracks five physical projectiles")
+	t.eq(turret.remaining_firepower(), 23, "the queue tracks all 23 firepower")
+	for step in range(11):
+		turret._physics_process(MatchClock.STEP_SECONDS)
+	var types: Array = []
+	for bullet in pool.get_active_bullets():
+		types.append(bullet.type_id)
+	t.eq(types, [standard, standard, standard, heavy_type, heavy_type], "the usual turret burst spawns the correct rounds")
+	t.that(not chamber.is_locked, "the heavy volley finishes on the normal burst lifecycle")
+	pool.clear_active()
+
+	var heavy := _spawn(pool, field, BLUE, Vector2(259, 84.5), Vector2.RIGHT, heavy_type)
+	t.eq([heavy.speed, heavy.physical_radius, heavy.collision_mass, heavy.capture_budget, heavy.turret_damage],
+		[75.6, 10.0, 6.0, 10, 20], "the experimental round has a 10-point shared reserve")
+	var defender := _spawn(pool, field, RED, Vector2(275, 84.5), Vector2.LEFT)
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(heavy.is_active and not defender.is_active, "the heavy projectile destroys one enemy shot")
+	t.eq(field.owners[20][6], BLUE, "the surviving heavy projectile captures an enemy tile in the same tick")
+	t.eq([heavy.capture_budget, heavy.turret_damage], [8, 16], "collision and capture each spend one point before turret damage")
+	var target: Turret = main.runtime.turrets[RED]
+	var old_health := target.health
+	heavy.target_turrets = {RED: target}
+	heavy.global_position = target.global_position - Vector2(GameConfig.TURRET_HIT_RADIUS + 9.0, 0)
+	t.that(heavy._try_hit_enemy_turret(), "the heavy radius counts when grazing the tower")
+	t.eq(target.health, old_health - 16, "the hit deals twice the current energy")
+	pool.clear_active()
+
+	# Deliberately spawn the late contact first. Only the closest hit may spend
+	# the last point, even though both swept contacts fall within this tick.
+	heavy = _spawn(pool, field, BLUE, Vector2(250, 123.5), Vector2.RIGHT, heavy_type)
+	heavy.capture_budget = 1
+	var late := _spawn(pool, field, RED, Vector2(266.1, 123.5), Vector2.LEFT)
+	var early := _spawn(pool, field, RED, Vector2(265.2, 123.5), Vector2.LEFT)
+	late.speed = 0.0
+	early.speed = 0.0
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(not heavy.is_active and not early.is_active and late.is_active, "the last point goes to the earliest contact")
+	t.eq(heavy.capture_budget, 0, "the reserve cannot overspend within a tick")
+	t.eq(heavy.turret_damage, 0, "an exhausted round cannot damage a tower")
+	pool.clear_active()
+
+	heavy = _spawn(pool, field, BLUE, Vector2(259, 110.5), Vector2.RIGHT, heavy_type)
+	heavy.capture_budget = 1
+	defender = _spawn(pool, field, RED, Vector2(275, 110.5), Vector2.LEFT)
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(not heavy.is_active and not defender.is_active, "the last energy point can intercept")
+	t.eq(field.owners[20][8], RED, "the exhausted projectile cannot also capture its destination")
+
+	var h1 := _spawn(pool, field, BLUE, Vector2(250, 155), Vector2.RIGHT, heavy_type)
+	var h2 := _spawn(pool, field, BLUE, Vector2(249, 155), Vector2.RIGHT, heavy_type)
+	defender = _spawn(pool, field, RED, Vector2(263, 155), Vector2.LEFT)
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(not defender.is_active, "two friendly heavies can share the same target lane")
+	t.eq(h1.capture_budget + h2.capture_budget, 19, "only one heavy spends energy to remove a shared target")
+	pool.clear_active()
+
+	h1 = _spawn(pool, field, BLUE, Vector2(250, 173), Vector2.RIGHT, heavy_type)
+	h2 = _spawn(pool, field, RED, Vector2(270, 173), Vector2.LEFT, heavy_type)
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(not h1.is_active and not h2.is_active, "opposing heavy rounds annihilate on contact")
+	var reused := _spawn(pool, field, BLUE, Vector2(250, 173), Vector2.RIGHT)
+	t.eq([reused.type_id, reused.capture_budget, reused.turret_damage, reused.physical_radius],
+		[standard, 1, GameConfig.BULLET_DAMAGE, GameConfig.BULLET_RADIUS], "ordinary reuse removes all heavy properties")
 
 func _spawn(pool: BulletPool, field: Battlefield, faction: int, position: Vector2, direction: Vector2, type_id: int = WeaponRuleset.BulletType.STANDARD) -> Bullet:
 	return pool.spawn_bullet(faction, field.to_global(position), direction, field, {}, type_id)
