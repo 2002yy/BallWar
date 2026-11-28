@@ -299,14 +299,27 @@ func _capture_loop(max_ticks: int) -> void:
 				break
 			_main._save_and_exit_to_menu()
 			_main._continue_saved_game()
-			# 恢复屏障会冻结若干帧；先让 Main 进入屏障，再等它解除，
-			# 这样记录的仍是同一个模拟边界。
-			await physics_frame
+			# 屏障在 _restore_bullet_states 里已同步激活，这里只需等它解除。
 			var guard: int = 0
 			while _main.has_method("is_simulation_frozen") and bool(_main.is_simulation_frozen()) and guard < 600:
 				await physics_frame
 				guard += 1
 			_resumed = true
+		if _main.runtime != null and _main.runtime.bullet_pool != null and _tick >= 295 and _tick <= 305:
+			var pool = _main.runtime.bullet_pool
+			var first_serial: int = -1
+			if pool.step_order.size() > 0 and pool.step_order[0] != null and is_instance_valid(pool.step_order[0]):
+				first_serial = int(pool.step_order[0].spawn_serial)
+			print("[T21R] tick=%d elapsed=%s frozen=%s bullets=%d slots=%d step_calls=%d next=%d first_serial=%d" % [
+				_tick,
+				var_to_bytes(float(_main.game_elapsed_time)).hex_encode(),
+				str(_main.is_simulation_frozen()),
+				_main.runtime.bullet_pool.get_active_count(),
+				pool.step_order.size(),
+				pool.step_calls,
+				pool.next_spawn_serial,
+				first_serial,
+			])
 		_record_tick()
 		if _main.is_game_over:
 			_end_reason = "game_over"

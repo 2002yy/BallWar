@@ -961,6 +961,12 @@ func _restore_bullet_states(states) -> void:
 		return
 
 	_clear_bullets()
+	# 屏障必须在应用存档的当帧就生效：等 Main 下一次 _physics_process 才冻结，
+	# 会让炮台/控制仓/炮弹先多跑一格。
+	if game_layer != null and is_instance_valid(game_layer):
+		_restore_barrier_previous_mode = game_layer.process_mode
+		game_layer.process_mode = Node.PROCESS_MODE_DISABLED
+	_restore_barrier_active = true
 	var ordered: Dictionary = SaveGameCodec.sort_bullet_states_by_serial(states)
 	if not bool(ordered.get("ok", false)):
 		pending_menu_status_message = "存档炮弹序号无效：%s" % str(ordered.get("error", "unknown"))
@@ -978,14 +984,16 @@ func _run_restore_barrier_frame() -> void:
 		_process_pending_bullet_restore()
 		if bullet_restore_queue.pending_count() > 0:
 			return
-		_restore_barrier_lift_pending = true
-		return
 
-	if _restore_barrier_lift_pending:
-		_restore_barrier_lift_pending = false
-		_restore_barrier_active = false
-		if game_layer != null and is_instance_valid(game_layer):
-			game_layer.process_mode = _restore_barrier_previous_mode
+	# 队列已空：本帧仍保持冻结，帧末才放开，保证下一帧是统一边界。
+	_restore_barrier_active = false
+	_restore_barrier_lift_pending = false
+	call_deferred("_release_restore_barrier")
+
+
+func _release_restore_barrier() -> void:
+	if game_layer != null and is_instance_valid(game_layer):
+		game_layer.process_mode = _restore_barrier_previous_mode
 
 
 func is_simulation_frozen() -> bool:
