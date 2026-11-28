@@ -7,9 +7,13 @@ const BulletRendererScript = preload("res://scripts/render/BulletRenderer.gd")
 const MAX_RESTORE_TRAIL_POINTS: int = 3
 const HEAVY_INITIAL_ENERGY: int = 10
 const PIERCING_INITIAL_BUDGET: int = 5
+const INTERCEPTOR_INITIAL_ENERGY: int = 6
+const INTERCEPTOR_LIFETIME: float = 15.0
 
 var type_id: int = WeaponRuleset.BulletType.STANDARD
 var capture_budget: int = 1
+var interception_energy: int = 0
+var spawn_sequence: int = 0
 var collision_mass: float = 1.0
 var turret_damage: int:
 	get:
@@ -22,6 +26,8 @@ var turret_damage: int:
 				return capture_budget
 			WeaponRuleset.BulletType.EXPLOSIVE:
 				return 5
+			WeaponRuleset.BulletType.INTERCEPTOR:
+				return 0
 			_:
 				return GameConfig.BULLET_DAMAGE
 var physical_radius: float = GameConfig.BULLET_RADIUS
@@ -82,6 +88,7 @@ func _apply_projectile_profile(projectile_type: int) -> void:
 	physical_radius = GameConfig.BULLET_RADIUS
 	collision_mass = 1.0
 	capture_budget = 1
+	interception_energy = 0
 	match projectile_type:
 		WeaponRuleset.BulletType.VELOCITY:
 			type_id = projectile_type
@@ -92,6 +99,13 @@ func _apply_projectile_profile(projectile_type: int) -> void:
 		WeaponRuleset.BulletType.PIERCING:
 			type_id = projectile_type
 			capture_budget = PIERCING_INITIAL_BUDGET
+		WeaponRuleset.BulletType.INTERCEPTOR:
+			type_id = projectile_type
+			speed = 162.0
+			physical_radius = 4.0
+			collision_mass = 0.8
+			capture_budget = 0
+			interception_energy = INTERCEPTOR_INITIAL_ENERGY
 		WeaponRuleset.BulletType.CLUSTER:
 			type_id = projectile_type
 		WeaponRuleset.BulletType.EXPLOSIVE:
@@ -114,6 +128,11 @@ func spend_capture_budget() -> bool:
 	if type_id == WeaponRuleset.BulletType.HEAVY:
 		queue_redraw()
 	return capture_budget <= 0
+
+func spend_interception_energy() -> bool:
+	interception_energy -= 1
+	queue_redraw()
+	return interception_energy <= 0
 
 func set_trail_layer(new_trail_layer) -> void:
 	trail_layer = new_trail_layer
@@ -217,7 +236,8 @@ func advance_tick() -> bool:
 	var delta := MatchClock.STEP_SECONDS
 
 	age += delta
-	if age >= GameConfig.BULLET_MAX_LIFETIME:
+	var interceptor_expired := type_id == WeaponRuleset.BulletType.INTERCEPTOR and age + 0.000001 >= INTERCEPTOR_LIFETIME
+	if interceptor_expired or age >= GameConfig.BULLET_MAX_LIFETIME:
 		if pool != null and is_instance_valid(pool) and pool.has_method("notify_bullet_expired"):
 			pool.notify_bullet_expired()
 		_despawn()
@@ -282,6 +302,8 @@ func advance_tick() -> bool:
 func resolve_tick() -> void:
 	var delta := MatchClock.STEP_SECONDS
 	_update_visual_trace(delta)
+	if type_id == WeaponRuleset.BulletType.INTERCEPTOR:
+		return
 
 	turret_hit_check_timer -= delta
 	if turret_hit_check_timer <= 0.0:
@@ -469,6 +491,7 @@ func _draw() -> void:
 		"piercing_round": type_id == WeaponRuleset.BulletType.PIERCING,
 		"explosive_round": type_id == WeaponRuleset.BulletType.EXPLOSIVE,
 		"cluster_round": type_id == WeaponRuleset.BulletType.CLUSTER,
+		"interceptor_energy": float(interception_energy) / INTERCEPTOR_INITIAL_ENERGY,
 		"heavy_energy": float(capture_budget) / HEAVY_INITIAL_ENERGY if type_id == WeaponRuleset.BulletType.HEAVY else 0.0,
 		"heading": direction,
 		"simple": simple_draw,

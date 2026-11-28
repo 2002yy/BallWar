@@ -121,6 +121,8 @@ func _update_panel(now: int) -> void:
 	var pool: BulletPool = _main.runtime.bullet_pool
 	if is_instance_valid(pool) and pool.collision_resolver != null:
 		_stats.text += "\n炮弹互撞已抵消 %d 发" % pool.collision_resolver.removed_projectiles
+		if pool.interceptor_guidance_enabled:
+			_stats.text += " · 拦截 %d 发" % pool.collision_resolver.intercepted_projectiles
 	if _constructed:
 		_stats.text += "\n调试构造战况"
 	_pause.text = "继续 F9" if paused else "暂停 F9"

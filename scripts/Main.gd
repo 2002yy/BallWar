@@ -167,6 +167,7 @@ var heavy_lab_enabled: bool = false
 var piercing_lab_enabled: bool = false
 var explosive_lab_enabled: bool = false
 var cluster_lab_enabled: bool = false
+var interceptor_lab_enabled: bool = false
 var _construction_faction: int = -1
 var _construction_preview: ConstructionPreview
 var _construction_touch_cell := Vector2i(-1, -1)
@@ -255,7 +256,8 @@ func _ready() -> void:
 	piercing_lab_enabled = dev_speed != null and args.has("--piercing-lab")
 	explosive_lab_enabled = dev_speed != null and args.has("--explosive-lab")
 	cluster_lab_enabled = dev_speed != null and args.has("--cluster-lab")
-	collision_lab_enabled = heavy_lab_enabled or velocity_lab_enabled or piercing_lab_enabled or explosive_lab_enabled or cluster_lab_enabled or (dev_speed != null and args.has("--collision-lab"))
+	interceptor_lab_enabled = dev_speed != null and args.has("--interceptor-lab")
+	collision_lab_enabled = heavy_lab_enabled or velocity_lab_enabled or piercing_lab_enabled or explosive_lab_enabled or cluster_lab_enabled or interceptor_lab_enabled or (dev_speed != null and args.has("--collision-lab"))
 	breach_lab_enabled = OS.is_debug_build() and args.has("--breach-lab")
 	fortress_lab_enabled = breach_lab_enabled or (OS.is_debug_build() and args.has("--fortress-lab"))
 	facility_lab_enabled = fortress_lab_enabled or (OS.is_debug_build() and args.has("--facility-lab"))
@@ -278,7 +280,12 @@ func _ready() -> void:
 	if collision_lab_enabled:
 		_prepare_lab_match()
 		_start_game(selected_grid_size, true, false)
-		if cluster_lab_enabled:
+		if interceptor_lab_enabled:
+			if args.has("--interceptor-fixture"):
+				_launch_interceptor_demo()
+			else:
+				_show_center_banner("拦截弹实验", "4 点火力换一发，自动追击附近敌弹", Color(0.74, 0.92, 0.22), true)
+		elif cluster_lab_enabled:
 			if args.has("--cluster-fixture"):
 				_launch_cluster_comparison()
 			else:
@@ -350,6 +357,17 @@ func _prepare_lab_match() -> void:
 	if match_seed < 0:
 		match_seed = 7341
 	selected_palette_name = "经典"
+
+func _launch_interceptor_demo() -> void:
+	var field: Battlefield = runtime.battlefield
+	var center := field.grid_size * field.cell_size * 0.5
+	var y := center - 5.5 * field.cell_size
+	runtime.bullet_pool.spawn_bullet(GameConfig.Faction.BLUE, field.to_global(Vector2(center + 8.0, y)),
+		Vector2.RIGHT, field, _turret_targets(), WeaponRuleset.BulletType.INTERCEPTOR)
+	for lane in range(4):
+		var offset_y := 11.0 if lane % 2 == 0 else -11.0
+		var incoming := Vector2(center + 43.0 + lane * 22.0, y + offset_y)
+		runtime.bullet_pool.spawn_bullet(GameConfig.Faction.RED, field.to_global(incoming), Vector2.LEFT, field)
 
 func _launch_cluster_comparison() -> void:
 	var field: Battlefield = runtime.battlefield
@@ -623,7 +641,9 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 		match_config.map_id = MatchConfig.BREACH_FORTRESS_ID if breach_lab_enabled else MatchConfig.CENTRAL_FORTRESS_ID
 	if collision_lab_enabled and match_config.map_id == MatchConfig.CLASSIC_MAP_ID:
 		match_config.weapon_ruleset_id = WeaponRuleset.COLLISION_LAB_ID
-		if cluster_lab_enabled:
+		if interceptor_lab_enabled:
+			match_config.weapon_ruleset_id = WeaponRuleset.INTERCEPTOR_LAB_ID
+		elif cluster_lab_enabled:
 			match_config.weapon_ruleset_id = WeaponRuleset.CLUSTER_LAB_ID
 		elif explosive_lab_enabled:
 			match_config.weapon_ruleset_id = WeaponRuleset.EXPLOSIVE_LAB_ID
@@ -684,7 +704,8 @@ func _create_battlefield(grid_size: int) -> void:
 	if is_instance_valid(runtime.bullet_pool):
 		runtime.bullet_pool.match_random = runtime.match_random
 		if runtime.match_config.weapon_ruleset.projectile_collision:
-			runtime.bullet_pool.enable_projectile_collision(runtime.battlefield.cell_size)
+			runtime.bullet_pool.enable_projectile_collision(runtime.battlefield.cell_size,
+				runtime.match_config.weapon_ruleset.is_unlocked(WeaponRuleset.BulletType.INTERCEPTOR))
 	if runtime.match_config.map_id in [MatchConfig.CENTRAL_FORTRESS_ID, MatchConfig.BREACH_FORTRESS_ID]:
 		runtime.battlefield.configure_fortress(runtime.match_config.map_id == MatchConfig.BREACH_FORTRESS_ID)
 	chamber_scale = float(scene_nodes.get("chamber_scale", 0.80))

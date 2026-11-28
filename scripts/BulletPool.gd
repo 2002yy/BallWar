@@ -3,6 +3,8 @@ class_name BulletPool
 
 var match_random: MatchRandom
 var collision_resolver: BulletCollisionResolver
+var interceptor_guidance_enabled: bool = false
+var _next_spawn_sequence: int = 1
 var _collision_step: Array = []
 var _collision_survivors: Array = []
 var _pending_cluster_splits: Array[Dictionary] = []
@@ -52,8 +54,9 @@ const ACTIVE_SPAWN_ORDER_COMPACT_CURSOR_THRESHOLD: int = 256
 func _ready() -> void:
 	set_physics_process(false)
 
-func enable_projectile_collision(cell_size: float) -> void:
+func enable_projectile_collision(cell_size: float, guide_interceptors: bool = false) -> void:
 	collision_resolver = BulletCollisionResolver.new(cell_size)
+	interceptor_guidance_enabled = guide_interceptors
 	set_physics_process(true)
 
 func _physics_process(_delta: float) -> void:
@@ -61,6 +64,8 @@ func _physics_process(_delta: float) -> void:
 		return
 	# Snapshot before advancing: the pool swaps entries when a bullet expires.
 	_collision_step.assign(active_bullets)
+	if interceptor_guidance_enabled:
+		collision_resolver.guide_interceptors(_collision_step)
 	_collision_survivors.clear()
 	for bullet in _collision_step:
 		if is_instance_valid(bullet) and bullet.is_active and bullet.advance_tick():
@@ -454,6 +459,8 @@ func _obtain_bullet_with_visual_profile():
 	return bullet
 
 func _finalize_spawned_bullet(bullet):
+	bullet.spawn_sequence = _next_spawn_sequence
+	_next_spawn_sequence += 1
 	var bullet_id: int = bullet.get_instance_id()
 	active_bullet_indices[bullet_id] = active_bullets.size()
 	active_bullets.append(bullet)

@@ -22,6 +22,14 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 			24, color.lightened(0.75), 1.8, true)
 		return
 
+	var interceptor_energy: float = s.get("interceptor_energy", 0.0)
+	if interceptor_energy > 0.0:
+		c.draw_circle(Vector2.ZERO, radius, color.lightened(0.9))
+		c.draw_circle(Vector2.ZERO, radius * 0.55, Color(0.10, 0.12, 0.16))
+		c.draw_arc(Vector2.ZERO, radius * 1.45, -PI * 0.5, -PI * 0.5 + TAU * interceptor_energy, 16,
+			color.lightened(0.8), 1.5, true)
+		return
+
 	if bool(s.get("cluster_round", false)):
 		var heading: Vector2 = s.get("heading", Vector2.RIGHT)
 		var side := heading.orthogonal()

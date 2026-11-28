@@ -67,6 +67,7 @@ func _run() -> void:
 	_check_piercing(main, t)
 	_check_explosive(main, t)
 	_check_cluster(main, t)
+	_check_interceptor(main, t)
 	main.queue_free()
 	await process_frame
 	t.report("ProjectileCollisionTestRunner")
@@ -490,6 +491,102 @@ func _check_cluster(main, t: TestAssert) -> void:
 	t.that(pool._pending_cluster_splits.is_empty(), "overflow is dropped instead of deferred to later ticks")
 	GameConfig.set_quality_by_name(original_quality)
 	pool.clear_active()
+
+func _check_interceptor(main, t: TestAssert) -> void:
+	main.cluster_lab_enabled = false
+	main.interceptor_lab_enabled = true
+	main._start_game(40, true, false)
+	var interceptor := WeaponRuleset.BulletType.INTERCEPTOR
+	var standard := WeaponRuleset.BulletType.STANDARD
+	var field: Battlefield = main.runtime.battlefield
+	var pool: BulletPool = main.runtime.bullet_pool
+	var chamber: ControlChamber = main.runtime.chambers[BLUE]
+	var turret: Turret = main.runtime.turrets[BLUE]
+	t.eq(main.runtime.match_config.weapon_ruleset_id, WeaponRuleset.INTERCEPTOR_LAB_ID, "interceptor ammo selects the isolated ruleset")
+	t.eq(main._build_volley(9), {interceptor: 2, standard: 1}, "nine firepower buys two interceptors and an ordinary shot")
+	t.eq(main._build_volley(3), {standard: 3}, "an unaffordable interceptor leaves three ordinary rounds")
+	t.that(not main._save_game_progress().ok, "interceptor experiments cannot write normal progress")
+	main._on_chamber_release_requested(BLUE, 9, chamber)
+	t.eq(turret.remaining_firepower(), 9, "the usual turret queue accounts for the cost")
+	for step in range(9):
+		turret._physics_process(MatchClock.STEP_SECONDS)
+	var types: Array = []
+	for bullet in pool.get_active_bullets():
+		types.append(bullet.type_id)
+	t.eq(types, [standard, interceptor, interceptor], "normal release fires the paid ammo types")
+	pool.clear_active()
+
+	var seeker := _spawn(pool, field, BLUE, Vector2(298, 99), Vector2.RIGHT, interceptor)
+	t.eq([seeker.speed, seeker.physical_radius, seeker.collision_mass, seeker.interception_energy, seeker.capture_budget, seeker.turret_damage],
+		[162.0, 4.0, 0.8, 6, 0, 0], "the interceptor starts with six charges and no terrain or tower damage")
+	var first := _spawn(pool, field, RED, Vector2(327, 90), Vector2.LEFT)
+	var second := _spawn(pool, field, RED, Vector2(327, 108), Vector2.LEFT)
+	var friendly := _spawn(pool, field, BLUE, Vector2(310, 99), Vector2.LEFT, interceptor)
+	first.speed = 0.0
+	second.speed = 0.0
+	friendly.speed = 0.0
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(seeker.direction.is_equal_approx(Vector2(29, -9).normalized()), "the nearest tie uses the earlier launch and ignores a closer ally")
+	pool.clear_active()
+
+	seeker = _spawn(pool, field, BLUE, Vector2(300, 110), Vector2.RIGHT, interceptor)
+	_spawn(pool, field, RED, Vector2(300, 151), Vector2.LEFT)
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq(seeker.direction, Vector2.RIGHT, "a shot 41 pixels away does not change the heading this step")
+	pool.clear_active()
+
+	var red: Turret = main.runtime.turrets[RED]
+	red.global_position = field.to_global(Vector2(303, 110))
+	var red_hp := red.health
+	var ownership := field.count_cells_by_team()
+	seeker = _spawn(pool, field, BLUE, Vector2(300, 110), Vector2.RIGHT, interceptor)
+	seeker.target_turrets = {RED: red}
+	seeker.turret_hit_check_timer = 0.0
+	for step in range(10):
+		pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(seeker.is_active, "an interceptor survives when passing through enemy territory and a tower")
+	t.eq(field.count_cells_by_team(), ownership, "crossing enemy territory scores nothing")
+	t.eq(red.health, red_hp, "crossing a tower deals no damage")
+	pool.clear_active()
+
+	seeker = _spawn(pool, field, BLUE, Vector2(300, 110), Vector2.RIGHT, interceptor)
+	seeker.speed = 0.0
+	var heavy := _spawn(pool, field, RED, Vector2(312, 110), Vector2.LEFT, WeaponRuleset.BulletType.HEAVY)
+	heavy.speed = 0.0
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq([seeker.interception_energy, heavy.capture_budget], [5, 9], "heavy contact spends one point on both sides")
+	for step in range(4):
+		pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq([seeker.interception_energy, heavy.capture_budget], [5, 9], "continuous overlap is charged only once")
+	heavy.global_position = field.to_global(Vector2(325, 110))
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	heavy.global_position = field.to_global(Vector2(312, 110))
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq([seeker.interception_energy, heavy.capture_budget], [4, 8], "separation permits a fresh energy contact")
+	pool.clear_active()
+
+	seeker = _spawn(pool, field, BLUE, Vector2(300, 110), Vector2.RIGHT, interceptor)
+	seeker.speed = 0.0
+	var threats: Array[Bullet] = []
+	for index in range(7):
+		var threat := _spawn(pool, field, RED, Vector2(307, 110), Vector2.LEFT)
+		threat.speed = 0.0
+		threats.append(threat)
+	var intercepted := pool.collision_resolver.intercepted_projectiles
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq(pool.collision_resolver.intercepted_projectiles - intercepted, 6, "six energy removes exactly six incoming bullets")
+	t.that(not seeker.is_active and threats[6].is_active, "an exhausted interceptor cannot clear a seventh simultaneous threat")
+	t.eq(pool.get_active_count(), 1, "the seventh shot is the only survivor")
+	pool.clear_active()
+
+	seeker = _spawn(pool, field, BLUE, Vector2(300, 110), Vector2.RIGHT, interceptor)
+	seeker.age = Bullet.INTERCEPTOR_LIFETIME - MatchClock.STEP_SECONDS
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(not seeker.is_active, "an unused interceptor expires at the fifteen-second step")
+	var reused := _spawn(pool, field, BLUE, Vector2(150, 110), Vector2.RIGHT)
+	t.eq(reused, seeker, "an ordinary projectile can reuse the expired node")
+	t.eq([reused.type_id, reused.interception_energy, reused.speed, reused.turret_damage],
+		[standard, 0, GameConfig.BULLET_SPEED, GameConfig.BULLET_DAMAGE], "reuse clears guidance energy and restores ordinary stats")
 
 func _spawn(pool: BulletPool, field: Battlefield, faction: int, position: Vector2, direction: Vector2, type_id: int = WeaponRuleset.BulletType.STANDARD) -> Bullet:
 	return pool.spawn_bullet(faction, field.to_global(position), direction, field, {}, type_id)
