@@ -4,7 +4,7 @@
 
 Use the Godot version pinned in [CI](../.github/workflows/test.yml) and its matching export templates. Install/configure the Android SDK and JDK for that version using the [official Android export guide](https://docs.godotengine.org/en/stable/tutorials/export/exporting_for_android.html).
 
-The checked-in `Android` preset currently targets arm64-v8a, uses the default non-Gradle APK path, and has `package/signed=false`. These are development settings, not a completed distribution configuration.
+The checked-in `Android` preset currently targets arm64-v8a, uses the default non-Gradle APK path, and has `package/signed=false`. These are development settings, not a completed distribution configuration. At main@61b80a5 the Android version is 2.1.11/code 1 while project.godot says 2.1.11.1; reconcile before a new distribution.
 
 ## Required Setting / 必须设置
 
@@ -25,7 +25,7 @@ If the setting is missing, use the editor or `.\tools\fix_android_export_config.
 
 ## Trial build / 试玩包
 
-Start with a debug export. Configure a local debug signing key and enable signing in the export preset used for the build if the APK will be installed. Keep secrets outside Git.
+Start with a debug export. Configure a local debug signing key and enable signing in the export preset used for the build if the APK will be installed. Keep secrets outside Git. Record only non-secret preset overrides and the source SHA in the build record; do not claim a locally modified export preset is the exact unmodified source snapshot.
 
 ```powershell
 & $godot --headless --editor --import --path . --quit
