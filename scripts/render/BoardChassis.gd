@@ -266,6 +266,10 @@ func _plinth_rect() -> Rect2:
 	# node, so anything tucked behind the board is simply not visible.
 	var dock: float = _bottom_dock()
 	var top: float = minf(_board.end.y + 10.0, dock - 8.0)
+	# Ruling: the plinth carries the machine and closes the frame; it must not
+	# grow with the arena. Hard ceiling at 84 px, bottom edge fixed, 8 px floor
+	# kept. Only grid 10 was ever thicker than that, so nothing else moves.
+	top = maxf(top, dock - 84.0)
 	return Rect2(Vector2(FRAME_INSET, top), Vector2(_size.x - FRAME_INSET * 2.0, dock - top))
 
 

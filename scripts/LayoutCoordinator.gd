@@ -204,17 +204,24 @@ static func _calculate_hud_positions(
 	var palette_rect := Rect2(top_panel_rect.position + Vector2(top_panel_rect.size.x - 166.0, 66.0), Vector2(152.0, 22.0))
 	var winner_label_rect := Rect2(Vector2(0.0, float(profile.get("winner_y", 666.0))), Vector2(viewport_size.x, 34.0))
 
-	var fps_bg_rect := Rect2(Vector2(viewport_size.x - FPS_BG_SIZE.x - SAFE_MARGIN, viewport_size.y - FPS_BG_SIZE.y - 38.0), FPS_BG_SIZE)
-	var fps_label_rect := Rect2(Vector2(fps_bg_rect.position.x + 6.0, fps_bg_rect.position.y - 3.0), FPS_LABEL_SIZE)
+	# Bottom row. Player event line on the left, developer readout on the right,
+	# both pinned BELOW the tallest battlefield. The previous version put the
+	# event line at y=621 and the fps bar at y=652; at 1120x720 the grid-50 arena
+	# ends at y=659, so both were drawn straight over the territory.
+	#
+	# bottom_dock_y is the one number that matters: viewport.y - 44 = 676 leaves
+	# 7 px of clearance under a grid-50 arena and still sits inside the plinth.
+	# Two rows, not one: the dev readout needs the full inner width or its
+	# numbers get clipped, and stacking it under the player line is a stronger
+	# separation than splitting the row in half.
+	var row_margin: float = maxf(SAFE_MARGIN, (viewport_size.x - top_panel_w) * 0.5)
+	var row_inner: float = maxf(120.0, viewport_size.x - row_margin * 2.0)
+	var event_row_y: float = viewport_size.y - 48.0
+	var dev_row_y: float = viewport_size.y - 26.0
 
-	var event_label_size: Vector2 = Vector2(260.0, 22.0) if is_mobile else EVENT_LABEL_SIZE
-	var event_label_pos := Vector2(
-		fps_label_rect.position.x + fps_label_rect.size.x - event_label_size.x,
-		fps_label_rect.position.y - event_label_size.y - 4.0
-	)
-	if is_mobile:
-		event_label_pos = Vector2(viewport_size.x - event_label_size.x - 12.0, viewport_size.y - 84.0)
-	var event_label_rect := Rect2(event_label_pos, event_label_size)
+	var event_label_rect := Rect2(Vector2(row_margin, event_row_y), Vector2(row_inner, 20.0))
+	var fps_bg_rect := Rect2(Vector2(row_margin, dev_row_y - 2.0), Vector2(row_inner, 20.0))
+	var fps_label_rect := Rect2(Vector2(row_margin + 6.0, dev_row_y - 1.0), Vector2(row_inner - 12.0, 18.0))
 
 	var bottom_hud_rect := Rect2(
 		Vector2(minf(fps_bg_rect.position.x, event_label_rect.position.x), minf(event_label_rect.position.y, fps_bg_rect.position.y)),
