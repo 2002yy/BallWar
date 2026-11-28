@@ -54,6 +54,21 @@ var _layout: Dictionary = {}
 var _scale: float = 1.0
 var _origin: Vector2 = Vector2.ZERO
 
+# Instrumentation. read-only counters, exposed so a probe can prove the static
+# structure is not rebuilt per frame: _draw() must stay at 1 per resize, and
+# the only thing that re-enters it is setup() with a changed signature.
+var redraw_count: int = 0
+var setup_count: int = 0
+
+
+func instrumentation() -> Dictionary:
+	return {
+		"redraw_count": redraw_count,
+		"setup_count": setup_count,
+		"scale": _scale,
+		"origin": _origin,
+	}
+
 
 func setup(
 	size: Vector2,
@@ -76,6 +91,7 @@ func setup(
 	_chambers = chamber_rects.duplicate()
 	_low = low_effect
 	_layout = layout.duplicate(true)
+	setup_count += 1
 	_update_transform()
 	queue_redraw()
 
@@ -93,6 +109,7 @@ func _update_transform() -> void:
 func _draw() -> void:
 	if _size.x <= 1.0 or _size.y <= 1.0:
 		return
+	redraw_count += 1
 	_draw_base()
 	# Dock strips first, structure second. The strips are a translucent wash over
 	# the whole width; drawing them on top hazed the top 80 px of both
@@ -181,6 +198,47 @@ func _chamber_screen(fid: int) -> Rect2:
 	if d.size.x <= 0.0:
 		return Rect2()
 	return Rect2(_origin + d.position * _scale, d.size * _scale)
+
+
+func _button_screen(fid: int) -> Rect2:
+	# The +ball buttons are re-positioned by the same board transform in Main,
+	# so a layout position maps to the screen exactly like a chamber does.
+	# Every consumer goes through this helper (recess, socket pad, collision
+	# tests) so they can never disagree about where a button actually is.
+	var positions: Dictionary = _layout.get("add_ball_button_positions", {})
+	var pos: Vector2 = positions.get(fid, Vector2.ZERO)
+	var bs: Vector2 = _layout.get("add_ball_button_size", Vector2.ZERO)
+	if pos == Vector2.ZERO or bs.x <= 1.0:
+		return Rect2()
+	return Rect2(_origin + pos * _scale, bs * _scale)
+
+
+func _side_factions(side: int) -> Array:
+	# Left stanchion braces the left column, right stanchion the right column.
+	if side == 0:
+		return [GameConfig.Faction.BLUE, GameConfig.Faction.GREEN]
+	return [GameConfig.Faction.RED, GameConfig.Faction.YELLOW]
+
+
+func _button_rects_on(side: int) -> Array:
+	var out: Array = []
+	for fid in _side_factions(side):
+		var r: Rect2 = _button_screen(fid)
+		if r.size.x > 0.0:
+			out.append(r)
+	return out
+
+
+func _hits_any_button(r: Rect2, pad: float = 0.0) -> bool:
+	# Buttons are interaction, structure is decoration: whenever the two
+	# collide, the structure yields. Used to drop vents, bolts and ribs that
+	# would otherwise be cut by a button.
+	for fid in [GameConfig.Faction.BLUE, GameConfig.Faction.RED,
+			GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]:
+		var b: Rect2 = _button_screen(fid)
+		if b.size.x > 0.0 and r.intersects(b.grow(pad)):
+			return true
+	return false
 
 
 func _top_dock() -> float:
@@ -324,6 +382,30 @@ func _draw_side_structure() -> void:
 			Color(EDGE_DIM, 0.8), 1.0
 		)
 
+		# Button socket. At 1120 the +ball button has nowhere else to go and
+		# necessarily overlaps the stanchion; instead of pretending the panel is
+		# not there, cut a recess for it, so the button reads as docked into a
+		# machined socket instead of straddling an edge.
+		for b in _button_rects_on(side):
+			if not b.intersects(face):
+				continue
+			# 12 px collar: the button covers the middle, so the reveal ring is the
+			# only part that can carry the read. Dark collar + shadow along the
+			# top + lit lip along the bottom = a pocket cut into the plate.
+			var hole: Rect2 = b.grow(12.0)
+			draw_rect(hole, STRUCT_BODY)
+			draw_rect(hole, Color(STRUCT_LIP, 0.30), false, 1.0)
+			draw_line(
+				Vector2(hole.position.x + 1.0, hole.position.y + 2.0),
+				Vector2(hole.end.x - 1.0, hole.position.y + 2.0),
+				STRUCT_SHADOW, 3.0
+			)
+			draw_line(
+				Vector2(hole.position.x + 1.0, hole.end.y - 1.0),
+				Vector2(hole.end.x - 1.0, hole.end.y - 1.0),
+				Color(STRUCT_LIP, 0.45), 1.0
+			)
+
 		# Foot block where the stanchion meets the base.
 		draw_rect(
 			Rect2(panel.position.x + 4.0, panel.end.y - 8.0, panel.size.x - 8.0, 8.0),
@@ -352,14 +434,20 @@ func _draw_stanchion_hardware() -> void:
 			var bay_h: float = clampf(panel.size.y * 0.115, 34.0, 62.0)
 			for frac in [0.16, 0.84]:
 				var bay_y: float = panel.position.y + panel.size.y * float(frac) - (bay_h * 0.5 if frac > 0.5 else 0.0)
-				_louver(Rect2(bay_x, bay_y, bay_w, bay_h), 5)
-				draw_rect(Rect2(bay_x, bay_y, bay_w, bay_h), Color(EDGE, 0.45), false, 1.0)
+				var vent := Rect2(bay_x, bay_y, bay_w, bay_h)
+				# A vent is functional hardware: never let a button cut it.
+				if _hits_any_button(vent, 6.0):
+					continue
+				_louver(vent, 5)
+				draw_rect(vent, Color(EDGE, 0.45), false, 1.0)
 		for p in [
 			Vector2(inner + 6.0, panel.position.y + 22.0),
 			Vector2(inner_end - 4.0, panel.position.y + 22.0),
 			Vector2(inner + 6.0, panel.end.y - 22.0),
 			Vector2(inner_end - 4.0, panel.end.y - 22.0),
 		]:
+			if _hits_any_button(Rect2(p - Vector2(4.0, 4.0), Vector2(8.0, 8.0)), 2.0):
+				continue
 			_bolt(p)
 		var edge_x: float = panel.end.x - 2.0 if side == 0 else panel.position.x + 2.0
 		draw_line(
@@ -429,6 +517,8 @@ func _draw_support_brackets() -> void:
 				if y < top_limit or y + thick > bottom_limit:
 					continue
 				var bar := Rect2(Vector2(x0, y - thick * 0.5), Vector2(gap, thick))
+				if _hits_any_button(bar, 6.0):
+					continue
 				draw_rect(bar, STRUCT_FACE)
 				draw_line(
 					Vector2(bar.position.x, bar.position.y),
@@ -471,7 +561,17 @@ func _instrument_tower_rect() -> Rect2:
 	if bottom - top < 60.0:
 		return Rect2()
 	var x: float = _size.x - FRAME_INSET - w + 8.0
-	return Rect2(Vector2(x, top), Vector2(w - 10.0, bottom - top))
+	# Same rule on the right side: the tower's face plate must not be cut by a
+	# button, so push its inner edge outward until it clears every button that
+	# shares its vertical span. If that leaves no usable body, drop the tower
+	# rather than draw a sliver.
+	for b in _button_rects_on(1):
+		if b.end.y <= top or b.position.y >= bottom:
+			continue
+		x = maxf(x, b.end.x + 10.0)
+	if _size.x - FRAME_INSET - x < 44.0:
+		return Rect2()
+	return Rect2(Vector2(x, top), Vector2(_size.x - FRAME_INSET - x, bottom - top))
 
 
 func _draw_instrument_tower() -> void:
@@ -494,7 +594,9 @@ func _draw_tower_hardware() -> void:
 	var tower: Rect2 = _instrument_tower_rect()
 	if tower.size.x <= 8.0 or tower.size.y < 90.0:
 		return
-	var cols: int = 4
+	# Narrow towers cannot carry four indicator columns; drop to 3 or 2 rather
+	# than let the dots touch.
+	var cols: int = 4 if tower.size.x >= 108.0 else (3 if tower.size.x >= 78.0 else 2)
 	var head := Rect2(Vector2(tower.position.x + 8.0, tower.position.y + 10.0),
 			Vector2(tower.size.x - 16.0, 44.0))
 	draw_rect(head, STRUCT_BODY)
@@ -534,10 +636,9 @@ func _draw_clamps() -> void:
 	for fid in [GameConfig.Faction.BLUE, GameConfig.Faction.RED,
 			GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]:
 		var ch: Rect2 = _chamber_screen(fid)
-		var design_pos: Vector2 = buttons.get(fid, Vector2.ZERO)
-		if ch.size.x <= 0.0 or design_pos == Vector2.ZERO:
+		var btn: Rect2 = _button_screen(fid)
+		if ch.size.x <= 0.0 or btn.size.x <= 0.0:
 			continue
-		var btn := Rect2(_origin + design_pos * _scale, button_size * _scale)
 		var left_side: bool = fid == GameConfig.Faction.BLUE or fid == GameConfig.Faction.GREEN
 
 		# Socket pad: the button is bolted to a plate, not hovering.

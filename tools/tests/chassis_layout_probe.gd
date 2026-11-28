@@ -129,6 +129,9 @@ func _check(width: int, grid: int) -> void:
 	# 1120 下按钮只能挤在立板与控制仓之间，与立板重叠是布局必然。这不是缺陷：
 	# 按钮在 CanvasLayer 2，高于机架且不透明，机架不可能盖住它；输入探针已
 	# 单独证明四个按钮都能被点到。这里只把重叠量打出来，便于目视核对。
+	# 立板与按钮的重叠现在是有意设计的凹槽（_draw_side_structure 会挖一个
+	# socket），所以只记录。仪表塔是不可变形的面板，它绝对不能被按钮切开，
+	# 因此这一条是硬性检查。
 	var overlap_px: int = 0
 	var overlaps: int = 0
 	for i in 2:
@@ -136,12 +139,17 @@ func _check(width: int, grid: int) -> void:
 			if panels[i].intersects(button_rects[fid]):
 				overlaps += 1
 				overlap_px = int(maxf(overlap_px, panels[i].intersection(button_rects[fid]).size.x))
+	_ok("%s button sockets" % tag, "%d panel overlaps, max %.0f px (cut as a recess)" % [overlaps, overlap_px])
+
+	clash.clear()
 	if tower.size.x > 0.0:
 		for fid in button_rects.keys():
 			if tower.intersects(button_rects[fid]):
-				overlaps += 1
-				overlap_px = int(maxf(overlap_px, tower.intersection(button_rects[fid]).size.x))
-	_ok("%s buttons above chassis" % tag, "%d overlaps, max %.0f px wide (hidden behind opaque button layer)" % [overlaps, overlap_px])
+				clash.append("tower%svs +ball fa%d%s" % [_r(tower), fid, _r(button_rects[fid])])
+	if clash.is_empty():
+		_ok("%s tower clear of buttons" % tag, "tower=%s" % _r(tower))
+	else:
+		_fail("%s tower clear of buttons" % tag, ", ".join(clash))
 
 	# --- 2 底座 × 加球按钮 -------------------------------------------------
 	clash.clear()
