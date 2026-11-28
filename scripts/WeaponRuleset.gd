@@ -21,7 +21,8 @@ const VELOCITY_LAB_ID: String = "velocity_lab"
 const HEAVY_LAB_ID: String = "heavy_lab"
 const PIERCING_LAB_ID: String = "piercing_lab"
 const EXPLOSIVE_LAB_ID: String = "explosive_lab"
-const KNOWN_IDS: Array[String] = [CLASSIC_ID, COLLISION_LAB_ID, VELOCITY_LAB_ID, HEAVY_LAB_ID, PIERCING_LAB_ID, EXPLOSIVE_LAB_ID]
+const CLUSTER_LAB_ID: String = "cluster_lab"
+const KNOWN_IDS: Array[String] = [CLASSIC_ID, COLLISION_LAB_ID, VELOCITY_LAB_ID, HEAVY_LAB_ID, PIERCING_LAB_ID, EXPLOSIVE_LAB_ID, CLUSTER_LAB_ID]
 
 const DEFAULT_COSTS: Dictionary = {
 	BulletType.STANDARD: 1,
@@ -57,6 +58,9 @@ static func for_id(ruleset_id: String) -> WeaponRuleset:
 	elif ruleset_id == EXPLOSIVE_LAB_ID:
 		ruleset.unlocked_types.append(BulletType.EXPLOSIVE)
 		ruleset.default_shares[BulletType.EXPLOSIVE] = 100
+	elif ruleset_id == CLUSTER_LAB_ID:
+		ruleset.unlocked_types.append(BulletType.CLUSTER)
+		ruleset.default_shares[BulletType.CLUSTER] = 100
 	return ruleset
 
 static func with_unlocked(types: Array) -> WeaponRuleset:

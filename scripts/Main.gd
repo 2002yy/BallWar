@@ -166,6 +166,7 @@ var velocity_lab_enabled: bool = false
 var heavy_lab_enabled: bool = false
 var piercing_lab_enabled: bool = false
 var explosive_lab_enabled: bool = false
+var cluster_lab_enabled: bool = false
 var _construction_faction: int = -1
 var _construction_preview: ConstructionPreview
 var _construction_touch_cell := Vector2i(-1, -1)
@@ -253,7 +254,8 @@ func _ready() -> void:
 	heavy_lab_enabled = dev_speed != null and args.has("--heavy-lab")
 	piercing_lab_enabled = dev_speed != null and args.has("--piercing-lab")
 	explosive_lab_enabled = dev_speed != null and args.has("--explosive-lab")
-	collision_lab_enabled = heavy_lab_enabled or velocity_lab_enabled or piercing_lab_enabled or explosive_lab_enabled or (dev_speed != null and args.has("--collision-lab"))
+	cluster_lab_enabled = dev_speed != null and args.has("--cluster-lab")
+	collision_lab_enabled = heavy_lab_enabled or velocity_lab_enabled or piercing_lab_enabled or explosive_lab_enabled or cluster_lab_enabled or (dev_speed != null and args.has("--collision-lab"))
 	breach_lab_enabled = OS.is_debug_build() and args.has("--breach-lab")
 	fortress_lab_enabled = breach_lab_enabled or (OS.is_debug_build() and args.has("--fortress-lab"))
 	facility_lab_enabled = fortress_lab_enabled or (OS.is_debug_build() and args.has("--facility-lab"))
@@ -276,7 +278,12 @@ func _ready() -> void:
 	if collision_lab_enabled:
 		_prepare_lab_match()
 		_start_game(selected_grid_size, true, false)
-		if explosive_lab_enabled:
+		if cluster_lab_enabled:
+			if args.has("--cluster-fixture"):
+				_launch_cluster_comparison()
+			else:
+				_show_center_banner("集束弹实验", "6 点火力换一发，命中后向五个方向分裂", Color(0.74, 0.92, 0.22), true)
+		elif explosive_lab_enabled:
 			if args.has("--explosive-fixture"):
 				_launch_explosive_comparison()
 			else:
@@ -343,6 +350,16 @@ func _prepare_lab_match() -> void:
 	if match_seed < 0:
 		match_seed = 7341
 	selected_palette_name = "经典"
+
+func _launch_cluster_comparison() -> void:
+	var field: Battlefield = runtime.battlefield
+	var center := field.grid_size * field.cell_size * 0.5
+	var blue := GameConfig.Faction.BLUE
+	var start := Vector2(center - 57.0, center - 6.5 * field.cell_size)
+	runtime.bullet_pool.spawn_bullet(blue, field.to_global(start), Vector2.RIGHT, field, {}, WeaponRuleset.BulletType.CLUSTER)
+	for shot in range(WeaponRuleset.DEFAULT_COSTS[WeaponRuleset.BulletType.CLUSTER]):
+		var ordinary_start := Vector2(start.x, (shot + 0.5) * field.cell_size)
+		runtime.bullet_pool.spawn_bullet(blue, field.to_global(ordinary_start), Vector2.RIGHT, field)
 
 func _launch_explosive_comparison() -> void:
 	var field: Battlefield = runtime.battlefield
@@ -606,7 +623,9 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 		match_config.map_id = MatchConfig.BREACH_FORTRESS_ID if breach_lab_enabled else MatchConfig.CENTRAL_FORTRESS_ID
 	if collision_lab_enabled and match_config.map_id == MatchConfig.CLASSIC_MAP_ID:
 		match_config.weapon_ruleset_id = WeaponRuleset.COLLISION_LAB_ID
-		if explosive_lab_enabled:
+		if cluster_lab_enabled:
+			match_config.weapon_ruleset_id = WeaponRuleset.CLUSTER_LAB_ID
+		elif explosive_lab_enabled:
 			match_config.weapon_ruleset_id = WeaponRuleset.EXPLOSIVE_LAB_ID
 		elif piercing_lab_enabled:
 			match_config.weapon_ruleset_id = WeaponRuleset.PIERCING_LAB_ID

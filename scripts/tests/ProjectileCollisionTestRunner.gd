@@ -66,6 +66,7 @@ func _run() -> void:
 	_check_heavy(main, t)
 	_check_piercing(main, t)
 	_check_explosive(main, t)
+	_check_cluster(main, t)
 	main.queue_free()
 	await process_frame
 	t.report("ProjectileCollisionTestRunner")
@@ -404,6 +405,91 @@ func _check_explosive(main, t: TestAssert) -> void:
 	pool._physics_process(MatchClock.STEP_SECONDS)
 	t.that(shot.is_active and shot.direction == Vector2.RIGHT, "a mirror wall still reflects the explosive")
 	t.eq(field.count_cells_by_team(), counts, "a reflection does not trigger a territory blast")
+
+func _check_cluster(main, t: TestAssert) -> void:
+	main.explosive_lab_enabled = false
+	main.cluster_lab_enabled = true
+	main._start_game(40, true, false)
+	var cluster := WeaponRuleset.BulletType.CLUSTER
+	var standard := WeaponRuleset.BulletType.STANDARD
+	var field: Battlefield = main.runtime.battlefield
+	var pool: BulletPool = main.runtime.bullet_pool
+	var chamber: ControlChamber = main.runtime.chambers[BLUE]
+	var turret: Turret = main.runtime.turrets[BLUE]
+	t.eq(main.runtime.match_config.weapon_ruleset_id, WeaponRuleset.CLUSTER_LAB_ID, "cluster ammunition selects the isolated ruleset")
+	t.eq(main._build_volley(14), {cluster: 2, standard: 2}, "14 firepower buys two cluster rounds plus two normal rounds")
+	t.eq(main._build_volley(5), {standard: 5}, "below six firepower the ordinary fallback is used")
+	t.that(not main._save_game_progress().ok, "cluster experiments cannot save normal progress")
+	main._on_chamber_release_requested(BLUE, 14, chamber)
+	t.eq(turret.remaining_firepower(), 14, "the normal turret queue accounts for the total cost")
+	for step in range(10):
+		turret._physics_process(MatchClock.STEP_SECONDS)
+	var types: Array = []
+	for bullet in pool.get_active_bullets():
+		types.append(bullet.type_id)
+	t.eq(types, [standard, standard, cluster, cluster], "the normal turret releases the correct paid types")
+	pool.clear_active()
+
+	var initial := field.count_cells_by_team()
+	var parent := _spawn(pool, field, BLUE, Vector2(257.5, 164.5), Vector2.RIGHT, cluster)
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(parent.is_active and parent.type_id == cluster, "friendly territory does not split the mother")
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	var children := pool.get_active_bullets()
+	t.eq(children.size(), 5, "a normal split produces five children")
+	t.that(children.has(parent), "one child reuses the recycled mother node")
+	t.eq(field.count_cells_by_team(), initial, "the mother itself does not capture the impact tile")
+	for index in range(children.size()):
+		var child: Bullet = children[index]
+		var heading := Vector2.RIGHT.rotated(deg_to_rad(BulletPool.CLUSTER_FAN_DEGREES[index]))
+		t.that(child.direction.is_equal_approx(heading), "the child follows its fixed fan angle")
+		t.that(field.to_local(child.global_position).is_equal_approx(Vector2(260.0, 164.5)), "the child starts at the shared impact")
+		t.eq([child.type_id, child.capture_budget, child.turret_damage, child.age], [standard, 1, 1, 0.0], "the child is ordinary ammo and has not ticked yet")
+	for step in range(70):
+		pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq(pool.get_active_count(), 0, "all five children end as ordinary single-use rounds")
+	t.eq(field.owner_counts[BLUE], int(initial[BLUE]) + 5, "only the five children change territory")
+
+	var red: Turret = main.runtime.turrets[RED]
+	var red_hp := red.health
+	var direct := _spawn(pool, field, BLUE, Vector2(246, 88), Vector2.RIGHT, cluster)
+	red.global_position = field.to_global(Vector2(247, 88))
+	direct.target_turrets = {RED: red}
+	direct.turret_hit_check_timer = 0.0
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq(red.health, red_hp - 1, "a direct tower impact deals the mother's ordinary one damage")
+	t.eq(pool.get_active_count(), 5, "a turret impact dispatches one fan")
+	for child in pool.get_active_bullets():
+		t.that(child.age == 0.0 and child.target_turrets.has(RED), "children inherit targets but do not run until the next tick")
+	pool.clear_active()
+
+	_spawn(pool, field, BLUE, Vector2(253, 195), Vector2.RIGHT, cluster)
+	_spawn(pool, field, RED, Vector2(267, 195), Vector2.LEFT)
+	for step in range(2):
+		pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq(pool.get_active_count(), 0, "an intercepted mother produces no children")
+
+	var original_quality := GameConfig.get_quality_name()
+	GameConfig.set_quality_by_name(GameConfig.QUALITY_LOW)
+	var cap := GameConfig.get_max_active_bullets()
+	var oldest: Bullet
+	for index in range(cap - 1):
+		var pos := Vector2(10 + (index % 65) * 3, 10 + (index / 65) * 7)
+		var filler := _spawn(pool, field, BLUE, pos, Vector2.RIGHT)
+		filler.speed = 0.0
+		if index == 0:
+			oldest = filler
+	parent = _spawn(pool, field, BLUE, Vector2(259.5, 228.0), Vector2.RIGHT, cluster)
+	var recycled := pool.recycled_bullets_this_second
+	t.eq(pool.get_active_count(), cap, "the pressure fixture fills every pool slot")
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq(pool.get_active_count(), cap, "a full pool admits only the mother's freed slot")
+	t.that(oldest.is_active and oldest.speed == 0.0, "split children never evict an existing projectile")
+	t.eq(pool.recycled_bullets_this_second - recycled, 1, "only the mother was recycled")
+	t.eq([parent.type_id, parent.direction, parent.age], [standard, Vector2.RIGHT, 0.0], "the single slot goes to the center child")
+	t.that(pool._pending_cluster_splits.is_empty(), "overflow is dropped instead of deferred to later ticks")
+	GameConfig.set_quality_by_name(original_quality)
+	pool.clear_active()
 
 func _spawn(pool: BulletPool, field: Battlefield, faction: int, position: Vector2, direction: Vector2, type_id: int = WeaponRuleset.BulletType.STANDARD) -> Bullet:
 	return pool.spawn_bullet(faction, field.to_global(position), direction, field, {}, type_id)

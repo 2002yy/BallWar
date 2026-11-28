@@ -1,4 +1,4 @@
-﻿extends Node2D
+extends Node2D
 class_name Bullet
 
 # Presentation only; see scripts/render/BulletRenderer.gd.
@@ -92,6 +92,8 @@ func _apply_projectile_profile(projectile_type: int) -> void:
 		WeaponRuleset.BulletType.PIERCING:
 			type_id = projectile_type
 			capture_budget = PIERCING_INITIAL_BUDGET
+		WeaponRuleset.BulletType.CLUSTER:
+			type_id = projectile_type
 		WeaponRuleset.BulletType.EXPLOSIVE:
 			type_id = projectile_type
 			speed = 86.4
@@ -224,7 +226,7 @@ func advance_tick() -> bool:
 	var map_size: float = _cached_map_size
 	if map_size <= 0.0 and battlefield != null:
 		map_size = float(battlefield.grid_size) * float(battlefield.cell_size)
-	if controlled_by_pool or type_id == WeaponRuleset.BulletType.PIERCING or type_id == WeaponRuleset.BulletType.EXPLOSIVE:
+	if controlled_by_pool or _uses_swept_cells():
 		prev_position = global_position
 	var next_position = global_position + direction * speed * delta
 	var local_position = battlefield.to_local(next_position)
@@ -271,7 +273,7 @@ func advance_tick() -> bool:
 
 	if bounced:
 		direction = _stabilize_bounce_direction(direction).normalized()
-		if type_id == WeaponRuleset.BulletType.VELOCITY:
+		if type_id == WeaponRuleset.BulletType.VELOCITY or type_id == WeaponRuleset.BulletType.CLUSTER:
 			queue_redraw()
 
 	global_position = battlefield.to_global(local_position)
@@ -285,15 +287,20 @@ func resolve_tick() -> void:
 	if turret_hit_check_timer <= 0.0:
 		turret_hit_check_timer = GameConfig.TURRET_HIT_CHECK_INTERVAL
 		if _try_hit_enemy_turret():
-			if type_id == WeaponRuleset.BulletType.EXPLOSIVE and battlefield is Battlefield:
-				battlefield.apply_projectile_blast(battlefield.world_to_cell(global_position), faction_id)
+			if type_id == WeaponRuleset.BulletType.EXPLOSIVE or type_id == WeaponRuleset.BulletType.CLUSTER:
+				_apply_impact_payload(battlefield.world_to_cell(global_position), global_position)
 			_despawn()
 			return
 
-	if type_id == WeaponRuleset.BulletType.PIERCING or (type_id == WeaponRuleset.BulletType.EXPLOSIVE and battlefield is Battlefield and battlefield.fortress == null):
+	if _uses_swept_cells():
 		_resolve_swept_cells()
 	else:
-		_resolve_cell(battlefield.world_to_cell(global_position))
+		_resolve_cell(battlefield.world_to_cell(global_position), global_position)
+
+func _uses_swept_cells() -> bool:
+	if type_id == WeaponRuleset.BulletType.PIERCING:
+		return true
+	return (type_id == WeaponRuleset.BulletType.EXPLOSIVE or type_id == WeaponRuleset.BulletType.CLUSTER) and battlefield is Battlefield and battlefield.fortress == null
 
 # These rounds travel less than one cell per step, even on the smallest tiles.
 # Visit the intermediate tile on a diagonal unless only its corner was touched.
@@ -302,32 +309,43 @@ func _resolve_swept_cells() -> void:
 	var finish := Vector2(battlefield.to_local(global_position)) / float(battlefield.cell_size)
 	var from_cell := Vector2i(start.floor())
 	var to_cell := Vector2i(finish.floor())
-	if _resolve_cell(from_cell):
+	if _resolve_cell(from_cell, prev_position):
 		return
-	if from_cell.x != to_cell.x and from_cell.y != to_cell.y:
-		var x_entry := (maxi(from_cell.x, to_cell.x) - start.x) / (finish.x - start.x)
-		var y_entry := (maxi(from_cell.y, to_cell.y) - start.y) / (finish.y - start.y)
-		if not is_equal_approx(x_entry, y_entry):
-			var intermediate := Vector2i(to_cell.x, from_cell.y) if x_entry < y_entry else Vector2i(from_cell.x, to_cell.y)
-			if _resolve_cell(intermediate):
-				return
-	_resolve_cell(to_cell)
+	var crosses_x := from_cell.x != to_cell.x
+	var crosses_y := from_cell.y != to_cell.y
+	var x_entry := (maxi(from_cell.x, to_cell.x) - start.x) / (finish.x - start.x) if crosses_x else 0.0
+	var y_entry := (maxi(from_cell.y, to_cell.y) - start.y) / (finish.y - start.y) if crosses_y else 0.0
+	if crosses_x and crosses_y and not is_equal_approx(x_entry, y_entry):
+		var intermediate := Vector2i(to_cell.x, from_cell.y) if x_entry < y_entry else Vector2i(from_cell.x, to_cell.y)
+		var entry := prev_position.lerp(global_position, minf(x_entry, y_entry))
+		if _resolve_cell(intermediate, entry):
+			return
+	_resolve_cell(to_cell, prev_position.lerp(global_position, maxf(x_entry, y_entry)))
 
-func _resolve_cell(cell: Vector2i) -> bool:
+func _resolve_cell(cell: Vector2i, impact: Vector2) -> bool:
 	if cell == last_cell or not battlefield.is_inside(cell):
 		return false
 	last_cell = cell
-	if type_id == WeaponRuleset.BulletType.EXPLOSIVE and battlefield is Battlefield:
+	if (type_id == WeaponRuleset.BulletType.EXPLOSIVE or type_id == WeaponRuleset.BulletType.CLUSTER) and battlefield is Battlefield:
 		var field: Battlefield = battlefield
 		if field.owners[cell.x][cell.y] == faction_id or (field.fortress != null and field.fortress.wall_cells.has(cell)):
 			return false
-		field.apply_projectile_blast(cell, faction_id)
+		_apply_impact_payload(cell, impact)
 		_despawn()
 		return true
 	if battlefield.apply_bullet(cell, faction_id) != "HIT_ENEMY_CELL" or not spend_capture_budget():
 		return false
 	_despawn()
 	return true
+
+func _apply_impact_payload(cell: Vector2i, impact: Vector2) -> void:
+	match type_id:
+		WeaponRuleset.BulletType.EXPLOSIVE:
+			if battlefield is Battlefield:
+				battlefield.apply_projectile_blast(cell, faction_id)
+		WeaponRuleset.BulletType.CLUSTER:
+			if battlefield is Battlefield and pool is BulletPool:
+				pool.queue_cluster_split(faction_id, impact, direction, battlefield, target_turrets)
 
 func _stabilize_bounce_direction(raw_direction: Vector2) -> Vector2:
 	# v1.9.28：防止正上/正下/正左/正右方向在边界之间无限来回弹。
@@ -450,6 +468,7 @@ func _draw() -> void:
 		"velocity_round": type_id == WeaponRuleset.BulletType.VELOCITY,
 		"piercing_round": type_id == WeaponRuleset.BulletType.PIERCING,
 		"explosive_round": type_id == WeaponRuleset.BulletType.EXPLOSIVE,
+		"cluster_round": type_id == WeaponRuleset.BulletType.CLUSTER,
 		"heavy_energy": float(capture_budget) / HEAVY_INITIAL_ENERGY if type_id == WeaponRuleset.BulletType.HEAVY else 0.0,
 		"heading": direction,
 		"simple": simple_draw,

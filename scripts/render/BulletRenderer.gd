@@ -22,6 +22,16 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 			24, color.lightened(0.75), 1.8, true)
 		return
 
+	if bool(s.get("cluster_round", false)):
+		var heading: Vector2 = s.get("heading", Vector2.RIGHT)
+		var side := heading.orthogonal()
+		c.draw_circle(Vector2.ZERO, radius * 1.15, Color(0.10, 0.12, 0.16))
+		var light := color.lightened(0.6)
+		c.draw_circle(heading * radius * 0.48, radius * 0.36, light)
+		c.draw_circle((-heading + side) * radius * 0.35, radius * 0.36, light)
+		c.draw_circle((-heading - side) * radius * 0.35, radius * 0.36, light)
+		return
+
 	if bool(s.get("explosive_round", false)):
 		c.draw_circle(Vector2.ZERO, radius, Color(0.10, 0.12, 0.16))
 		c.draw_arc(Vector2.ZERO, radius * 0.76, 0.0, TAU, 16, color.lightened(0.6), 1.5, true)

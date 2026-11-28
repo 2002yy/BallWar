@@ -5,6 +5,7 @@ var match_random: MatchRandom
 var collision_resolver: BulletCollisionResolver
 var _collision_step: Array = []
 var _collision_survivors: Array = []
+var _pending_cluster_splits: Array[Dictionary] = []
 
 var inactive_bullets: Array = []
 var active_bullets: Array = []
@@ -35,6 +36,8 @@ var last_visual_profile: Dictionary = {
 	"trail_degrade_reason": "none",
 }
 
+# Keep a central shot when there is room for only part of the fan.
+const CLUSTER_FAN_DEGREES := [0.0, -30.0, 30.0, -60.0, 60.0]
 const VISUAL_PRESSURE_UPDATE_INTERVAL: float = 0.35
 const PRIORITY: Dictionary = {
 	"none": 0,
@@ -67,6 +70,46 @@ func _physics_process(_delta: float) -> void:
 	for bullet in _collision_survivors:
 		if bullet.is_active:
 			bullet.resolve_tick()
+	if not _pending_cluster_splits.is_empty():
+		_flush_cluster_splits()
+
+func queue_cluster_split(faction: int, impact: Vector2, heading: Vector2, field: Battlefield, targets: Dictionary) -> void:
+	_pending_cluster_splits.append({
+		"faction": faction, "impact": impact, "heading": heading, "field": field, "targets": targets,
+	})
+
+func _flush_cluster_splits() -> void:
+	# Dispatch after the survivor loop. A child may reuse a just-recycled
+	# projectile node, so starting it earlier could tick that node twice.
+	var cap := GameConfig.get_max_active_bullets()
+	for split in _pending_cluster_splits:
+		var count := mini(CLUSTER_FAN_DEGREES.size(), cap - get_active_count())
+		if count <= 0:
+			break
+		var heading: Vector2 = split.heading
+		for index in range(count):
+			var direction := heading.rotated(deg_to_rad(CLUSTER_FAN_DEGREES[index]))
+			spawn_bullet(split.faction, split.impact, direction, split.field, split.targets)
+		_show_cluster_fan(split.faction, split.impact, heading, split.field.cell_size, count)
+	_pending_cluster_splits.clear()
+
+func _show_cluster_fan(faction: int, impact: Vector2, heading: Vector2, cell_size: int, count: int) -> void:
+	if DisplayServer.get_name() == "headless" or not is_inside_tree():
+		return
+	var flash := Line2D.new()
+	flash.position = to_local(impact)
+	flash.z_index = 31
+	flash.width = 1.8
+	flash.default_color = GameConfig.faction_color(faction).lightened(0.75)
+	flash.add_point(Vector2.ZERO)
+	for index in range(count):
+		var direction := heading.rotated(deg_to_rad(CLUSTER_FAN_DEGREES[index]))
+		flash.add_point(direction * cell_size * 1.5)
+		flash.add_point(Vector2.ZERO)
+	add_child(flash)
+	var fade := flash.create_tween()
+	fade.tween_property(flash, "modulate:a", 0.0, 0.18)
+	fade.tween_callback(flash.queue_free)
 
 func _process(delta: float) -> void:
 	visual_pressure_update_timer -= delta
@@ -163,6 +206,7 @@ func recycle_bullet(bullet) -> void:
 		trail_layer.request_trail_redraw()
 
 func clear_active() -> void:
+	_pending_cluster_splits.clear()
 	var copy: Array = active_bullets.duplicate()
 	for bullet in copy:
 		recycle_bullet(bullet)
