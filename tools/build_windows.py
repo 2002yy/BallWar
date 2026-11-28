@@ -20,8 +20,12 @@ def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 
 
-def require_clean(root):
-    if git(root, "status", "--porcelain", "--untracked-files=normal"):
+def require_clean(root, phase):
+    status = git(root, "-c", "core.quotepath=true", "status", "--porcelain=v1", "--untracked-files=all")
+    if status:
+        print(f"Dirty checkout at {phase}:\n{status}", file=sys.stderr)
+        print(git(root, "diff", "--stat"), file=sys.stderr)
+        print(git(root, "diff", "--cached", "--stat"), file=sys.stderr)
         raise RuntimeError("Use a clean, dedicated checkout; no files will be reset.")
 
 
@@ -51,7 +55,7 @@ def main():
     parser.add_argument("--out", type=Path, help="New output directory outside checkout")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
-    require_clean(root)
+    require_clean(root, "before import")
     if (root / ".godot").exists():
         raise RuntimeError("Use a fresh checkout without an existing .godot import cache; no files will be deleted.")
     commit = git(root, "rev-parse", "HEAD")
@@ -80,7 +84,7 @@ def main():
     win.mkdir()
     run_godot(exe, root, out / "import.log", "--editor", "--import", "--quit")
     run_godot(exe, root, out / "export.log", "--export-release", "Windows Desktop", str(win / "BallWar.exe"))
-    require_clean(root)
+    require_clean(root, "after export")
     if git(root, "rev-parse", "HEAD") != commit:
         raise RuntimeError("Source commit changed during export.")
     for name in ("BallWar.exe", "BallWar.pck"):
