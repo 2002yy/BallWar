@@ -68,6 +68,7 @@ func _run() -> void:
 	_check_explosive(main, t)
 	_check_cluster(main, t)
 	_check_interceptor(main, t)
+	_check_homing(main, t)
 	main.queue_free()
 	await process_frame
 	t.report("ProjectileCollisionTestRunner")
@@ -587,6 +588,93 @@ func _check_interceptor(main, t: TestAssert) -> void:
 	t.eq(reused, seeker, "an ordinary projectile can reuse the expired node")
 	t.eq([reused.type_id, reused.interception_energy, reused.speed, reused.turret_damage],
 		[standard, 0, GameConfig.BULLET_SPEED, GameConfig.BULLET_DAMAGE], "reuse clears guidance energy and restores ordinary stats")
+
+func _check_homing(main, t: TestAssert) -> void:
+	main.interceptor_lab_enabled = false
+	main.homing_lab_enabled = true
+	main._start_game(40, true, false)
+	var homing := WeaponRuleset.BulletType.HOMING
+	var standard := WeaponRuleset.BulletType.STANDARD
+	var field: Battlefield = main.runtime.battlefield
+	var pool: BulletPool = main.runtime.bullet_pool
+	var chamber: ControlChamber = main.runtime.chambers[BLUE]
+	var turret: Turret = main.runtime.turrets[BLUE]
+	var red: Turret = main.runtime.turrets[RED]
+	var green: Turret = main.runtime.turrets[GameConfig.Faction.GREEN]
+	t.eq(main.runtime.match_config.weapon_ruleset_id, WeaponRuleset.HOMING_LAB_ID, "homing uses its isolated ammunition")
+	t.eq(main.runtime.match_config.map_id, MatchConfig.CENTRAL_FORTRESS_ID, "the homing lab uses the actual reflective fortress terrain")
+	t.eq(main._build_volley(13), {homing: 2, standard: 1}, "13 firepower produces two homing and one ordinary round")
+	t.eq(main._build_volley(5), {standard: 5}, "firepower below six buys ordinary ammunition")
+	t.that(not main._save_game_progress().ok, "homing experiments cannot write normal saves")
+	main._on_chamber_release_requested(BLUE, 13, chamber)
+	for step in range(9):
+		turret._physics_process(MatchClock.STEP_SECONDS)
+	var types: Array = []
+	for bullet in pool.get_active_bullets():
+		types.append(bullet.type_id)
+	t.eq(types, [standard, homing, homing], "the normal turret fires the purchased combination")
+	pool.clear_active()
+
+	red.global_position = field.to_global(Vector2(100, 160))
+	green.global_position = field.to_global(Vector2(100, 40))
+	var shot: Bullet = pool.spawn_bullet(BLUE, field.to_global(Vector2(100, 100)), Vector2.RIGHT,
+		field, {GameConfig.Faction.GREEN: green, RED: red}, homing)
+	t.eq([shot.speed, shot.collision_mass, shot.capture_budget, shot.turret_damage], [135.0, 1.2, 3, 6], "the homing profile sets motion and budget")
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq(shot.homing_target, red, "equal range prefers the earlier stable turret slot")
+	t.that(is_equal_approx(rad_to_deg(shot.direction.angle()), 2.0), "a 90 degree target offset turns only two degrees in one step")
+	green.global_position = field.to_global(Vector2(135, 100))
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq(shot.homing_target, red, "the round retains a valid lock when another tower moves closer")
+	red.is_destroyed = true
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq(shot.homing_target, green, "the round reacquires when its tower is destroyed")
+	red.is_destroyed = false
+	pool.clear_active()
+
+	shot = _spawn(pool, field, BLUE, Vector2(259, 84.5), Vector2.RIGHT, homing)
+	for step in range(25):
+		pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(shot.is_active and shot.capture_budget == 0, "using all capture budget still permits a tower hit")
+	t.eq([field.owners[20][6], field.owners[21][6], field.owners[22][6], field.owners[23][6]], [BLUE, BLUE, BLUE, RED],
+		"only the first three tiles can change hands")
+	red.global_position = field.to_global(Vector2(440, 84.5))
+	shot.target_turrets = {RED: red}
+	shot.global_position = red.global_position
+	var health := red.health
+	t.that(shot._try_hit_enemy_turret(), "an exhausted capture budget still lets the round hit a tower")
+	t.eq(red.health, health - 3, "tower damage drops from six to three after three captures")
+	pool.clear_active()
+	var reused := _spawn(pool, field, BLUE, Vector2(120, 84.5), Vector2.RIGHT)
+	t.eq(reused, shot, "the just-spent homing round can be recycled")
+	t.eq([reused.type_id, reused.homing_target, reused.capture_budget, reused.turret_damage], [standard, null, 1, 1],
+		"reuse clears the target and restores ordinary stats")
+	pool.clear_active()
+
+	var wall: Rect2 = field.fortress.wall_rects[0]
+	red.global_position = field.to_global(wall.position + Vector2(9, -2))
+	shot = pool.spawn_bullet(BLUE, field.to_global(wall.position + Vector2(-2, 11)), Vector2.RIGHT, field, {RED: red}, homing)
+	t.that(not shot._try_hit_enemy_turret(), "an obstructed tower inside the hit radius cannot be damaged through the wall")
+	pool.clear_active()
+
+	main._launch_homing_demo()
+	shot = pool.get_active_bullets()[0]
+	var local_start := field.to_local(shot.global_position)
+	t.eq(field.fortress.first_wall_hit(local_start, field.to_local(red.global_position) - local_start), wall, "the direct route hits the wall")
+	health = red.health
+	var crossed_clear_side := false
+	var largest_turn := 0.0
+	for step in range(245):
+		var before := shot.direction
+		pool._physics_process(MatchClock.STEP_SECONDS)
+		largest_turn = maxf(largest_turn, absf(rad_to_deg(before.angle_to(shot.direction))))
+		if not shot.is_active:
+			break
+		var position := field.to_local(shot.global_position)
+		if position.x >= wall.position.x and position.x < wall.end.x and (position.y < wall.position.y or position.y > wall.end.y):
+			crossed_clear_side = true
+	t.that(crossed_clear_side and largest_turn <= 2.001, "the round goes around the obstacle without a ricochet snap")
+	t.that(red.health < health and not shot.is_active, "the round reaches the intended tower through the real pool")
 
 func _spawn(pool: BulletPool, field: Battlefield, faction: int, position: Vector2, direction: Vector2, type_id: int = WeaponRuleset.BulletType.STANDARD) -> Bullet:
 	return pool.spawn_bullet(faction, field.to_global(position), direction, field, {}, type_id)

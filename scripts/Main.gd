@@ -168,6 +168,7 @@ var piercing_lab_enabled: bool = false
 var explosive_lab_enabled: bool = false
 var cluster_lab_enabled: bool = false
 var interceptor_lab_enabled: bool = false
+var homing_lab_enabled: bool = false
 var _construction_faction: int = -1
 var _construction_preview: ConstructionPreview
 var _construction_touch_cell := Vector2i(-1, -1)
@@ -257,7 +258,8 @@ func _ready() -> void:
 	explosive_lab_enabled = dev_speed != null and args.has("--explosive-lab")
 	cluster_lab_enabled = dev_speed != null and args.has("--cluster-lab")
 	interceptor_lab_enabled = dev_speed != null and args.has("--interceptor-lab")
-	collision_lab_enabled = heavy_lab_enabled or velocity_lab_enabled or piercing_lab_enabled or explosive_lab_enabled or cluster_lab_enabled or interceptor_lab_enabled or (dev_speed != null and args.has("--collision-lab"))
+	homing_lab_enabled = dev_speed != null and args.has("--homing-lab")
+	collision_lab_enabled = heavy_lab_enabled or velocity_lab_enabled or piercing_lab_enabled or explosive_lab_enabled or cluster_lab_enabled or interceptor_lab_enabled or homing_lab_enabled or (dev_speed != null and args.has("--collision-lab"))
 	breach_lab_enabled = OS.is_debug_build() and args.has("--breach-lab")
 	fortress_lab_enabled = breach_lab_enabled or (OS.is_debug_build() and args.has("--fortress-lab"))
 	facility_lab_enabled = fortress_lab_enabled or (OS.is_debug_build() and args.has("--facility-lab"))
@@ -280,7 +282,12 @@ func _ready() -> void:
 	if collision_lab_enabled:
 		_prepare_lab_match()
 		_start_game(selected_grid_size, true, false)
-		if interceptor_lab_enabled:
+		if homing_lab_enabled:
+			if args.has("--homing-fixture"):
+				_launch_homing_demo()
+			else:
+				_show_center_banner("追踪弹实验", "6 点火力换一发，追击炮台时逐步转向", Color(0.74, 0.92, 0.22), true)
+		elif interceptor_lab_enabled:
 			if args.has("--interceptor-fixture"):
 				_launch_interceptor_demo()
 			else:
@@ -357,6 +364,17 @@ func _prepare_lab_match() -> void:
 	if match_seed < 0:
 		match_seed = 7341
 	selected_palette_name = "经典"
+
+func _launch_homing_demo() -> void:
+	var field: Battlefield = runtime.battlefield
+	var wall := field.fortress.wall_rects[0]
+	var blue := GameConfig.Faction.BLUE
+	var red := GameConfig.Faction.RED
+	var enemy: Turret = runtime.turrets[red]
+	var y := wall.get_center().y
+	var muzzle := Vector2(wall.position.x - 86.0, y)
+	enemy.global_position = field.to_global(Vector2(wall.end.x + 60.0, y))
+	runtime.bullet_pool.spawn_bullet(blue, field.to_global(muzzle), Vector2.RIGHT, field, {red: enemy}, WeaponRuleset.BulletType.HOMING)
 
 func _launch_interceptor_demo() -> void:
 	var field: Battlefield = runtime.battlefield
@@ -637,11 +655,15 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 	_sync_runtime_context(grid_size)
 	# 对局配置只在开局时快照一次：窗口缩放、UI 重建都不应该重新解释地图与武器规则。
 	var match_config := MatchConfig.capture_current(grid_size, match_seed)
-	if fortress_lab_enabled and construction_enabled:
+	if homing_lab_enabled:
+		match_config.map_id = MatchConfig.CENTRAL_FORTRESS_ID
+	elif fortress_lab_enabled and construction_enabled:
 		match_config.map_id = MatchConfig.BREACH_FORTRESS_ID if breach_lab_enabled else MatchConfig.CENTRAL_FORTRESS_ID
-	if collision_lab_enabled and match_config.map_id == MatchConfig.CLASSIC_MAP_ID:
+	if collision_lab_enabled and (homing_lab_enabled or match_config.map_id == MatchConfig.CLASSIC_MAP_ID):
 		match_config.weapon_ruleset_id = WeaponRuleset.COLLISION_LAB_ID
-		if interceptor_lab_enabled:
+		if homing_lab_enabled:
+			match_config.weapon_ruleset_id = WeaponRuleset.HOMING_LAB_ID
+		elif interceptor_lab_enabled:
 			match_config.weapon_ruleset_id = WeaponRuleset.INTERCEPTOR_LAB_ID
 		elif cluster_lab_enabled:
 			match_config.weapon_ruleset_id = WeaponRuleset.CLUSTER_LAB_ID

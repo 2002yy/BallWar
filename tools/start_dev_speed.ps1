@@ -22,7 +22,9 @@ param(
     [switch]$ClusterLab,
     [switch]$ClusterFixture,
     [switch]$InterceptorLab,
-    [switch]$InterceptorFixture
+    [switch]$InterceptorFixture,
+    [switch]$HomingLab,
+    [switch]$HomingFixture
 )
 $ErrorActionPreference = 'Stop'
 if ($CheckControls -and $CheckBattleTools) {
@@ -39,14 +41,15 @@ $piercingMode = $PiercingLab -or $PiercingFixture
 $explosiveMode = $ExplosiveLab -or $ExplosiveFixture
 $clusterMode = $ClusterLab -or $ClusterFixture
 $interceptorMode = $InterceptorLab -or $InterceptorFixture
+$homingMode = $HomingLab -or $HomingFixture
 $collisionOnly = $CollisionLab -or $CollisionFixture
-$weaponModes = @($collisionOnly, $velocityMode, $heavyMode, $piercingMode, $explosiveMode, $clusterMode, $interceptorMode).Where({ $_ })
+$weaponModes = @($collisionOnly, $velocityMode, $heavyMode, $piercingMode, $explosiveMode, $clusterMode, $interceptorMode, $homingMode).Where({ $_ })
 if ($weaponModes.Count -gt 1) {
     throw 'Select one experimental weapon ruleset at a time.'
 }
 $collisionMode = $weaponModes.Count -gt 0
 if ($collisionMode -and ($fortressMode -or $breachMode)) {
-    throw 'The collision experiment uses the classic map.'
+    throw 'Weapon experiments select their own maps.'
 }
 if (($CheckControls -or $CheckBattleTools) -and ($fortressMode -or $breachMode -or $collisionMode)) {
     throw 'The standard control checks start from the ordinary menu.'
@@ -77,7 +80,9 @@ if ($breachMode) {
 if ($FortressFixture -or $BreachFixture) {
     $gameArgs += '--construction-fixture'
 }
-if ($interceptorMode) {
+if ($homingMode) {
+    $gameArgs += '--homing-lab'
+} elseif ($interceptorMode) {
     $gameArgs += '--interceptor-lab'
 } elseif ($clusterMode) {
     $gameArgs += '--cluster-lab'
@@ -112,6 +117,9 @@ if ($ClusterFixture) {
 }
 if ($InterceptorFixture) {
     $gameArgs += '--interceptor-fixture'
+}
+if ($HomingFixture) {
+    $gameArgs += '--homing-fixture'
 }
 & $engine --path $project @flags -- @gameArgs
 exit $LASTEXITCODE

@@ -10,10 +10,12 @@ var wall_cells: Dictionary = {}
 var wall_health: Dictionary = {}
 var breakable: bool
 var _cell_size: int
+var _board_size: int
 
 func _init(grid_size: int, cell_size: int, walls_breakable: bool = false) -> void:
 	breakable = walls_breakable
 	_cell_size = cell_size
+	_board_size = cell_size * grid_size
 	var center := grid_size >> 1
 	var gap := clampi(ceili(28.0 / cell_size), 2, center - 2)
 	for x in [center - gap - 2, center + gap]:
@@ -35,6 +37,25 @@ func first_wall_hit(start: Vector2, movement: Vector2) -> Rect2:
 			first_entry = entry
 			first_wall = wall
 	return first_wall
+
+# Try a padded corner only when both legs to the target are unobstructed.
+func homing_waypoint(start: Vector2, target: Vector2, clearance: float) -> Vector2:
+	var blocked := first_wall_hit(start, target - start)
+	if not blocked.has_area():
+		return target
+	var expanded := blocked.grow(clearance)
+	var map_bounds := Rect2(Vector2.ZERO, Vector2.ONE * _board_size)
+	var best := target
+	var best_length := INF
+	for point: Vector2 in [expanded.position, Vector2(expanded.end.x, expanded.position.y),
+			Vector2(expanded.position.x, expanded.end.y), expanded.end]:
+		if not map_bounds.has_point(point) or first_wall_hit(start, point - start).has_area() or first_wall_hit(point, target - point).has_area():
+			continue
+		var length := start.distance_to(point) + point.distance_to(target)
+		if length < best_length:
+			best_length = length
+			best = point
+	return best
 
 # Returns the newly available cells if this hit destroys the wall.
 func damage_wall(wall: Rect2, damage: int) -> Array[Vector2i]:
