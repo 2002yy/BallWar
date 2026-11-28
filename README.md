@@ -3,9 +3,9 @@
 A **Godot 4.7 + GDScript** 2D territory-control arcade prototype — four factions fight for grid dominance in a chaotic bullet arena.
 一个基于 **Godot 4.7 + GDScript** 的 2D 四阵营领土争夺街机原型。
 
-**Engine:** Godot 4.7 · **Language:** GDScript · **Tests:** 12 runners · GitHub Actions CI · **Platforms:** Windows / Android
+**Engine:** Godot 4.7 · **Language:** GDScript · **Tests:** see CI · GitHub Actions CI · **Platforms:** Windows / Android
 
-4.7迁移使用4.7.1验证；导出模板必须匹配4.7.x，不能复用4.6模板。当前迁移/设置验证见 `docs/technical/AI_HANDOFF_CURRENT.md`。
+4.7迁移使用4.7.1验证；导出模板必须与实际使用的4.7.1引擎精确匹配，不能复用4.6模板。当前迁移/设置验证见 `docs/technical/AI_HANDOFF_CURRENT.md`。
 
 ## Gameplay Loop / 玩法循环
 
@@ -32,13 +32,13 @@ A **Godot 4.7 + GDScript** 2D territory-control arcade prototype — four factio
 
 ## Download Latest Release / 下载最新版本
 
-> **Latest tagged release / 最新标签：** [v2.1.11.1](https://github.com/2002yy/BallWar/releases/tag/v2.1.11.1) — source snapshot; no attached game packages / 无游戏安装包附件。  
-> **Latest downloadable game packages / 最新可下载游戏包：** [v2.1.11 Windows ZIP & Android trial APK](https://github.com/2002yy/BallWar/releases/tag/v2.1.11) — these do not include the v2.1.11.1 hotfix. Android installation/signature status has not been revalidated.  
+> **Historical source release / 历史源码版本：** [v2.1.11.1](https://github.com/2002yy/BallWar/releases/tag/v2.1.11.1) — source snapshot; no attached game packages / 无游戏安装包附件。  
+> **Previously documented game packages / 既有游戏包：** [v2.1.11 Windows ZIP & Android trial APK](https://github.com/2002yy/BallWar/releases/tag/v2.1.11) — these do not include the v2.1.11.1 hotfix. Package availability, Android installation and signature status have not been revalidated in this update. Check the release assets before downloading.  
 > All releases: [github.com/2002yy/BallWar/releases](https://github.com/2002yy/BallWar/releases)
 
 ## Tech Highlights / 技术亮点
 
-- **12 headless CI runners** — smoke, wiring, coordinator, integration, layout tests via GitHub Actions
+- **Headless CI runners** — smoke, wiring, coordinator, integration, layout tests via GitHub Actions
 - **Architecture layering** — `Main.gd` orchestration → coordinators, restore planners, save adapters ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md))
 - **Save/load with hardening** — slot-based saves, backup recovery, version checks, input sanitization ([docs/SAVE_SYSTEM.md](docs/SAVE_SYSTEM.md))
 - **Performance probes** — bullet pressure, frame time, trail cache metrics built into runtime ([docs/PERFORMANCE.md](docs/PERFORMANCE.md))
@@ -58,9 +58,7 @@ System layering (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)):
 
 ## Testing / 测试
 
-The Godot 4.7.1 CI runs **12 headless correctness runners**. The former 1083-check
-count described the older 10-runner snapshot; current acceptance uses each
-runner's exit status, assertion failures, and engine error logs.
+The authoritative runner list is [the CI workflow](.github/workflows/test.yml). At main@61b80a5 it lists 15 headless correctness runners in two batches. Acceptance uses exit status, assertion failures and engine error logs, not a fixed historical assertion count.
 
 | Runner | Responsibility |
 |---|---|
@@ -76,6 +74,9 @@ runner's exit status, assertion failures, and engine error logs.
 | `SettingsPanelSceneTestRunner.gd` | Settings scene wiring |
 | `SettingsAndResultTestRunner.gd` | Persisted HUD settings and results |
 | `EndToEndContinueMainTestRunner.gd` | Save/continue through Main |
+| `MatchRandomTestRunner.gd` | Match random streams and restore |
+| `BoardCoordinatesTestRunner.gd` | Display/simulation coordinate isolation |
+| `AudioIsolationTestRunner.gd` | Audio does not change simulation |
 
 Static menu, HUD, event, settings, and preview scenes are required resources;
 obsolete code-generated fallback UIs have been retired. The active chamber
