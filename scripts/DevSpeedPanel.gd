@@ -1,6 +1,7 @@
 extends CanvasLayer
 
 const SAMPLE_USEC: int = 400_000
+const MIXED_MAPS := [MatchConfig.CLASSIC_MAP_ID, MatchConfig.CENTRAL_FORTRESS_ID]
 
 var clock: MatchClock
 var _main: Node
@@ -18,6 +19,8 @@ var _toggle: Button
 var _stats: Label
 var _ammo_box: VBoxContainer
 var _ammo_recipe: OptionButton
+var _ammo_map: OptionButton
+var _ammo_map_start: Button
 var _ammo_faction: OptionButton
 var _ammo_receipt: Label
 var _pause: Button
@@ -48,6 +51,7 @@ func begin_match() -> void:
 	_ammo_box.visible = _main.mixed_lab_enabled
 	_ammo_faction.select(0)
 	if _ammo_box.visible:
+		_ammo_map.select(MIXED_MAPS.find(_main.runtime.match_config.map_id))
 		_ammo_recipe.select(_main.runtime.match_config.mixed_ammo_recipe)
 	for i in 4:
 		_ammo_faction.set_item_text(i, GameConfig.faction_name(i))
@@ -210,6 +214,17 @@ func _build_panel() -> void:
 func _build_ammo_tools(content: VBoxContainer) -> void:
 	_ammo_box = VBoxContainer.new()
 	content.add_child(_ammo_box)
+	var map_row := HBoxContainer.new()
+	_ammo_box.add_child(map_row)
+	_ammo_map = OptionButton.new()
+	_ammo_map.add_item("经典平原")
+	_ammo_map.add_item("中央要塞")
+	map_row.add_child(_ammo_map)
+	_ammo_map_start = Button.new()
+	_ammo_map_start.text = "按所选地图开新局"
+	_ammo_map_start.pressed.connect(_start_selected_ammo_map)
+	map_row.add_child(_ammo_map_start)
+
 	var row := HBoxContainer.new()
 	_ammo_box.add_child(row)
 	var title := Label.new()
@@ -227,7 +242,12 @@ func _build_ammo_tools(content: VBoxContainer) -> void:
 	_ammo_receipt = Label.new()
 	_ammo_box.add_child(_ammo_receipt)
 
+func _start_selected_ammo_map() -> void:
+	if _ammo_map.selected >= 0 and _main.switch_mixed_arena(MIXED_MAPS[_ammo_map.selected]):
+		_panel.show()
+
 func _update_ammo_receipt(finished: bool) -> void:
+	_ammo_map_start.disabled = _ammo_map.selected < 0 or MIXED_MAPS[_ammo_map.selected] == _main.runtime.match_config.map_id
 	_ammo_recipe.disabled = finished
 	var recipe: int = _main.runtime.match_config.mixed_ammo_recipe
 	if _ammo_recipe.selected != recipe:
@@ -238,6 +258,8 @@ func _update_ammo_receipt(finished: bool) -> void:
 		return
 	var text := "%s · 已发 %d/%d 火力" % [
 		WeaponRuleset.MIXED_RECIPE_NAMES[receipt.recipe], receipt.emitted_fire, receipt.planned_fire]
+	if receipt.turret_id > 0:
+		text += " · 炮台 %d" % receipt.turret_id
 	var listed := 0
 	for type_id in WeaponRuleset.BulletType.values():
 		if not receipt.planned.has(type_id):

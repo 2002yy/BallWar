@@ -41,6 +41,7 @@ func _nearest_opponent(seeker: Bullet, bullets: Array) -> Bullet:
 	var last := _bucket_of(center + radius)
 	var best_sq := INTERCEPTOR_SEEK_RADIUS * INTERCEPTOR_SEEK_RADIUS
 	var best: Bullet
+	var field := seeker.battlefield as Battlefield
 	for x in range(first.x, last.x + 1):
 		for y in range(first.y, last.y + 1):
 			var bucket = _buckets.get(Vector2i(x, y))
@@ -54,6 +55,8 @@ func _nearest_opponent(seeker: Bullet, bullets: Array) -> Bullet:
 					continue
 				var distance := center.distance_squared_to(other.global_position)
 				if distance < best_sq or (distance == best_sq and (best == null or other.spawn_sequence < best.spawn_sequence)):
+					if field != null and field.wall_between(center, other.global_position):
+						continue
 					best_sq = distance
 					best = other
 	return best
@@ -90,10 +93,10 @@ func resolve(bullets: Array, pool: BulletPool) -> void:
 						continue
 					if uses_energy or _uses_contact_energy(b):
 						var entry := _contact_fraction(a, b)
-						if is_finite(entry):
+						if is_finite(entry) and not _wall_blocks_contact(a, b, entry):
 							priority_contacts.append(Vector3(entry, i, j))
 						continue
-					if _collides(a, b):
+					if _collides(a, b) and not _wall_blocks_contact(a, b):
 						if a.collision_mass <= b.collision_mass:
 							hits[i] = a
 						if b.collision_mass <= a.collision_mass:
@@ -181,6 +184,15 @@ func _index_bullet(index: int, position: Vector2) -> void:
 	if not _buckets.has(key):
 		_buckets[key] = []
 	_buckets[key].append(index)
+
+func _wall_blocks_contact(a: Bullet, b: Bullet, entry: float = INF) -> bool:
+	var field := a.battlefield as Battlefield
+	if field == null or field.fortress == null:
+		return false
+	if not is_finite(entry):
+		entry = _contact_fraction(a, b)
+	var fraction := entry if is_finite(entry) else 1.0
+	return field.wall_between(a.prev_position.lerp(a.global_position, fraction), b.prev_position.lerp(b.global_position, fraction))
 
 func _contact_fraction(a: Bullet, b: Bullet) -> float:
 	var start := a.prev_position - b.prev_position

@@ -170,6 +170,7 @@ var cluster_lab_enabled: bool = false
 var interceptor_lab_enabled: bool = false
 var homing_lab_enabled: bool = false
 var mixed_lab_enabled: bool = false
+var mixed_fortress_enabled: bool = false
 var _construction_faction: int = -1
 var _construction_preview: ConstructionPreview
 var _construction_touch_cell := Vector2i(-1, -1)
@@ -261,6 +262,7 @@ func _ready() -> void:
 	interceptor_lab_enabled = dev_speed != null and args.has("--interceptor-lab")
 	homing_lab_enabled = dev_speed != null and args.has("--homing-lab")
 	mixed_lab_enabled = dev_speed != null and args.has("--mixed-ammo-lab")
+	mixed_fortress_enabled = mixed_lab_enabled and args.has("--mixed-fortress")
 	collision_lab_enabled = heavy_lab_enabled or velocity_lab_enabled or piercing_lab_enabled or explosive_lab_enabled or cluster_lab_enabled or interceptor_lab_enabled or homing_lab_enabled or mixed_lab_enabled or (dev_speed != null and args.has("--collision-lab"))
 	breach_lab_enabled = OS.is_debug_build() and args.has("--breach-lab")
 	fortress_lab_enabled = breach_lab_enabled or (OS.is_debug_build() and args.has("--fortress-lab"))
@@ -287,7 +289,8 @@ func _ready() -> void:
 		if mixed_lab_enabled:
 			if args.has("--mixed-ammo-fixture"):
 				_launch_mixed_ammo_demo()
-			_show_center_banner("混合弹种实验", "按 F8 切换火力配方和查看发射明细", Color(0.74, 0.92, 0.22), true)
+			var title := "混合弹种 · 中央要塞" if mixed_fortress_enabled else "混合弹种 · 经典平原"
+			_show_center_banner(title, "按 F8 切换地图和配方，查看发射明细", Color(0.74, 0.92, 0.22), true)
 		elif homing_lab_enabled:
 			if args.has("--homing-fixture"):
 				_launch_homing_demo()
@@ -372,6 +375,8 @@ func _prepare_lab_match() -> void:
 	selected_palette_name = "经典"
 
 func _launch_mixed_ammo_demo() -> void:
+	if mixed_fortress_enabled:
+		_launch_facility_demo_shot()
 	for faction in [GameConfig.Faction.BLUE, GameConfig.Faction.RED]:
 		_on_chamber_release_requested(faction, 120, runtime.chambers[faction])
 
@@ -632,6 +637,8 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 		reserve_price_preset: ReserveEconomy.PricePreset = ReserveEconomy.PricePreset.STANDARD,
 		additive_gate_bonus: int = 0, construction_enabled: bool = false) -> void:
 	grid_size = LayoutProfiles.sanitize_grid_size(grid_size)
+	var mixed_fortress := mixed_lab_enabled and mixed_fortress_enabled
+	construction_enabled = construction_enabled or mixed_fortress
 	selected_grid_size = grid_size
 	game_elapsed_time = 0.0
 	win_check_timer = 0.0
@@ -665,11 +672,11 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 	_sync_runtime_context(grid_size)
 	# 对局配置只在开局时快照一次：窗口缩放、UI 重建都不应该重新解释地图与武器规则。
 	var match_config := MatchConfig.capture_current(grid_size, match_seed)
-	if homing_lab_enabled:
+	if homing_lab_enabled or mixed_fortress:
 		match_config.map_id = MatchConfig.CENTRAL_FORTRESS_ID
 	elif fortress_lab_enabled and construction_enabled:
 		match_config.map_id = MatchConfig.BREACH_FORTRESS_ID if breach_lab_enabled else MatchConfig.CENTRAL_FORTRESS_ID
-	if collision_lab_enabled and (homing_lab_enabled or match_config.map_id == MatchConfig.CLASSIC_MAP_ID):
+	if collision_lab_enabled and (homing_lab_enabled or mixed_fortress or match_config.map_id == MatchConfig.CLASSIC_MAP_ID):
 		match_config.weapon_ruleset_id = WeaponRuleset.COLLISION_LAB_ID
 		if mixed_lab_enabled:
 			match_config.weapon_ruleset_id = WeaponRuleset.MIXED_LAB_ID
@@ -794,14 +801,14 @@ func _create_turrets() -> void:
 		for turret in runtime.turrets.values():
 			runtime.turret_roster.register(turret)
 			turret.set_all_turrets(runtime.turret_roster.by_id)
-		if facility_lab_enabled:
+		if facility_lab_enabled or (mixed_lab_enabled and mixed_fortress_enabled):
 			_create_neutral_turret()
 	for fid in runtime.turrets.keys():
 		var t = runtime.turrets[fid]
 		if t == null or not is_instance_valid(t):
 			continue
 		if mixed_lab_enabled:
-			t.projectile_emitted.connect(_record_mixed_projectile)
+			t.projectile_emitted.connect(_record_mixed_projectile.bind(t))
 		if t.has_signal("destroyed"):
 			var cb: Callable = Callable(self, "_on_turret_destroyed_sfx")
 			if not t.destroyed.is_connected(cb):
@@ -1100,6 +1107,8 @@ func _create_extra_turret(faction_id: int, world_position: Vector2, turret_name:
 	turret.set_all_turrets(roster.by_id)
 	turret.burst_progress.connect(_on_turret_burst_progress.bind(turret))
 	turret.burst_lock_changed.connect(_on_turret_burst_lock_changed.bind(turret))
+	if mixed_lab_enabled:
+		turret.projectile_emitted.connect(_record_mixed_projectile.bind(turret))
 	turret.destroyed.connect(_on_turret_destroyed)
 	turret.destroyed.connect(_on_turret_destroyed_sfx)
 	turret.damaged.connect(_on_turret_damaged_sfx)
@@ -1114,6 +1123,8 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> void:
 
 	if runtime.turrets.has(faction_id):
 		var turret: Turret = runtime.turrets[faction_id]
+		if mixed_lab_enabled and is_instance_valid(chamber.linked_turret) and chamber.linked_turret.burst_remaining > 0:
+			return
 		if runtime.turret_roster != null:
 			var previous: Turret = chamber.linked_turret
 			turret = runtime.turret_roster.next_live_turret(faction_id, previous.turret_id if is_instance_valid(previous) else 0)
@@ -1136,6 +1147,7 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> void:
 		if mixed_lab_enabled:
 			runtime.mixed_volley_receipts[faction_id] = {
 				"recipe": runtime.match_config.mixed_ammo_recipe, "planned": volley.duplicate(),
+				"turret_id": turret.turret_id,
 				"planned_fire": runtime.match_config.weapon_ruleset.fire_cost(volley),
 				"emitted": {}, "emitted_fire": 0,
 			}
@@ -1146,6 +1158,17 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> void:
 		else:
 			turret.fire_burst(shot_count)
 
+func switch_mixed_arena(map_id: String) -> bool:
+	if not mixed_lab_enabled or runtime.match_config == null or runtime.match_config.map_id == map_id:
+		return false
+	if map_id != MatchConfig.CLASSIC_MAP_ID and map_id != MatchConfig.CENTRAL_FORTRESS_ID:
+		return false
+	var recipe: int = runtime.match_config.mixed_ammo_recipe
+	mixed_fortress_enabled = map_id == MatchConfig.CENTRAL_FORTRESS_ID
+	_start_game(selected_grid_size, true, false)
+	set_mixed_ammo_recipe(recipe)
+	return true
+
 func set_mixed_ammo_recipe(recipe: int) -> bool:
 	if is_game_over or runtime.match_config == null or runtime.match_config.weapon_ruleset_id != WeaponRuleset.MIXED_LAB_ID:
 		return false
@@ -1154,9 +1177,9 @@ func set_mixed_ammo_recipe(recipe: int) -> bool:
 	runtime.match_config.mixed_ammo_recipe = recipe
 	return true
 
-func _record_mixed_projectile(faction_id: int, type_id: int) -> void:
+func _record_mixed_projectile(faction_id: int, type_id: int, source: Turret) -> void:
 	var receipt: Dictionary = runtime.mixed_volley_receipts.get(faction_id, {})
-	if receipt.is_empty():
+	if receipt.is_empty() or receipt.turret_id != source.turret_id:
 		return
 	receipt.emitted[type_id] = int(receipt.emitted.get(type_id, 0)) + 1
 	receipt.emitted_fire += runtime.match_config.weapon_ruleset.cost_of(type_id)

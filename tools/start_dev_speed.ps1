@@ -26,7 +26,9 @@ param(
     [switch]$HomingLab,
     [switch]$HomingFixture,
     [switch]$MixedAmmoLab,
-    [switch]$MixedAmmoFixture
+    [switch]$MixedAmmoFixture,
+    [switch]$MixedFortressLab,
+    [switch]$MixedFortressFixture
 )
 $ErrorActionPreference = 'Stop'
 if ($CheckControls -and $CheckBattleTools) {
@@ -44,7 +46,11 @@ $explosiveMode = $ExplosiveLab -or $ExplosiveFixture
 $clusterMode = $ClusterLab -or $ClusterFixture
 $interceptorMode = $InterceptorLab -or $InterceptorFixture
 $homingMode = $HomingLab -or $HomingFixture
-$mixedAmmoMode = $MixedAmmoLab -or $MixedAmmoFixture
+$mixedFortressMode = $MixedFortressLab -or $MixedFortressFixture
+if ($mixedFortressMode -and ($MixedAmmoLab -or $MixedAmmoFixture)) {
+    throw 'Select one starting map for the mixed ammunition experiment.'
+}
+$mixedAmmoMode = $MixedAmmoLab -or $MixedAmmoFixture -or $mixedFortressMode
 $collisionOnly = $CollisionLab -or $CollisionFixture
 $weaponModes = @($collisionOnly, $velocityMode, $heavyMode, $piercingMode, $explosiveMode, $clusterMode, $interceptorMode, $homingMode, $mixedAmmoMode).Where({ $_ })
 if ($weaponModes.Count -gt 1) {
@@ -126,7 +132,10 @@ if ($InterceptorFixture) {
 if ($HomingFixture) {
     $gameArgs += '--homing-fixture'
 }
-if ($MixedAmmoFixture) {
+if ($mixedFortressMode) {
+    $gameArgs += '--mixed-fortress'
+}
+if ($MixedAmmoFixture -or $MixedFortressFixture) {
     $gameArgs += '--mixed-ammo-fixture'
 }
 & $engine --path $project @flags -- @gameArgs

@@ -157,6 +157,12 @@ func hit_breakable_wall(start: Vector2, movement: Vector2, damage: int) -> bool:
 	_request_visual_update()
 	return true
 
+func wall_between(from: Vector2, to: Vector2) -> bool:
+	if fortress == null:
+		return false
+	var start := to_local(from)
+	return fortress.first_wall_hit(start, to_local(to) - start).has_area()
+
 func claimable_cell_count() -> int:
 	return grid_size * grid_size - (fortress.wall_cells.size() if fortress != null else 0)
 

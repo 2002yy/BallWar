@@ -70,6 +70,7 @@ func _run() -> void:
 	_check_interceptor(main, t)
 	_check_homing(main, t)
 	_check_mixed(main, t)
+	_check_mixed_fortress(main, t)
 	main.queue_free()
 	await process_frame
 	t.report("ProjectileCollisionTestRunner")
@@ -733,6 +734,87 @@ func _check_mixed(main, t: TestAssert) -> void:
 	main._start_game(40, true, false)
 	t.eq(main.runtime.match_config.mixed_ammo_recipe, balanced, "a fresh match resets the recipe")
 	t.that(main.runtime.mixed_volley_receipts.is_empty(), "a fresh match clears previous receipts")
+
+func _check_mixed_fortress(main, t: TestAssert) -> void:
+	var siege := WeaponRuleset.MixedRecipe.SIEGE
+	t.that(main.set_mixed_ammo_recipe(siege), "a recipe can be selected before switching maps")
+	var planned: Dictionary = main._build_volley(120)
+	t.that(main.switch_mixed_arena(MatchConfig.CENTRAL_FORTRESS_ID), "the mixed experiment starts on the selected fortress map")
+	var cfg: MatchConfig = main.runtime.match_config
+	var field: Battlefield = main.runtime.battlefield
+	var pool: BulletPool = main.runtime.bullet_pool
+	var roster: TurretRoster = main.runtime.turret_roster
+	var chamber: ControlChamber = main.runtime.chambers[BLUE]
+	var red: Turret = main.runtime.turrets[RED]
+	t.eq(cfg.map_id, MatchConfig.CENTRAL_FORTRESS_ID, "the arena uses the actual fortress terrain")
+	t.eq(cfg.weapon_ruleset_id, WeaponRuleset.MIXED_LAB_ID, "fortress and mixed ammunition are enabled together")
+	t.eq(main._build_volley(120), planned, "switching maps keeps the recipe and resulting allocation")
+	t.that(pool.interceptor_guidance_enabled and main.runtime.mixed_volley_receipts.is_empty(), "guidance restarts with a clean receipt ledger")
+	t.eq(field.fortress.wall_cells.size(), 16, "four real walls use sixteen tiles")
+	var counts := field.count_cells_by_team()
+	t.eq(counts.values().reduce(func(total, value): return total + value, 0), 1584, "wall tiles add no territory score")
+	t.eq(main._claimable_score_cells(), 1584, "score display and win conditions use the 1584 claimable tiles")
+	t.that(WinConditionEvaluator.evaluate_occupation({BLUE: 1188, RED: 396}, main._claimable_score_cells(), 75).ended,
+		"1188 tiles meet exactly 75 percent on this map")
+	t.that(not main._save_game_progress().ok, "the fortress variant cannot save ordinary progress")
+	var wall: Rect2 = field.fortress.wall_rects[0]
+	var near := wall.position + Vector2(-2, 5)
+	var far := wall.position + Vector2(5, -2)
+	var old_position := red.global_position
+	red.global_position = field.to_global(far)
+	var before_hp := red.health
+	for type_id in [WeaponRuleset.BulletType.STANDARD, WeaponRuleset.BulletType.HEAVY, WeaponRuleset.BulletType.EXPLOSIVE, WeaponRuleset.BulletType.CLUSTER]:
+		var shell: Bullet = pool.spawn_bullet(BLUE, field.to_global(near), Vector2.RIGHT, field, {RED: red}, type_id)
+		t.that(not shell._try_hit_enemy_turret(), "a nearby turret cannot take a direct hit through a solid wall")
+	t.eq(red.health, before_hp, "shielded contacts deal no damage")
+	red.global_position = old_position
+	pool.clear_active()
+
+	var first := _spawn(pool, field, BLUE, near, Vector2.DOWN)
+	var second := _spawn(pool, field, RED, far, Vector2.UP)
+	for projectile in [first, second]:
+		projectile.speed = 0.0
+		projectile.last_cell = field.world_to_cell(projectile.global_position)
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(first.is_active and second.is_active, "ordinary shots within collision radius cannot contact across a wall corner")
+	pool.clear_active()
+	first = _spawn(pool, field, BLUE, wall.position + Vector2(-1, 4), Vector2.DOWN, WeaponRuleset.BulletType.INTERCEPTOR)
+	second = _spawn(pool, field, RED, wall.position + Vector2(4, -1), Vector2.UP)
+	first.speed = 0.0
+	second.speed = 0.0
+	second.last_cell = field.world_to_cell(second.global_position)
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq(first.direction, Vector2.DOWN, "the interceptor cannot acquire a target through a wall")
+	t.that(second.is_active and first.interception_energy == 6, "the wall blocks interception at a close corner")
+	pool.clear_active()
+
+	var neutral := roster.next_live_turret(Turret.NEUTRAL_FACTION)
+	var neutral_id := neutral.turret_id
+	main._launch_facility_demo_shot()
+	for step in range(130):
+		pool._physics_process(MatchClock.STEP_SECONDS)
+		if neutral.faction_id == BLUE:
+			break
+	t.eq(neutral.faction_id, BLUE, "a real reflected projectile captures the neutral turret")
+	t.eq(roster.live_turret(neutral_id), neutral, "capture keeps the same turret identity")
+	var center := field.world_to_cell(neutral.global_position)
+	t.eq(field.owners[center.x][center.y], BLUE, "the captured installation assigns its base tile")
+	t.eq(field.claimable_cell_count(), 1584, "contesting the installation does not change the denominator")
+
+	main._on_chamber_release_requested(BLUE, 120, chamber)
+	var receipt: Dictionary = main.runtime.mixed_volley_receipts[BLUE]
+	t.eq(receipt.turret_id, neutral_id, "the captured tower takes the next shared firing turn")
+	var primary: Turret = main.runtime.turrets[BLUE]
+	main._on_chamber_release_requested(BLUE, 12, chamber)
+	t.eq(primary.burst_remaining, 0, "duplicate release cannot rotate to another live turret while a volley is busy")
+	t.eq(chamber.linked_turret, neutral, "an attempted duplicate keeps the current chamber link")
+	for step in range(220):
+		neutral._physics_process(MatchClock.STEP_SECONDS)
+	t.eq([receipt.planned, receipt.emitted, receipt.emitted_fire], [planned, planned, 120],
+		"actual captured-tower emissions are fully attributed to the current recipe")
+	t.that(main.switch_mixed_arena(MatchConfig.CLASSIC_MAP_ID), "the experiment can return to classic")
+	t.eq(main.runtime.battlefield.claimable_cell_count(), 1600, "classic terrain restores all claimable tiles")
+	t.eq(main._build_volley(120), planned, "the comparison keeps the same siege recipe")
 
 func _spawn(pool: BulletPool, field: Battlefield, faction: int, position: Vector2, direction: Vector2, type_id: int = WeaponRuleset.BulletType.STANDARD) -> Bullet:
 	return pool.spawn_bullet(faction, field.to_global(position), direction, field, {}, type_id)

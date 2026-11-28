@@ -530,10 +530,8 @@ func _try_hit_enemy_turret() -> bool:
 		if turret.is_destroyed:
 			continue
 		if global_position.distance_squared_to(turret.global_position) <= hit_radius_sq:
-			if type_id == WeaponRuleset.BulletType.HOMING and battlefield is Battlefield and battlefield.fortress != null:
-				var start: Vector2 = battlefield.to_local(global_position)
-				if battlefield.fortress.first_wall_hit(start, battlefield.to_local(turret.global_position) - start).has_area():
-					continue
+			if battlefield is Battlefield and battlefield.wall_between(global_position, turret.global_position):
+				continue
 			if turret.receive_projectile_hit(faction_id, damage):
 				return true
 	return false
