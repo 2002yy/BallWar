@@ -169,6 +169,8 @@ var bullet_restore_queue = BulletRestoreQueueScript.new()
 var perf_debug_update_timer: float = 0.0
 var hud_meta_update_timer: float = 0.0
 var win_check_timer: float = 0.0
+var _restore_barrier_active: bool = false
+var _restore_barrier_lift_pending: bool = false
 var dev_speed = null
 const PERF_DEBUG_UPDATE_INTERVAL: float = 0.25
 const HUD_META_UPDATE_INTERVAL: float = 0.25
@@ -286,8 +288,13 @@ func _on_viewport_resized() -> void:
 func _physics_process(_delta: float) -> void:
 	if dev_speed != null:
 		dev_speed.before_simulation_step()
+	if _restore_barrier_active:
+		_run_restore_barrier_frame()
+		return
 	if GameStateCoordinator.should_process_restore_queue(get_tree(), is_game_over, bullet_restore_queue.pending_count()):
-		_process_pending_bullet_restore()
+		_restore_barrier_active = true
+		_run_restore_barrier_frame()
+		return
 
 	if not GameStateCoordinator.should_advance_gameplay(get_tree(), game_layer, is_game_over):
 		return
@@ -947,7 +954,35 @@ func _restore_bullet_states(states) -> void:
 		return
 
 	_clear_bullets()
-	bullet_restore_queue.load_states(states, GameConfig.get_restore_bullet_limit())
+	var ordered: Dictionary = SaveGameCodec.sort_bullet_states_by_serial(states)
+	if not bool(ordered.get("ok", false)):
+		pending_menu_status_message = "存档炮弹序号无效：%s" % str(ordered.get("error", "unknown"))
+		push_error(pending_menu_status_message)
+	bullet_restore_queue.load_states(ordered.get("bullets", []), GameConfig.get_restore_bullet_limit())
+
+
+# 恢复屏障：建弹期间冻结整个模拟世界；最后一批完成后空一整帧再放开，
+# 让所有炮弹在同一个模拟边界统一开始推进。
+func _run_restore_barrier_frame() -> void:
+	if game_layer != null and is_instance_valid(game_layer):
+		game_layer.process_mode = Node.PROCESS_MODE_DISABLED
+
+	if bullet_restore_queue.pending_count() > 0:
+		_process_pending_bullet_restore()
+		if bullet_restore_queue.pending_count() > 0:
+			return
+		_restore_barrier_lift_pending = true
+		return
+
+	if _restore_barrier_lift_pending:
+		_restore_barrier_lift_pending = false
+		_restore_barrier_active = false
+		if game_layer != null and is_instance_valid(game_layer):
+			game_layer.process_mode = Node.PROCESS_MODE_INHERIT
+
+
+func is_simulation_frozen() -> bool:
+	return _restore_barrier_active or get_tree().paused
 
 func _process_pending_bullet_restore() -> void:
 	if runtime.bullet_pool == null or runtime.battlefield == null:

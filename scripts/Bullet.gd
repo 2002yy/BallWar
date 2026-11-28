@@ -46,6 +46,7 @@ func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, n
 	speed = GameConfig.BULLET_SPEED
 	last_cell = Vector2i(-999, -999)
 	age = 0.0
+	spawn_serial = 0
 	spawn_frame = Engine.get_physics_frames()
 	if random_source == null:
 		random_source = RandomNumberGenerator.new()
@@ -82,6 +83,7 @@ func activate() -> void:
 func deactivate() -> void:
 	var previous_segments: int = get_trail_segment_count()
 	is_active = false
+	spawn_serial = 0
 	visible = false
 	set_process(false)
 	set_physics_process(false)

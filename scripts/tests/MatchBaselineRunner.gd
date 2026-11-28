@@ -278,6 +278,8 @@ func _capture_loop(max_ticks: int) -> void:
 	var resume_tick: int = int(round(_save_resume_at * float(_ticks_per_second)))
 	while _tick < max_ticks:
 		await physics_frame
+		if _main != null and _main.has_method("is_simulation_frozen") and bool(_main.is_simulation_frozen()):
+			continue
 		_tick += 1
 		if not _resumed and _save_only_at > 0.0 and _tick >= int(round(_save_only_at * float(_ticks_per_second))):
 			var save_result: Dictionary = _main._save_game_progress()

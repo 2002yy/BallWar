@@ -183,7 +183,17 @@ t=1869  BASE pending=1 ...            <- 解锁时状态被写成 1
 
 密集炮弹、随机事件下的批次恢复留到 T2.2-C 验证。
 
-## 13. 复现
+## 13. T2.2-B2：生命周期、恢复顺序与恢复屏障
+
+上一版有三个真实缺陷，已修复：
+
+1. **复用节点不换序号。** `setup()` 现在重置 `spawn_serial = 0`，`deactivate()` 也清零；`_finalize_spawned_bullet(bullet, assign_new_serial)` 对**新生成**无条件分配新序号，**恢复**才保留历史序号。之前 `<= 0 才分配` 会让复用节点继承上一发的身份。测试改为走真实 `spawn_bullet → recycle_bullet → spawn_bullet`，不再手动改写序号。
+2. **恢复没有按序号排序。** `SaveGameCodec.sort_bullet_states_by_serial()` 在恢复入口一次性校验（非正数、重复、类型错误、缺失）并升序排序，再交给分批队列；`next_spawn_serial` 按最大历史序号推进。非法序号**不静默降级**：整份炮弹列表被拒绝并写入 `pending_menu_status_message`。只有完全没有任何序号的旧档才按存档顺序迁移（`migrated=true`），且不承诺与旧构建逐 tick 一致。
+3. **恢复屏障未落实。** `Main` 在恢复队列非空时把 `game_layer.process_mode` 设为 `DISABLED`，冻结时钟、炮台、控制仓、炮弹、随机事件与模拟 RNG；最后一批建完后再空一整帧才放开，避免“部分炮弹跳过、部分推进”。探针在冻结帧不推进 tick，因此续局与不中断运行的 tick 编号仍然对齐。
+
+回归：`BulletStepOrderTestRunner` 29 checks（真实生成/回收/复用、序号唯一递增、恢复排序、重复/非法/旧档迁移）；20/30/45 秒切点、150 秒同进程、150 秒跨进程全部一致；全量 headless 套件通过。
+
+## 14. 复现
 
 ```bash
 GODOT_BIN=... BALLWAR_MATCH_SEED=12345 BALLWAR_SAVE_RESUME_AT=20 \

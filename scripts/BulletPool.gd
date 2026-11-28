@@ -119,7 +119,7 @@ func spawn_bullet_from_state(state: Dictionary, battlefield, target_turrets: Dic
 	var bullet = _obtain_bullet_with_visual_profile()
 	bullet.restore_from_state(state, battlefield, target_turrets)
 	bullet.activate()
-	return _finalize_spawned_bullet(bullet)
+	return _finalize_spawned_bullet(bullet, false)
 
 func update_visual_pressure() -> void:
 	var visual_profile: Dictionary = _resolve_visual_profile(active_bullets.size())
@@ -447,15 +447,17 @@ func _obtain_bullet_with_visual_profile():
 	bullet.trail_max_points = int(visual_profile.get("trail_points", GameConfig.get_normal_trail_points()))
 	return bullet
 
-func _finalize_spawned_bullet(bullet):
+func _finalize_spawned_bullet(bullet, assign_new_serial: bool = true):
 	var bullet_id: int = bullet.get_instance_id()
 	active_bullet_indices[bullet_id] = active_bullets.size()
 	active_bullets.append(bullet)
 	active_spawn_order.append(bullet_id)
-	# 稳定执行顺序由生成序号决定，与节点树顺序、swap-remove 之后的数组顺序无关。
-	if bullet.spawn_serial <= 0:
+	# 新生成无条件拿新序号；恢复保留校验过的历史序号。
+	if assign_new_serial or int(bullet.spawn_serial) <= 0:
 		bullet.spawn_serial = next_spawn_serial
-	next_spawn_serial = maxi(next_spawn_serial, int(bullet.spawn_serial) + 1)
+		next_spawn_serial += 1
+	else:
+		next_spawn_serial = maxi(next_spawn_serial, int(bullet.spawn_serial) + 1)
 	bullet.step_index = step_order.size()
 	step_order.append(bullet)
 	bullet.set_controlled(controlled_mode)

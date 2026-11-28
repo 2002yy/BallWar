@@ -214,6 +214,44 @@ static func collect_control_ball_states(chamber) -> Array:
 			])
 	return result
 
+static func sort_bullet_states_by_serial(states) -> Dictionary:
+	# 恢复入口一次性校验并按生成序号排序；之后分批加载不会改变次序。
+	var list: Array = states if states is Array else []
+	if list.is_empty():
+		return {"ok": true, "bullets": [], "migrated": false}
+	var has_any_serial: bool = false
+	for entry in list:
+		if entry is Dictionary and entry.has("spawn_serial"):
+			has_any_serial = true
+			break
+	if not has_any_serial:
+		# 旧档迁移：按存档顺序补齐序号，不承诺与旧构建逐 tick 一致。
+		var migrated: Array = []
+		for index in range(list.size()):
+			var copy: Dictionary = (list[index] as Dictionary).duplicate(true) if list[index] is Dictionary else {}
+			copy["spawn_serial"] = index + 1
+			migrated.append(copy)
+		return {"ok": true, "bullets": migrated, "migrated": true}
+
+	var seen: Dictionary = {}
+	var sorted_list: Array = []
+	for entry in list:
+		if not (entry is Dictionary):
+			return {"ok": false, "error": "non-dictionary bullet state", "bullets": []}
+		var serial_value = entry.get("spawn_serial", null)
+		if not (serial_value is int) and not (serial_value is float):
+			return {"ok": false, "error": "spawn_serial missing or not numeric", "bullets": []}
+		var serial: int = int(serial_value)
+		if serial <= 0:
+			return {"ok": false, "error": "spawn_serial must be positive (%d)" % serial, "bullets": []}
+		if seen.has(serial):
+			return {"ok": false, "error": "duplicate spawn_serial %d" % serial, "bullets": []}
+		seen[serial] = true
+		sorted_list.append(entry)
+	sorted_list.sort_custom(func(a, b): return int(a.get("spawn_serial", 0)) < int(b.get("spawn_serial", 0)))
+	return {"ok": true, "bullets": sorted_list, "migrated": false}
+
+
 static func collect_bullet_states(bullet_container) -> Array:
 	var result: Array = []
 	if bullet_container == null:
