@@ -2,6 +2,7 @@
 
 [ext_resource type="Script" path="res://scripts/GameHUD.gd" id="1_hud"]
 [ext_resource type="Script" path="res://scripts/HudBadge.gd" id="2_badge"]
+[ext_resource type="Script" path="res://scripts/ui/GlassButton.gd" id="3_glass"]
 
 [node name="GameHUD" type="CanvasLayer"]
 process_mode = 3
@@ -517,9 +518,9 @@ offset_left = 1006.0
 offset_top = 84.0
 offset_right = 1102.0
 offset_bottom = 126.0
-theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_font_sizes/font_size = 14
 text = "设置"
+script = ExtResource("3_glass")
 
 [node name="PauseButton" type="Button" parent="."]
 self_modulate = Color(0.24, 0.52, 0.92, 1)
@@ -528,9 +529,9 @@ offset_left = 1006.0
 offset_top = 134.0
 offset_right = 1102.0
 offset_bottom = 176.0
-theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_font_sizes/font_size = 14
 text = "暂停"
+script = ExtResource("3_glass")
 
 [node name="ExitButton" type="Button" parent="."]
 self_modulate = Color(0.62, 0.24, 0.22, 1)
@@ -539,9 +540,9 @@ offset_left = 1006.0
 offset_top = 184.0
 offset_right = 1102.0
 offset_bottom = 226.0
-theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_font_sizes/font_size = 14
 text = "退出"
+script = ExtResource("3_glass")
 
 [node name="PauseOverlay" type="Control" parent="."]
 process_mode = 3
