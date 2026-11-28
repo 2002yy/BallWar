@@ -2,6 +2,7 @@
 
 Requires Python 3.9+, Git, Godot editor console executable and matching templates.
 Usage: python tools/build_windows.py --godot "D:/Godot/godot_console.exe"
+Use a fresh dedicated checkout; ignored local resources are not covered by git status.
 No tag creation, release upload, signing, or runtime acceptance is performed.
 """
 import argparse
@@ -35,7 +36,7 @@ def sha256(path):
 def run_godot(exe, root, log, *args):
     with log.open("wb") as stream:
         result = subprocess.run(
-            [exe, "--headless", "--path", str(root), *args],
+            [exe, "--headless", "--audio-driver", "Dummy", "--path", str(root), *args],
             cwd=root, stdout=stream, stderr=subprocess.STDOUT,
         )
     if result.returncode or re.search(
@@ -51,6 +52,8 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     require_clean(root)
+    if (root / ".godot").exists():
+        raise RuntimeError("Use a fresh checkout without an existing .godot import cache; no files will be deleted.")
     commit = git(root, "rev-parse", "HEAD")
     project = (root / "project.godot").read_text(encoding="utf-8")
     workflow = (root / ".github/workflows/test.yml").read_text(encoding="utf-8")
@@ -95,6 +98,8 @@ def main():
     manifest = {
         "source_commit": commit, "project_version": version, "godot_version": engine,
         "preset": "Windows Desktop", "build_mode": "release",
+        "export_presets_sha256": sha256(root / "export_presets.cfg"),
+        "logs": {name: sha256(out / name) for name in ("import.log", "export.log")},
         "runtime_acceptance": "not_tested",
         "package": {"name": package.name, "bytes": package.stat().st_size, "sha256": sha256(package)},
         "files": [{"name": p.relative_to(win).as_posix(), "bytes": p.stat().st_size,
