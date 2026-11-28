@@ -66,6 +66,7 @@ jobs:
             scripts: |
               SmokeTestRunner.gd
               MatchRandomTestRunner.gd
+              BulletStepOrderTestRunner.gd
               StartMenuSceneTestRunner.gd
               GameHUDSceneTestRunner.gd
               EventRouletteSceneTestRunner.gd

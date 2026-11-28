@@ -49,6 +49,7 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 		"match_finished": is_game_over || winner_label != null and is_instance_valid(winner_label) and winner_label.text != "",
 		"factions": build_faction_states(chambers, turrets),
 		"bullets": SaveGameCodec.collect_bullet_states(bullet_container),
+		"next_spawn_serial": int(bullet_container.next_spawn_serial) if bullet_container != null and is_instance_valid(bullet_container) and bullet_container.get("next_spawn_serial") != null else 1,
 		"winner_text": winner_label.text if winner_label != null else "",
 		"event_state": event_roulette_controller.export_save_state() if event_roulette_controller != null else {},
 	}

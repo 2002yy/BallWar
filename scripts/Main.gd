@@ -1063,6 +1063,8 @@ func _apply_saved_state(restore_input) -> void:
 
 	_refresh_event_log()
 
+	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
+		runtime.bullet_pool.next_spawn_serial = maxi(1, int(restore_data.get("next_spawn_serial", 1)))
 	_restore_bullet_states(restore_plan.bullet_states)
 
 	is_game_over = SaveStateApplier.apply_game_over_state(restore_plan.game_over_state, _hud_ref("winner_label"))

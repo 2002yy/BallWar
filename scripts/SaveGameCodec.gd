@@ -234,6 +234,7 @@ static func collect_bullet_states(bullet_container) -> Array:
 				"age": node.age,
 				"last_cell": vec2i_to_arr(node.last_cell),
 				"trail_points": trail,
+				"spawn_serial": int(node.spawn_serial),
 			}
 			if has_field:
 				entry["position_space"] = BULLET_BATTLEFIELD_SPACE
