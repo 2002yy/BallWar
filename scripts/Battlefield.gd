@@ -4,6 +4,9 @@ class_name Battlefield
 signal scores_changed(counts)
 
 const NEUTRAL_OWNER: int = -1
+const PROJECTILE_BLAST_RADIUS: int = 3
+const PROJECTILE_BLAST_CELL_LIMIT: int = 9
+static var _projectile_blast_offsets: Array[Vector2i] = _build_projectile_blast_offsets()
 const BattlefieldDecorLayerScript = preload("res://scripts/BattlefieldDecorLayer.gd")
 
 var grid_size: int = GameConfig.GRID_SIZE
@@ -168,6 +171,61 @@ func claim_cell(cell: Vector2i, faction_id: int) -> bool:
 	if fortress != null and fortress.wall_cells.has(cell):
 		return false
 	return owner_counts.has(faction_id) and is_inside(cell) and _claim_inside_cell(cell, faction_id)
+
+func apply_projectile_blast(center: Vector2i, faction_id: int) -> int:
+	if not is_inside(center) or not owner_counts.has(faction_id):
+		return 0
+	if fortress != null and fortress.wall_cells.has(center):
+		return 0
+
+	var changed := 0
+	var origin := (Vector2(center) + Vector2(0.5, 0.5)) * cell_size
+	for offset in _projectile_blast_offsets:
+		var cell := center + offset
+		if not is_inside(cell) or owners[cell.x][cell.y] == faction_id:
+			continue
+		if fortress != null and fortress.first_wall_hit(origin, Vector2(offset) * cell_size).has_area():
+			continue
+		if claim_cell(cell, faction_id):
+			changed += 1
+			if changed == PROJECTILE_BLAST_CELL_LIMIT:
+				break
+	_show_projectile_blast(origin, faction_id)
+	return changed
+
+static func _build_projectile_blast_offsets() -> Array[Vector2i]:
+	var offsets: Array[Vector2i] = []
+	for y in range(-PROJECTILE_BLAST_RADIUS, PROJECTILE_BLAST_RADIUS + 1):
+		for x in range(-PROJECTILE_BLAST_RADIUS, PROJECTILE_BLAST_RADIUS + 1):
+			var offset := Vector2i(x, y)
+			if offset.length_squared() <= PROJECTILE_BLAST_RADIUS * PROJECTILE_BLAST_RADIUS:
+				offsets.append(offset)
+	offsets.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		if a.length_squared() != b.length_squared():
+			return a.length_squared() < b.length_squared()
+		if a.y != b.y:
+			return a.y < b.y
+		return a.x < b.x
+	)
+	return offsets
+
+func _show_projectile_blast(origin: Vector2, faction_id: int) -> void:
+	if DisplayServer.get_name() == "headless" or not is_inside_tree():
+		return
+	var ring := Line2D.new()
+	ring.closed = true
+	ring.width = 2.0
+	ring.default_color = GameConfig.faction_color(faction_id).lightened(0.65)
+	ring.position = origin
+	ring.scale = Vector2.ONE * 0.2
+	ring.z_index = 30
+	for point in range(24):
+		ring.add_point(Vector2.RIGHT.rotated(TAU * point / 24.0) * cell_size * PROJECTILE_BLAST_RADIUS)
+	add_child(ring)
+	var fade := ring.create_tween().set_parallel()
+	fade.tween_property(ring, "scale", Vector2.ONE, 0.26)
+	fade.tween_property(ring, "modulate:a", 0.0, 0.26)
+	fade.chain().tween_callback(ring.queue_free)
 
 func _claim_inside_cell(cell: Vector2i, faction_id: int) -> bool:
 	var old: int = owners[cell.x][cell.y]

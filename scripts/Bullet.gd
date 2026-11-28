@@ -20,6 +20,8 @@ var turret_damage: int:
 				return 2
 			WeaponRuleset.BulletType.PIERCING:
 				return capture_budget
+			WeaponRuleset.BulletType.EXPLOSIVE:
+				return 5
 			_:
 				return GameConfig.BULLET_DAMAGE
 var physical_radius: float = GameConfig.BULLET_RADIUS
@@ -90,6 +92,12 @@ func _apply_projectile_profile(projectile_type: int) -> void:
 		WeaponRuleset.BulletType.PIERCING:
 			type_id = projectile_type
 			capture_budget = PIERCING_INITIAL_BUDGET
+		WeaponRuleset.BulletType.EXPLOSIVE:
+			type_id = projectile_type
+			speed = 86.4
+			physical_radius = 7.0
+			collision_mass = 4.0
+			capture_budget = 0
 		WeaponRuleset.BulletType.HEAVY:
 			type_id = projectile_type
 			speed = 75.6
@@ -216,7 +224,7 @@ func advance_tick() -> bool:
 	var map_size: float = _cached_map_size
 	if map_size <= 0.0 and battlefield != null:
 		map_size = float(battlefield.grid_size) * float(battlefield.cell_size)
-	if controlled_by_pool or type_id == WeaponRuleset.BulletType.PIERCING:
+	if controlled_by_pool or type_id == WeaponRuleset.BulletType.PIERCING or type_id == WeaponRuleset.BulletType.EXPLOSIVE:
 		prev_position = global_position
 	var next_position = global_position + direction * speed * delta
 	var local_position = battlefield.to_local(next_position)
@@ -277,17 +285,19 @@ func resolve_tick() -> void:
 	if turret_hit_check_timer <= 0.0:
 		turret_hit_check_timer = GameConfig.TURRET_HIT_CHECK_INTERVAL
 		if _try_hit_enemy_turret():
+			if type_id == WeaponRuleset.BulletType.EXPLOSIVE and battlefield is Battlefield:
+				battlefield.apply_projectile_blast(battlefield.world_to_cell(global_position), faction_id)
 			_despawn()
 			return
 
-	if type_id == WeaponRuleset.BulletType.PIERCING:
-		_resolve_piercing_cells()
+	if type_id == WeaponRuleset.BulletType.PIERCING or (type_id == WeaponRuleset.BulletType.EXPLOSIVE and battlefield is Battlefield and battlefield.fortress == null):
+		_resolve_swept_cells()
 	else:
 		_resolve_cell(battlefield.world_to_cell(global_position))
 
-# A 108 px/s round at 60 Hz can cross at most one boundary per axis.
+# These rounds travel less than one cell per step, even on the smallest tiles.
 # Visit the intermediate tile on a diagonal unless only its corner was touched.
-func _resolve_piercing_cells() -> void:
+func _resolve_swept_cells() -> void:
 	var start := Vector2(battlefield.to_local(prev_position)) / float(battlefield.cell_size)
 	var finish := Vector2(battlefield.to_local(global_position)) / float(battlefield.cell_size)
 	var from_cell := Vector2i(start.floor())
@@ -307,6 +317,13 @@ func _resolve_cell(cell: Vector2i) -> bool:
 	if cell == last_cell or not battlefield.is_inside(cell):
 		return false
 	last_cell = cell
+	if type_id == WeaponRuleset.BulletType.EXPLOSIVE and battlefield is Battlefield:
+		var field: Battlefield = battlefield
+		if field.owners[cell.x][cell.y] == faction_id or (field.fortress != null and field.fortress.wall_cells.has(cell)):
+			return false
+		field.apply_projectile_blast(cell, faction_id)
+		_despawn()
+		return true
 	if battlefield.apply_bullet(cell, faction_id) != "HIT_ENEMY_CELL" or not spend_capture_budget():
 		return false
 	_despawn()
@@ -421,7 +438,8 @@ func _try_hit_enemy_turret() -> bool:
 
 func _visual_radius() -> float:
 	if battlefield != null:
-		var cell_fraction := 0.8 if type_id == WeaponRuleset.BulletType.HEAVY else 0.42
+		var large_round := physical_radius > GameConfig.BULLET_RADIUS
+		var cell_fraction := 0.8 if large_round else 0.42
 		return minf(physical_radius, float(battlefield.cell_size) * cell_fraction)
 	return physical_radius
 
@@ -431,6 +449,7 @@ func _draw() -> void:
 		"radius": _visual_radius(),
 		"velocity_round": type_id == WeaponRuleset.BulletType.VELOCITY,
 		"piercing_round": type_id == WeaponRuleset.BulletType.PIERCING,
+		"explosive_round": type_id == WeaponRuleset.BulletType.EXPLOSIVE,
 		"heavy_energy": float(capture_budget) / HEAVY_INITIAL_ENERGY if type_id == WeaponRuleset.BulletType.HEAVY else 0.0,
 		"heading": direction,
 		"simple": simple_draw,

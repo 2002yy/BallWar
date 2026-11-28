@@ -22,6 +22,12 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 			24, color.lightened(0.75), 1.8, true)
 		return
 
+	if bool(s.get("explosive_round", false)):
+		c.draw_circle(Vector2.ZERO, radius, Color(0.10, 0.12, 0.16))
+		c.draw_arc(Vector2.ZERO, radius * 0.76, 0.0, TAU, 16, color.lightened(0.6), 1.5, true)
+		c.draw_circle(Vector2.ZERO, radius * 0.34, Color(1.0, 0.72, 0.27))
+		return
+
 	if bool(s.get("piercing_round", false)):
 		var heading: Vector2 = s.get("heading", Vector2.RIGHT)
 		var side := heading.orthogonal() * radius * 0.78

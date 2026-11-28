@@ -65,6 +65,7 @@ func _run() -> void:
 	_check_velocity(main, t)
 	_check_heavy(main, t)
 	_check_piercing(main, t)
+	_check_explosive(main, t)
 	main.queue_free()
 	await process_frame
 	t.report("ProjectileCollisionTestRunner")
@@ -307,6 +308,102 @@ func _check_piercing(main, t: TestAssert) -> void:
 	pool._physics_process(MatchClock.STEP_SECONDS)
 	t.that(not round.is_active, "a destructible wall also blocks the piercing projectile")
 	t.eq(field.fortress.wall_health[wall], FortressTerrain.WALL_HEALTH - 1, "a destructible wall takes one normal hit without opening the path")
+
+func _check_explosive(main, t: TestAssert) -> void:
+	main.piercing_lab_enabled = false
+	main.explosive_lab_enabled = true
+	main._start_game(40, true, false)
+	var explosive := WeaponRuleset.BulletType.EXPLOSIVE
+	var standard := WeaponRuleset.BulletType.STANDARD
+	var field: Battlefield = main.runtime.battlefield
+	var pool: BulletPool = main.runtime.bullet_pool
+	var chamber: ControlChamber = main.runtime.chambers[BLUE]
+	var turret: Turret = main.runtime.turrets[BLUE]
+	t.eq(main.runtime.match_config.weapon_ruleset_id, WeaponRuleset.EXPLOSIVE_LAB_ID, "explosive matches select their own ruleset")
+	t.eq(main._build_volley(12), {explosive: 1, standard: 2}, "twelve firepower buys one explosive and two ordinary rounds")
+	t.eq(main._build_volley(9), {standard: 9}, "an unaffordable explosive leaves all nine ordinary rounds")
+	t.that(not main._save_game_progress().ok, "the explosive lab cannot write normal saves")
+	main._on_chamber_release_requested(BLUE, 12, chamber)
+	t.eq(turret.remaining_firepower(), 12, "the usual turret queue reserves the full firepower")
+	for step in range(9):
+		turret._physics_process(MatchClock.STEP_SECONDS)
+	var types: Array = []
+	for bullet in pool.get_active_bullets():
+		types.append(bullet.type_id)
+	t.eq(types, [standard, standard, explosive], "the usual release route fires the paid explosive round")
+	pool.clear_active()
+
+	var shot := _spawn(pool, field, BLUE, Vector2(257.5, 97.5), Vector2.RIGHT, explosive)
+	t.eq([shot.speed, shot.physical_radius, shot.collision_mass, shot.turret_damage], [86.4, 7.0, 4.0, 5], "the round has the explosive profile")
+	var counts := field.count_cells_by_team()
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(shot.is_active, "friendly terrain does not trigger the explosion")
+	t.eq(field.count_cells_by_team(), counts, "friendly terrain leaves ownership unchanged")
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(not shot.is_active, "first enemy territory contact consumes the round")
+	t.eq(field.owner_counts[BLUE], int(counts[BLUE]) + 9, "the center is included in the nine-tile cap")
+	t.eq(field.owner_counts[RED], int(counts[RED]) - 9, "nine actual changes are charged to the defender")
+	t.eq(field.owners[23][8], RED, "a tile outside the circular radius cannot change hands")
+	for step in range(3):
+		pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq(field.owner_counts[BLUE], int(counts[BLUE]) + 9, "the same detonation never repeats")
+
+	var reused := _spawn(pool, field, BLUE, Vector2(259, 123.5), Vector2.RIGHT)
+	t.eq(reused, shot, "the pool reuses the spent explosive node")
+	t.eq([reused.type_id, reused.capture_budget, reused.turret_damage], [standard, 1, 1], "reuse restores the ordinary projectile profile")
+	pool.clear_active()
+
+	var red: Turret = main.runtime.turrets[RED]
+	var green: Turret = main.runtime.turrets[GameConfig.Faction.GREEN]
+	red.global_position = field.to_global(Vector2(470, 100))
+	green.global_position = red.global_position
+	var red_hp := red.health
+	var green_hp := green.health
+	var blue_before: int = field.owner_counts[BLUE]
+	shot = pool.spawn_bullet(BLUE, red.global_position, Vector2.LEFT, field, {RED: red, GameConfig.Faction.GREEN: green}, explosive)
+	shot.turret_hit_check_timer = 0.0
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(not shot.is_active, "a direct tower hit detonates and consumes the shell")
+	t.eq([red.health, green.health], [red_hp - 5, green_hp], "five fixed damage goes to the direct target only")
+	t.eq(field.owner_counts[BLUE], blue_before + 9, "a direct tower hit can also change nearby land")
+
+	shot = _spawn(pool, field, BLUE, Vector2(254, 150), Vector2.RIGHT, explosive)
+	var heavy := _spawn(pool, field, RED, Vector2(266, 150), Vector2.LEFT, WeaponRuleset.BulletType.HEAVY)
+	counts = field.count_cells_by_team()
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(not shot.is_active and heavy.is_active and heavy.capture_budget == 9, "a heavy round can intercept the explosive")
+	t.eq(field.count_cells_by_team(), counts, "an intercepted round has no blast")
+	pool.clear_active()
+
+	t.eq(field.apply_projectile_blast(Vector2i(-1, 0), RED), 0, "an off-board center cannot ignite")
+	t.eq(field.apply_projectile_blast(Vector2i(39, 39), BLUE), 9, "the area is clipped safely at a map corner")
+
+	field.configure_fortress(true)
+	var wall: Rect2 = field.fortress.wall_rects[0]
+	var wall_cell := Vector2i(wall.position / field.cell_size)
+	var center := wall_cell + Vector2i.LEFT
+	var shielded := center + Vector2i.RIGHT * 3
+	var exposed := center + Vector2i.UP
+	for x in range(center.x - 3, center.x + 4):
+		for y in range(center.y - 3, center.y + 4):
+			var cell := Vector2i(x, y)
+			field.claim_cell(cell, BLUE if cell == shielded or cell == exposed else RED)
+	t.eq(field.apply_projectile_blast(center, RED), 1, "nearby exposed enemy territory can change through a sparse blast")
+	t.eq(field.owners[shielded.x][shielded.y], BLUE, "a solid wall shields territory directly behind it")
+	t.eq(field.fortress.wall_health[wall], FortressTerrain.WALL_HEALTH, "a nearby area blast does not damage a wall")
+	var start := wall.end - Vector2(-1.0, field.cell_size * 0.5)
+	shot = _spawn(pool, field, BLUE, start, Vector2.LEFT, explosive)
+	counts = field.count_cells_by_team()
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(not shot.is_active, "the wall absorbs a direct projectile impact")
+	t.eq(field.fortress.wall_health[wall], FortressTerrain.WALL_HEALTH - 1, "the direct wall hit chips only one health")
+	t.eq(field.count_cells_by_team(), counts, "a wall impact does not trigger a territory blast")
+	field.configure_fortress()
+	shot = _spawn(pool, field, RED, start, Vector2.LEFT, explosive)
+	counts = field.count_cells_by_team()
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(shot.is_active and shot.direction == Vector2.RIGHT, "a mirror wall still reflects the explosive")
+	t.eq(field.count_cells_by_team(), counts, "a reflection does not trigger a territory blast")
 
 func _spawn(pool: BulletPool, field: Battlefield, faction: int, position: Vector2, direction: Vector2, type_id: int = WeaponRuleset.BulletType.STANDARD) -> Bullet:
 	return pool.spawn_bullet(faction, field.to_global(position), direction, field, {}, type_id)

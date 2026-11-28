@@ -16,7 +16,9 @@ param(
     [switch]$HeavyLab,
     [switch]$HeavyFixture,
     [switch]$PiercingLab,
-    [switch]$PiercingFixture
+    [switch]$PiercingFixture,
+    [switch]$ExplosiveLab,
+    [switch]$ExplosiveFixture
 )
 $ErrorActionPreference = 'Stop'
 if ($CheckControls -and $CheckBattleTools) {
@@ -30,8 +32,9 @@ if ($fortressMode -and $breachMode) {
 $velocityMode = $VelocityLab -or $VelocityFixture
 $heavyMode = $HeavyLab -or $HeavyFixture
 $piercingMode = $PiercingLab -or $PiercingFixture
+$explosiveMode = $ExplosiveLab -or $ExplosiveFixture
 $collisionOnly = $CollisionLab -or $CollisionFixture
-$weaponModes = @($collisionOnly, $velocityMode, $heavyMode, $piercingMode).Where({ $_ })
+$weaponModes = @($collisionOnly, $velocityMode, $heavyMode, $piercingMode, $explosiveMode).Where({ $_ })
 if ($weaponModes.Count -gt 1) {
     throw 'Select one experimental weapon ruleset at a time.'
 }
@@ -68,7 +71,9 @@ if ($breachMode) {
 if ($FortressFixture -or $BreachFixture) {
     $gameArgs += '--construction-fixture'
 }
-if ($piercingMode) {
+if ($explosiveMode) {
+    $gameArgs += '--explosive-lab'
+} elseif ($piercingMode) {
     $gameArgs += '--piercing-lab'
 } elseif ($heavyMode) {
     $gameArgs += '--heavy-lab'
@@ -88,6 +93,9 @@ if ($HeavyFixture) {
 }
 if ($PiercingFixture) {
     $gameArgs += '--piercing-fixture'
+}
+if ($ExplosiveFixture) {
+    $gameArgs += '--explosive-fixture'
 }
 & $engine --path $project @flags -- @gameArgs
 exit $LASTEXITCODE
