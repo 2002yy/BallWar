@@ -3,6 +3,10 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Godot,
     [string]$OutputRoot = (Join-Path $env:LOCALAPPDATA 'BallWar Dev Sessions'),
+    [ValidateSet('Classic', 'Reserve', 'Additive', 'Construction', 'Facility', 'Fortress', 'Breach',
+        'Collision', 'Velocity', 'Piercing', 'Heavy', 'Explosive', 'Cluster', 'Interceptor', 'Homing', 'Mixed', 'MixedFortress')]
+    [string]$Scenario,
+    [switch]$Demo,
     [switch]$CheckControls,
     [switch]$CheckBattleTools,
     [switch]$FortressLab,
@@ -62,6 +66,47 @@ if ($collisionMode -and ($fortressMode -or $breachMode)) {
 }
 if (($CheckControls -or $CheckBattleTools) -and ($fortressMode -or $breachMode -or $collisionMode)) {
     throw 'The standard control checks start from the ordinary menu.'
+}
+$scenarioArguments = @{
+    Classic = @()
+    Reserve = @('--reserve-lab')
+    Additive = @('--additive-lab')
+    Construction = @('--construction-lab')
+    Facility = @('--facility-lab')
+    Fortress = @('--fortress-lab')
+    Breach = @('--breach-lab')
+    Collision = @('--collision-lab')
+    Velocity = @('--velocity-lab')
+    Piercing = @('--piercing-lab')
+    Heavy = @('--heavy-lab')
+    Explosive = @('--explosive-lab')
+    Cluster = @('--cluster-lab')
+    Interceptor = @('--interceptor-lab')
+    Homing = @('--homing-lab')
+    Mixed = @('--mixed-ammo-lab')
+    MixedFortress = @('--mixed-ammo-lab', '--mixed-fortress')
+}
+$demoArguments = @{
+    Construction = '--construction-fixture'
+    Facility = '--construction-fixture'
+    Fortress = '--construction-fixture'
+    Breach = '--construction-fixture'
+    Collision = '--collision-fixture'
+    Velocity = '--velocity-fixture'
+    Piercing = '--piercing-fixture'
+    Heavy = '--heavy-fixture'
+    Explosive = '--explosive-fixture'
+    Cluster = '--cluster-fixture'
+    Interceptor = '--interceptor-fixture'
+    Homing = '--homing-fixture'
+    Mixed = '--mixed-ammo-fixture'
+    MixedFortress = '--mixed-ammo-fixture'
+}
+if ($Scenario -and ($CheckControls -or $CheckBattleTools -or $fortressMode -or $breachMode -or $collisionMode)) {
+    throw 'Use -Scenario by itself or with -Demo.'
+}
+if ($Demo -and (!$Scenario -or !$demoArguments.ContainsKey($Scenario))) {
+    throw '-Demo requires a scenario with an opening demonstration.'
 }
 $engine = (Get-Item -LiteralPath $Godot).FullName
 $project = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
@@ -137,6 +182,12 @@ if ($mixedFortressMode) {
 }
 if ($MixedAmmoFixture -or $MixedFortressFixture) {
     $gameArgs += '--mixed-ammo-fixture'
+}
+if ($Scenario) {
+    $gameArgs += $scenarioArguments[$Scenario]
+}
+if ($Demo) {
+    $gameArgs += $demoArguments[$Scenario]
 }
 & $engine --path $project @flags -- @gameArgs
 exit $LASTEXITCODE

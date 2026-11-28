@@ -10,6 +10,17 @@
 .\tools\start_dev_speed.ps1 -Godot 'D:\Godot\4.7.1\Godot_v4.7.1-stable_win64_console.exe'
 ```
 
+统一入口可以用 `-Scenario` 直接选择实验。混合弹种与中央要塞的演示示例：
+
+```powershell
+.\tools\start_dev_speed.ps1 -Godot 'D:\Godot\4.7.1\Godot_v4.7.1-stable_win64_console.exe' -Scenario MixedFortress -Demo
+```
+
+- `Classic` 启动普通菜单。`Reserve`、`Additive`、`Construction`、`Facility`、`Fortress` 和 `Breach` 启动对应的资源、建造和地图实验。
+- `Collision`、`Velocity`、`Piercing`、`Heavy`、`Explosive`、`Cluster`、`Interceptor`、`Homing` 分别验证单项弹种。 `Mixed` 从经典平原开始，`MixedFortress` 从中央要塞开始。
+- 省略 `-Demo` 即自然开局。带 `-Demo` 时会自动构造开局战况，适用于建造、设施、要塞、破墙和弹种实验。在两个混合实验内，可按 F8 切换配方和地图。更换地图会新开一局并保留当前配方。储备实验可按 F7 打开购买面板。
+- 原有单项开关和 `-CheckControls`、`-CheckBattleTools` 继续可用，应独立于 `-Scenario` 调用。
+
 每次启动都会在本机 LOCALAPPDATA 下的 BallWar Dev Sessions 创建独立目录。终端会显示目录路径，也可通过 -OutputRoot 指定位置。游戏会核对启动标记和实际 user://，验证失败则在读取存档前退出。
 
 | 操作 | 快捷键 |
