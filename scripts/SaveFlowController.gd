@@ -466,7 +466,13 @@ static func _read_save_dictionary(path: String) -> Dictionary:
 	var json := JSON.new()
 	var parse_result: Error = json.parse(file.get_as_text())
 	if parse_result == OK and json.data is Dictionary:
-		var payload: Dictionary = SaveGameCodec.decode_floats(json.data)
+		var decode_errors: Array = []
+		var payload: Dictionary = SaveGameCodec.decode_exact_values(json.data, decode_errors)
+		if not decode_errors.is_empty():
+			return {
+				"ok": false,
+				"error_message": "存档数值标记损坏：%s" % str(decode_errors.slice(0, 3)),
+			}
 		var integrity_result: Dictionary = SaveGameCodec.inspect_payload_integrity(payload)
 		var integrity_status: String = str(integrity_result.get("integrity_status", SaveGameCodec.INTEGRITY_STATUS_MISSING))
 		return {
@@ -513,7 +519,7 @@ static func _merge_message(base_message: String, extra_message: String) -> Strin
 static func _write_json_atomically(save_path: String, data: Dictionary) -> Dictionary:
 	var temp_path: String = get_temp_path(save_path)
 	var backup_path: String = get_backup_path(save_path)
-	var json_text: String = JSON.stringify(SaveGameCodec.encode_floats(data), "", true, true)
+	var json_text: String = JSON.stringify(SaveGameCodec.encode_exact_values(data), "", true, true)
 	var had_existing: bool = FileAccess.file_exists(save_path)
 
 	_remove_if_exists(temp_path)

@@ -1,13 +1,14 @@
 extends RefCounted
 class_name SaveGameCodec
 
-const SUPPORTED_SAVE_MAJOR_PREFIXES: Array[String] = ["1.9", "2.0", "2.1"]
-const SAVE_SCHEMA_VERSION: String = "2.1.0"
+const SUPPORTED_SAVE_MAJOR_PREFIXES: Array[String] = ["1.9", "2.0", "2.1", "2.2"]
+const SAVE_SCHEMA_VERSION: String = "2.2.0"
 const BULLET_BATTLEFIELD_SPACE: String = "battlefield"
 const CURRENT_SAVE_VERSION: String = SAVE_SCHEMA_VERSION
 const MAX_RESTORE_CONTROL_BALLS: int = 8
 const PAYLOAD_HASH_KEY: String = "payload_hash"
 const FLOAT_MARKER_KEY: String = "__f64"
+const INT_MARKER_KEY: String = "__i64"
 const INTEGRITY_STATUS_MISSING: String = "missing"
 const INTEGRITY_STATUS_VALID: String = "valid"
 const INTEGRITY_STATUS_MISMATCH: String = "mismatch"
@@ -107,51 +108,81 @@ static func float_to_text(value: float) -> String:
 	return var_to_bytes(value).hex_encode()
 
 
-# Godot 的 JSON 写出/解析不能保证 float64 逐位往返：1/60 这类值会偏 1 ULP
-# （full_precision 也一样）。模拟状态必须逐位一致，所以 float 在文件边界
-# 通过 var_to_bytes() 的十六进制文本承载。
-static func encode_floats(value):
+# Godot 的 JSON 写出/解析不能保证 float64 逐位往返（1/60 这类值会偏 1 ULP，
+# full_precision 也一样），解析器还会把所有数字读成 float、让超过 2^53 的
+# int64 丢失低位。模拟状态必须逐位一致，所以浮点和整数都通过标记对象承载。
+static func encode_exact_values(value):
 	if value is float:
 		return {FLOAT_MARKER_KEY: var_to_bytes(value).hex_encode()}
+	if value is int:
+		return {INT_MARKER_KEY: str(value)}
 	if value is Dictionary:
 		var encoded: Dictionary = {}
 		for key in value.keys():
-			encoded[key] = encode_floats(value[key])
+			encoded[key] = encode_exact_values(value[key])
 		return encoded
 	if value is Array:
 		var encoded_array: Array = []
 		encoded_array.resize(value.size())
 		for i in range(value.size()):
-			encoded_array[i] = encode_floats(value[i])
+			encoded_array[i] = encode_exact_values(value[i])
 		return encoded_array
 	return value
 
 
-static func decode_floats(value):
+static func decode_exact_values(value, errors: Array = []):
 	if value is Dictionary:
 		if value.size() == 1 and value.has(FLOAT_MARKER_KEY):
-			return hex_to_float(str(value[FLOAT_MARKER_KEY]))
+			var decoded_float = hex_to_float_or_null(str(value[FLOAT_MARKER_KEY]))
+			if decoded_float == null:
+				errors.append("float:%s" % str(value[FLOAT_MARKER_KEY]))
+				return 0.0
+			return decoded_float
+		if value.size() == 1 and value.has(INT_MARKER_KEY):
+			var int_text: String = str(value[INT_MARKER_KEY])
+			if not int_text.is_valid_int():
+				errors.append("int:%s" % int_text)
+				return 0
+			return int(int_text)
 		var decoded: Dictionary = {}
 		for key in value.keys():
-			decoded[key] = decode_floats(value[key])
+			decoded[key] = decode_exact_values(value[key], errors)
 		return decoded
 	if value is Array:
 		var decoded_array: Array = []
 		decoded_array.resize(value.size())
 		for i in range(value.size()):
-			decoded_array[i] = decode_floats(value[i])
+			decoded_array[i] = decode_exact_values(value[i], errors)
 		return decoded_array
 	return value
 
 
-static func hex_to_float(text: String, fallback: float = 0.0) -> float:
-	if text.is_empty():
-		return fallback
+static func hex_to_float_or_null(text: String):
+	if not _is_hex_string(text):
+		return null
 	var bytes: PackedByteArray = text.hex_decode()
 	if bytes.is_empty():
-		return fallback
+		return null
 	var value = bytes_to_var(bytes)
-	return float(value) if value is float else fallback
+	return value if value is float else null
+
+
+static func _is_hex_string(text: String) -> bool:
+	if text.is_empty() or text.length() % 2 != 0:
+		return false
+	for i in range(text.length()):
+		var c: int = text.unicode_at(i)
+		var is_digit: bool = c >= 48 and c <= 57
+		var is_lower: bool = c >= 97 and c <= 102
+		var is_upper: bool = c >= 65 and c <= 70
+		if not (is_digit or is_lower or is_upper):
+			return false
+	return true
+
+
+static func hex_to_float(text: String, fallback: float = 0.0) -> float:
+	var value = hex_to_float_or_null(text)
+	return float(value) if value != null else fallback
 
 
 static func text_to_float(text: String, fallback: float) -> float:

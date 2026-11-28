@@ -61,6 +61,9 @@ var _last_event_effect: String = ""
 var _end_reason: String = "unknown"
 var _save_resume_at: float = 0.0
 var _resumed: bool = false
+var _save_only_at: float = 0.0
+var _continue_saved: bool = false
+var _start_tick: int = 0
 
 
 # Counts how many times each clock actually runs, and the real delta sums.
@@ -101,9 +104,15 @@ func _run() -> void:
 		quit(2)
 		return
 	_save_resume_at = _env_float("BALLWAR_SAVE_RESUME_AT", 0.0)
+	_save_only_at = _env_float("BALLWAR_SAVE_ONLY_AT", 0.0)
+	_continue_saved = _env_int("BALLWAR_CONTINUE_SAVED", 0) == 1
+	_start_tick = maxi(0, _env_int("BALLWAR_START_TICK", 0))
 	_ticks_per_second = MatchClock.TICKS_PER_SECOND
 
-	if not IsolatedUserProfile.is_fresh("BALLWAR_PROBE_TOKEN", ".ballwar-probe"):
+	var profile_ok: bool = IsolatedUserProfile.is_fresh("BALLWAR_PROBE_TOKEN", ".ballwar-probe")
+	if not profile_ok and _continue_saved:
+		profile_ok = IsolatedUserProfile.is_isolated("BALLWAR_PROBE_TOKEN", ".ballwar-probe-resume")
+	if not profile_ok:
 		printerr("[Probe] Refusing to run outside a fresh probe profile. Use determinism_probe.sh.")
 		quit(5)
 		return
@@ -141,6 +150,13 @@ func _run() -> void:
 
 	_main._start_game(GRID_SIZE, true, false)
 
+	if _continue_saved:
+		_main._continue_saved_game()
+		# 冷启动时场景在物理步之后才进树，第一帧不会 tick；从 start_tick-1 起算，
+		# 让循环里第一次记录正好落在 start_tick。
+		_tick = maxi(0, _start_tick - 1)
+		_resumed = true
+
 	if _main.runtime == null or _main.runtime.battlefield == null:
 		print("[Probe] ERROR: battlefield was not created")
 		quit(3)
@@ -162,7 +178,8 @@ func _run() -> void:
 	_initial_owners_hash = _owners_hash()
 	_initial_health_total = _health_total_now()
 	_write_trace_header()
-	_record_tick()
+	if not _continue_saved:
+		_record_tick()
 	var speed: int = _env_int("BALLWAR_TEST_SPEED", 1)
 	if speed != 1:
 		if _main.dev_speed == null or speed not in MatchClock.SPEEDS:
@@ -176,7 +193,7 @@ func _run() -> void:
 	await _capture_loop(max_ticks)
 	var wall_seconds: float = float(Time.get_ticks_usec() - started_usec) / 1000000.0
 	print("[Probe] speed_target=%dx wall=%.3fs effective=%.3fx" % [
-		speed, wall_seconds, (_tick * MatchClock.STEP_SECONDS) / maxf(wall_seconds, 0.000001)
+		speed, wall_seconds, (float(_tick - _start_tick) * MatchClock.STEP_SECONDS) / maxf(wall_seconds, 0.000001)
 	])
 	_flush_trace()
 	var footer_written: bool = _trace_file.store_line("# end\t%s\t%d\t%d" % [_end_reason, _tick, max_ticks])
@@ -262,6 +279,17 @@ func _capture_loop(max_ticks: int) -> void:
 	while _tick < max_ticks:
 		await physics_frame
 		_tick += 1
+		if not _resumed and _save_only_at > 0.0 and _tick >= int(round(_save_only_at * float(_ticks_per_second))):
+			var save_result: Dictionary = _main._save_game_progress()
+			_resumed = true
+			if not bool(save_result.get("ok", false)):
+				_end_reason = "save_only_failed"
+				break
+			print("[Probe] saved at tick %d and exiting for the cross-process test" % _tick)
+			_flush_trace()
+			_close_detail()
+			quit(0)
+			return
 		if not _resumed and _save_resume_at > 0.0 and _tick >= resume_tick:
 			var saved: Dictionary = _main._save_game_progress()
 			if not bool(saved.get("ok", false)):
@@ -583,6 +611,19 @@ func _write_detail(state: Dictionary) -> void:
 				])
 	for sig in state["bullet_sig"]:
 		_detail_file.store_line("%d\tbullet\t%s" % [_tick, str(sig)])
+	if OS.get_environment("BALLWAR_T21_TRACE") == "1":
+		for bullet in _main.runtime.bullet_pool.get_active_bullets():
+			if bullet == null or not is_instance_valid(bullet):
+				continue
+			print("[T21B] tick=%d fid=%d age=%s speed=%s pos=%s dir=%s last=%s hit=%s" % [
+				_tick, int(bullet.faction_id),
+				var_to_bytes(float(bullet.age)).hex_encode(),
+				var_to_bytes(float(bullet.speed)).hex_encode(),
+				var_to_bytes(bullet.global_position).hex_encode(),
+				var_to_bytes(bullet.direction).hex_encode(),
+				str(bullet.last_cell),
+				var_to_bytes(float(bullet.turret_hit_check_timer)).hex_encode(),
+			])
 	_detail_file.store_line("%d\tevent\t%s" % [_tick, _event_sig_now()])
 	_detail_file.store_line("%d\tqueue\t%d" % [_tick, _total_burst_queue()])
 	if OS.get_environment("BALLWAR_T21_TRACE") == "1":
