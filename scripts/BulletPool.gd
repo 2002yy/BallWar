@@ -6,8 +6,6 @@ var match_random: MatchRandom
 var inactive_bullets: Array = []
 var active_bullets: Array = []
 var active_bullet_indices: Dictionary = {}
-var active_spawn_order: Array[int] = []
-var active_spawn_cursor: int = 0
 # 稳定推进顺序：按生成序号追加，回收时置空，失效过多再压缩。
 var step_order: Array = []
 var step_holes: int = 0
@@ -48,7 +46,6 @@ const PRIORITY: Dictionary = {
 	"trail_segments_high": 4,
 	"fps_low": 5,
 }
-const ACTIVE_SPAWN_ORDER_COMPACT_CURSOR_THRESHOLD: int = 256
 
 func _process(delta: float) -> void:
 	visual_pressure_update_timer -= delta
@@ -451,7 +448,6 @@ func _finalize_spawned_bullet(bullet, assign_new_serial: bool = true):
 	var bullet_id: int = bullet.get_instance_id()
 	active_bullet_indices[bullet_id] = active_bullets.size()
 	active_bullets.append(bullet)
-	active_spawn_order.append(bullet_id)
 	# 新生成无条件拿新序号；恢复保留校验过的历史序号。
 	if assign_new_serial or int(bullet.spawn_serial) <= 0:
 		bullet.spawn_serial = next_spawn_serial
@@ -493,41 +489,18 @@ func _remove_active_bullet_at(idx: int) -> void:
 	if removed_bullet_id >= 0:
 		active_bullet_indices.erase(removed_bullet_id)
 	if active_bullets.is_empty():
-		active_spawn_order.clear()
-		active_spawn_cursor = 0
-	elif active_spawn_cursor >= ACTIVE_SPAWN_ORDER_COMPACT_CURSOR_THRESHOLD:
-		_compact_active_spawn_order()
+		step_holes = 0
 
 func _get_oldest_active_bullet():
-	while active_spawn_cursor < active_spawn_order.size():
-		var bullet_id: int = int(active_spawn_order[active_spawn_cursor])
-		var idx: int = int(active_bullet_indices.get(bullet_id, -1))
-		if idx < 0 or idx >= active_bullets.size():
-			active_spawn_cursor += 1
-			continue
-		var bullet = active_bullets[idx]
-		if bullet == null or not is_instance_valid(bullet):
-			active_spawn_cursor += 1
-			continue
-		if bullet.get_instance_id() != bullet_id or not bullet.is_active:
-			active_spawn_cursor += 1
-			continue
-		return bullet
+	# 权威生成顺序 = step_order（按 spawn_serial 追加、回收即置空）。
+	# 不再用对象池节点 ID 判断身份：节点回收后复用时，ID 会指向新炮弹。
+	for bullet in step_order:
+		if bullet != null and is_instance_valid(bullet) and bullet.is_active:
+			return bullet
 	return null
 
 func _compact_active_spawn_order() -> void:
-	if active_spawn_order.is_empty():
-		active_spawn_cursor = 0
-		return
-	if active_spawn_cursor <= 0:
-		return
-	var compacted: Array[int] = []
-	for i in range(active_spawn_cursor, active_spawn_order.size()):
-		var bullet_id: int = int(active_spawn_order[i])
-		if active_bullet_indices.has(bullet_id):
-			compacted.append(bullet_id)
-	active_spawn_order = compacted
-	active_spawn_cursor = 0
+	_compact_step_order()
 
 func _rebuild_active_bullet_indices() -> void:
 	active_bullet_indices.clear()

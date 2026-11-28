@@ -124,13 +124,9 @@ static func get_max_active_bullets() -> int:
 			return 2800
 
 static func get_restore_bullet_limit() -> int:
-	match _quality_name:
-		QUALITY_LOW:
-			return 1000
-		QUALITY_HIGH:
-			return MAX_ACTIVE_BULLETS
-		_:
-			return 2600
+	# 合法存档里的炮弹数不可能超过当前容量，所以恢复上限必须等于容量；
+	# 之前低/中画质上限小于容量，会把合法存档静默截断。
+	return get_max_active_bullets()
 
 static func get_restore_per_frame() -> int:
 	match _quality_name:

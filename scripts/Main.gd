@@ -171,6 +171,7 @@ var hud_meta_update_timer: float = 0.0
 var win_check_timer: float = 0.0
 var _restore_barrier_active: bool = false
 var _restore_barrier_lift_pending: bool = false
+var _restore_barrier_previous_mode: int = Node.PROCESS_MODE_PAUSABLE
 var dev_speed = null
 const PERF_DEBUG_UPDATE_INTERVAL: float = 0.25
 const HUD_META_UPDATE_INTERVAL: float = 0.25
@@ -293,6 +294,7 @@ func _physics_process(_delta: float) -> void:
 		return
 	if GameStateCoordinator.should_process_restore_queue(get_tree(), is_game_over, bullet_restore_queue.pending_count()):
 		_restore_barrier_active = true
+		_restore_barrier_previous_mode = game_layer.process_mode if game_layer != null and is_instance_valid(game_layer) else Node.PROCESS_MODE_PAUSABLE
 		_run_restore_barrier_frame()
 		return
 
@@ -905,6 +907,11 @@ func _cleanup_menu() -> void:
 func _cleanup_game_layer() -> void:
 	if dev_speed != null:
 		dev_speed.reset_match()
+	# 屏障状态不能跨局继承，否则新一局会带着上一局的冻结/队列。
+	bullet_restore_queue.reset()
+	_restore_barrier_active = false
+	_restore_barrier_lift_pending = false
+	_restore_barrier_previous_mode = Node.PROCESS_MODE_PAUSABLE
 	GameStateCoordinator.reset_pause_and_winner_state(_hud_ref("pause_overlay"), _hud_ref("pause_button"), _hud_ref("winner_label"))
 	if game_layer != null:
 		game_layer.process_mode = Node.PROCESS_MODE_DISABLED
@@ -978,7 +985,7 @@ func _run_restore_barrier_frame() -> void:
 		_restore_barrier_lift_pending = false
 		_restore_barrier_active = false
 		if game_layer != null and is_instance_valid(game_layer):
-			game_layer.process_mode = Node.PROCESS_MODE_INHERIT
+			game_layer.process_mode = _restore_barrier_previous_mode
 
 
 func is_simulation_frozen() -> bool:

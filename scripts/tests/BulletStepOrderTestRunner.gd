@@ -97,3 +97,14 @@ func _test_restore_order(t: TestAssert) -> void:
 	var migrated: Dictionary = SaveGameCodec.sort_bullet_states_by_serial(legacy)
 	t.that(bool(migrated.get("migrated", false)), "legacy save without serials is migrated explicitly")
 	t.eq(int(migrated["bullets"][1].get("spawn_serial", 0)), 2, "migration assigns order-based serials")
+
+	var good: Dictionary = {"save_version": "2.2.0", "next_spawn_serial": 4, "bullets": [{"spawn_serial": 1}, {"spawn_serial": 3}]}
+	t.that(bool(SaveGameCodec.validate_bullet_serials_for_version(good).get("ok", false)), "load-stage validation accepts a valid serial set")
+	var bad_dup: Dictionary = {"save_version": "2.2.0", "next_spawn_serial": 3, "bullets": [{"spawn_serial": 1}, {"spawn_serial": 1}]}
+	t.that(not bool(SaveGameCodec.validate_bullet_serials_for_version(bad_dup).get("ok", true)), "load-stage validation rejects duplicates")
+	var bad_next: Dictionary = {"save_version": "2.2.0", "next_spawn_serial": 3, "bullets": [{"spawn_serial": 3}]}
+	t.that(not bool(SaveGameCodec.validate_bullet_serials_for_version(bad_next).get("ok", true)), "next_spawn_serial must advance past the largest serial")
+	var bad_fraction: Dictionary = {"save_version": "2.2.0", "next_spawn_serial": 5, "bullets": [{"spawn_serial": 3.7}]}
+	t.that(not bool(SaveGameCodec.validate_bullet_serials_for_version(bad_fraction).get("ok", true)), "fractional serial rejected")
+	var legacy_payload: Dictionary = {"save_version": "2.1.0", "bullets": [{"faction_id": 0}]}
+	t.that(bool(SaveGameCodec.validate_bullet_serials_for_version(legacy_payload).get("ok", false)), "2.1 payloads stay loadable (explicit migration path)")

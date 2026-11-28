@@ -214,6 +214,37 @@ static func collect_control_ball_states(chamber) -> Array:
 			])
 	return result
 
+static func validate_bullet_serials_for_version(payload: Dictionary) -> Dictionary:
+	var bullets = payload.get("bullets", [])
+	if not (bullets is Array) or (bullets as Array).is_empty():
+		return {"ok": true}
+	var version: String = str(payload.get("save_version", ""))
+	if version.begins_with("1.9") or version.begins_with("2.0") or version.begins_with("2.1"):
+		return {"ok": true}  # 旧档没有序号，走显式迁移
+	var seen: Dictionary = {}
+	for entry in bullets:
+		if not (entry is Dictionary):
+			return {"ok": false, "error": "bullet entry is not a dictionary"}
+		var serial = entry.get("spawn_serial", null)
+		if not (serial is int or serial is float):
+			return {"ok": false, "error": "spawn_serial missing or not numeric"}
+		var serial_number: int = int(serial)
+		if float(serial_number) != float(serial):
+			return {"ok": false, "error": "spawn_serial must be integral"}
+		if serial_number <= 0:
+			return {"ok": false, "error": "spawn_serial must be positive"}
+		if seen.has(serial_number):
+			return {"ok": false, "error": "duplicate spawn_serial %d" % serial_number}
+		seen[serial_number] = true
+	var next_serial: int = int(payload.get("next_spawn_serial", 0))
+	if next_serial <= 0:
+		return {"ok": false, "error": "next_spawn_serial missing or invalid"}
+	for serial_number in seen.keys():
+		if int(serial_number) >= next_serial:
+			return {"ok": false, "error": "next_spawn_serial does not advance past %d" % int(serial_number)}
+	return {"ok": true}
+
+
 static func sort_bullet_states_by_serial(states) -> Dictionary:
 	# 恢复入口一次性校验并按生成序号排序；之后分批加载不会改变次序。
 	var list: Array = states if states is Array else []
