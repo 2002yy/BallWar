@@ -64,6 +64,7 @@ func _run() -> void:
 
 	_check_velocity(main, t)
 	_check_heavy(main, t)
+	_check_piercing(main, t)
 	main.queue_free()
 	await process_frame
 	t.report("ProjectileCollisionTestRunner")
@@ -214,6 +215,98 @@ func _check_heavy(main, t: TestAssert) -> void:
 	var reused := _spawn(pool, field, BLUE, Vector2(250, 173), Vector2.RIGHT)
 	t.eq([reused.type_id, reused.capture_budget, reused.turret_damage, reused.physical_radius],
 		[standard, 1, GameConfig.BULLET_DAMAGE, GameConfig.BULLET_RADIUS], "ordinary reuse removes all heavy properties")
+
+func _check_piercing(main, t: TestAssert) -> void:
+	main.heavy_lab_enabled = false
+	main.piercing_lab_enabled = true
+	main._start_game(40, true, false)
+	var piercing := WeaponRuleset.BulletType.PIERCING
+	var standard := WeaponRuleset.BulletType.STANDARD
+	var field: Battlefield = main.runtime.battlefield
+	var pool: BulletPool = main.runtime.bullet_pool
+	var chamber: ControlChamber = main.runtime.chambers[BLUE]
+	var turret: Turret = main.runtime.turrets[BLUE]
+	t.eq(main.runtime.match_config.weapon_ruleset_id, WeaponRuleset.PIERCING_LAB_ID, "the piercing mode selects its own ruleset")
+	t.eq(main._build_volley(12), {piercing: 2, standard: 2}, "twelve firepower buys two piercing and two ordinary rounds")
+	t.eq(main._build_volley(4), {standard: 4}, "four firepower cannot buy a piercing round")
+	t.that(not main._save_game_progress().ok, "piercing matches cannot write normal saves")
+	main._on_chamber_release_requested(BLUE, 12, chamber)
+	t.eq(chamber.locked_remaining, 4, "four shots use the normal chamber lock")
+	t.eq(turret.remaining_firepower(), 12, "the volley reserves exactly twelve points")
+	for step in range(9):
+		turret._physics_process(MatchClock.STEP_SECONDS)
+	var types: Array = []
+	for bullet in pool.get_active_bullets():
+		types.append(bullet.type_id)
+	t.eq(types, [standard, standard, piercing, piercing], "the normal turret releases both paid ammunition types")
+	pool.clear_active()
+
+	var round := _spawn(pool, field, BLUE, Vector2(259, 97.5), Vector2.RIGHT, piercing)
+	t.eq([round.speed, round.physical_radius, round.collision_mass, round.capture_budget],
+		[GameConfig.BULLET_SPEED, GameConfig.BULLET_RADIUS, 1.0, 5], "the profile starts with five captures and ordinary motion and mass")
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq(round.capture_budget, 4, "first enemy tile consumes one point")
+	t.eq(round.direction, Vector2.RIGHT, "enemy territory does not change the heading")
+	for step in range(36):
+		pool._physics_process(MatchClock.STEP_SECONDS)
+	var row: Array = []
+	for x in range(20, 26):
+		row.append(field.owners[x][7])
+	t.eq(row, [BLUE, BLUE, BLUE, BLUE, BLUE, RED], "five consecutive tiles change hands, then the sixth stays enemy")
+	t.that(not round.is_active, "the fifth capture consumes the piercing round")
+
+	var reused := _spawn(pool, field, BLUE, Vector2(259, 123.5), Vector2.RIGHT)
+	t.eq(reused, round, "the pool reuses the depleted piercing node")
+	t.eq([reused.type_id, reused.capture_budget, reused.turret_damage], [standard, 1, 1], "recycling restores ordinary capture and damage")
+	pool.clear_active()
+
+	var ally_cell := Vector2i(20, 9)
+	field.claim_cell(ally_cell, BLUE)
+	round = _spawn(pool, field, BLUE, Vector2(259, 123.5), Vector2.RIGHT, piercing)
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq(round.capture_budget, 5, "already-owned land does not spend any budget")
+	for step in range(15):
+		pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq(round.capture_budget, 3, "two later captures reduce the budget to three")
+	var target: Turret = main.runtime.turrets[RED]
+	var health := target.health
+	round.target_turrets = {RED: target}
+	round.global_position = target.global_position
+	t.that(round._try_hit_enemy_turret(), "the piercing round can hit a tower")
+	t.eq(target.health, health - 3, "turret damage equals remaining capture budget")
+	pool.clear_active()
+
+	# One tick crosses both x=260 and y=143. Only the actual intermediate
+	# cell is touched on the way to the diagonal endpoint.
+	field.claim_cell(Vector2i(19, 11), RED)
+	round = _spawn(pool, field, BLUE, Vector2(259.6, 142.2), Vector2(1, 1), piercing)
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.eq([field.owners[20][10], field.owners[20][11]], [BLUE, BLUE], "diagonal flight visits the intermediary and endpoint in order")
+	t.eq(round.capture_budget, 3, "the two traversed enemy tiles each cost one point")
+	t.eq(field.owners[19][11], RED, "the tile across the other corner stays enemy")
+	pool.clear_active()
+
+	round = _spawn(pool, field, BLUE, Vector2(253, 162.5), Vector2.RIGHT, piercing)
+	var defender := _spawn(pool, field, RED, Vector2(267, 162.5), Vector2.LEFT)
+	for step in range(2):
+		pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(not round.is_active and not defender.is_active, "a same-mass ordinary projectile still intercepts a piercing round")
+	t.eq(round.capture_budget, 5, "interception did not change territory")
+	round = _spawn(pool, field, BLUE, Vector2(0.5, 162.5), Vector2.LEFT, piercing)
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(not round.is_active and round.direction == Vector2.LEFT, "a piercing projectile ends its flight at the board edge")
+
+	field.configure_fortress()
+	var wall: Rect2 = field.fortress.wall_rects[0]
+	var start := wall.end - Vector2(-1.0, field.cell_size * 0.5)
+	round = _spawn(pool, field, BLUE, start, Vector2.LEFT, piercing)
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(not round.is_active and round.direction == Vector2.LEFT, "a mirror wall stops the piercing projectile")
+	field.configure_fortress(true)
+	round = _spawn(pool, field, BLUE, start, Vector2.LEFT, piercing)
+	pool._physics_process(MatchClock.STEP_SECONDS)
+	t.that(not round.is_active, "a destructible wall also blocks the piercing projectile")
+	t.eq(field.fortress.wall_health[wall], FortressTerrain.WALL_HEALTH - 1, "a destructible wall takes one normal hit without opening the path")
 
 func _spawn(pool: BulletPool, field: Battlefield, faction: int, position: Vector2, direction: Vector2, type_id: int = WeaponRuleset.BulletType.STANDARD) -> Bullet:
 	return pool.spawn_bullet(faction, field.to_global(position), direction, field, {}, type_id)

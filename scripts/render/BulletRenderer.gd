@@ -22,6 +22,14 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 			24, color.lightened(0.75), 1.8, true)
 		return
 
+	if bool(s.get("piercing_round", false)):
+		var heading: Vector2 = s.get("heading", Vector2.RIGHT)
+		var side := heading.orthogonal() * radius * 0.78
+		var tail := -heading * radius
+		c.draw_colored_polygon(PackedVector2Array([heading * radius * 1.75, tail + side, tail - side]), Color(0.10, 0.12, 0.16))
+		c.draw_colored_polygon(PackedVector2Array([heading * radius * 1.18, tail * 0.72 + side * 0.56, tail * 0.72 - side * 0.56]), color.lightened(0.55))
+		return
+
 	if bool(s.get("velocity_round", false)):
 		var heading: Vector2 = s.get("heading", Vector2.RIGHT)
 		c.draw_line(-heading * radius * 2.4, heading * radius, Color(0.10, 0.12, 0.16), radius * 1.65, true)

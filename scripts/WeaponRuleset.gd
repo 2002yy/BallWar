@@ -19,7 +19,8 @@ const CLASSIC_ID: String = "standard"
 const COLLISION_LAB_ID: String = "collision_lab"
 const VELOCITY_LAB_ID: String = "velocity_lab"
 const HEAVY_LAB_ID: String = "heavy_lab"
-const KNOWN_IDS: Array[String] = [CLASSIC_ID, COLLISION_LAB_ID, VELOCITY_LAB_ID, HEAVY_LAB_ID]
+const PIERCING_LAB_ID: String = "piercing_lab"
+const KNOWN_IDS: Array[String] = [CLASSIC_ID, COLLISION_LAB_ID, VELOCITY_LAB_ID, HEAVY_LAB_ID, PIERCING_LAB_ID]
 
 const DEFAULT_COSTS: Dictionary = {
 	BulletType.STANDARD: 1,
@@ -42,13 +43,16 @@ static func classic() -> WeaponRuleset:
 
 static func for_id(ruleset_id: String) -> WeaponRuleset:
 	var ruleset := WeaponRuleset.new()
-	ruleset.projectile_collision = ruleset_id in [COLLISION_LAB_ID, VELOCITY_LAB_ID, HEAVY_LAB_ID]
+	ruleset.projectile_collision = ruleset_id in [COLLISION_LAB_ID, VELOCITY_LAB_ID, HEAVY_LAB_ID, PIERCING_LAB_ID]
 	if ruleset_id == VELOCITY_LAB_ID:
 		ruleset.unlocked_types.append(BulletType.VELOCITY)
 		ruleset.default_shares[BulletType.VELOCITY] = 100
 	elif ruleset_id == HEAVY_LAB_ID:
 		ruleset.unlocked_types.append(BulletType.HEAVY)
 		ruleset.default_shares[BulletType.HEAVY] = 100
+	elif ruleset_id == PIERCING_LAB_ID:
+		ruleset.unlocked_types.append(BulletType.PIERCING)
+		ruleset.default_shares[BulletType.PIERCING] = 100
 	return ruleset
 
 static func with_unlocked(types: Array) -> WeaponRuleset:

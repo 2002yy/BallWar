@@ -6,6 +6,7 @@ const BulletRendererScript = preload("res://scripts/render/BulletRenderer.gd")
 
 const MAX_RESTORE_TRAIL_POINTS: int = 3
 const HEAVY_INITIAL_ENERGY: int = 10
+const PIERCING_INITIAL_BUDGET: int = 5
 
 var type_id: int = WeaponRuleset.BulletType.STANDARD
 var capture_budget: int = 1
@@ -17,6 +18,8 @@ var turret_damage: int:
 				return capture_budget * 2
 			WeaponRuleset.BulletType.VELOCITY:
 				return 2
+			WeaponRuleset.BulletType.PIERCING:
+				return capture_budget
 			_:
 				return GameConfig.BULLET_DAMAGE
 var physical_radius: float = GameConfig.BULLET_RADIUS
@@ -84,6 +87,9 @@ func _apply_projectile_profile(projectile_type: int) -> void:
 			physical_radius = 3.0
 			collision_mass = 0.6
 			capture_budget = 2
+		WeaponRuleset.BulletType.PIERCING:
+			type_id = projectile_type
+			capture_budget = PIERCING_INITIAL_BUDGET
 		WeaponRuleset.BulletType.HEAVY:
 			type_id = projectile_type
 			speed = 75.6
@@ -210,7 +216,7 @@ func advance_tick() -> bool:
 	var map_size: float = _cached_map_size
 	if map_size <= 0.0 and battlefield != null:
 		map_size = float(battlefield.grid_size) * float(battlefield.cell_size)
-	if controlled_by_pool:
+	if controlled_by_pool or type_id == WeaponRuleset.BulletType.PIERCING:
 		prev_position = global_position
 	var next_position = global_position + direction * speed * delta
 	var local_position = battlefield.to_local(next_position)
@@ -221,12 +227,21 @@ func advance_tick() -> bool:
 			if battlefield.hit_breakable_wall(start, local_position - start, GameConfig.BULLET_DAMAGE):
 				_despawn()
 				return false
+		elif type_id == WeaponRuleset.BulletType.PIERCING:
+			if battlefield.fortress.first_wall_hit(start, local_position - start).has_area():
+				_despawn()
+				return false
 		else:
 			var motion: Vector4 = battlefield.fortress.reflect_motion(start, local_position - start)
 			local_position = Vector2(motion.x, motion.y)
 			var heading := Vector2(motion.z, motion.w)
 			if not heading.is_zero_approx():
 				direction = heading
+
+	if type_id == WeaponRuleset.BulletType.PIERCING:
+		if not Rect2(Vector2.ZERO, Vector2.ONE * map_size).has_point(local_position):
+			_despawn()
+			return false
 
 	if local_position.x < 0.0:
 		local_position.x = 0.0
@@ -265,17 +280,37 @@ func resolve_tick() -> void:
 			_despawn()
 			return
 
-	var cell = battlefield.world_to_cell(global_position)
-	if not battlefield.is_inside(cell):
-		return
+	if type_id == WeaponRuleset.BulletType.PIERCING:
+		_resolve_piercing_cells()
+	else:
+		_resolve_cell(battlefield.world_to_cell(global_position))
 
-	if cell == last_cell:
+# A 108 px/s round at 60 Hz can cross at most one boundary per axis.
+# Visit the intermediate tile on a diagonal unless only its corner was touched.
+func _resolve_piercing_cells() -> void:
+	var start := Vector2(battlefield.to_local(prev_position)) / float(battlefield.cell_size)
+	var finish := Vector2(battlefield.to_local(global_position)) / float(battlefield.cell_size)
+	var from_cell := Vector2i(start.floor())
+	var to_cell := Vector2i(finish.floor())
+	if _resolve_cell(from_cell):
 		return
+	if from_cell.x != to_cell.x and from_cell.y != to_cell.y:
+		var x_entry := (maxi(from_cell.x, to_cell.x) - start.x) / (finish.x - start.x)
+		var y_entry := (maxi(from_cell.y, to_cell.y) - start.y) / (finish.y - start.y)
+		if not is_equal_approx(x_entry, y_entry):
+			var intermediate := Vector2i(to_cell.x, from_cell.y) if x_entry < y_entry else Vector2i(from_cell.x, to_cell.y)
+			if _resolve_cell(intermediate):
+				return
+	_resolve_cell(to_cell)
 
+func _resolve_cell(cell: Vector2i) -> bool:
+	if cell == last_cell or not battlefield.is_inside(cell):
+		return false
 	last_cell = cell
-	var result = battlefield.apply_bullet(cell, faction_id)
-	if result == "HIT_ENEMY_CELL" and spend_capture_budget():
-		_despawn()
+	if battlefield.apply_bullet(cell, faction_id) != "HIT_ENEMY_CELL" or not spend_capture_budget():
+		return false
+	_despawn()
+	return true
 
 func _stabilize_bounce_direction(raw_direction: Vector2) -> Vector2:
 	# v1.9.28：防止正上/正下/正左/正右方向在边界之间无限来回弹。
@@ -395,6 +430,7 @@ func _draw() -> void:
 		"color": GameConfig.faction_color(faction_id),
 		"radius": _visual_radius(),
 		"velocity_round": type_id == WeaponRuleset.BulletType.VELOCITY,
+		"piercing_round": type_id == WeaponRuleset.BulletType.PIERCING,
 		"heavy_energy": float(capture_budget) / HEAVY_INITIAL_ENERGY if type_id == WeaponRuleset.BulletType.HEAVY else 0.0,
 		"heading": direction,
 		"simple": simple_draw,
