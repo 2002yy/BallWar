@@ -502,7 +502,15 @@ func _apply_audio_settings() -> void:
 func _refresh_chassis() -> void:
 	if board_chassis == null or not is_instance_valid(board_chassis):
 		return
-	board_chassis.setup(_view_size, _board_screen_rect(), _chamber_screen_rects(), ArtStyleScript.low_effect())
+	# 布局字典是机架结构的唯一几何来源（底座/承重梁/立板/仪表塔都从它推导），
+	# 不在这里做任何坐标换算；机架内部用棋盘缩放比把设计坐标映射到屏幕坐标。
+	board_chassis.setup(
+		_view_size,
+		_board_screen_rect(),
+		_chamber_screen_rects(),
+		ArtStyleScript.low_effect(),
+		_board_layout
+	)
 
 
 func _create_turrets() -> void:
