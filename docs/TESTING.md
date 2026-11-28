@@ -1,11 +1,10 @@
 # Testing / 测试
 
-Date: 2026-05-17
 Role: test matrix and run guidance / 测试矩阵与运行建议
 
 ## Correctness Baseline / 正确性基线
 
-12 headless correctness runners, verified by the Godot 4.7.1 `Godot Headless Tests` workflow.
+The [Godot Headless Tests workflow](../.github/workflows/test.yml) is authoritative. At main@61b80a5 it lists 15 correctness runners (Godot 4.7.1); this table describes that snapshot, not a fixed release requirement.
 
 | Runner | Category |
 |---|---|
@@ -21,6 +20,11 @@ Role: test matrix and run guidance / 测试矩阵与运行建议
 | `SettingsPanelSceneTestRunner.gd` | Scene wiring |
 | `SettingsAndResultTestRunner.gd` | Persisted HUD preferences and result flow |
 | `EndToEndContinueMainTestRunner.gd` | Full Main save/continue flow |
+| `MatchRandomTestRunner.gd` | Match random streams |
+| `BoardCoordinatesTestRunner.gd` | Display/simulation coordinate isolation |
+| `AudioIsolationTestRunner.gd` | Audio isolation |
+
+DEV-SPEED controls and battle-tools tests require their separate isolated profile; see [DEV_SPEED.md](technical/DEV_SPEED.md).
 
 The older **1083 expected checks** count belongs to the historical 10-runner
 snapshot. Current CI requires each runner to exit successfully with no
@@ -120,5 +124,5 @@ Run when: tuning firing or performance policies, collecting benchmark evidence.
 ## CI / GitHub Actions
 
 The `Godot Headless Tests` workflow in `.github/workflows/test.yml` imports
-the project, validates it, then runs all 12 runners in two isolated batches on
+the project, validates it, then runs the configured runners in two isolated batches on
 pushes to `main` and pull requests. Logs are uploaded even on failure.
