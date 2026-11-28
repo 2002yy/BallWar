@@ -44,11 +44,12 @@ jobs:
           Expand-Archive -LiteralPath $templateZip -DestinationPath $templateStaging
           $dest = Join-Path $env:APPDATA "Godot/export_templates/$version.stable"
           New-Item -ItemType Directory -Path $dest -Force | Out-Null
-          foreach ($name in @('windows_release_x86_64.exe')) {
-            $source = Join-Path $templateStaging "templates/$name"
-            if (-not (Test-Path $source -PathType Leaf)) { throw "Template missing: $source" }
-            Copy-Item -LiteralPath $source -Destination $dest
-          }
+          $templateDir = Join-Path $templateStaging 'templates'
+          $required = Join-Path $templateDir 'windows_release_x86_64.exe'
+          if (-not (Test-Path $required -PathType Leaf)) { throw "Template missing: $required" }
+          # Preserve optional console-wrapper files used by the current preset.
+          Get-ChildItem -LiteralPath $templateDir -Filter 'windows_release_x86_64*' -File |
+            Copy-Item -Destination $dest
           $engine = Get-ChildItem -Path $install -Filter '*_win64_console.exe' -File -Recurse | Select-Object -First 1
           if (-not $engine) { throw 'Console executable missing' }
           "GODOT_EXE=$($engine.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
