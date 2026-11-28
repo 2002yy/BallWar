@@ -13,6 +13,7 @@ var event_view = null
 var current_config: Dictionary = {}
 var current_layout: Dictionary = {}
 var match_config = null
+var mixed_volley_receipts: Dictionary = {}
 var reserve_economy: ReserveEconomy
 var construction: ConstructionState
 var turret_roster: TurretRoster
@@ -30,6 +31,7 @@ func reset() -> void:
     current_config.clear()
     current_layout.clear()
     match_config = null
+    mixed_volley_receipts.clear()
     reserve_economy = null
     construction = null
     turret_roster = null

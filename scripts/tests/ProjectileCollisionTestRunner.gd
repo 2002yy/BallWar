@@ -69,6 +69,7 @@ func _run() -> void:
 	_check_cluster(main, t)
 	_check_interceptor(main, t)
 	_check_homing(main, t)
+	_check_mixed(main, t)
 	main.queue_free()
 	await process_frame
 	t.report("ProjectileCollisionTestRunner")
@@ -675,6 +676,63 @@ func _check_homing(main, t: TestAssert) -> void:
 			crossed_clear_side = true
 	t.that(crossed_clear_side and largest_turn <= 2.001, "the round goes around the obstacle without a ricochet snap")
 	t.that(red.health < health and not shot.is_active, "the round reaches the intended tower through the real pool")
+
+func _check_mixed(main, t: TestAssert) -> void:
+	main.homing_lab_enabled = false
+	main.mixed_lab_enabled = true
+	main._start_game(40, true, false)
+	var cfg: MatchConfig = main.runtime.match_config
+	var rules := cfg.weapon_ruleset
+	var pool: BulletPool = main.runtime.bullet_pool
+	var chamber: ControlChamber = main.runtime.chambers[BLUE]
+	var turret: Turret = main.runtime.turrets[BLUE]
+	var balanced := WeaponRuleset.MixedRecipe.BALANCED
+	var defense := WeaponRuleset.MixedRecipe.DEFENSE
+	var standard := WeaponRuleset.BulletType.STANDARD
+	var interceptor := WeaponRuleset.BulletType.INTERCEPTOR
+	t.eq(cfg.weapon_ruleset_id, WeaponRuleset.MIXED_LAB_ID, "mixed ammo uses the isolated ruleset")
+	t.eq(rules.unlocked_types.size(), 8, "all eight types are available in one match")
+	t.that(pool.interceptor_guidance_enabled, "the mixed ruleset enables guidance")
+	t.that(not main._save_game_progress().ok, "mixed experiments cannot write normal saves")
+	for recipe in range(WeaponRuleset.MIXED_RECIPE_NAMES.size()):
+		t.that(main.set_mixed_ammo_recipe(recipe), "a known recipe can be selected")
+		for fire in [0, 1, 6, 13, 120, GameConfig.get_max_pending_count()]:
+			t.eq(rules.fire_cost(main._build_volley(fire)), fire, "each recipe conserves the requested firepower")
+	main.set_mixed_ammo_recipe(balanced)
+	var planned: Dictionary = main._build_volley(120)
+	t.eq(planned.size(), 8, "a 120-point balanced volley includes every type")
+	t.eq(planned[standard], 40, "unspent budget falls back to forty ordinary rounds")
+	main._on_chamber_release_requested(BLUE, 120, chamber)
+	var receipt: Dictionary = main.runtime.mixed_volley_receipts[BLUE]
+	t.eq(receipt.planned_fire, 120, "the receipt records the accepted allocation")
+	t.eq(receipt.emitted_fire, 0, "queued rounds are not counted as emitted")
+	turret._physics_process(MatchClock.STEP_SECONDS)
+	t.eq(receipt.emitted, {standard: 1}, "a real turret emission updates the per-type receipt")
+	t.eq(receipt.emitted_fire, 1, "emitted firepower uses the projectile cost")
+	t.that(main.set_mixed_ammo_recipe(defense), "another recipe can be selected during a burst")
+	t.that(not main.set_mixed_ammo_recipe(-1), "invalid recipe leaves the valid selection in place")
+	main._on_chamber_release_requested(BLUE, 12, chamber)
+	t.eq(main.runtime.mixed_volley_receipts[BLUE].planned, planned, "a duplicate while busy cannot overwrite the receipt")
+	for step in range(220):
+		turret._physics_process(MatchClock.STEP_SECONDS)
+	t.eq([receipt.recipe, receipt.planned, receipt.emitted, receipt.emitted_fire], [balanced, planned, planned, 120],
+		"a mid-burst recipe change cannot alter the queued or emitted distribution")
+	t.eq(pool.get_active_count(), WeaponRuleset.total_shots(planned), "the receipt agrees with every spawned projectile")
+
+	main._on_chamber_release_requested(BLUE, 60, chamber)
+	receipt = main.runtime.mixed_volley_receipts[BLUE]
+	t.eq(receipt.recipe, defense, "the new recipe is used for the next burst")
+	t.eq(receipt.planned.get(interceptor), 9, "defense allocates 36 of 60 points to interceptors")
+	turret._physics_process(MatchClock.STEP_SECONDS)
+	var unspent := turret.remaining_firepower()
+	chamber.cancel_current_burst_with_refund(0.5)
+	t.eq(chamber.pending_count, floori(unspent * 0.5), "cancelling the burst refunds half the actual unspent fire")
+	t.eq(receipt.planned_fire - receipt.emitted_fire, unspent, "the receipt preserves planned and emitted counts after cancellation")
+	t.eq(cfg.mixed_ammo_recipe, defense, "cancellation does not reset the next recipe")
+
+	main._start_game(40, true, false)
+	t.eq(main.runtime.match_config.mixed_ammo_recipe, balanced, "a fresh match resets the recipe")
+	t.that(main.runtime.mixed_volley_receipts.is_empty(), "a fresh match clears previous receipts")
 
 func _spawn(pool: BulletPool, field: Battlefield, faction: int, position: Vector2, direction: Vector2, type_id: int = WeaponRuleset.BulletType.STANDARD) -> Bullet:
 	return pool.spawn_bullet(faction, field.to_global(position), direction, field, {}, type_id)

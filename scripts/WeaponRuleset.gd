@@ -15,6 +15,18 @@ enum BulletType {
 	HOMING,
 }
 
+enum MixedRecipe { BALANCED, SIEGE, DEFENSE, STANDARD_ONLY }
+
+const MIXED_RECIPE_NAMES := ["均衡", "攻坚", "防守", "普通弹对照"]
+const BULLET_NAMES := ["普通", "高速", "穿透", "重型", "爆炸", "集束", "拦截", "追踪"]
+const MIXED_RECIPE_SHARES := [
+	{BulletType.VELOCITY: 12, BulletType.PIERCING: 12, BulletType.HEAVY: 12, BulletType.EXPLOSIVE: 12,
+		BulletType.CLUSTER: 12, BulletType.INTERCEPTOR: 12, BulletType.HOMING: 12},
+	{BulletType.PIERCING: 25, BulletType.HEAVY: 25, BulletType.EXPLOSIVE: 25, BulletType.HOMING: 15},
+	{BulletType.VELOCITY: 15, BulletType.CLUSTER: 10, BulletType.INTERCEPTOR: 60},
+	{},
+]
+
 const CLASSIC_ID: String = "standard"
 const COLLISION_LAB_ID: String = "collision_lab"
 const VELOCITY_LAB_ID: String = "velocity_lab"
@@ -24,7 +36,8 @@ const EXPLOSIVE_LAB_ID: String = "explosive_lab"
 const CLUSTER_LAB_ID: String = "cluster_lab"
 const INTERCEPTOR_LAB_ID: String = "interceptor_lab"
 const HOMING_LAB_ID: String = "homing_lab"
-const KNOWN_IDS: Array[String] = [CLASSIC_ID, COLLISION_LAB_ID, VELOCITY_LAB_ID, HEAVY_LAB_ID, PIERCING_LAB_ID, EXPLOSIVE_LAB_ID, CLUSTER_LAB_ID, INTERCEPTOR_LAB_ID, HOMING_LAB_ID]
+const MIXED_LAB_ID: String = "mixed_lab"
+const KNOWN_IDS: Array[String] = [CLASSIC_ID, COLLISION_LAB_ID, VELOCITY_LAB_ID, HEAVY_LAB_ID, PIERCING_LAB_ID, EXPLOSIVE_LAB_ID, CLUSTER_LAB_ID, INTERCEPTOR_LAB_ID, HOMING_LAB_ID, MIXED_LAB_ID]
 
 const DEFAULT_COSTS: Dictionary = {
 	BulletType.STANDARD: 1,
@@ -69,6 +82,10 @@ static func for_id(ruleset_id: String) -> WeaponRuleset:
 	elif ruleset_id == HOMING_LAB_ID:
 		ruleset.unlocked_types.append(BulletType.HOMING)
 		ruleset.default_shares[BulletType.HOMING] = 100
+	elif ruleset_id == MIXED_LAB_ID:
+		ruleset = with_unlocked(BulletType.values())
+		ruleset.projectile_collision = true
+		ruleset.set_mixed_recipe(MixedRecipe.BALANCED)
 	return ruleset
 
 static func with_unlocked(types: Array) -> WeaponRuleset:
@@ -88,6 +105,18 @@ static func total_shots(volley: Dictionary) -> int:
 	var total: int = 0
 	for count in volley.values():
 		total += int(count)
+	return total
+
+func set_mixed_recipe(recipe: int) -> bool:
+	if recipe < 0 or recipe >= MIXED_RECIPE_SHARES.size():
+		return false
+	default_shares = MIXED_RECIPE_SHARES[recipe].duplicate()
+	return true
+
+func fire_cost(volley: Dictionary) -> int:
+	var total := 0
+	for type_id in volley:
+		total += cost_of(int(type_id)) * int(volley[type_id])
 	return total
 
 func is_unlocked(type_id: int) -> bool:

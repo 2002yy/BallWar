@@ -169,6 +169,7 @@ var explosive_lab_enabled: bool = false
 var cluster_lab_enabled: bool = false
 var interceptor_lab_enabled: bool = false
 var homing_lab_enabled: bool = false
+var mixed_lab_enabled: bool = false
 var _construction_faction: int = -1
 var _construction_preview: ConstructionPreview
 var _construction_touch_cell := Vector2i(-1, -1)
@@ -259,7 +260,8 @@ func _ready() -> void:
 	cluster_lab_enabled = dev_speed != null and args.has("--cluster-lab")
 	interceptor_lab_enabled = dev_speed != null and args.has("--interceptor-lab")
 	homing_lab_enabled = dev_speed != null and args.has("--homing-lab")
-	collision_lab_enabled = heavy_lab_enabled or velocity_lab_enabled or piercing_lab_enabled or explosive_lab_enabled or cluster_lab_enabled or interceptor_lab_enabled or homing_lab_enabled or (dev_speed != null and args.has("--collision-lab"))
+	mixed_lab_enabled = dev_speed != null and args.has("--mixed-ammo-lab")
+	collision_lab_enabled = heavy_lab_enabled or velocity_lab_enabled or piercing_lab_enabled or explosive_lab_enabled or cluster_lab_enabled or interceptor_lab_enabled or homing_lab_enabled or mixed_lab_enabled or (dev_speed != null and args.has("--collision-lab"))
 	breach_lab_enabled = OS.is_debug_build() and args.has("--breach-lab")
 	fortress_lab_enabled = breach_lab_enabled or (OS.is_debug_build() and args.has("--fortress-lab"))
 	facility_lab_enabled = fortress_lab_enabled or (OS.is_debug_build() and args.has("--facility-lab"))
@@ -282,7 +284,11 @@ func _ready() -> void:
 	if collision_lab_enabled:
 		_prepare_lab_match()
 		_start_game(selected_grid_size, true, false)
-		if homing_lab_enabled:
+		if mixed_lab_enabled:
+			if args.has("--mixed-ammo-fixture"):
+				_launch_mixed_ammo_demo()
+			_show_center_banner("混合弹种实验", "按 F8 切换火力配方和查看发射明细", Color(0.74, 0.92, 0.22), true)
+		elif homing_lab_enabled:
 			if args.has("--homing-fixture"):
 				_launch_homing_demo()
 			else:
@@ -364,6 +370,10 @@ func _prepare_lab_match() -> void:
 	if match_seed < 0:
 		match_seed = 7341
 	selected_palette_name = "经典"
+
+func _launch_mixed_ammo_demo() -> void:
+	for faction in [GameConfig.Faction.BLUE, GameConfig.Faction.RED]:
+		_on_chamber_release_requested(faction, 120, runtime.chambers[faction])
 
 func _launch_homing_demo() -> void:
 	var field: Battlefield = runtime.battlefield
@@ -661,7 +671,9 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 		match_config.map_id = MatchConfig.BREACH_FORTRESS_ID if breach_lab_enabled else MatchConfig.CENTRAL_FORTRESS_ID
 	if collision_lab_enabled and (homing_lab_enabled or match_config.map_id == MatchConfig.CLASSIC_MAP_ID):
 		match_config.weapon_ruleset_id = WeaponRuleset.COLLISION_LAB_ID
-		if homing_lab_enabled:
+		if mixed_lab_enabled:
+			match_config.weapon_ruleset_id = WeaponRuleset.MIXED_LAB_ID
+		elif homing_lab_enabled:
 			match_config.weapon_ruleset_id = WeaponRuleset.HOMING_LAB_ID
 		elif interceptor_lab_enabled:
 			match_config.weapon_ruleset_id = WeaponRuleset.INTERCEPTOR_LAB_ID
@@ -788,6 +800,8 @@ func _create_turrets() -> void:
 		var t = runtime.turrets[fid]
 		if t == null or not is_instance_valid(t):
 			continue
+		if mixed_lab_enabled:
+			t.projectile_emitted.connect(_record_mixed_projectile)
 		if t.has_signal("destroyed"):
 			var cb: Callable = Callable(self, "_on_turret_destroyed_sfx")
 			if not t.destroyed.is_connected(cb):
@@ -1107,19 +1121,45 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> void:
 				chamber.set_locked(false)
 				return
 			chamber.set_linked_turret(turret)
+		if mixed_lab_enabled and not turret.can_accept_burst():
+			return
 		# The chamber lock shows queued shots. A refund uses the unspent firepower cost.
-		var volley: Dictionary = _build_volley(int(bullet_count))
+		var fire := int(bullet_count)
+		if mixed_lab_enabled:
+			fire = clampi(fire, 0, GameConfig.get_max_pending_count())
+		var volley: Dictionary = _build_volley(fire)
 		var shot_count: int = WeaponRuleset.total_shots(volley)
 		if shot_count <= 0:
 			chamber.set_locked(false)
 			_refresh_add_ball_button(faction_id)
 			return
+		if mixed_lab_enabled:
+			runtime.mixed_volley_receipts[faction_id] = {
+				"recipe": runtime.match_config.mixed_ammo_recipe, "planned": volley.duplicate(),
+				"planned_fire": runtime.match_config.weapon_ruleset.fire_cost(volley),
+				"emitted": {}, "emitted_fire": 0,
+			}
 		chamber.start_locked(shot_count)
 		_refresh_add_ball_button(faction_id)
 		if shot_count > int(volley.get(WeaponRuleset.BulletType.STANDARD, 0)):
 			turret.fire_volley(volley)
 		else:
 			turret.fire_burst(shot_count)
+
+func set_mixed_ammo_recipe(recipe: int) -> bool:
+	if is_game_over or runtime.match_config == null or runtime.match_config.weapon_ruleset_id != WeaponRuleset.MIXED_LAB_ID:
+		return false
+	if not runtime.match_config.weapon_ruleset.set_mixed_recipe(recipe):
+		return false
+	runtime.match_config.mixed_ammo_recipe = recipe
+	return true
+
+func _record_mixed_projectile(faction_id: int, type_id: int) -> void:
+	var receipt: Dictionary = runtime.mixed_volley_receipts.get(faction_id, {})
+	if receipt.is_empty():
+		return
+	receipt.emitted[type_id] = int(receipt.emitted.get(type_id, 0)) + 1
+	receipt.emitted_fire += runtime.match_config.weapon_ruleset.cost_of(type_id)
 
 func _build_volley(fire: int) -> Dictionary:
 	if runtime.match_config != null and runtime.match_config.has_method("allocate_volley"):

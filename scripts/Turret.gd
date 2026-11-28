@@ -10,6 +10,7 @@ signal destroyed(faction_id)
 signal damaged(faction_id, amount)
 signal burst_lock_changed(faction_id, locked)
 signal burst_progress(faction_id, remaining)
+signal projectile_emitted(faction_id: int, type_id: int)
 signal neutral_claim_requested(turret: Turret, faction_id: int)
 
 const NEUTRAL_FACTION: int = -1
@@ -141,12 +142,11 @@ func fire_volley(volley: Dictionary) -> void:
 	if not types.is_empty():
 		_start_burst(types.size(), types)
 
+func can_accept_burst() -> bool:
+	return not is_destroyed and is_instance_valid(battlefield) and is_instance_valid(bullet_container) and burst_remaining == 0
+
 func _start_burst(count: int, types: Array[int]) -> void:
-	if is_destroyed:
-		return
-	if battlefield == null or bullet_container == null:
-		return
-	if burst_remaining > 0:
+	if not can_accept_burst():
 		return
 
 	_burst_types = types
@@ -289,7 +289,9 @@ func _spawn_bullet() -> void:
 	if burst_index < _burst_types.size():
 		type_id = _burst_types[burst_index]
 	if bullet_container is BulletPool:
-		bullet_container.spawn_bullet(faction_id, spawn_position, shot_direction, battlefield, all_turrets, type_id)
+		var bullet: Bullet = bullet_container.spawn_bullet(faction_id, spawn_position, shot_direction, battlefield, all_turrets, type_id)
+		if is_instance_valid(bullet):
+			projectile_emitted.emit(faction_id, bullet.type_id)
 	elif _bullet_container_can_spawn:
 		bullet_container.spawn_bullet(faction_id, spawn_position, shot_direction, battlefield, all_turrets)
 	else:
