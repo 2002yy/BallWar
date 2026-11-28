@@ -5,13 +5,14 @@ Role: packaging and release checklist / 打包与发布检查清单
 ## Prerequisites / 前置
 
 - Use the engine version pinned in [CI](../.github/workflows/test.yml) (currently Godot 4.7.1-stable) and matching export templates, not 4.6 templates.
-- Build from a dedicated clean checkout of the exact commit to be released. Do not clean or reset a developer's working directory.
+- Build from a dedicated clean checkout of the exact commit to be released. Use a fresh user-data profile for package smoke tests; never overwrite existing player saves. Do not clean or reset a developer's working directory.
 - Android SDK/JDK and signing configuration as described in [ANDROID_EXPORT.md](ANDROID_EXPORT.md).
 - GitHub CLI (`gh`) for release creation; no signing credentials in Git.
 
 ## 1. Freeze the release candidate / 冻结候选版本
 
 - Record the commit SHA, Godot version and intended tag.
+- At main@61b80a5 the project version is 2.1.11.1, Android version/name is 2.1.11, and Android version/code is 1. These are not an approved new release identity.
 - Align `project.godot` application version, Android `version/name`, and Windows product/file version (if set) with the intended release. Android `version/code` must increase relative to the previously distributed APK when publishing an update. Verify the installed package/signing identity before selecting the next code; do not infer it from the Git tag.
 - Update CHANGELOG and download references as appropriate. Do not advertise packages that have not been uploaded.
 - Require all current correctness runners in CI to pass at the release commit (see [TESTING.md](TESTING.md)). CI is a source-level gate, not an exported-binary smoke test.
@@ -34,6 +35,7 @@ if ($LASTEXITCODE -ne 0) { throw "Import failed" }
 if ($LASTEXITCODE -ne 0) { throw "Windows export failed" }
 foreach ($file in @("BallWar.exe", "BallWar.pck")) {
     if (-not (Test-Path (Join-Path $win $file) -PathType Leaf)) { throw "Missing $file" }
+    if ((Get-Item (Join-Path $win $file)).Length -le 0) { throw "Empty $file" }
 }
 Compress-Archive -Path (Join-Path $win "*") -DestinationPath (Join-Path $out "BallWar_v$version.zip") -ErrorAction Stop
 ```
@@ -44,14 +46,14 @@ Review export logs for errors even if the process exits successfully. Extract th
 
 Run the existing texture-compression preflight, then follow [ANDROID_EXPORT.md](ANDROID_EXPORT.md).
 
-The checked-in preset currently has `package/signed=false`; a successful export alone is not evidence of an installable APK. Configure signing locally, verify the exported signature and manifest, and test installation. Label debug/trial builds accordingly. Do not distribute an unsigned APK as an installable release.
+The checked-in preset currently has `package/signed=false`; a successful export alone is not evidence of an installable APK. Configure signing locally in the dedicated checkout, record the non-secret signing-related preset overrides separately from the source SHA, verify the exported signature and manifest, and test installation. Label debug/trial builds accordingly. Do not distribute an unsigned APK as an installable release.
 
 ## 4. Verify the actual packages / 验收实际构建
 
 - Windows: extract, launch, start a match, pause/resume, save/continue, return to menu, exit.
 - Android: verify signature, package ID, version name/code and ABI; install and launch on a real supported device, check landscape/touch, start a match, pause/resume and save/continue. Test upgrade from the last distributed APK if claiming upgrade compatibility; never delete player data merely to make an upgrade pass.
 - Record the tested SHA, build mode, engine version, device/OS, test results and any untested cases.
-- Inspect export contents for unwanted developer fixtures or archived assets. Do not remove resources blindly.
+- Both checked-in presets use all_resources with empty exclusion filters. Inspect export contents for unwanted developer fixtures or archived assets. Do not remove resources blindly.
 - Record SHA-256 for the exact uploaded ZIP/APK (PowerShell: `Get-FileHash -Algorithm SHA256 <file>`).
 - Do not mark a target passed if only the source tests or export command ran.
 
