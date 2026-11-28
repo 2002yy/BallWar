@@ -299,6 +299,13 @@ func _capture_loop(max_ticks: int) -> void:
 				break
 			_main._save_and_exit_to_menu()
 			_main._continue_saved_game()
+			# 恢复屏障会冻结若干帧；先让 Main 进入屏障，再等它解除，
+			# 这样记录的仍是同一个模拟边界。
+			await physics_frame
+			var guard: int = 0
+			while _main.has_method("is_simulation_frozen") and bool(_main.is_simulation_frozen()) and guard < 600:
+				await physics_frame
+				guard += 1
 			_resumed = true
 		_record_tick()
 		if _main.is_game_over:

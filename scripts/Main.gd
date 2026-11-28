@@ -1010,6 +1010,9 @@ func _process_pending_bullet_restore() -> void:
 			runtime.bullet_pool.add_child(bullet)
 
 func _save_game_progress() -> Dictionary:
+	if _restore_barrier_active or bullet_restore_queue.pending_count() > 0:
+		# 恢复未完成时存档只会写出半个战场，不能覆盖已有的有效存档。
+		return {"ok": false, "error_message": "恢复尚未完成，暂不能保存"}
 	var result: Dictionary = SaveFlowController.write_game_progress_result(
 		selected_save_slot,
 		SAVE_PATH_TEMPLATE,

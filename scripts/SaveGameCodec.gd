@@ -216,9 +216,13 @@ static func collect_control_ball_states(chamber) -> Array:
 
 static func validate_bullet_serials_for_version(payload: Dictionary) -> Dictionary:
 	var bullets = payload.get("bullets", [])
-	if not (bullets is Array) or (bullets as Array).is_empty():
-		return {"ok": true}
+	var has_bullets: bool = bullets is Array and not (bullets as Array).is_empty()
 	var version: String = str(payload.get("save_version", ""))
+	if not has_bullets:
+		# 空战场也要校验序号计数器：它是模拟状态，不能因为列表为空就跳过。
+		if version.begins_with("1.9") or version.begins_with("2.0") or version.begins_with("2.1"):
+			return {"ok": true}
+		return _validate_next_spawn_serial(payload, 0)
 	if version.begins_with("1.9") or version.begins_with("2.0") or version.begins_with("2.1"):
 		return {"ok": true}  # 旧档没有序号，走显式迁移
 	var seen: Dictionary = {}
@@ -239,9 +243,23 @@ static func validate_bullet_serials_for_version(payload: Dictionary) -> Dictiona
 	var next_serial: int = int(payload.get("next_spawn_serial", 0))
 	if next_serial <= 0:
 		return {"ok": false, "error": "next_spawn_serial missing or invalid"}
+	var max_serial: int = 0
 	for serial_number in seen.keys():
+		max_serial = maxi(max_serial, int(serial_number))
 		if int(serial_number) >= next_serial:
 			return {"ok": false, "error": "next_spawn_serial does not advance past %d" % int(serial_number)}
+	return {"ok": true}
+
+
+static func _validate_next_spawn_serial(payload: Dictionary, min_required: int) -> Dictionary:
+	var raw = payload.get("next_spawn_serial", null)
+	if not (raw is int or raw is float):
+		return {"ok": false, "error": "next_spawn_serial missing or not numeric"}
+	var next_serial: int = int(raw)
+	if float(next_serial) != float(raw):
+		return {"ok": false, "error": "next_spawn_serial must be integral"}
+	if next_serial <= 0 or next_serial < min_required:
+		return {"ok": false, "error": "next_spawn_serial out of range"}
 	return {"ok": true}
 
 
@@ -304,6 +322,7 @@ static func collect_bullet_states(bullet_container) -> Array:
 				"last_cell": vec2i_to_arr(node.last_cell),
 				"trail_points": trail,
 				"spawn_serial": int(node.spawn_serial),
+				"turret_hit_check_timer": node.turret_hit_check_timer,
 			}
 			if has_field:
 				entry["position_space"] = BULLET_BATTLEFIELD_SPACE
