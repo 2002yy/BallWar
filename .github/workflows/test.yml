@@ -66,6 +66,7 @@ jobs:
             scripts: |
               SmokeTestRunner.gd
               MatchRandomTestRunner.gd
+              BulletStepOrderTestRunner.gd
               StartMenuSceneTestRunner.gd
               GameHUDSceneTestRunner.gd
               EventRouletteSceneTestRunner.gd
@@ -74,7 +75,9 @@ jobs:
             scripts: |
               GameStateCoordinatorTestRunner.gd
               SaveFlowControllerTestRunner.gd
+              SaveBitExactnessTestRunner.gd
               RestorePlanTestRunner.gd
+              RestoreLifecycleTestRunner.gd
               IntegrationTestRunner.gd
               LayoutSanityTestRunner.gd
               SettingsAndResultTestRunner.gd

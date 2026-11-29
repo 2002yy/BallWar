@@ -1,12 +1,19 @@
 extends RefCounted
 class_name SaveGameCodec
 
-const SUPPORTED_SAVE_MAJOR_PREFIXES: Array[String] = ["1.9", "2.0", "2.1"]
-const SAVE_SCHEMA_VERSION: String = "2.1.0"
+const SUPPORTED_SAVE_MAJOR_PREFIXES: Array[String] = ["1.9", "2.0", "2.1", "2.2"]
+const SAVE_SCHEMA_VERSION: String = "2.2.0"
 const BULLET_BATTLEFIELD_SPACE: String = "battlefield"
 const CURRENT_SAVE_VERSION: String = SAVE_SCHEMA_VERSION
 const MAX_RESTORE_CONTROL_BALLS: int = 8
+# 事件重转：超过上限后再重转一次才短路，实际可达 3。
+const MAX_EVENT_REROLL_COUNT: int = 3
+# 普通 JSON 数字能精确表示的最大整数是 2^53；序号超过它就无法再保证
+# 跨解析器逐位一致，也离 int64 自增上界太近。2^53 是包含上界。
+const MAX_SPAWN_SERIAL: int = 1 << 53
 const PAYLOAD_HASH_KEY: String = "payload_hash"
+const FLOAT_MARKER_KEY: String = "__f64"
+const INT_MARKER_KEY: String = "__i64"
 const INTEGRITY_STATUS_MISSING: String = "missing"
 const INTEGRITY_STATUS_VALID: String = "valid"
 const INTEGRITY_STATUS_MISMATCH: String = "mismatch"
@@ -101,6 +108,94 @@ static func get_release_ball_index(chamber) -> int:
 			return i
 	return -1
 
+static func float_to_text(value: float) -> String:
+	# 逐位保存 float64：var_to_str + to_float 仍可能差 1 ULP。
+	return var_to_bytes(value).hex_encode()
+
+
+# Godot 的 JSON 写出/解析不能保证 float64 逐位往返（1/60 这类值会偏 1 ULP，
+# full_precision 也一样），解析器还会把所有数字读成 float、让超过 2^53 的
+# int64 丢失低位。模拟状态必须逐位一致，所以浮点和整数都通过标记对象承载。
+static func encode_exact_values(value):
+	if value is float:
+		return {FLOAT_MARKER_KEY: var_to_bytes(value).hex_encode()}
+	if value is int:
+		return {INT_MARKER_KEY: str(value)}
+	if value is Dictionary:
+		var encoded: Dictionary = {}
+		for key in value.keys():
+			encoded[key] = encode_exact_values(value[key])
+		return encoded
+	if value is Array:
+		var encoded_array: Array = []
+		encoded_array.resize(value.size())
+		for i in range(value.size()):
+			encoded_array[i] = encode_exact_values(value[i])
+		return encoded_array
+	return value
+
+
+static func decode_exact_values(value, errors: Array = []):
+	if value is Dictionary:
+		if value.size() == 1 and value.has(FLOAT_MARKER_KEY):
+			var decoded_float = hex_to_float_or_null(str(value[FLOAT_MARKER_KEY]))
+			if decoded_float == null:
+				errors.append("float:%s" % str(value[FLOAT_MARKER_KEY]))
+				return 0.0
+			return decoded_float
+		if value.size() == 1 and value.has(INT_MARKER_KEY):
+			var int_text: String = str(value[INT_MARKER_KEY])
+			if not int_text.is_valid_int():
+				errors.append("int:%s" % int_text)
+				return 0
+			return int(int_text)
+		var decoded: Dictionary = {}
+		for key in value.keys():
+			decoded[key] = decode_exact_values(value[key], errors)
+		return decoded
+	if value is Array:
+		var decoded_array: Array = []
+		decoded_array.resize(value.size())
+		for i in range(value.size()):
+			decoded_array[i] = decode_exact_values(value[i], errors)
+		return decoded_array
+	return value
+
+
+static func hex_to_float_or_null(text: String):
+	if not _is_hex_string(text):
+		return null
+	var bytes: PackedByteArray = text.hex_decode()
+	if bytes.is_empty():
+		return null
+	var value = bytes_to_var(bytes)
+	return value if value is float else null
+
+
+static func _is_hex_string(text: String) -> bool:
+	if text.is_empty() or text.length() % 2 != 0:
+		return false
+	for i in range(text.length()):
+		var c: int = text.unicode_at(i)
+		var is_digit: bool = c >= 48 and c <= 57
+		var is_lower: bool = c >= 97 and c <= 102
+		var is_upper: bool = c >= 65 and c <= 70
+		if not (is_digit or is_lower or is_upper):
+			return false
+	return true
+
+
+static func hex_to_float(text: String, fallback: float = 0.0) -> float:
+	var value = hex_to_float_or_null(text)
+	return float(value) if value != null else fallback
+
+
+static func text_to_float(text: String, fallback: float) -> float:
+	if text.is_empty():
+		return fallback
+	return hex_to_float(text, fallback)
+
+
 static func collect_control_ball_states(chamber) -> Array:
 	var result: Array = []
 	if chamber == null:
@@ -109,13 +204,207 @@ static func collect_control_ball_states(chamber) -> Array:
 	for ball in chamber.balls:
 		if ball == null or not is_instance_valid(ball):
 			continue
+		var stuck: Dictionary = chamber.stuck_states.get(ball.get_instance_id(), {}) if chamber.stuck_states != null else {}
 		result.append({
 			"position": vec2_to_arr(ball.position),
 			"velocity": vec2_to_arr(ball.velocity),
 			"radius": ball.radius,
 			"stay_time": chamber.get_ball_stay_time(ball),
+			"stay_time_text": float_to_text(float(chamber.get_ball_stay_time(ball))),
+			"stuck_state": {
+				"pos": vec2_to_arr(stuck.get("pos", Vector2.ZERO)),
+				"time": float(stuck.get("time", 0.0)),
+				"y": float(stuck.get("y", 0.0)),
+			},
 		})
+		if OS.get_environment("BALLWAR_T21_TRACE") == "1":
+			print("[T21P1] ball=%d bits=%s value=%s" % [
+				result.size() - 1,
+				float_to_text(float(chamber.get_ball_stay_time(ball))),
+				String.num(float(chamber.get_ball_stay_time(ball)), 17),
+			])
 	return result
+
+static func validate_bullet_serials_for_version(payload: Dictionary) -> Dictionary:
+	var version: String = str(payload.get("save_version", ""))
+	var is_modern: bool = version.begins_with("2.2")
+	var bullets = payload.get("bullets", null)
+	if is_modern and not (bullets is Array):
+		return {"ok": false, "error": "bullets missing or not an array"}
+	if not (bullets is Array) or (bullets as Array).is_empty():
+		# 空战场也要校验序号计数器：它是模拟状态，不能因为列表为空就跳过。
+		if version.begins_with("1.9") or version.begins_with("2.0") or version.begins_with("2.1"):
+			return {"ok": true}
+		return _validate_next_spawn_serial(payload, 1)
+	if version.begins_with("1.9") or version.begins_with("2.0") or version.begins_with("2.1"):
+		return {"ok": true}  # 旧档没有序号，走显式迁移
+	var seen: Dictionary = {}
+	for entry in bullets:
+		if not (entry is Dictionary):
+			return {"ok": false, "error": "bullet entry is not a dictionary"}
+		var serial = entry.get("spawn_serial", null)
+		if not (serial is int or serial is float):
+			return {"ok": false, "error": "spawn_serial missing or not numeric"}
+		if serial is float and not is_finite(float(serial)):
+			return {"ok": false, "error": "spawn_serial must be finite"}
+		var serial_number: int = int(serial)
+		if float(serial_number) != float(serial):
+			return {"ok": false, "error": "spawn_serial must be integral"}
+		if serial_number <= 0 or serial_number > MAX_SPAWN_SERIAL:
+			return {"ok": false, "error": "spawn_serial out of range"}
+		if seen.has(serial_number):
+			return {"ok": false, "error": "duplicate spawn_serial %d" % serial_number}
+		seen[serial_number] = true
+	var max_serial: int = 0
+	for serial_number in seen.keys():
+		max_serial = maxi(max_serial, int(serial_number))
+	var next_check: Dictionary = _validate_next_spawn_serial(payload, max_serial + 1)
+	if not bool(next_check.get("ok", false)):
+		return next_check
+	var typed_next: int = int(next_check.get("value", 0))
+	if typed_next <= max_serial:
+		return {"ok": false, "error": "next_spawn_serial does not advance past %d" % max_serial}
+	return {"ok": true}
+
+
+static func _validate_next_spawn_serial(payload: Dictionary, min_required: int) -> Dictionary:
+	# 先查类型再转 int：字符串 "6001" 或字典不能被 int() 静默接受。
+	var raw = payload.get("next_spawn_serial", null)
+	if not (raw is int or raw is float):
+		return {"ok": false, "error": "next_spawn_serial missing or not numeric"}
+	if raw is float and not is_finite(float(raw)):
+		return {"ok": false, "error": "next_spawn_serial must be finite"}
+	var next_serial: int = int(raw)
+	if float(next_serial) != float(raw):
+		return {"ok": false, "error": "next_spawn_serial must be integral"}
+	if next_serial <= 0 or next_serial > MAX_SPAWN_SERIAL or next_serial < min_required:
+		return {"ok": false, "error": "next_spawn_serial out of range"}
+	return {"ok": true, "value": next_serial}
+
+
+static func validate_bullet_capacity_for_version(payload: Dictionary) -> Dictionary:
+	# 2.2 存档的炮弹数不能超过它自己声明的画质容量；旧档保留历史截断行为。
+	var version: String = str(payload.get("save_version", ""))
+	if not version.begins_with("2.2"):
+		return {"ok": true}
+	var bullets = payload.get("bullets", null)
+	if not (bullets is Array):
+		return {"ok": false, "error": "bullets missing or not an array"}
+	var quality_name: String = str(payload.get("quality_name", GameConfig.QUALITY_MEDIUM))
+	var capacity: int = GameConfig.get_max_active_bullets_for_quality(quality_name)
+	if (bullets as Array).size() > capacity:
+		return {
+			"ok": false,
+			"error": "bullet count %d exceeds %s capacity %d" % [(bullets as Array).size(), quality_name, capacity],
+		}
+	return {"ok": true}
+
+
+const EVENT_EFFECT_NAMES: Array[String] = ["reroll", "bonus_10", "x2", "x3", "add_ball", "jam"]
+
+
+static func validate_event_state_for_version(payload: Dictionary) -> Dictionary:
+	var version: String = str(payload.get("save_version", ""))
+	if not version.begins_with("2.2"):
+		return {"ok": true}
+	var raw_event = payload.get("event_state", null)
+	if not (raw_event is Dictionary):
+		return {"ok": false, "error": "event_state missing or not a dictionary"}
+	var event_state: Dictionary = raw_event
+	if not (event_state.get("event_history", []) is Array):
+		return {"ok": false, "error": "event_history must be an array"}
+	# 普通倒计时和展示倒计时都是模拟计时器：必须有限且非负，缺失也不放行。
+	var next_left = event_state.get("next_event_time_left", 0.0)
+	if not (next_left is int or next_left is float) or not is_finite(float(next_left)) or float(next_left) < 0.0:
+		return {"ok": false, "error": "next_event_time_left invalid"}
+	var interval = event_state.get("current_event_interval", 0.0)
+	if not (interval is int or interval is float) or not is_finite(float(interval)) or float(interval) < 0.0:
+		return {"ok": false, "error": "current_event_interval invalid"}
+	var reroll_raw = event_state.get("reroll_count", 0)
+	if not (reroll_raw is int or reroll_raw is float):
+		return {"ok": false, "error": "reroll_count must be numeric"}
+	var reroll_count: int = int(reroll_raw)
+	if float(reroll_count) != float(reroll_raw) or reroll_count < 0 or reroll_count > MAX_EVENT_REROLL_COUNT:
+		return {"ok": false, "error": "reroll_count out of range"}
+	var presenting_raw = event_state.get("is_presenting_event", false)
+	if not (presenting_raw is bool):
+		return {"ok": false, "error": "is_presenting_event must be a boolean"}
+	if not bool(presenting_raw):
+		# 未展示时仍拒绝残留的待生效 payload，避免恢复出两个互相矛盾的来源。
+		if event_state.get("pending_event", {}) is Dictionary and not (event_state.get("pending_event", {}) as Dictionary).is_empty():
+			return {"ok": false, "error": "pending payload without presentation"}
+		return {"ok": true}
+	var pending = event_state.get("pending_event", null)
+	if not (pending is Dictionary) or (pending as Dictionary).is_empty():
+		return {"ok": false, "error": "presenting event without a pending payload"}
+	var pending_dict: Dictionary = pending
+	var faction = pending_dict.get("faction_id", -1)
+	if not (faction is int or faction is float):
+		return {"ok": false, "error": "pending faction must be numeric"}
+	var faction_id: int = int(faction)
+	if float(faction_id) != float(faction) or faction_id < 0 or faction_id > 3:
+		return {"ok": false, "error": "pending faction out of range"}
+	var effect: String = str(pending_dict.get("final_effect", ""))
+	if not EVENT_EFFECT_NAMES.has(effect):
+		return {"ok": false, "error": "unknown pending effect '%s'" % effect}
+	if effect == "reroll":
+		return {"ok": false, "error": "pending final effect cannot be reroll"}
+	var raw_sequence = pending_dict.get("effect_sequence", null)
+	if not (raw_sequence is Array) or (raw_sequence as Array).is_empty():
+		return {"ok": false, "error": "effect_sequence must be a non-empty array"}
+	var sequence: Array = raw_sequence
+	for item in sequence:
+		if not (item is String) or not EVENT_EFFECT_NAMES.has(str(item)):
+			return {"ok": false, "error": "effect_sequence contains an unknown effect"}
+	if str(sequence[sequence.size() - 1]) != effect:
+		return {"ok": false, "error": "effect_sequence must end with the final effect"}
+	var cast_left = event_state.get("presentation_time_left", 0.0)
+	if not (cast_left is int or cast_left is float) or float(cast_left) < 0.0 or not is_finite(float(cast_left)):
+		return {"ok": false, "error": "presentation_time_left invalid"}
+	return {"ok": true}
+
+
+static func sort_bullet_states_by_serial(states) -> Dictionary:
+	# 恢复入口一次性校验并按生成序号排序；之后分批加载不会改变次序。
+	var list: Array = states if states is Array else []
+	if list.is_empty():
+		return {"ok": true, "bullets": [], "migrated": false}
+	var has_any_serial: bool = false
+	for entry in list:
+		if entry is Dictionary and entry.has("spawn_serial"):
+			has_any_serial = true
+			break
+	if not has_any_serial:
+		# 旧档迁移：按存档顺序补齐序号，不承诺与旧构建逐 tick 一致。
+		var migrated: Array = []
+		for index in range(list.size()):
+			var copy: Dictionary = (list[index] as Dictionary).duplicate(true) if list[index] is Dictionary else {}
+			copy["spawn_serial"] = index + 1
+			migrated.append(copy)
+		return {"ok": true, "bullets": migrated, "migrated": true}
+
+	var seen: Dictionary = {}
+	var sorted_list: Array = []
+	for entry in list:
+		if not (entry is Dictionary):
+			return {"ok": false, "error": "non-dictionary bullet state", "bullets": []}
+		var serial_value = entry.get("spawn_serial", null)
+		if not (serial_value is int) and not (serial_value is float):
+			return {"ok": false, "error": "spawn_serial missing or not numeric", "bullets": []}
+		if serial_value is float and not is_finite(float(serial_value)):
+			return {"ok": false, "error": "spawn_serial must be finite", "bullets": []}
+		var serial: int = int(serial_value)
+		if float(serial) != float(serial_value):
+			return {"ok": false, "error": "spawn_serial must be integral", "bullets": []}
+		if serial <= 0 or serial > MAX_SPAWN_SERIAL:
+			return {"ok": false, "error": "spawn_serial out of range", "bullets": []}
+		if seen.has(serial):
+			return {"ok": false, "error": "duplicate spawn_serial %d" % serial, "bullets": []}
+		seen[serial] = true
+		sorted_list.append(entry)
+	sorted_list.sort_custom(func(a, b): return int(a.get("spawn_serial", 0)) < int(b.get("spawn_serial", 0)))
+	return {"ok": true, "bullets": sorted_list, "migrated": false}
+
 
 static func collect_bullet_states(bullet_container) -> Array:
 	var result: Array = []
@@ -137,6 +426,8 @@ static func collect_bullet_states(bullet_container) -> Array:
 				"age": node.age,
 				"last_cell": vec2i_to_arr(node.last_cell),
 				"trail_points": trail,
+				"spawn_serial": int(node.spawn_serial),
+				"turret_hit_check_timer": node.turret_hit_check_timer,
 			}
 			if has_field:
 				entry["position_space"] = BULLET_BATTLEFIELD_SPACE
@@ -152,6 +443,18 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	if version == "" or not is_supported_save_version(version):
 		clean["_invalid_reason"] = "存档版本不兼容：%s" % version
 		return clean
+	var is_modern: bool = version.begins_with("2.2")
+	if is_modern:
+		# 2.2 的结构必须严格：非数组、非法序号、非法事件状态都直接失败，
+		# 不能交给后面的清洗逻辑“修”成一个看起来合法的状态。
+		var serial_check: Dictionary = validate_bullet_serials_for_version(clean)
+		if not bool(serial_check.get("ok", false)):
+			clean["_invalid_reason"] = "存档炮弹序号损坏：%s" % str(serial_check.get("error", "unknown"))
+			return clean
+		var event_check: Dictionary = validate_event_state_for_version(clean)
+		if not bool(event_check.get("ok", false)):
+			clean["_invalid_reason"] = "存档事件状态损坏：%s" % str(event_check.get("error", "unknown"))
+			return clean
 
 	if not (str(clean.get("quality_name", GameConfig.QUALITY_MEDIUM)) in GameConfig.get_quality_names()):
 		clean["quality_name"] = GameConfig.QUALITY_MEDIUM
@@ -159,6 +462,12 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	if not (str(clean.get("game_mode_name", GameConfig.GAME_MODE_BASIC)) in GameConfig.get_game_mode_names()):
 		clean["game_mode_name"] = GameConfig.GAME_MODE_BASIC
 	clean["time_limit_minutes"] = clampi(int(clean.get("time_limit_minutes", GameConfig.DEFAULT_TIMED_MODE_MINUTES)), GameConfig.TIMED_MODE_MIN_MINUTES, GameConfig.TIMED_MODE_MAX_MINUTES)
+	clean["match_seed"] = int(clean.get("match_seed", -1))
+	var random_states = clean.get("match_random_states", [])
+	if not (random_states is Array):
+		clean["match_random_states"] = []
+	elif random_states.size() > 32:
+		clean["match_random_states"] = random_states.slice(0, 32)
 
 	var owners = clean.get("owners", [])
 	var grid_size: int = int(clean["grid_size"])
@@ -173,7 +482,16 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 
 	var bullets = clean.get("bullets", [])
 	if bullets is Array:
-		clean["bullets"] = bullets.slice(0, mini(bullets.size(), GameConfig.get_restore_bullet_limit()))
+		# 容量必须取存档自己的画质，否则高画质存档在低画质菜单里会被截断。
+		var capacity_check: Dictionary = validate_bullet_capacity_for_version(clean)
+		if not bool(capacity_check.get("ok", false)):
+			# 2.2 新档超出自身画质容量说明存档与画质字段已经不一致；
+			# 静默截断会少掉炮弹并改变对局结果，必须失败。
+			clean["_invalid_reason"] = "存档炮弹数量超过容量：%s" % str(capacity_check.get("error", "unknown"))
+			return clean
+		var saved_quality: String = str(clean.get("quality_name", GameConfig.get_quality_name()))
+		var bullet_capacity: int = GameConfig.get_max_active_bullets_for_quality(saved_quality)
+		clean["bullets"] = bullets.slice(0, mini(bullets.size(), bullet_capacity))
 	else:
 		clean["bullets"] = []
 
@@ -196,9 +514,29 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 			"current_event_interval": maxf(0.0, float(event_state.get("current_event_interval", 0.0))),
 			"last_event_faction": clampi(int(event_state.get("last_event_faction", -1)), -1, 3),
 			"last_event_effect": str(event_state.get("last_event_effect", "")),
-			"reroll_count": clampi(int(event_state.get("reroll_count", 0)), 0, 2),
+			"reroll_count": clampi(int(event_state.get("reroll_count", 0)), 0, MAX_EVENT_REROLL_COUNT),
 			"event_history": fixed_history,
+			"is_presenting_event": false,
+			"presentation_time_left": 0.0,
+			"pending_event": {},
 		}
+		var pending_state = event_state.get("pending_event", {})
+		if bool(event_state.get("is_presenting_event", false)) and pending_state is Dictionary and not (pending_state as Dictionary).is_empty():
+			var pending_sequence: Array = []
+			for item in (pending_state as Dictionary).get("effect_sequence", []):
+				pending_sequence.append(str(item))
+			var pending_faction_raw = (pending_state as Dictionary).get("faction_id", -1)
+			var pending_faction: int = int(pending_faction_raw) if (pending_faction_raw is int or pending_faction_raw is float) else -1
+			var pending_effect: String = str((pending_state as Dictionary).get("final_effect", ""))
+			# 非法阵营不钳到别的阵营，直接丢掉待生效事件（严格校验已在读取阶段拒绝）。
+			if pending_faction >= 0 and pending_faction <= 3 and pending_effect != "":
+				clean["event_state"]["is_presenting_event"] = true
+				clean["event_state"]["presentation_time_left"] = maxf(0.0, float(event_state.get("presentation_time_left", 0.0)))
+				clean["event_state"]["pending_event"] = {
+					"faction_id": pending_faction,
+					"final_effect": pending_effect,
+					"effect_sequence": pending_sequence,
+				}
 	else:
 		clean["event_state"] = {}
 
@@ -239,6 +577,8 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 							"velocity": ball.get("velocity", []),
 							"radius": maxf(0.0, float(ball.get("radius", 0.0))),
 							"stay_time": maxf(0.0, float(ball.get("stay_time", 0.0))),
+							"stay_time_text": str(ball.get("stay_time_text", "")),
+							"stuck_state": ball.get("stuck_state", {}),
 						})
 				fixed["control_balls"] = clean_balls.slice(0, mini(clean_balls.size(), MAX_RESTORE_CONTROL_BALLS))
 			else:

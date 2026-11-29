@@ -133,7 +133,7 @@ func _measure_projectiles(main) -> Dictionary:
 	pool.clear_active()
 	var projectile: Bullet = pool.spawn_bullet(0, field.to_global(Vector2(60, 130)), Vector2.RIGHT, field, {})
 	for i in range(60):
-		projectile._physics_process(STEP)
+		projectile.step_tick(STEP)
 	var travel: float = field.to_local(projectile.global_position).x - 60.0
 	var cell: Vector2i = field.world_to_cell(projectile.global_position)
 	var turret: Turret = turrets[0]
@@ -158,7 +158,7 @@ func _bounce(main) -> Vector2:
 	var edge: float = field.grid_size * field.cell_size - 1
 	var bullet: Bullet = main.runtime.bullet_pool.spawn_bullet(
 		1, field.to_global(Vector2(edge, 245)), Vector2(1, 0.001), field, {})
-	bullet._physics_process(STEP)
+	bullet.step_tick(STEP)
 	return bullet.direction
 
 

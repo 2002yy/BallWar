@@ -155,6 +155,8 @@ var is_game_over: bool = false
 # Negative keeps the historical behavior (time-based randomization).
 # A non-negative value starts each new match with the same random streams.
 var match_seed: int = -1
+var _continue_match_seed: int = -1
+var _continue_random_states: Array = []
 
 var menu_title_label
 var menu_start_button
@@ -167,6 +169,15 @@ var bullet_restore_queue = BulletRestoreQueueScript.new()
 var perf_debug_update_timer: float = 0.0
 var hud_meta_update_timer: float = 0.0
 var win_check_timer: float = 0.0
+var _restore_barrier_active: bool = false
+var _restore_barrier_lift_pending: bool = false
+var _restore_barrier_previous_mode: int = Node.PROCESS_MODE_PAUSABLE
+# 延迟解除必须绑定发起恢复的那一局：排队中的回调不能解冻下一局。
+var _restore_barrier_token: int = 0
+var _restore_barrier_layer_id: int = 0
+# 诊断用：本批恢复实际跨了几批、建了多少发，供长局与跨画质验收记录。
+var restore_batches_completed: int = 0
+var restore_bullets_created: int = 0
 var dev_speed = null
 const PERF_DEBUG_UPDATE_INTERVAL: float = 0.25
 const HUD_META_UPDATE_INTERVAL: float = 0.25
@@ -284,8 +295,16 @@ func _on_viewport_resized() -> void:
 func _physics_process(_delta: float) -> void:
 	if dev_speed != null:
 		dev_speed.before_simulation_step()
+	if _restore_barrier_active:
+		_run_restore_barrier_frame()
+		return
 	if GameStateCoordinator.should_process_restore_queue(get_tree(), is_game_over, bullet_restore_queue.pending_count()):
-		_process_pending_bullet_restore()
+		_restore_barrier_token += 1
+		_restore_barrier_layer_id = game_layer.get_instance_id() if game_layer != null and is_instance_valid(game_layer) else 0
+		_restore_barrier_active = true
+		_restore_barrier_previous_mode = game_layer.process_mode if game_layer != null and is_instance_valid(game_layer) else Node.PROCESS_MODE_PAUSABLE
+		_run_restore_barrier_frame()
+		return
 
 	if not GameStateCoordinator.should_advance_gameplay(get_tree(), game_layer, is_game_over):
 		return
@@ -401,9 +420,12 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 	GameConfig.set_game_mode_by_name(selected_game_mode_name)
 	GameConfig.set_time_limit_minutes(selected_time_limit_minutes)
 
+	var effective_seed: int = match_seed
+	if _continue_match_seed >= 0:
+		effective_seed = _continue_match_seed
 	var stream_map: Array = MatchRandom.parse_faction_stream_map(
 		OS.get_environment("BALLWAR_RNG_STREAM_MAP"))
-	var match_random := MatchRandom.new(match_seed, stream_map)
+	var match_random := MatchRandom.new(effective_seed, stream_map)
 	if selected_palette_name == "默认随机":
 		GameConfig.set_random_palette(match_random.get_stream(MatchRandom.Stream.PALETTE))
 	else:
@@ -415,7 +437,7 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 	get_tree().paused = false
 	_sync_runtime_context(grid_size)
 	# 对局配置只在开局时快照一次：窗口缩放、UI 重建都不应该重新解释地图与武器规则。
-	runtime.set_match_config(MatchConfig.capture_current(grid_size, match_seed))
+	runtime.set_match_config(MatchConfig.capture_current(grid_size, effective_seed))
 
 	game_layer = Node2D.new()
 	game_layer.name = "GameLayer"
@@ -895,7 +917,11 @@ func reset_menu_preferences() -> void:
 
 func _save_and_exit_to_menu() -> void:
 	if runtime.battlefield != null:
-		_save_game_progress()
+		var save_result: Dictionary = _save_game_progress()
+		if not bool(save_result.get("ok", true)):
+			# 退出是用户明确动作，恢复未完成时只能取消保存；把原因留在菜单上，
+			# 不能让玩家以为进度已经写进去了。
+			pending_menu_status_message = "%s，已退出且保留原有存档" % str(save_result.get("error_message", "保存失败"))
 	_cleanup_game_layer()
 	get_tree().paused = false
 	_create_start_menu()
@@ -912,6 +938,16 @@ func _cleanup_menu() -> void:
 func _cleanup_game_layer() -> void:
 	if dev_speed != null:
 		dev_speed.reset_match()
+	# 屏障状态不能跨局继承，否则新一局会带着上一局的冻结/队列。
+	bullet_restore_queue.reset()
+	_restore_barrier_active = false
+	_restore_barrier_lift_pending = false
+	_restore_barrier_previous_mode = Node.PROCESS_MODE_PAUSABLE
+	# 使任何已排队但未执行的延迟解除失效，不能解冻下一局。
+	_restore_barrier_token += 1
+	_restore_barrier_layer_id = 0
+	restore_batches_completed = 0
+	restore_bullets_created = 0
 	GameStateCoordinator.reset_pause_and_winner_state(_hud_ref("pause_overlay"), _hud_ref("pause_button"), _hud_ref("winner_label"))
 	if game_layer != null:
 		game_layer.process_mode = Node.PROCESS_MODE_DISABLED
@@ -956,19 +992,89 @@ func _clear_bullets() -> void:
 		for node in runtime.bullet_pool.get_children():
 			node.queue_free()
 
-func _restore_bullet_states(states) -> void:
+func _restore_bullet_states(states, saved_quality_name: String = "") -> void:
 	if runtime.bullet_pool == null or runtime.battlefield == null:
+		return
+	if game_layer == null or not is_instance_valid(game_layer):
+		# 没有对局层就没有可冻结/解除的边界，不能把队列留在半激活状态。
+		push_error("[Main] restore requested without a game layer")
+		return
+
+	var ordered: Dictionary = SaveGameCodec.sort_bullet_states_by_serial(states)
+	if not bool(ordered.get("ok", false)):
+		# 恢复入口拒绝非法序号时不能继续清空战场再解冻，否则会把损坏档
+		# 变成一个“合法但少弹”的对局。
+		pending_menu_status_message = "存档炮弹序号无效：%s" % str(ordered.get("error", "unknown"))
+		push_error(pending_menu_status_message)
+		return
+	var ordered_states: Array = ordered.get("bullets", [])
+	# 容量按存档自己的画质算；跨画质续局时当前画质随后会被存档覆盖。
+	var quality_for_capacity: String = saved_quality_name if saved_quality_name != "" else GameConfig.get_quality_name()
+	var restore_limit: int = GameConfig.get_max_active_bullets_for_quality(quality_for_capacity)
+	if ordered_states.size() > restore_limit:
+		pending_menu_status_message = "存档炮弹数量 %d 超过画质 %s 的恢复上限 %d" % [
+			ordered_states.size(), quality_for_capacity, restore_limit
+		]
+		push_error(pending_menu_status_message)
 		return
 
 	_clear_bullets()
-	bullet_restore_queue.load_states(states, GameConfig.get_restore_bullet_limit())
+	# 屏障必须在应用存档的当帧就生效：等 Main 下一次 _physics_process 才冻结，
+	# 会让炮台/控制仓/炮弹先多跑一格。
+	_restore_barrier_token += 1
+	_restore_barrier_layer_id = game_layer.get_instance_id() if game_layer != null and is_instance_valid(game_layer) else 0
+	restore_batches_completed = 0
+	restore_bullets_created = 0
+	if game_layer != null and is_instance_valid(game_layer):
+		_restore_barrier_previous_mode = game_layer.process_mode
+		game_layer.process_mode = Node.PROCESS_MODE_DISABLED
+	_restore_barrier_active = true
+	bullet_restore_queue.load_states(ordered_states, restore_limit)
+
+
+# 恢复屏障：建弹期间冻结整个模拟世界；最后一批完成后空一整帧再放开，
+# 让所有炮弹在同一个模拟边界统一开始推进。
+func _run_restore_barrier_frame() -> void:
+	if game_layer != null and is_instance_valid(game_layer):
+		game_layer.process_mode = Node.PROCESS_MODE_DISABLED
+
+	if bullet_restore_queue.pending_count() > 0:
+		_process_pending_bullet_restore()
+		if bullet_restore_queue.pending_count() > 0:
+			return
+
+	if not _restore_barrier_lift_pending:
+		# 队列已空：进入 RELEASE_PENDING，本帧仍冻结。
+		_restore_barrier_lift_pending = true
+		return
+
+	# 下一帧同样保持冻结，帧末才真正解除；当帧解除会让子树补跑一格。
+	# token + 对局节点身份一起绑定：恢复中被退出/重开时，旧回调自动失效。
+	call_deferred("_release_restore_barrier", _restore_barrier_token, _restore_barrier_layer_id)
+
+
+func _release_restore_barrier(token: int, layer_id: int) -> void:
+	if token != _restore_barrier_token or not _restore_barrier_active:
+		return
+	if layer_id == 0 or game_layer == null or not is_instance_valid(game_layer) or game_layer.get_instance_id() != layer_id:
+		return
+	_restore_barrier_lift_pending = false
+	_restore_barrier_active = false
+	game_layer.process_mode = _restore_barrier_previous_mode
+
+
+func is_simulation_frozen() -> bool:
+	return _restore_barrier_active or get_tree().paused
 
 func _process_pending_bullet_restore() -> void:
 	if runtime.bullet_pool == null or runtime.battlefield == null:
 		bullet_restore_queue.reset()
 		return
 
-	for state in bullet_restore_queue.take_batch(GameConfig.get_restore_per_frame()):
+	var batch: Array = bullet_restore_queue.take_batch(GameConfig.get_restore_per_frame())
+	if not batch.is_empty():
+		restore_batches_completed += 1
+	for state in batch:
 		if not (state is Dictionary):
 			continue
 
@@ -980,8 +1086,13 @@ func _process_pending_bullet_restore() -> void:
 			bullet.restore_from_state(state, runtime.battlefield, runtime.turrets)
 			bullet.activate()
 			runtime.bullet_pool.add_child(bullet)
+		if bullet != null:
+			restore_bullets_created += 1
 
 func _save_game_progress() -> Dictionary:
+	if _restore_barrier_active or bullet_restore_queue.pending_count() > 0:
+		# 恢复未完成时存档只会写出半个战场，不能覆盖已有的有效存档。
+		return {"ok": false, "error_message": "恢复尚未完成，暂不能保存"}
 	var result: Dictionary = SaveFlowController.write_game_progress_result(
 		selected_save_slot,
 		SAVE_PATH_TEMPLATE,
@@ -993,7 +1104,9 @@ func _save_game_progress() -> Dictionary:
 		runtime.event_controller,
 		game_elapsed_time,
 		is_game_over,
-		_hud_ref("winner_label")
+		_hud_ref("winner_label"),
+		runtime.match_random,
+		win_check_timer
 	)
 	if not bool(result.get("ok", false)):
 		pending_menu_status_message = str(result.get("error_message", "保存失败"))
@@ -1056,6 +1169,12 @@ func _apply_saved_state(restore_input) -> void:
 	var restore_plan: RestorePlan = restore_input if restore_input is RestorePlan else RestorePlan.build_from_clean_data(restore_input if restore_input is Dictionary else {})
 	var restore_data: Dictionary = restore_plan.to_restore_dictionary()
 
+	var win_timer_text: String = str(restore_data.get("win_check_timer_text", ""))
+	if restore_data.has("win_check_timer"):
+		# 新存档的数值字段逐位精确；旧存档只有文本，才回退到文本。
+		win_check_timer = float(restore_data.get("win_check_timer", win_check_timer))
+	elif not win_timer_text.is_empty():
+		win_check_timer = SaveGameCodec.text_to_float(win_timer_text, win_check_timer)
 	SaveStateApplier.apply_owners(runtime.battlefield, restore_data, Callable(self, "_on_scores_changed"))
 	SaveStateApplier.apply_factions(
 		runtime.chambers,
@@ -1064,12 +1183,24 @@ func _apply_saved_state(restore_input) -> void:
 		func(chamber): chamber.set_locked(false),
 		Callable(self, "_refresh_add_ball_button")
 	)
+	# 炮台 burst_remaining 已恢复；BulletPool 的队列总量是它的派生缓存，
+	# 必须按恢复后的值重建，否则炮台射击节奏会在续局后换档。
+	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool) and runtime.bullet_pool.has_method("set_tracked_turrets"):
+		runtime.bullet_pool.set_tracked_turrets(runtime.turrets)
+		# 队列总量是节流后的缓存，可能落后于炮台剩余数；有存档值时用存档值。
+		if restore_data.has("bullet_pool_tracked_queue_total"):
+			runtime.bullet_pool.tracked_queue_total = maxi(0, int(restore_data.get("bullet_pool_tracked_queue_total", 0)))
 
 	SaveStateApplier.apply_event_state(runtime.event_controller, {"event_state": restore_plan.event_state})
 
 	_refresh_event_log()
 
-	_restore_bullet_states(restore_plan.bullet_states)
+	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
+		runtime.bullet_pool.next_spawn_serial = maxi(1, int(restore_data.get("next_spawn_serial", 1)))
+	_restore_bullet_states(
+		restore_plan.bullet_states,
+		str(restore_data.get("quality_name", GameConfig.get_quality_name()))
+	)
 
 	is_game_over = SaveStateApplier.apply_game_over_state(restore_plan.game_over_state, _hud_ref("winner_label"))
 	if is_game_over:
@@ -1089,11 +1220,20 @@ func _continue_from_prepared_payload(prepared: Dictionary) -> void:
 func _apply_continue_start_plan(execution_plan: Dictionary, restore_plan: RestorePlan) -> void:
 	var execution_start_values: Dictionary = execution_plan.get("start_values", {})
 	var execution_banner: Dictionary = execution_plan.get("banner", {})
+	var execution_data: Dictionary = execution_plan.get("data", {})
 	SaveFlowController.apply_continue_start_plan(execution_plan, self)
+	_continue_match_seed = int(execution_data.get("match_seed", -1))
+	var saved_states = execution_data.get("match_random_states", [])
+	_continue_random_states = saved_states if saved_states is Array else []
 	_start_game(int(execution_start_values.get("grid_size", 40)), true, false)
 	game_elapsed_time = float(execution_start_values.get("game_elapsed_time", 0.0))
 	_sync_chamber_game_elapsed_time()
 	_apply_saved_state(restore_plan)
+	if runtime.match_random != null and not _continue_random_states.is_empty():
+		if not runtime.match_random.restore_states(_continue_random_states):
+			push_warning("存档中的随机数状态无效，已按当前种子继续")
+	_continue_match_seed = -1
+	_continue_random_states = []
 	_show_center_banner(
 		str(execution_banner.get("title", "领土战争")),
 		str(execution_banner.get("subtitle", "继续作战")),

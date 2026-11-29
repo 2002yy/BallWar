@@ -562,9 +562,11 @@ func _test_write_game_progress(t: TestAssert) -> void:
 		var parsed = JSON.parse_string(file.get_as_text())
 		t.that(parsed is Dictionary, "save file contains dictionary json")
 		if parsed is Dictionary:
-			t.eq(parsed.get("save_slot", -1), 2, "save payload keeps selected slot")
-			t.eq(parsed.get("grid_size", -1), 40, "save payload keeps battlefield grid")
-			t.eq(parsed.get("winner_text", ""), "winner", "save payload keeps winner text")
+			# 文件里的 float / int 是逐位承载的标记对象，断言前先还原一次。
+			var decoded: Dictionary = SaveGameCodec.decode_exact_values(parsed)
+			t.eq(decoded.get("save_slot", -1), 2, "save payload keeps selected slot")
+			t.eq(decoded.get("grid_size", -1), 40, "save payload keeps battlefield grid")
+			t.eq(decoded.get("winner_text", ""), "winner", "save payload keeps winner text")
 			t.that(parsed.has(SaveGameCodec.PAYLOAD_HASH_KEY), "save payload should include integrity hash")
 		file = null
 

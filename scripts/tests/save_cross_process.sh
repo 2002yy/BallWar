@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Cross-process save/continue check.
+#
+# Phase 1 saves at <save_at> seconds and exits the process.
+# Phase 2 is a brand new process that continues that save and keeps the same
+# tick numbering, then both traces are compared against an uninterrupted run.
+#
+# Usage: GODOT_BIN=/path/to/godot save_cross_process.sh [save_at] [total_seconds] [label]
+# Optional: BALLWAR_GODOT_WRAP=<wrapper script> when the local environment needs
+# one (for example a script that injects Windows environment variables).
+set -uo pipefail
+
+SAVE_AT="${1:-20}"
+TOTAL="${2:-150}"
+PREFIX="${3:-xproc}"
+SEED="${BALLWAR_MATCH_SEED:-12345}"
+GODOT_BIN="${GODOT_BIN:?set GODOT_BIN to the Godot executable}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || exit 2
+PROJ="$(cd "$HERE/../.." && pwd)" || exit 2
+OUT_ROOT="${OUT_ROOT:-$(cd "$PROJ/.." && pwd)/determinism_runs}"
+STAMP="$(date +%s)"
+BASE_DIR="$OUT_ROOT/${PREFIX}_base.$STAMP"
+PAIR_DIR="$OUT_ROOT/${PREFIX}_pair.$STAMP"
+
+GO=("$GODOT_BIN")
+if [[ -n "${BALLWAR_GODOT_WRAP:-}" ]]; then
+  GO=(bash "$BALLWAR_GODOT_WRAP" "$GODOT_BIN")
+fi
+
+dir_win() {
+  if out="$(cd "$1" && pwd -W 2>/dev/null)"; then printf '%s' "$out"; else printf '%s' "$1"; fi
+}
+
+run() {
+  local app="$1"; shift
+  local app_win
+  app_win="$(dir_win "$app")"
+  # ISO_APPDATA 供 run-iso.sh 之类的包装脚本注入；APPDATA 供 probe 自身校验。
+  env APPDATA="$app_win" ISO_APPDATA="$app_win" "$@" "${GO[@]}" --headless --fixed-fps 60 \
+    --path "$PROJ" --script res://scripts/tests/MatchBaselineRunner.gd
+}
+
+mkdir -p "$BASE_DIR" "$PAIR_DIR" || exit 2
+printf '%s' "${BASE_DIR##*/}" > "$BASE_DIR/.ballwar-probe"
+printf '%s' "${PAIR_DIR##*/}" > "$PAIR_DIR/.ballwar-probe"
+
+COMMON=(BALLWAR_MATCH_SEED="$SEED" BALLWAR_MATCH_SECONDS="$TOTAL" BALLWAR_TEST_SPEED=1)
+if [[ -n "${BALLWAR_DETAIL_FROM:-}" ]]; then
+  COMMON+=("BALLWAR_DETAIL_FROM=$BALLWAR_DETAIL_FROM" "BALLWAR_DETAIL_TO=${BALLWAR_DETAIL_TO:-$BALLWAR_DETAIL_FROM}")
+fi
+if [[ -n "${BALLWAR_T21_TRACE:-}" ]]; then
+  COMMON+=("BALLWAR_T21_TRACE=$BALLWAR_T21_TRACE")
+fi
+
+echo "[xproc] baseline  ${TOTAL}s"
+run "$BASE_DIR" BALLWAR_PROBE_TOKEN="${BASE_DIR##*/}" "${COMMON[@]}" \
+  BALLWAR_TRACE_LABEL="${PREFIX}_base" > "$BASE_DIR/probe.log" 2>&1
+echo "[xproc] baseline rc=$?"
+
+echo "[xproc] save at ${SAVE_AT}s (process A)"
+run "$PAIR_DIR" BALLWAR_PROBE_TOKEN="${PAIR_DIR##*/}" "${COMMON[@]}" \
+  BALLWAR_SAVE_ONLY_AT="$SAVE_AT" BALLWAR_TRACE_LABEL="${PREFIX}_save" > "$PAIR_DIR/save.log" 2>&1
+echo "[xproc] save rc=$?"
+
+printf '%s' "${PAIR_DIR##*/}" > "$PAIR_DIR/.ballwar-probe-resume"
+START_TICK="$(awk "BEGIN { printf \"%d\", $SAVE_AT * 60 }")"
+echo "[xproc] continue (process B, cold start)"
+run "$PAIR_DIR" BALLWAR_PROBE_TOKEN="${PAIR_DIR##*/}" "${COMMON[@]}" \
+  BALLWAR_CONTINUE_SAVED=1 BALLWAR_START_TICK="$START_TICK" \
+  BALLWAR_TRACE_LABEL="${PREFIX}_resume" > "$PAIR_DIR/resume.log" 2>&1
+echo "[xproc] continue rc=$?"
+
+BASE_TRACE="$(ls "$BASE_DIR"/Godot/app_userdata/*/trace_"${PREFIX}_base".tsv 2>/dev/null | head -1)"
+RESUME_TRACE="$(ls "$PAIR_DIR"/Godot/app_userdata/*/trace_"${PREFIX}_resume".tsv 2>/dev/null | head -1)"
+if [[ -z "$BASE_TRACE" || -z "$RESUME_TRACE" ]]; then
+  echo "[xproc] missing trace files"
+  echo "  baseline: $BASE_DIR/probe.log"
+  echo "  save    : $PAIR_DIR/save.log"
+  echo "  continue: $PAIR_DIR/resume.log"
+  exit 3
+fi
+
+echo "[xproc] compare"
+bash "$HERE/compare_traces.sh" "$BASE_TRACE" "$RESUME_TRACE"
+rc=$?
+echo "[xproc] base=$BASE_DIR"
+echo "[xproc] pair=$PAIR_DIR"
+exit "$rc"

@@ -49,7 +49,7 @@ func setup(view_size: Vector2, new_current_layout: Dictionary, is_mobile: bool) 
 	mobile_mode = is_mobile
 	_rebuild_stage()
 
-func play_event(payload: Dictionary) -> void:
+func play_event(payload: Dictionary, start_timeline: float = 0.0) -> void:
 	if stage_panel == null:
 		_rebuild_stage()
 
@@ -62,7 +62,7 @@ func play_event(payload: Dictionary) -> void:
 	_compute_effect_rounds()
 	_layout_stage()
 
-	_timeline = 0.0
+	_timeline = clampf(start_timeline, 0.0, _total_duration())
 	_is_playing = true
 	visible = true
 	stage_panel.visible = true
