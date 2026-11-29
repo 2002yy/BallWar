@@ -60,7 +60,13 @@ func _run() -> void:
 	t.that(parts.has("leader_label"), "part: leader_label")
 	t.that(parts.has("timer_label"), "part: timer_label")
 	t.that(parts.has("stage_label"), "part: stage_label")
-	t.that(parts.has("game_title_label"), "part: game_title_label")
+	# V03.2C: 战斗中不再常驻大标题 / 品牌徽章 / 配色名称，改由模式标签补位。
+	# 这条断言是反向的：谁再把标题加回战场 HUD，测试会立刻失败。
+	t.that(not parts.has("game_title_label"), "no persistent title in battle HUD")
+	t.that(instance.get_node_or_null("TopPanel/GameTitleLabel") == null, "title node removed")
+	t.that(instance.get_node_or_null("TopPanel/Badge") == null, "brand badge removed")
+	t.that(instance.get_node_or_null("TopPanel/PaletteLabel") == null, "palette label removed")
+	t.that(instance.get_node_or_null("TopPanel/ModeLabel") is Label, "mode label present")
 	t.that(parts.has("fps_label"), "part: fps_label")
 	t.that(parts.has("event_label"), "part: event_label")
 	t.that(parts.has("settings_button"), "part: settings_button")
@@ -79,7 +85,11 @@ func _run() -> void:
 	t.that(parts["settings_button"] is Button, "settings_button is Button")
 	t.that(parts["pause_button"] is Button, "pause_button is Button")
 	t.that(parts["exit_button"] is Button, "exit_button is Button")
-	t.that(parts["fps_label"].visible, "fps_label visible after setup_static")
+	# 可见性由设置决定（Main._apply_performance_setting），几何函数不得改写它。
+	# 场景里 FPSLabel 默认不可见，所以 setup_static 之后仍应不可见。
+	t.that(not parts["fps_label"].visible, "setup_static does not force dev readout visible")
+	t.that(layout["hud_positions"]["bar_inner_rect"].size.y >= 40.0,
+		"card band is at least 40px tall (V03.2C space redistribution)")
 	t.that((parts["top_bar_segments"] as Dictionary).size() == 4, "top bar has 4 segments")
 	t.that(instance.get_node("TopPanel").position == layout["hud_positions"]["top_panel_rect"].position, "top panel uses merged layout")
 

@@ -12,6 +12,19 @@ static func format_time_text(seconds: float) -> String:
 	var ss: int = total_seconds % 60
 	return "%02d:%02d" % [mm, ss]
 
+# 顶部信息行用的模式短名。事件日志里的 mode_header_text() 带完整胜负条件，
+# 那一行是给玩家查规则用的；信息行只有一个短语的位置，所以单独给一份。
+static func mode_short_name() -> String:
+	var mode_name: String = GameConfig.get_game_mode_name()
+	if mode_name == GameConfig.GAME_MODE_OCCUPATION:
+		return "占领模式"
+	if mode_name == GameConfig.GAME_MODE_TIMED:
+		return "限时模式"
+	if mode_name == GameConfig.GAME_MODE_WILD:
+		return "狂野模式"
+	return "基础模式"
+
+
 static func current_stage_name(game_elapsed_time: float) -> String:
 	var mode_name: String = GameConfig.get_game_mode_name()
 	if mode_name == GameConfig.GAME_MODE_OCCUPATION:
@@ -136,66 +149,101 @@ static func update_meta(timer_label, stage_label, leader_label, current_score_co
 			leader_label.text = "并列：%d%%" % percent
 			leader_label.add_theme_color_override("font_color", Color(0.92, 0.88, 0.72))
 
-static func update_top_bar(counts: Dictionary, top_bar_segments: Dictionary, top_bar_labels: Dictionary, top_bar_name_labels: Dictionary, top_bar_total_width: float, is_mobile_layout: bool) -> void:
-	if top_bar_segments.size() == 0:
+static func update_top_bar(
+	counts: Dictionary,
+	top_bar_segments: Dictionary,
+	top_bar_labels: Dictionary,
+	top_bar_name_labels: Dictionary,
+	top_bar_state_labels: Dictionary,
+	turret_states: Dictionary,
+	is_mobile_layout: bool
+) -> void:
+	# O2 double-layer faction card. Layer 1: identity + territory share.
+	# Layer 2: a real proportional bar + turret state.
+	#
+	# Deliberate removals from the old implementation:
+	#   - maxf(50.0, ...) on the segment width. That was the fake minimum: a
+	#     faction holding 2% was painted 50 px wide, so the bar lied.
+	#   - the YELLOW "absorb the remainder" branch. Cards are equal width now,
+	#     there is no remainder to absorb.
+	#   - maxf(4.0, ...) on the fill. A 0% faction must show an empty track,
+	#     not a 4 px colour sliver.
+	if top_bar_segments.is_empty():
 		return
 
+	var factions: Array = [GameConfig.Faction.BLUE, GameConfig.Faction.RED,
+		GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]
 	var total: int = 0
-	for faction_id in [GameConfig.Faction.BLUE, GameConfig.Faction.RED, GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]:
+	for faction_id in factions:
 		total += int(counts.get(faction_id, 0))
 	if total <= 0:
 		total = 1
 
-	var running_x: float = 3.0
-	for faction_id in [GameConfig.Faction.BLUE, GameConfig.Faction.RED, GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]:
-		var ratio: float = float(counts.get(faction_id, 0)) / float(total)
-		var p: int = int(round(ratio * 100.0))
-		var segment: Panel = top_bar_segments[faction_id] as Panel
-		var seg_w: float = top_bar_total_width * ratio
-		if faction_id == GameConfig.Faction.YELLOW:
-			seg_w = maxf(50.0, top_bar_total_width + 3.0 - running_x)
-		segment.position.x = running_x
-		segment.size.x = maxf(50.0, seg_w)
+	for faction_id in factions:
+		var segment: Panel = top_bar_segments.get(faction_id, null) as Panel
+		if segment == null:
+			continue
+		var ratio: float = clampf(float(counts.get(faction_id, 0)) / float(total), 0.0, 1.0)
+		var pct: float = ratio * 100.0
+		var eliminated: bool = bool(turret_states.get(faction_id, false))
 
-		var fill: ColorRect = segment.get_node("Fill") as ColorRect
-		fill.size = Vector2(maxf(4.0, segment.size.x - 4.0), segment.size.y - 4.0)
-		fill.color = GameConfig.faction_color(faction_id)
-		var gloss: ColorRect = segment.get_node("Gloss") as ColorRect
-		gloss.size = Vector2(maxf(4.0, segment.size.x - 4.0), maxf(5.0, (segment.size.y - 4.0) * 0.42))
-		var bottom_shadow: ColorRect = segment.get_node("BottomShadow") as ColorRect
-		bottom_shadow.position = Vector2(2.0, maxf(4.0, segment.size.y - 8.0))
-		bottom_shadow.size = Vector2(maxf(4.0, segment.size.x - 4.0), 4.0)
-		if segment.has_node("Separator"):
-			var sep: ColorRect = segment.get_node("Separator") as ColorRect
-			sep.position = Vector2(segment.size.x - 2.0, 0.0)
-			sep.size = Vector2(2.0, segment.size.y)
+		# --- layer 2 geometry: fill is the true share of the track -----------
+		var track: ColorRect = segment.get_node_or_null("Track") as ColorRect
+		var fill: ColorRect = segment.get_node_or_null("Fill") as ColorRect
+		var track_w: float = track.size.x if track != null else maxf(0.0, segment.size.x - 16.0)
+		var track_h: float = track.size.y if track != null else 6.0
+		var fill_w: float = track_w * ratio
+		if ratio <= 0.0:
+			fill_w = 0.0
+		if fill != null:
+			fill.position = track.position if track != null else Vector2(8.0, 16.0)
+			fill.size = Vector2(fill_w, track_h)
+			fill.color = GameConfig.faction_color(faction_id)
+			# Sub-pixel shares must not be rounded up into a visible sliver;
+			# the "<1%" readout below is what carries that information.
+			fill.visible = fill_w >= 0.5
+		var gloss: ColorRect = segment.get_node_or_null("Gloss") as ColorRect
+		if gloss != null:
+			gloss.position = fill.position if fill != null else Vector2(8.0, 16.0)
+			gloss.size = Vector2(fill_w, 2.0)
+			gloss.visible = fill_w >= 3.0
 
-		var value_label: Label = top_bar_labels[faction_id] as Label
-		var name_label: Label = top_bar_name_labels[faction_id] as Label
-		value_label.text = "%d%%" % p
-		name_label.text = GameConfig.faction_name(faction_id)
-		name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.45))
-		name_label.visible = true
+		# --- layer 1 text -----------------------------------------------------
+		var value_label: Label = top_bar_labels.get(faction_id, null) as Label
+		if value_label != null:
+			value_label.text = format_share(pct)
+			value_label.add_theme_color_override("font_color",
+				Color(0.62, 0.66, 0.72) if eliminated else Color(1.0, 1.0, 1.0))
 
-		if segment.size.x < 110.0:
-			name_label.position = Vector2(0, 1)
-			name_label.size = Vector2(segment.size.x, 12)
-			name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER as HorizontalAlignment
-			name_label.add_theme_font_size_override("font_size", 9 if is_mobile_layout else 11)
+		var name_label: Label = top_bar_name_labels.get(faction_id, null) as Label
+		if name_label != null:
+			name_label.text = GameConfig.faction_name(faction_id)
+			name_label.add_theme_color_override("font_color",
+				Color(0.44, 0.47, 0.53) if eliminated
+				else GameConfig.faction_color(faction_id).lightened(0.45))
 
-			value_label.position = Vector2(0, 10)
-			value_label.size = Vector2(segment.size.x, 20)
-			value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER as HorizontalAlignment
-			value_label.add_theme_font_size_override("font_size", 15 if is_mobile_layout else 18)
-		else:
-			name_label.position = Vector2(6, 2)
-			name_label.size = Vector2(segment.size.x - 12.0, 14)
-			name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment
-			name_label.add_theme_font_size_override("font_size", 10 if is_mobile_layout else 12)
+		var state_label: Label = top_bar_state_labels.get(faction_id, null) as Label
+		if state_label != null:
+			if eliminated:
+				state_label.text = "已淘汰"
+				state_label.add_theme_color_override("font_color", Color(0.92, 0.42, 0.40))
+			else:
+				state_label.text = "炮台存活"
+				state_label.add_theme_color_override("font_color", Color(0.66, 0.74, 0.84))
 
-			value_label.position = Vector2(0, -1)
-			value_label.size = Vector2(segment.size.x, segment.size.y)
-			value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER as HorizontalAlignment
-			value_label.add_theme_font_size_override("font_size", 18 if is_mobile_layout else 22)
+		# An eliminated faction's card is dimmed as a whole, so "0% but alive"
+		# and "0% and eliminated" never read the same at a glance.
+		segment.modulate = Color(0.58, 0.58, 0.62, 1.0) if eliminated else Color(1, 1, 1, 1)
 
-		running_x += segment.size.x
+
+# Territory share as displayed. Never rounds a real 0.4% up to "1%" and never
+# rounds a real 0.0% into anything with a bar: 0 and "some" are different.
+static func format_share(pct: float) -> String:
+	if pct >= 99.5:
+		return "100%"
+	if pct >= 1.0:
+		return "%d%%" % int(round(pct))
+	if pct > 0.0:
+		return "<1%"
+	return "0%"
+
