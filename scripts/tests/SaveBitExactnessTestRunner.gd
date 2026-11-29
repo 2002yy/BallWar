@@ -166,30 +166,59 @@ func _test_cross_quality_capacity(t: TestAssert) -> void:
 		"quality_name": GameConfig.QUALITY_HIGH,
 		"bullets": bullets,
 		"next_spawn_serial": 6001,
-		"event_state": {"is_presenting_event": false, "event_history": []},
+		"event_state": {"is_presenting_event": false, "event_history": [], "next_event_time_left": 30.0, "current_event_interval": 60.0, "reroll_count": 0},
 	}
 	GameConfig.set_quality_by_name(GameConfig.QUALITY_LOW)
-	GameConfig.set_quality_by_name(GameConfig.QUALITY_LOW)
 	var clean: Dictionary = SaveGameCodec.validate_save_data(payload)
+	t.that(not clean.has("_invalid_reason"), "high-quality save stays valid when the menu is low quality")
 	t.eq((clean.get("bullets", []) as Array).size(), 6000, "high-quality save keeps every bullet when the menu is low quality")
 	t.eq(int(clean.get("next_spawn_serial", 0)), 6001, "next_spawn_serial survives cross-quality load")
-	var low_payload: Dictionary = payload.duplicate(true)
-	low_payload["quality_name"] = GameConfig.QUALITY_LOW
-	var low_clean: Dictionary = SaveGameCodec.validate_save_data(low_payload)
-	t.eq((low_clean.get("bullets", []) as Array).size(), 1800, "low-quality save is still capped at its own capacity")
+
+	# 低画质存档带 6000 发超出自身容量：必须拒绝，不能静默截断成 1800。
+	var over_capacity: Dictionary = payload.duplicate(true)
+	over_capacity["quality_name"] = GameConfig.QUALITY_LOW
+	var over_clean: Dictionary = SaveGameCodec.validate_save_data(over_capacity)
+	t.that(over_clean.has("_invalid_reason"), "2.2 save above its own quality capacity is rejected")
+	t.that(str(over_clean.get("_invalid_reason", "")).contains("容量"), "capacity rejection names the reason")
+
+	# 恰好卡在低画质容量上的存档仍然合法。
+	var at_capacity: Dictionary = payload.duplicate(true)
+	at_capacity["quality_name"] = GameConfig.QUALITY_LOW
+	at_capacity["bullets"] = bullets.slice(0, 1800)
+	at_capacity["next_spawn_serial"] = 1801
+	var at_clean: Dictionary = SaveGameCodec.validate_save_data(at_capacity)
+	t.that(not at_clean.has("_invalid_reason"), "save exactly at low-quality capacity is accepted")
+	t.eq((at_clean.get("bullets", []) as Array).size(), 1800, "capacity-boundary save keeps all bullets")
 	GameConfig.set_quality_by_name(GameConfig.QUALITY_MEDIUM)
 
 
 func _test_structural_rejections(t: TestAssert) -> void:
-	var bad_bullets: Dictionary = {"save_version": "2.2.0", "next_spawn_serial": 1, "bullets": "nope"}
+	var base_event: Dictionary = {
+		"is_presenting_event": false,
+		"event_history": [],
+		"next_event_time_left": 30.0,
+		"current_event_interval": 60.0,
+		"reroll_count": 0,
+	}
+	var bad_bullets: Dictionary = {"save_version": "2.2.0", "next_spawn_serial": 1, "bullets": "nope", "event_state": base_event}
 	t.that(not bool(SaveGameCodec.validate_bullet_serials_for_version(bad_bullets).get("ok", true)), "non-array bullets rejected for 2.2 saves")
 	var bad_next: Dictionary = {"save_version": "2.2.0", "bullets": [], "next_spawn_serial": 1.5}
 	t.that(not bool(SaveGameCodec.validate_bullet_serials_for_version(bad_next).get("ok", true)), "fractional next_spawn_serial rejected on empty battlefield")
+	var string_next: Dictionary = {"save_version": "2.2.0", "bullets": [], "next_spawn_serial": "6001"}
+	t.that(not bool(SaveGameCodec.validate_bullet_serials_for_version(string_next).get("ok", true)), "string next_spawn_serial rejected before any int() conversion")
+	var absurd_serial: Dictionary = {"save_version": "2.2.0", "bullets": [{"spawn_serial": SaveGameCodec.MAX_SPAWN_SERIAL + 1}], "next_spawn_serial": SaveGameCodec.MAX_SPAWN_SERIAL + 2}
+	t.that(not bool(SaveGameCodec.validate_bullet_serials_for_version(absurd_serial).get("ok", true)), "spawn_serial above the exact-integer bound rejected")
+	var absurd_next: Dictionary = {"save_version": "2.2.0", "bullets": [], "next_spawn_serial": SaveGameCodec.MAX_SPAWN_SERIAL + 1}
+	t.that(not bool(SaveGameCodec.validate_bullet_serials_for_version(absurd_next).get("ok", true)), "next_spawn_serial above the exact-integer bound rejected")
+
 	var bad_event: Dictionary = {
 		"save_version": "2.2.0",
 		"event_state": {
 			"is_presenting_event": true,
 			"presentation_time_left": 1.0,
+			"next_event_time_left": 30.0,
+			"current_event_interval": 60.0,
+			"reroll_count": 0,
 			"pending_event": {"faction_id": 9, "final_effect": "x2", "effect_sequence": ["x2"]},
 			"event_history": [],
 		},
@@ -199,9 +228,33 @@ func _test_structural_rejections(t: TestAssert) -> void:
 	bad_effect["event_state"]["pending_event"]["faction_id"] = 2
 	bad_effect["event_state"]["pending_event"]["final_effect"] = "not_an_effect"
 	t.that(not bool(SaveGameCodec.validate_event_state_for_version(bad_effect).get("ok", true)), "unknown pending effect rejected")
+	var bad_final_reroll: Dictionary = bad_event.duplicate(true)
+	bad_final_reroll["event_state"]["pending_event"]["faction_id"] = 2
+	bad_final_reroll["event_state"]["pending_event"]["final_effect"] = "reroll"
+	bad_final_reroll["event_state"]["pending_event"]["effect_sequence"] = ["reroll"]
+	t.that(not bool(SaveGameCodec.validate_event_state_for_version(bad_final_reroll).get("ok", true)), "final effect reroll rejected")
+	var bad_sequence: Dictionary = bad_event.duplicate(true)
+	bad_sequence["event_state"]["pending_event"]["faction_id"] = 2
+	bad_sequence["event_state"]["pending_event"]["final_effect"] = "x3"
+	bad_sequence["event_state"]["pending_event"]["effect_sequence"] = ["reroll", "not_an_effect", "x3"]
+	t.that(not bool(SaveGameCodec.validate_event_state_for_version(bad_sequence).get("ok", true)), "unknown reroll sequence element rejected")
+	var mismatched_sequence: Dictionary = bad_event.duplicate(true)
+	mismatched_sequence["event_state"]["pending_event"]["faction_id"] = 2
+	mismatched_sequence["event_state"]["pending_event"]["final_effect"] = "x3"
+	mismatched_sequence["event_state"]["pending_event"]["effect_sequence"] = ["x2", "x2"]
+	t.that(not bool(SaveGameCodec.validate_event_state_for_version(mismatched_sequence).get("ok", true)), "sequence not ending in the final effect rejected")
+	var pending_while_idle: Dictionary = bad_event.duplicate(true)
+	pending_while_idle["event_state"]["is_presenting_event"] = false
+	t.that(not bool(SaveGameCodec.validate_event_state_for_version(pending_while_idle).get("ok", true)), "pending payload without presentation rejected")
+	var bad_countdown: Dictionary = {"save_version": "2.2.0", "event_state": base_event.duplicate(true)}
+	bad_countdown["event_state"]["next_event_time_left"] = -0.5
+	t.that(not bool(SaveGameCodec.validate_event_state_for_version(bad_countdown).get("ok", true)), "negative ordinary countdown rejected")
+	bad_countdown["event_state"]["next_event_time_left"] = INF
+	t.that(not bool(SaveGameCodec.validate_event_state_for_version(bad_countdown).get("ok", true)), "non-finite ordinary countdown rejected")
 	var good_event: Dictionary = bad_event.duplicate(true)
 	good_event["event_state"]["pending_event"]["faction_id"] = 2
 	good_event["event_state"]["pending_event"]["final_effect"] = "x3"
+	good_event["event_state"]["pending_event"]["effect_sequence"] = ["reroll", "x3"]
 	t.that(bool(SaveGameCodec.validate_event_state_for_version(good_event).get("ok", false)), "valid pending event accepted")
 
 
@@ -224,6 +277,42 @@ func _test_backup_fallback(t: TestAssert) -> void:
 	t.that(bool(result.get("recovered_from_backup", false)), "recovery flag set")
 	var damaged: Dictionary = SaveFlowController.load_saved_data_result(1, 1, 5, "user://t21_backup_bad_slot_%d.json", "user://t21_legacy_missing.json", false, "")
 	t.that(not bool(damaged.get("ok", true)), "missing save reports failure instead of empty data")
+
+	# 主档事件状态非法（最终效果 reroll），合法备份仍应接管。
+	var primary_bad_event: FileAccess = FileAccess.open(primary_path, FileAccess.WRITE)
+	if primary_bad_event != null:
+		primary_bad_event.store_string('{"save_version":"2.2.0","bullets":[],"next_spawn_serial":1,"quality_name":"\u4e2d","event_state":{"is_presenting_event":true,"presentation_time_left":1.0,"next_event_time_left":30.0,"current_event_interval":60.0,"reroll_count":0,"pending_event":{"faction_id":1,"final_effect":"reroll","effect_sequence":["reroll"]},"event_history":[]}}')
+		primary_bad_event.close()
+	var event_fallback: Dictionary = SaveFlowController.load_saved_data_result(1, 1, 5, path_template, "user://t21_legacy_missing.json", false, "")
+	t.that(bool(event_fallback.get("ok", false)), "corrupted primary event state falls back to the backup")
+	t.eq(str(event_fallback.get("source_kind", "")), "backup", "event corruption reports the backup source")
+
+	# 主档倒计时非法（负数），同样应走备份。
+	var primary_bad_timer: FileAccess = FileAccess.open(primary_path, FileAccess.WRITE)
+	if primary_bad_timer != null:
+		primary_bad_timer.store_string('{"save_version":"2.2.0","bullets":[],"next_spawn_serial":1,"quality_name":"\u4e2d","event_state":{"is_presenting_event":false,"next_event_time_left":-1.0,"current_event_interval":60.0,"reroll_count":0,"event_history":[]}}')
+		primary_bad_timer.close()
+	var timer_fallback: Dictionary = SaveFlowController.load_saved_data_result(1, 1, 5, path_template, "user://t21_legacy_missing.json", false, "")
+	t.that(bool(timer_fallback.get("ok", false)), "negative countdown in primary falls back to the backup")
+	t.eq(str(timer_fallback.get("source_kind", "")), "backup", "timer corruption reports the backup source")
+
+	# 主档炮弹数超过自身画质容量，同样不能静默截断后继续。
+	var oversized_bullets: Array = []
+	for i in range(1801):
+		oversized_bullets.append({"spawn_serial": i + 1})
+	var primary_oversized: FileAccess = FileAccess.open(primary_path, FileAccess.WRITE)
+	if primary_oversized != null:
+		primary_oversized.store_string(JSON.stringify({
+			"save_version": "2.2.0",
+			"bullets": oversized_bullets,
+			"next_spawn_serial": 1802,
+			"quality_name": GameConfig.QUALITY_LOW,
+			"event_state": {"is_presenting_event": false, "next_event_time_left": 30.0, "current_event_interval": 60.0, "reroll_count": 0, "event_history": []},
+		}))
+		primary_oversized.close()
+	var oversized_fallback: Dictionary = SaveFlowController.load_saved_data_result(1, 1, 5, path_template, "user://t21_legacy_missing.json", false, "")
+	t.that(bool(oversized_fallback.get("ok", false)), "over-capacity primary falls back to the backup")
+	t.eq(str(oversized_fallback.get("source_kind", "")), "backup", "over-capacity corruption reports the backup source")
 	_remove_paths([primary_path, backup_path])
 
 

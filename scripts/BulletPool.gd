@@ -450,10 +450,15 @@ func _finalize_spawned_bullet(bullet, assign_new_serial: bool = true):
 	active_bullets.append(bullet)
 	# 新生成无条件拿新序号；恢复保留校验过的历史序号。
 	if assign_new_serial or int(bullet.spawn_serial) <= 0:
+		if next_spawn_serial > SaveGameCodec.MAX_SPAWN_SERIAL:
+			# 理论上不可达（2^53 发），但必须在自增前挡住，不能回绕成重复序号。
+			push_error("[BulletPool] spawn_serial exhausted; recycling the new bullet")
+			recycle_bullet(bullet)
+			return null
 		bullet.spawn_serial = next_spawn_serial
-		next_spawn_serial += 1
+		next_spawn_serial = mini(next_spawn_serial + 1, SaveGameCodec.MAX_SPAWN_SERIAL + 1)
 	else:
-		next_spawn_serial = maxi(next_spawn_serial, int(bullet.spawn_serial) + 1)
+		next_spawn_serial = maxi(next_spawn_serial, mini(int(bullet.spawn_serial) + 1, SaveGameCodec.MAX_SPAWN_SERIAL + 1))
 	bullet.step_index = step_order.size()
 	step_order.append(bullet)
 	bullet.set_controlled(controlled_mode)

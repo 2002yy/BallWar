@@ -172,6 +172,12 @@ var win_check_timer: float = 0.0
 var _restore_barrier_active: bool = false
 var _restore_barrier_lift_pending: bool = false
 var _restore_barrier_previous_mode: int = Node.PROCESS_MODE_PAUSABLE
+# 延迟解除必须绑定发起恢复的那一局：排队中的回调不能解冻下一局。
+var _restore_barrier_token: int = 0
+var _restore_barrier_layer_id: int = 0
+# 诊断用：本批恢复实际跨了几批、建了多少发，供长局与跨画质验收记录。
+var restore_batches_completed: int = 0
+var restore_bullets_created: int = 0
 var dev_speed = null
 const PERF_DEBUG_UPDATE_INTERVAL: float = 0.25
 const HUD_META_UPDATE_INTERVAL: float = 0.25
@@ -293,6 +299,8 @@ func _physics_process(_delta: float) -> void:
 		_run_restore_barrier_frame()
 		return
 	if GameStateCoordinator.should_process_restore_queue(get_tree(), is_game_over, bullet_restore_queue.pending_count()):
+		_restore_barrier_token += 1
+		_restore_barrier_layer_id = game_layer.get_instance_id() if game_layer != null and is_instance_valid(game_layer) else 0
 		_restore_barrier_active = true
 		_restore_barrier_previous_mode = game_layer.process_mode if game_layer != null and is_instance_valid(game_layer) else Node.PROCESS_MODE_PAUSABLE
 		_run_restore_barrier_frame()
@@ -909,7 +917,11 @@ func reset_menu_preferences() -> void:
 
 func _save_and_exit_to_menu() -> void:
 	if runtime.battlefield != null:
-		_save_game_progress()
+		var save_result: Dictionary = _save_game_progress()
+		if not bool(save_result.get("ok", true)):
+			# 退出是用户明确动作，恢复未完成时只能取消保存；把原因留在菜单上，
+			# 不能让玩家以为进度已经写进去了。
+			pending_menu_status_message = "%s，已退出且保留原有存档" % str(save_result.get("error_message", "保存失败"))
 	_cleanup_game_layer()
 	get_tree().paused = false
 	_create_start_menu()
@@ -931,6 +943,11 @@ func _cleanup_game_layer() -> void:
 	_restore_barrier_active = false
 	_restore_barrier_lift_pending = false
 	_restore_barrier_previous_mode = Node.PROCESS_MODE_PAUSABLE
+	# 使任何已排队但未执行的延迟解除失效，不能解冻下一局。
+	_restore_barrier_token += 1
+	_restore_barrier_layer_id = 0
+	restore_batches_completed = 0
+	restore_bullets_created = 0
 	GameStateCoordinator.reset_pause_and_winner_state(_hud_ref("pause_overlay"), _hud_ref("pause_button"), _hud_ref("winner_label"))
 	if game_layer != null:
 		game_layer.process_mode = Node.PROCESS_MODE_DISABLED
@@ -975,22 +992,44 @@ func _clear_bullets() -> void:
 		for node in runtime.bullet_pool.get_children():
 			node.queue_free()
 
-func _restore_bullet_states(states) -> void:
+func _restore_bullet_states(states, saved_quality_name: String = "") -> void:
 	if runtime.bullet_pool == null or runtime.battlefield == null:
+		return
+	if game_layer == null or not is_instance_valid(game_layer):
+		# 没有对局层就没有可冻结/解除的边界，不能把队列留在半激活状态。
+		push_error("[Main] restore requested without a game layer")
+		return
+
+	var ordered: Dictionary = SaveGameCodec.sort_bullet_states_by_serial(states)
+	if not bool(ordered.get("ok", false)):
+		# 恢复入口拒绝非法序号时不能继续清空战场再解冻，否则会把损坏档
+		# 变成一个“合法但少弹”的对局。
+		pending_menu_status_message = "存档炮弹序号无效：%s" % str(ordered.get("error", "unknown"))
+		push_error(pending_menu_status_message)
+		return
+	var ordered_states: Array = ordered.get("bullets", [])
+	# 容量按存档自己的画质算；跨画质续局时当前画质随后会被存档覆盖。
+	var quality_for_capacity: String = saved_quality_name if saved_quality_name != "" else GameConfig.get_quality_name()
+	var restore_limit: int = GameConfig.get_max_active_bullets_for_quality(quality_for_capacity)
+	if ordered_states.size() > restore_limit:
+		pending_menu_status_message = "存档炮弹数量 %d 超过画质 %s 的恢复上限 %d" % [
+			ordered_states.size(), quality_for_capacity, restore_limit
+		]
+		push_error(pending_menu_status_message)
 		return
 
 	_clear_bullets()
 	# 屏障必须在应用存档的当帧就生效：等 Main 下一次 _physics_process 才冻结，
 	# 会让炮台/控制仓/炮弹先多跑一格。
+	_restore_barrier_token += 1
+	_restore_barrier_layer_id = game_layer.get_instance_id() if game_layer != null and is_instance_valid(game_layer) else 0
+	restore_batches_completed = 0
+	restore_bullets_created = 0
 	if game_layer != null and is_instance_valid(game_layer):
 		_restore_barrier_previous_mode = game_layer.process_mode
 		game_layer.process_mode = Node.PROCESS_MODE_DISABLED
 	_restore_barrier_active = true
-	var ordered: Dictionary = SaveGameCodec.sort_bullet_states_by_serial(states)
-	if not bool(ordered.get("ok", false)):
-		pending_menu_status_message = "存档炮弹序号无效：%s" % str(ordered.get("error", "unknown"))
-		push_error(pending_menu_status_message)
-	bullet_restore_queue.load_states(ordered.get("bullets", []), GameConfig.get_restore_bullet_limit())
+	bullet_restore_queue.load_states(ordered_states, restore_limit)
 
 
 # 恢复屏障：建弹期间冻结整个模拟世界；最后一批完成后空一整帧再放开，
@@ -1010,14 +1049,18 @@ func _run_restore_barrier_frame() -> void:
 		return
 
 	# 下一帧同样保持冻结，帧末才真正解除；当帧解除会让子树补跑一格。
-	call_deferred("_release_restore_barrier")
+	# token + 对局节点身份一起绑定：恢复中被退出/重开时，旧回调自动失效。
+	call_deferred("_release_restore_barrier", _restore_barrier_token, _restore_barrier_layer_id)
 
 
-func _release_restore_barrier() -> void:
+func _release_restore_barrier(token: int, layer_id: int) -> void:
+	if token != _restore_barrier_token or not _restore_barrier_active:
+		return
+	if layer_id == 0 or game_layer == null or not is_instance_valid(game_layer) or game_layer.get_instance_id() != layer_id:
+		return
 	_restore_barrier_lift_pending = false
 	_restore_barrier_active = false
-	if game_layer != null and is_instance_valid(game_layer):
-		game_layer.process_mode = _restore_barrier_previous_mode
+	game_layer.process_mode = _restore_barrier_previous_mode
 
 
 func is_simulation_frozen() -> bool:
@@ -1028,7 +1071,10 @@ func _process_pending_bullet_restore() -> void:
 		bullet_restore_queue.reset()
 		return
 
-	for state in bullet_restore_queue.take_batch(GameConfig.get_restore_per_frame()):
+	var batch: Array = bullet_restore_queue.take_batch(GameConfig.get_restore_per_frame())
+	if not batch.is_empty():
+		restore_batches_completed += 1
+	for state in batch:
 		if not (state is Dictionary):
 			continue
 
@@ -1040,6 +1086,8 @@ func _process_pending_bullet_restore() -> void:
 			bullet.restore_from_state(state, runtime.battlefield, runtime.turrets)
 			bullet.activate()
 			runtime.bullet_pool.add_child(bullet)
+		if bullet != null:
+			restore_bullets_created += 1
 
 func _save_game_progress() -> Dictionary:
 	if _restore_barrier_active or bullet_restore_queue.pending_count() > 0:
@@ -1142,7 +1190,10 @@ func _apply_saved_state(restore_input) -> void:
 
 	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
 		runtime.bullet_pool.next_spawn_serial = maxi(1, int(restore_data.get("next_spawn_serial", 1)))
-	_restore_bullet_states(restore_plan.bullet_states)
+	_restore_bullet_states(
+		restore_plan.bullet_states,
+		str(restore_data.get("quality_name", GameConfig.get_quality_name()))
+	)
 
 	is_game_over = SaveStateApplier.apply_game_over_state(restore_plan.game_over_state, _hud_ref("winner_label"))
 	if is_game_over:

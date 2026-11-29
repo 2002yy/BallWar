@@ -230,7 +230,11 @@ func import_save_state(data: Dictionary) -> void:
 			is_presenting_event = true
 			_presentation_time_left = maxf(0.0, float(data.get("presentation_time_left", 0.0)))
 			if view_ref != null and is_instance_valid(view_ref):
-				view_ref.play_event(rebuilt)
+				# 续局时从“已经播了多久”继续，而不是把整段动画重播一遍；
+				# 否则剩余 0.2 秒的事件会留下好几秒的遮罩，动画也会和生效时间脱节。
+				var full_duration: float = EventRouletteView.duration_for_effect_count(rebuilt["effect_sequence"].size())
+				var resume_at: float = clampf(full_duration - _presentation_time_left, 0.0, full_duration)
+				view_ref.play_event(rebuilt, resume_at)
 	event_history.clear()
 	# V03.2C: 模式不再写进事件日志。模式已经常驻顶部信息行，日志里再放一条
 	# 同样的"模式：…（消灭对手）"会变成浮在战场右上角的第二份重复信息。

@@ -315,7 +315,62 @@ t=1869  BASE pending=1 ...            <- 解锁时状态被写成 1
 | 全量 headless 套件 | 通过 |
 | CI | 46263467028 三项绿 |
 
-## 17. 复现
+## 17. T2.2-C1-H：恢复生命周期与最终边界
+
+### 17.1 多批恢复与跨画质完整链路
+
+新增 `RestoreLifecycleTestRunner`，全部从真实 `Main._save_game_progress` 写盘开始，再经菜单继续、`RestorePlan`、`BulletRestoreQueue`、屏障解除：
+
+| 场景 | 结果 |
+|---|---|
+| 高画质 6000 发 → 低画质菜单继续 | 6000 发全部创建，跨 34 批；画质恢复为高；序号 1..6000 严格递增，`next_spawn_serial=6001` |
+| 低画质 1800 发 | 1800 发全部创建，跨 23 批 |
+| 中画质 2800 发 | 2800 发全部创建，跨 24 批 |
+| 屏障内状态 | 游戏时间、控制仓 pending、炮台血量、事件倒计时/间隔/重转次数全部不推进 |
+| 首次推进前字段 | 方向、年龄、命中计时器、`last_cell`、局部位置逐字节一致（6000 发全量比对） |
+
+6000 发用例还断言 `RESTORING → RELEASE_PENDING → RUNNING`：RELEASE_PENDING 时 `restore_batches_completed` 已完成、炮弹已齐、仍冻结；解除后下一 tick 才推进。
+
+### 17.2 恢复令牌与生命周期
+
+- `_restore_bullet_states` 在清除旧炮弹前先校验序号与容量；非法输入不再“清空后解冻”。
+- 延迟解除回调绑定 `restore_token + game_layer.instance_id`；恢复中退出菜单或重新开始时，旧回调自动失效，不会解冻下一局。
+- `_cleanup_game_layer` 递增令牌并清空计数；`_save_game_progress` 在屏障或队列未清时拒绝写盘。
+- 恢复中退出：原有存档字节不变，菜单明确提示“恢复尚未完成，已退出且保留原有存档”。
+- 恢复中重开：新对局 `process_mode=PAUSABLE`、队列为空、正常推进。
+- 暂停/继续：暂停期间屏障仍完成，但游戏时间不推进；恢复后继续正常。
+- DEV-SPEED 暂停/单步：屏障期间单步不消耗 tick；解除后一次单步正好 1/60 秒（有 dev token 时走真实 `dev_speed.clock`，CI 无 token 时走同一 `MatchClock`）。
+- 终局存档：续局后仍是终局，炮弹保留，时间不推进。
+
+### 17.3 数据校验补齐
+
+- `next_spawn_serial` 先校验类型再转 `int`，字符串/字典不再被静默接受。
+- 序号与 `next_spawn_serial` 上界为 `2^53`（普通 JSON 数字可精确表示的范围）；`BulletPool` 自增前检查上界，避免回绕成重复序号。
+- 普通事件倒计时与展示倒计时都必须有限、非负；`reroll_count` 整数且 0..3。
+- 待生效事件最终效果不能是 `reroll`；序列非空、元素合法、最后一项必须等于最终效果；未展示时不得残留待生效 payload。
+- 2.2 存档超过自身画质容量直接拒绝；读取阶段与 `validate_save_data` 共用同一容量检查，不再静默截断。
+- 备份回退新增：事件状态非法、倒计时负数、炮弹超容量三种损坏主档都会回退到合法备份。
+
+### 17.4 事件展示续局
+
+`EventRouletteView.play_event` 增加起始时间参数；续局时按“完整时长 − 已保存剩余时间”从动画中段继续，而不是重播整段。效果生效仍由控制器的剩余时间决定，动画不能改变生效时机；动画结束后遮罩正常隐藏。
+
+实窗证据（1280×720，`tools/capture/t21_restore_event_capture.gd`）：事件展示中保存（剩余 4.0 秒），低画质菜单继续后打印 `presenting=true remaining≈3.967 visible=true playing=true`；效果结束后打印 `presenting=false visible=false playing=false`。截图由脚本按需生成，不纳入仓库。
+
+### 17.5 验证
+
+| 检查 | 结果 |
+|---|---|
+| `RestoreLifecycleTestRunner` | 115 checks（6000/2800/1800、令牌、暂停/单步、终局、事件） |
+| 同上，DEV-SPEED 隔离 profile | 115 checks 通过（走真实 `dev_speed.clock`） |
+| `SaveBitExactnessTestRunner` | 72 checks（新增上界、事件结构、容量、三类备份回退） |
+| `BulletStepOrderTestRunner` | 37 checks |
+| 事件切点 8 个（种子 20001/20002） | 0..13200 全一致 |
+| 5/10/15 秒在途炮弹、20/30/45 秒空战场 | 0..3600 全一致 |
+| 150 秒同进程 / 跨进程 | 0..9000 / 1200..9000 全一致 |
+| 全量 headless 套件 | 通过（含 DEV-SPEED 隔离 profile） |
+
+## 18. 复现
 
 ```bash
 GODOT_BIN=... BALLWAR_MATCH_SEED=12345 BALLWAR_SAVE_RESUME_AT=20 \

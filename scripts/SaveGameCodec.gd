@@ -8,6 +8,9 @@ const CURRENT_SAVE_VERSION: String = SAVE_SCHEMA_VERSION
 const MAX_RESTORE_CONTROL_BALLS: int = 8
 # 事件重转：超过上限后再重转一次才短路，实际可达 3。
 const MAX_EVENT_REROLL_COUNT: int = 3
+# 普通 JSON 数字能精确表示的最大整数是 2^53；序号超过它就无法再保证
+# 跨解析器逐位一致，也离 int64 自增上界太近。2^53 是包含上界。
+const MAX_SPAWN_SERIAL: int = 1 << 53
 const PAYLOAD_HASH_KEY: String = "payload_hash"
 const FLOAT_MARKER_KEY: String = "__f64"
 const INT_MARKER_KEY: String = "__i64"
@@ -242,38 +245,58 @@ static func validate_bullet_serials_for_version(payload: Dictionary) -> Dictiona
 		var serial = entry.get("spawn_serial", null)
 		if not (serial is int or serial is float):
 			return {"ok": false, "error": "spawn_serial missing or not numeric"}
+		if serial is float and not is_finite(float(serial)):
+			return {"ok": false, "error": "spawn_serial must be finite"}
 		var serial_number: int = int(serial)
 		if float(serial_number) != float(serial):
 			return {"ok": false, "error": "spawn_serial must be integral"}
-		if serial_number <= 0:
-			return {"ok": false, "error": "spawn_serial must be positive"}
+		if serial_number <= 0 or serial_number > MAX_SPAWN_SERIAL:
+			return {"ok": false, "error": "spawn_serial out of range"}
 		if seen.has(serial_number):
 			return {"ok": false, "error": "duplicate spawn_serial %d" % serial_number}
 		seen[serial_number] = true
-	var next_serial: int = int(payload.get("next_spawn_serial", 0))
-	if next_serial <= 0:
-		return {"ok": false, "error": "next_spawn_serial missing or invalid"}
 	var max_serial: int = 0
 	for serial_number in seen.keys():
 		max_serial = maxi(max_serial, int(serial_number))
 	var next_check: Dictionary = _validate_next_spawn_serial(payload, max_serial + 1)
 	if not bool(next_check.get("ok", false)):
 		return next_check
-	var typed_next: int = int(payload.get("next_spawn_serial", 0))
+	var typed_next: int = int(next_check.get("value", 0))
 	if typed_next <= max_serial:
 		return {"ok": false, "error": "next_spawn_serial does not advance past %d" % max_serial}
 	return {"ok": true}
 
 
 static func _validate_next_spawn_serial(payload: Dictionary, min_required: int) -> Dictionary:
+	# 先查类型再转 int：字符串 "6001" 或字典不能被 int() 静默接受。
 	var raw = payload.get("next_spawn_serial", null)
 	if not (raw is int or raw is float):
 		return {"ok": false, "error": "next_spawn_serial missing or not numeric"}
+	if raw is float and not is_finite(float(raw)):
+		return {"ok": false, "error": "next_spawn_serial must be finite"}
 	var next_serial: int = int(raw)
 	if float(next_serial) != float(raw):
 		return {"ok": false, "error": "next_spawn_serial must be integral"}
-	if next_serial <= 0 or next_serial < min_required:
+	if next_serial <= 0 or next_serial > MAX_SPAWN_SERIAL or next_serial < min_required:
 		return {"ok": false, "error": "next_spawn_serial out of range"}
+	return {"ok": true, "value": next_serial}
+
+
+static func validate_bullet_capacity_for_version(payload: Dictionary) -> Dictionary:
+	# 2.2 存档的炮弹数不能超过它自己声明的画质容量；旧档保留历史截断行为。
+	var version: String = str(payload.get("save_version", ""))
+	if not version.begins_with("2.2"):
+		return {"ok": true}
+	var bullets = payload.get("bullets", null)
+	if not (bullets is Array):
+		return {"ok": false, "error": "bullets missing or not an array"}
+	var quality_name: String = str(payload.get("quality_name", GameConfig.QUALITY_MEDIUM))
+	var capacity: int = GameConfig.get_max_active_bullets_for_quality(quality_name)
+	if (bullets as Array).size() > capacity:
+		return {
+			"ok": false,
+			"error": "bullet count %d exceeds %s capacity %d" % [(bullets as Array).size(), quality_name, capacity],
+		}
 	return {"ok": true}
 
 
@@ -290,7 +313,26 @@ static func validate_event_state_for_version(payload: Dictionary) -> Dictionary:
 	var event_state: Dictionary = raw_event
 	if not (event_state.get("event_history", []) is Array):
 		return {"ok": false, "error": "event_history must be an array"}
-	if not bool(event_state.get("is_presenting_event", false)):
+	# 普通倒计时和展示倒计时都是模拟计时器：必须有限且非负，缺失也不放行。
+	var next_left = event_state.get("next_event_time_left", 0.0)
+	if not (next_left is int or next_left is float) or not is_finite(float(next_left)) or float(next_left) < 0.0:
+		return {"ok": false, "error": "next_event_time_left invalid"}
+	var interval = event_state.get("current_event_interval", 0.0)
+	if not (interval is int or interval is float) or not is_finite(float(interval)) or float(interval) < 0.0:
+		return {"ok": false, "error": "current_event_interval invalid"}
+	var reroll_raw = event_state.get("reroll_count", 0)
+	if not (reroll_raw is int or reroll_raw is float):
+		return {"ok": false, "error": "reroll_count must be numeric"}
+	var reroll_count: int = int(reroll_raw)
+	if float(reroll_count) != float(reroll_raw) or reroll_count < 0 or reroll_count > MAX_EVENT_REROLL_COUNT:
+		return {"ok": false, "error": "reroll_count out of range"}
+	var presenting_raw = event_state.get("is_presenting_event", false)
+	if not (presenting_raw is bool):
+		return {"ok": false, "error": "is_presenting_event must be a boolean"}
+	if not bool(presenting_raw):
+		# 未展示时仍拒绝残留的待生效 payload，避免恢复出两个互相矛盾的来源。
+		if event_state.get("pending_event", {}) is Dictionary and not (event_state.get("pending_event", {}) as Dictionary).is_empty():
+			return {"ok": false, "error": "pending payload without presentation"}
 		return {"ok": true}
 	var pending = event_state.get("pending_event", null)
 	if not (pending is Dictionary) or (pending as Dictionary).is_empty():
@@ -305,8 +347,17 @@ static func validate_event_state_for_version(payload: Dictionary) -> Dictionary:
 	var effect: String = str(pending_dict.get("final_effect", ""))
 	if not EVENT_EFFECT_NAMES.has(effect):
 		return {"ok": false, "error": "unknown pending effect '%s'" % effect}
-	if not (pending_dict.get("effect_sequence", []) is Array):
-		return {"ok": false, "error": "effect_sequence must be an array"}
+	if effect == "reroll":
+		return {"ok": false, "error": "pending final effect cannot be reroll"}
+	var raw_sequence = pending_dict.get("effect_sequence", null)
+	if not (raw_sequence is Array) or (raw_sequence as Array).is_empty():
+		return {"ok": false, "error": "effect_sequence must be a non-empty array"}
+	var sequence: Array = raw_sequence
+	for item in sequence:
+		if not (item is String) or not EVENT_EFFECT_NAMES.has(str(item)):
+			return {"ok": false, "error": "effect_sequence contains an unknown effect"}
+	if str(sequence[sequence.size() - 1]) != effect:
+		return {"ok": false, "error": "effect_sequence must end with the final effect"}
 	var cast_left = event_state.get("presentation_time_left", 0.0)
 	if not (cast_left is int or cast_left is float) or float(cast_left) < 0.0 or not is_finite(float(cast_left)):
 		return {"ok": false, "error": "presentation_time_left invalid"}
@@ -340,9 +391,13 @@ static func sort_bullet_states_by_serial(states) -> Dictionary:
 		var serial_value = entry.get("spawn_serial", null)
 		if not (serial_value is int) and not (serial_value is float):
 			return {"ok": false, "error": "spawn_serial missing or not numeric", "bullets": []}
+		if serial_value is float and not is_finite(float(serial_value)):
+			return {"ok": false, "error": "spawn_serial must be finite", "bullets": []}
 		var serial: int = int(serial_value)
-		if serial <= 0:
-			return {"ok": false, "error": "spawn_serial must be positive (%d)" % serial, "bullets": []}
+		if float(serial) != float(serial_value):
+			return {"ok": false, "error": "spawn_serial must be integral", "bullets": []}
+		if serial <= 0 or serial > MAX_SPAWN_SERIAL:
+			return {"ok": false, "error": "spawn_serial out of range", "bullets": []}
 		if seen.has(serial):
 			return {"ok": false, "error": "duplicate spawn_serial %d" % serial, "bullets": []}
 		seen[serial] = true
@@ -388,6 +443,18 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	if version == "" or not is_supported_save_version(version):
 		clean["_invalid_reason"] = "存档版本不兼容：%s" % version
 		return clean
+	var is_modern: bool = version.begins_with("2.2")
+	if is_modern:
+		# 2.2 的结构必须严格：非数组、非法序号、非法事件状态都直接失败，
+		# 不能交给后面的清洗逻辑“修”成一个看起来合法的状态。
+		var serial_check: Dictionary = validate_bullet_serials_for_version(clean)
+		if not bool(serial_check.get("ok", false)):
+			clean["_invalid_reason"] = "存档炮弹序号损坏：%s" % str(serial_check.get("error", "unknown"))
+			return clean
+		var event_check: Dictionary = validate_event_state_for_version(clean)
+		if not bool(event_check.get("ok", false)):
+			clean["_invalid_reason"] = "存档事件状态损坏：%s" % str(event_check.get("error", "unknown"))
+			return clean
 
 	if not (str(clean.get("quality_name", GameConfig.QUALITY_MEDIUM)) in GameConfig.get_quality_names()):
 		clean["quality_name"] = GameConfig.QUALITY_MEDIUM
@@ -416,6 +483,12 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	var bullets = clean.get("bullets", [])
 	if bullets is Array:
 		# 容量必须取存档自己的画质，否则高画质存档在低画质菜单里会被截断。
+		var capacity_check: Dictionary = validate_bullet_capacity_for_version(clean)
+		if not bool(capacity_check.get("ok", false)):
+			# 2.2 新档超出自身画质容量说明存档与画质字段已经不一致；
+			# 静默截断会少掉炮弹并改变对局结果，必须失败。
+			clean["_invalid_reason"] = "存档炮弹数量超过容量：%s" % str(capacity_check.get("error", "unknown"))
+			return clean
 		var saved_quality: String = str(clean.get("quality_name", GameConfig.get_quality_name()))
 		var bullet_capacity: int = GameConfig.get_max_active_bullets_for_quality(saved_quality)
 		clean["bullets"] = bullets.slice(0, mini(bullets.size(), bullet_capacity))

@@ -208,6 +208,10 @@ func _run() -> void:
 		return
 	_print_summary()
 	_write_audio_report()
+	if _bullet_set_mismatches > 0:
+		printerr("[T21X] FAIL: step_order/active_bullets mismatch on %d ticks" % _bullet_set_mismatches)
+		quit(6)
+		return
 	quit(0)
 
 
@@ -342,25 +346,56 @@ func _capture_loop(max_ticks: int) -> void:
 
 
 func _assert_bullet_sets_match(pool_obj, ordered_bullets: Array) -> void:
-	# 集合完整性：step_order 里的有效炮弹与 active_bullets 里的必须一一对应。
-	var active_set: Dictionary = {}
+	# 完整性：step_order 与 active_bullets 必须覆盖同一批活弹，长度、序号唯一、
+	# 节点身份都要对得上。集合去重会掩盖“同一发弹在推进列表里出现两次”。
+	var active_bullets: Array = []
 	for candidate in pool_obj.get_active_bullets():
 		if candidate != null and is_instance_valid(candidate) and candidate.is_active:
-			active_set[int(candidate.spawn_serial)] = true
-	var step_set: Dictionary = {}
+			active_bullets.append(candidate)
+	var step_live: Array = []
 	for candidate in ordered_bullets:
-		step_set[int(candidate.spawn_serial)] = true
-	if active_set.size() == step_set.size():
-		var same: bool = true
-		for serial in active_set.keys():
-			if not step_set.has(serial):
-				same = false
+		if candidate != null and is_instance_valid(candidate) and candidate.is_active:
+			step_live.append(candidate)
+	var ok: bool = active_bullets.size() == step_live.size()
+	var step_ids: Dictionary = {}
+	var step_serials: Dictionary = {}
+	if ok:
+		for candidate in step_live:
+			var instance_id: int = candidate.get_instance_id()
+			var serial: int = int(candidate.spawn_serial)
+			if step_ids.has(instance_id) or step_serials.has(serial):
+				ok = false
 				break
-		if same:
-			return
+			step_ids[instance_id] = true
+			step_serials[serial] = true
+	var active_ids: Dictionary = {}
+	var active_serials: Dictionary = {}
+	if ok:
+		for candidate in active_bullets:
+			var instance_id: int = candidate.get_instance_id()
+			var serial: int = int(candidate.spawn_serial)
+			if active_ids.has(instance_id) or active_serials.has(serial) or not step_ids.has(instance_id):
+				ok = false
+				break
+			active_ids[instance_id] = true
+			active_serials[serial] = true
+	if ok:
+		for instance_id in step_ids.keys():
+			if not active_ids.has(instance_id):
+				ok = false
+				break
+	if ok:
+		for serial in step_serials.keys():
+			if not active_serials.has(serial):
+				ok = false
+				break
+	if ok:
+		return
 	_bullet_set_mismatches += 1
 	if _bullet_set_mismatches <= 5:
-		print("[T21X] bullet set mismatch tick=%d step=%d active=%d" % [_tick, step_set.size(), active_set.size()])
+		print("[T21X] bullet set mismatch tick=%d step=%d active=%d unique_step_serials=%d unique_active_serials=%d" % [
+			_tick, step_live.size(), active_bullets.size(), step_serials.size(), active_serials.size()
+		])
 
 
 func _record_tick() -> void:
