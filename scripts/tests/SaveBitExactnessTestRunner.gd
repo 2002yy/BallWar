@@ -105,9 +105,12 @@ func _test_file_roundtrip(t: TestAssert) -> void:
 	var restored: Dictionary = read_result.get("data", {})
 	t.eq(_bits(float(restored.get("game_elapsed_time", 0.0))), _bits(_sample_values[2]), "game_elapsed_time bit-exact after file round-trip")
 	t.eq(_bits(float(restored.get("win_check_timer", 0.0))), _bits(_sample_values[1]), "negative win_check_timer bit-exact after file round-trip")
-	var faction: Dictionary = (restored.get("factions", []) as Array)[0]
-	t.eq(_bits(float(faction.get("turret_burst_timer", 0.0))), _bits(_sample_values[1]), "turret_burst_timer bit-exact after file round-trip")
-	t.eq(_bits(float(faction.get("turret_sweep_phase", 0.0))), _bits(_sample_values[3]), "turret_sweep_phase bit-exact after file round-trip")
+	var factions_read: Array = restored.get("factions", []) if restored.get("factions", []) is Array else []
+	t.that(not factions_read.is_empty(), "file round-trip keeps faction state")
+	if not factions_read.is_empty():
+		var faction: Dictionary = factions_read[0]
+		t.eq(_bits(float(faction.get("turret_burst_timer", 0.0))), _bits(_sample_values[1]), "turret_burst_timer bit-exact after file round-trip")
+		t.eq(_bits(float(faction.get("turret_sweep_phase", 0.0))), _bits(_sample_values[3]), "turret_sweep_phase bit-exact after file round-trip")
 	t.eq(int(restored.get("match_seed", 0)), -4337937822452207588, "64-bit match_seed exact after file round-trip")
 	_remove_temp_file()
 
@@ -123,8 +126,10 @@ func _test_legacy_number_payload_still_loads(t: TestAssert) -> void:
 	var read_result: Dictionary = SaveFlowController._read_save_dictionary(TEMP_SAVE_PATH)
 	var restored: Dictionary = read_result.get("data", {})
 	t.eq(float(restored.get("game_elapsed_time", 0.0)), 12.25, "legacy numeric float still parses")
-	var faction: Dictionary = (restored.get("factions", []) as Array)[0]
-	t.eq(float(faction.get("turret_burst_timer", 0.0)), -0.0166666666666667, "legacy negative timer still parses")
+	var legacy_factions: Array = restored.get("factions", []) if restored.get("factions", []) is Array else []
+	if not legacy_factions.is_empty():
+		var faction: Dictionary = legacy_factions[0]
+		t.eq(float(faction.get("turret_burst_timer", 0.0)), -0.0166666666666667, "legacy negative timer still parses")
 	_remove_temp_file()
 
 

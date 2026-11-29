@@ -432,6 +432,13 @@ func restore_from_state(state: Dictionary) -> void:
 			add_child(ball)
 			balls.append(ball)
 			_reset_stuck_state(ball)
+			var restored_stuck = ball_state.get("stuck_state", {})
+			if restored_stuck is Dictionary and not (restored_stuck as Dictionary).is_empty():
+				stuck_states[ball.get_instance_id()] = {
+					"pos": restored_stuck.get("pos", Vector2.ZERO),
+					"time": float(restored_stuck.get("time", 0.0)),
+					"y": float(restored_stuck.get("y", 0.0)),
+				}
 			set_ball_stay_time(ball, float(ball_state.get("stay_time", 0.0)))
 	else:
 		var ball_count: int = int(restored_state.get("chamber_ball_count", 0))

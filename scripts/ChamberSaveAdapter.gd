@@ -92,6 +92,18 @@ static func _sanitize_control_ball_state(ball_state: Dictionary, chamber_size: V
 		"position": pos,
 		"velocity": vel,
 		"stay_time": stay_value,
+		"stuck_state": _sanitize_stuck_state(ball_state.get("stuck_state", {})),
+	}
+
+
+static func _sanitize_stuck_state(raw) -> Dictionary:
+	if not (raw is Dictionary) or (raw as Dictionary).is_empty():
+		return {}
+	var stuck: Dictionary = raw
+	return {
+		"pos": SaveGameCodec.arr_to_vec2(stuck.get("pos", [0, 0]), Vector2.ZERO),
+		"time": maxf(0.0, float(stuck.get("time", 0.0))),
+		"y": float(stuck.get("y", 0.0)),
 	}
 
 

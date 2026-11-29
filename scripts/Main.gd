@@ -985,13 +985,18 @@ func _run_restore_barrier_frame() -> void:
 		if bullet_restore_queue.pending_count() > 0:
 			return
 
-	# 队列已空：本帧仍保持冻结，帧末才放开，保证下一帧是统一边界。
-	_restore_barrier_active = false
-	_restore_barrier_lift_pending = false
+	if not _restore_barrier_lift_pending:
+		# 队列已空：进入 RELEASE_PENDING，本帧仍冻结。
+		_restore_barrier_lift_pending = true
+		return
+
+	# 下一帧同样保持冻结，帧末才真正解除；当帧解除会让子树补跑一格。
 	call_deferred("_release_restore_barrier")
 
 
 func _release_restore_barrier() -> void:
+	_restore_barrier_lift_pending = false
+	_restore_barrier_active = false
 	if game_layer != null and is_instance_valid(game_layer):
 		game_layer.process_mode = _restore_barrier_previous_mode
 

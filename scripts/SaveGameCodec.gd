@@ -199,12 +199,18 @@ static func collect_control_ball_states(chamber) -> Array:
 	for ball in chamber.balls:
 		if ball == null or not is_instance_valid(ball):
 			continue
+		var stuck: Dictionary = chamber.stuck_states.get(ball.get_instance_id(), {}) if chamber.stuck_states != null else {}
 		result.append({
 			"position": vec2_to_arr(ball.position),
 			"velocity": vec2_to_arr(ball.velocity),
 			"radius": ball.radius,
 			"stay_time": chamber.get_ball_stay_time(ball),
 			"stay_time_text": float_to_text(float(chamber.get_ball_stay_time(ball))),
+			"stuck_state": {
+				"pos": vec2_to_arr(stuck.get("pos", Vector2.ZERO)),
+				"time": float(stuck.get("time", 0.0)),
+				"y": float(stuck.get("y", 0.0)),
+			},
 		})
 		if OS.get_environment("BALLWAR_T21_TRACE") == "1":
 			print("[T21P1] ball=%d bits=%s value=%s" % [
@@ -432,6 +438,7 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 							"radius": maxf(0.0, float(ball.get("radius", 0.0))),
 							"stay_time": maxf(0.0, float(ball.get("stay_time", 0.0))),
 							"stay_time_text": str(ball.get("stay_time_text", "")),
+							"stuck_state": ball.get("stuck_state", {}),
 						})
 				fixed["control_balls"] = clean_balls.slice(0, mini(clean_balls.size(), MAX_RESTORE_CONTROL_BALLS))
 			else:

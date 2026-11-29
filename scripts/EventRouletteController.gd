@@ -102,7 +102,9 @@ func setup(new_main_ref, new_battlefield, new_chambers: Dictionary, new_turrets:
 	turrets = new_turrets
 	event_label = new_event_label
 	view_ref = new_view_ref
-	process_mode = Node.PROCESS_MODE_PAUSABLE
+	# 显式 PAUSABLE 会覆盖 game_layer 的 DISABLED 继承，恢复屏障期间仍会推进一格。
+	# 继承父节点：正常时随 game_layer 暂停，恢复时随 game_layer 冻结。
+	process_mode = Node.PROCESS_MODE_INHERIT
 
 
 	reset_for_new_game()
