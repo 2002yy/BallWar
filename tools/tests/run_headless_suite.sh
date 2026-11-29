@@ -151,13 +151,17 @@ echo "logs  : $LOGS"
 DEFAULT_RUNNERS=(
 	SmokeTestRunner
 	ChamberV033TestRunner
+	MatchRandomTestRunner
+	BulletStepOrderTestRunner
 	StartMenuSceneTestRunner
 	GameHUDSceneTestRunner
 	EventRouletteSceneTestRunner
 	SettingsPanelSceneTestRunner
 	GameStateCoordinatorTestRunner
 	SaveFlowControllerTestRunner
+	SaveBitExactnessTestRunner
 	RestorePlanTestRunner
+	RestoreLifecycleTestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner
