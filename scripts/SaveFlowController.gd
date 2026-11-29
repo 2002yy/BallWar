@@ -482,6 +482,12 @@ static func _read_save_dictionary(path: String) -> Dictionary:
 					"ok": false,
 					"error_message": "存档炮弹序号损坏：%s" % str(bullet_check.get("error", "unknown")),
 				}
+			var event_check: Dictionary = SaveGameCodec.validate_event_state_for_version(payload)
+			if not bool(event_check.get("ok", true)):
+				return {
+					"ok": false,
+					"error_message": "存档事件状态损坏：%s" % str(event_check.get("error", "unknown")),
+				}
 		var integrity_status: String = str(integrity_result.get("integrity_status", SaveGameCodec.INTEGRITY_STATUS_MISSING))
 		return {
 			"ok": true,

@@ -62,6 +62,7 @@ var _end_reason: String = "unknown"
 var _save_resume_at: float = 0.0
 var _resumed: bool = false
 var _save_only_at: float = 0.0
+var _bullet_set_mismatches: int = 0
 var _continue_saved: bool = false
 var _start_tick: int = 0
 
@@ -340,6 +341,28 @@ func _capture_loop(max_ticks: int) -> void:
 		_end_reason = "time_cap"
 
 
+func _assert_bullet_sets_match(pool_obj, ordered_bullets: Array) -> void:
+	# 集合完整性：step_order 里的有效炮弹与 active_bullets 里的必须一一对应。
+	var active_set: Dictionary = {}
+	for candidate in pool_obj.get_active_bullets():
+		if candidate != null and is_instance_valid(candidate) and candidate.is_active:
+			active_set[int(candidate.spawn_serial)] = true
+	var step_set: Dictionary = {}
+	for candidate in ordered_bullets:
+		step_set[int(candidate.spawn_serial)] = true
+	if active_set.size() == step_set.size():
+		var same: bool = true
+		for serial in active_set.keys():
+			if not step_set.has(serial):
+				same = false
+				break
+		if same:
+			return
+	_bullet_set_mismatches += 1
+	if _bullet_set_mismatches <= 5:
+		print("[T21X] bullet set mismatch tick=%d step=%d active=%d" % [_tick, step_set.size(), active_set.size()])
+
+
 func _record_tick() -> void:
 	if _trace_file == null:
 		return
@@ -453,6 +476,7 @@ func _sim_state() -> Dictionary:
 				float(bullet.global_position.x),
 				float(bullet.global_position.y)
 			])
+		_assert_bullet_sets_match(pool_obj, ordered_bullets)
 	bullets.sort()
 
 	var event_sig: String = "none"

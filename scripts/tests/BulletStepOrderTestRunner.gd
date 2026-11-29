@@ -13,6 +13,7 @@ func _run() -> void:
 	_test_drop_and_compact(t)
 	_test_reused_node_gets_new_serial(t)
 	_test_restore_order(t)
+	_test_step_and_active_sets_match(t)
 	t.report("BulletStepOrderTest")
 	quit(0 if t.failures.is_empty() else 1)
 
@@ -72,6 +73,31 @@ func _test_reused_node_gets_new_serial(t: TestAssert) -> void:
 	t.that(pool.step_order[3] == reused, "reused node is appended at the end")
 	t.that(int(pool.step_order[0].spawn_serial) < int(reused.spawn_serial), "serial order still increases")
 	pool.queue_free()
+
+func _test_step_and_active_sets_match(t: TestAssert) -> void:
+	var pool = _make_pool()
+	_spawn(pool)
+	var b = _spawn(pool)
+	_spawn(pool)
+	pool.recycle_bullet(b)
+	var d = _spawn(pool)
+	var step_serials: Dictionary = {}
+	for item in pool.step_order:
+		if item != null and is_instance_valid(item) and item.is_active:
+			step_serials[int(item.spawn_serial)] = true
+	var active_serials: Dictionary = {}
+	for item in pool.get_active_bullets():
+		if item != null and is_instance_valid(item) and item.is_active:
+			active_serials[int(item.spawn_serial)] = true
+	var step_keys: Array = step_serials.keys()
+	var active_keys: Array = active_serials.keys()
+	step_keys.sort()
+	active_keys.sort()
+	t.eq(str(step_keys), str(active_keys), "step_order and active_bullets cover the same live bullets")
+	t.eq(str(step_keys), str([1, 3, 4]), "recycled bullet is absent from both, reused node has a fresh serial")
+	t.eq(int(d.spawn_serial), 4, "reused node serial")
+	pool.queue_free()
+
 
 func _test_restore_order(t: TestAssert) -> void:
 	var shuffled: Array = [

@@ -32,11 +32,11 @@ var last_trail_position: Vector2 = Vector2.INF
 func get_trail_segment_count() -> int:
 	return maxi(0, trail_points.size() - 1)
 
-func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, new_battlefield, new_target_turrets = {}, random_source: RandomNumberGenerator = null, roll_hit_timer: bool = true) -> void:
+func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, new_battlefield, new_target_turrets = {}, random_source: RandomNumberGenerator = null, roll_hit_timer: bool = true, normalize_direction: bool = true) -> void:
 	var previous_segments: int = get_trail_segment_count()
 	faction_id = new_faction_id
 	global_position = new_position
-	direction = new_direction.normalized()
+	direction = new_direction.normalized() if normalize_direction else new_direction
 	if direction.length() <= 0.001:
 		direction = Vector2.RIGHT
 	battlefield = new_battlefield
@@ -127,11 +127,11 @@ func restore_from_state(state: Dictionary, new_battlefield, new_target_turrets =
 	var stored_position: Vector2 = SaveGameCodec.arr_to_vec2(state.get("position", [0, 0]), Vector2.ZERO)
 	var has_battlefield_space: bool = is_instance_valid(new_battlefield) and state.get("position_space") == SaveGameCodec.BULLET_BATTLEFIELD_SPACE
 	var restored_position: Vector2 = new_battlefield.to_global(stored_position) if has_battlefield_space else stored_position
-	var restored_direction: Vector2 = SaveGameCodec.arr_to_vec2(state.get("direction", [1, 0]), Vector2.RIGHT).normalized()
+	var restored_direction: Vector2 = SaveGameCodec.arr_to_vec2(state.get("direction", [1, 0]), Vector2.RIGHT)
 	if restored_direction.length() <= 0.001:
 		restored_direction = Vector2.RIGHT
 
-	setup(restored_faction_id, restored_position, restored_direction, new_battlefield, new_target_turrets, null, false)
+	setup(restored_faction_id, restored_position, restored_direction, new_battlefield, new_target_turrets, null, false, false)
 	age = clampf(float(state.get("age", 0.0)), 0.0, GameConfig.BULLET_MAX_LIFETIME)
 	spawn_serial = maxi(0, int(state.get("spawn_serial", 0)))
 	turret_hit_check_timer = clampf(float(state.get("turret_hit_check_timer", turret_hit_check_timer)), 0.0, GameConfig.TURRET_HIT_CHECK_INTERVAL)

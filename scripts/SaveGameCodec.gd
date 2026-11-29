@@ -223,14 +223,16 @@ static func collect_control_ball_states(chamber) -> Array:
 	return result
 
 static func validate_bullet_serials_for_version(payload: Dictionary) -> Dictionary:
-	var bullets = payload.get("bullets", [])
-	var has_bullets: bool = bullets is Array and not (bullets as Array).is_empty()
 	var version: String = str(payload.get("save_version", ""))
-	if not has_bullets:
+	var is_modern: bool = version.begins_with("2.2")
+	var bullets = payload.get("bullets", null)
+	if is_modern and not (bullets is Array):
+		return {"ok": false, "error": "bullets missing or not an array"}
+	if not (bullets is Array) or (bullets as Array).is_empty():
 		# 空战场也要校验序号计数器：它是模拟状态，不能因为列表为空就跳过。
 		if version.begins_with("1.9") or version.begins_with("2.0") or version.begins_with("2.1"):
 			return {"ok": true}
-		return _validate_next_spawn_serial(payload, 0)
+		return _validate_next_spawn_serial(payload, 1)
 	if version.begins_with("1.9") or version.begins_with("2.0") or version.begins_with("2.1"):
 		return {"ok": true}  # 旧档没有序号，走显式迁移
 	var seen: Dictionary = {}
@@ -254,8 +256,12 @@ static func validate_bullet_serials_for_version(payload: Dictionary) -> Dictiona
 	var max_serial: int = 0
 	for serial_number in seen.keys():
 		max_serial = maxi(max_serial, int(serial_number))
-		if int(serial_number) >= next_serial:
-			return {"ok": false, "error": "next_spawn_serial does not advance past %d" % int(serial_number)}
+	var next_check: Dictionary = _validate_next_spawn_serial(payload, max_serial + 1)
+	if not bool(next_check.get("ok", false)):
+		return next_check
+	var typed_next: int = int(payload.get("next_spawn_serial", 0))
+	if typed_next <= max_serial:
+		return {"ok": false, "error": "next_spawn_serial does not advance past %d" % max_serial}
 	return {"ok": true}
 
 
@@ -268,6 +274,42 @@ static func _validate_next_spawn_serial(payload: Dictionary, min_required: int) 
 		return {"ok": false, "error": "next_spawn_serial must be integral"}
 	if next_serial <= 0 or next_serial < min_required:
 		return {"ok": false, "error": "next_spawn_serial out of range"}
+	return {"ok": true}
+
+
+const EVENT_EFFECT_NAMES: Array[String] = ["reroll", "bonus_10", "x2", "x3", "add_ball", "jam"]
+
+
+static func validate_event_state_for_version(payload: Dictionary) -> Dictionary:
+	var version: String = str(payload.get("save_version", ""))
+	if not version.begins_with("2.2"):
+		return {"ok": true}
+	var raw_event = payload.get("event_state", null)
+	if not (raw_event is Dictionary):
+		return {"ok": false, "error": "event_state missing or not a dictionary"}
+	var event_state: Dictionary = raw_event
+	if not (event_state.get("event_history", []) is Array):
+		return {"ok": false, "error": "event_history must be an array"}
+	if not bool(event_state.get("is_presenting_event", false)):
+		return {"ok": true}
+	var pending = event_state.get("pending_event", null)
+	if not (pending is Dictionary) or (pending as Dictionary).is_empty():
+		return {"ok": false, "error": "presenting event without a pending payload"}
+	var pending_dict: Dictionary = pending
+	var faction = pending_dict.get("faction_id", -1)
+	if not (faction is int or faction is float):
+		return {"ok": false, "error": "pending faction must be numeric"}
+	var faction_id: int = int(faction)
+	if float(faction_id) != float(faction) or faction_id < 0 or faction_id > 3:
+		return {"ok": false, "error": "pending faction out of range"}
+	var effect: String = str(pending_dict.get("final_effect", ""))
+	if not EVENT_EFFECT_NAMES.has(effect):
+		return {"ok": false, "error": "unknown pending effect '%s'" % effect}
+	if not (pending_dict.get("effect_sequence", []) is Array):
+		return {"ok": false, "error": "effect_sequence must be an array"}
+	var cast_left = event_state.get("presentation_time_left", 0.0)
+	if not (cast_left is int or cast_left is float) or float(cast_left) < 0.0 or not is_finite(float(cast_left)):
+		return {"ok": false, "error": "presentation_time_left invalid"}
 	return {"ok": true}
 
 
@@ -373,7 +415,10 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 
 	var bullets = clean.get("bullets", [])
 	if bullets is Array:
-		clean["bullets"] = bullets.slice(0, mini(bullets.size(), GameConfig.get_restore_bullet_limit()))
+		# 容量必须取存档自己的画质，否则高画质存档在低画质菜单里会被截断。
+		var saved_quality: String = str(clean.get("quality_name", GameConfig.get_quality_name()))
+		var bullet_capacity: int = GameConfig.get_max_active_bullets_for_quality(saved_quality)
+		clean["bullets"] = bullets.slice(0, mini(bullets.size(), bullet_capacity))
 	else:
 		clean["bullets"] = []
 
@@ -407,9 +452,11 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 			var pending_sequence: Array = []
 			for item in (pending_state as Dictionary).get("effect_sequence", []):
 				pending_sequence.append(str(item))
-			var pending_faction: int = clampi(int((pending_state as Dictionary).get("faction_id", -1)), -1, 3)
+			var pending_faction_raw = (pending_state as Dictionary).get("faction_id", -1)
+			var pending_faction: int = int(pending_faction_raw) if (pending_faction_raw is int or pending_faction_raw is float) else -1
 			var pending_effect: String = str((pending_state as Dictionary).get("final_effect", ""))
-			if pending_faction >= 0 and pending_effect != "":
+			# 非法阵营不钳到别的阵营，直接丢掉待生效事件（严格校验已在读取阶段拒绝）。
+			if pending_faction >= 0 and pending_faction <= 3 and pending_effect != "":
 				clean["event_state"]["is_presenting_event"] = true
 				clean["event_state"]["presentation_time_left"] = maxf(0.0, float(event_state.get("presentation_time_left", 0.0)))
 				clean["event_state"]["pending_event"] = {

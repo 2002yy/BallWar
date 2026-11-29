@@ -32,6 +32,9 @@ func _run() -> void:
 	_test_legacy_number_payload_still_loads(t)
 	_test_corrupted_marker_is_rejected(t)
 	_test_left_gate_keeps_pending_in_sync(t)
+	_test_cross_quality_capacity(t)
+	_test_structural_rejections(t)
+	_test_backup_fallback(t)
 	t.report("SaveBitExactnessTest")
 	quit(0 if t.failures.is_empty() else 1)
 
@@ -151,3 +154,80 @@ func _test_left_gate_keeps_pending_in_sync(t: TestAssert) -> void:
 func _remove_temp_file() -> void:
 	if FileAccess.file_exists(TEMP_SAVE_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEMP_SAVE_PATH))
+
+
+func _test_cross_quality_capacity(t: TestAssert) -> void:
+	# 高画质存档（6000 发）在低画质菜单里读取时不得被截断。
+	var bullets: Array = []
+	for i in range(6000):
+		bullets.append({"spawn_serial": i + 1})
+	var payload: Dictionary = {
+		"save_version": "2.2.0",
+		"quality_name": GameConfig.QUALITY_HIGH,
+		"bullets": bullets,
+		"next_spawn_serial": 6001,
+		"event_state": {"is_presenting_event": false, "event_history": []},
+	}
+	GameConfig.set_quality_by_name(GameConfig.QUALITY_LOW)
+	GameConfig.set_quality_by_name(GameConfig.QUALITY_LOW)
+	var clean: Dictionary = SaveGameCodec.validate_save_data(payload)
+	t.eq((clean.get("bullets", []) as Array).size(), 6000, "high-quality save keeps every bullet when the menu is low quality")
+	t.eq(int(clean.get("next_spawn_serial", 0)), 6001, "next_spawn_serial survives cross-quality load")
+	var low_payload: Dictionary = payload.duplicate(true)
+	low_payload["quality_name"] = GameConfig.QUALITY_LOW
+	var low_clean: Dictionary = SaveGameCodec.validate_save_data(low_payload)
+	t.eq((low_clean.get("bullets", []) as Array).size(), 1800, "low-quality save is still capped at its own capacity")
+	GameConfig.set_quality_by_name(GameConfig.QUALITY_MEDIUM)
+
+
+func _test_structural_rejections(t: TestAssert) -> void:
+	var bad_bullets: Dictionary = {"save_version": "2.2.0", "next_spawn_serial": 1, "bullets": "nope"}
+	t.that(not bool(SaveGameCodec.validate_bullet_serials_for_version(bad_bullets).get("ok", true)), "non-array bullets rejected for 2.2 saves")
+	var bad_next: Dictionary = {"save_version": "2.2.0", "bullets": [], "next_spawn_serial": 1.5}
+	t.that(not bool(SaveGameCodec.validate_bullet_serials_for_version(bad_next).get("ok", true)), "fractional next_spawn_serial rejected on empty battlefield")
+	var bad_event: Dictionary = {
+		"save_version": "2.2.0",
+		"event_state": {
+			"is_presenting_event": true,
+			"presentation_time_left": 1.0,
+			"pending_event": {"faction_id": 9, "final_effect": "x2", "effect_sequence": ["x2"]},
+			"event_history": [],
+		},
+	}
+	t.that(not bool(SaveGameCodec.validate_event_state_for_version(bad_event).get("ok", true)), "illegal pending faction rejected, not clamped")
+	var bad_effect: Dictionary = bad_event.duplicate(true)
+	bad_effect["event_state"]["pending_event"]["faction_id"] = 2
+	bad_effect["event_state"]["pending_event"]["final_effect"] = "not_an_effect"
+	t.that(not bool(SaveGameCodec.validate_event_state_for_version(bad_effect).get("ok", true)), "unknown pending effect rejected")
+	var good_event: Dictionary = bad_event.duplicate(true)
+	good_event["event_state"]["pending_event"]["faction_id"] = 2
+	good_event["event_state"]["pending_event"]["final_effect"] = "x3"
+	t.that(bool(SaveGameCodec.validate_event_state_for_version(good_event).get("ok", false)), "valid pending event accepted")
+
+
+func _test_backup_fallback(t: TestAssert) -> void:
+	var path_template: String = "user://t21_backup_slot_%d.json"
+	var primary_path: String = SaveFlowController.get_save_path(1, path_template, 5)
+	var backup_path: String = SaveFlowController.get_backup_path(primary_path)
+	_remove_paths([primary_path, backup_path])
+	var primary: FileAccess = FileAccess.open(primary_path, FileAccess.WRITE)
+	if primary != null:
+		primary.store_string('{"save_version":"2.2.0","bullets":"broken","next_spawn_serial":1,"quality_name":"\u4e2d"}')
+		primary.close()
+	var backup: FileAccess = FileAccess.open(backup_path, FileAccess.WRITE)
+	if backup != null:
+		backup.store_string('{"save_version":"2.2.0","bullets":[],"next_spawn_serial":1,"quality_name":"\u4e2d","event_state":{"is_presenting_event":false,"event_history":[]}}')
+		backup.close()
+	var result: Dictionary = SaveFlowController.load_saved_data_result(1, 1, 5, path_template, "user://t21_legacy_missing.json", false, "")
+	t.that(bool(result.get("ok", false)), "corrupted primary falls back to the backup")
+	t.eq(str(result.get("source_kind", "")), "backup", "backup is the reported source")
+	t.that(bool(result.get("recovered_from_backup", false)), "recovery flag set")
+	var damaged: Dictionary = SaveFlowController.load_saved_data_result(1, 1, 5, "user://t21_backup_bad_slot_%d.json", "user://t21_legacy_missing.json", false, "")
+	t.that(not bool(damaged.get("ok", true)), "missing save reports failure instead of empty data")
+	_remove_paths([primary_path, backup_path])
+
+
+func _remove_paths(paths: Array) -> void:
+	for path in paths:
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

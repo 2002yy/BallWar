@@ -115,7 +115,12 @@ static func get_quality_name() -> String:
 	return _quality_name
 
 static func get_max_active_bullets() -> int:
-	match _quality_name:
+	return get_max_active_bullets_for_quality(_quality_name)
+
+
+# 读档时必须按存档自己的画质算容量，不能按菜单当前画质截断合法存档。
+static func get_max_active_bullets_for_quality(quality_name: String) -> int:
+	match _normalize_quality_name(quality_name):
 		QUALITY_LOW:
 			return 1800
 		QUALITY_HIGH:
