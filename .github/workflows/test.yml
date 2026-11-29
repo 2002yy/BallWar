@@ -67,6 +67,7 @@ jobs:
               SmokeTestRunner.gd
               MatchRandomTestRunner.gd
               FireLedgerTestRunner.gd
+              TurretIdentityTestRunner.gd
               StartMenuSceneTestRunner.gd
               GameHUDSceneTestRunner.gd
               EventRouletteSceneTestRunner.gd
