@@ -6,8 +6,13 @@ var match_random: MatchRandom
 var inactive_bullets: Array = []
 var active_bullets: Array = []
 var active_bullet_indices: Dictionary = {}
-var active_spawn_order: Array[int] = []
-var active_spawn_cursor: int = 0
+# 稳定推进顺序：按生成序号追加，回收时置空，失效过多再压缩。
+var step_order: Array = []
+var step_holes: int = 0
+var next_spawn_serial: int = 1
+var controlled_mode: bool = true
+var step_calls: int = 0
+const STEP_ORDER_COMPACT_HOLES: int = 64
 var peak_active_count: int = 0
 var visual_pressure_update_timer: float = 0.0
 var trail_layer
@@ -23,6 +28,9 @@ var recycled_bullets_this_second: int = 0
 var recycled_bullets_per_second: int = 0
 var expired_bullets_this_second: int = 0
 var expired_bullets_per_second: int = 0
+# 累积计数只用于验收记录，不参与模拟哈希。
+var recycled_bullets_total: int = 0
+var expired_bullets_total: int = 0
 var last_visual_profile: Dictionary = {
 	"simple_draw": false,
 	"reduce_visual_effects": false,
@@ -41,7 +49,6 @@ const PRIORITY: Dictionary = {
 	"trail_segments_high": 4,
 	"fps_low": 5,
 }
-const ACTIVE_SPAWN_ORDER_COMPACT_CURSOR_THRESHOLD: int = 256
 
 func _process(delta: float) -> void:
 	visual_pressure_update_timer -= delta
@@ -112,7 +119,7 @@ func spawn_bullet_from_state(state: Dictionary, battlefield, target_turrets: Dic
 	var bullet = _obtain_bullet_with_visual_profile()
 	bullet.restore_from_state(state, battlefield, target_turrets)
 	bullet.activate()
-	return _finalize_spawned_bullet(bullet)
+	return _finalize_spawned_bullet(bullet, false)
 
 func update_visual_pressure() -> void:
 	var visual_profile: Dictionary = _resolve_visual_profile(active_bullets.size())
@@ -125,14 +132,68 @@ func update_visual_pressure() -> void:
 		if bullet != null and is_instance_valid(bullet) and bullet.is_active:
 			bullet.configure_visuals(use_simple_draw, use_reduced_effects, trail_points)
 
+func _ready() -> void:
+	set_physics_process(controlled_mode)
+
+
+func _physics_process(_delta: float) -> void:
+	if not controlled_mode:
+		return
+	step_controlled(MatchClock.STEP_SECONDS)
+
+
+# A 移动 → A 结算 → B 移动 → B 结算，按生成序号顺序。
+# 同一物理帧内生成的炮弹从下一帧才开始推进，避免“谁先被树调用”的隐式差异。
+func step_controlled(delta: float) -> void:
+	step_calls += 1
+	var frame: int = Engine.get_physics_frames()
+	for index in range(step_order.size()):
+		var bullet = step_order[index]
+		if bullet == null or not is_instance_valid(bullet) or not bullet.is_active:
+			continue
+		if bullet.spawn_frame == frame:
+			continue
+		bullet.step_tick(delta)
+	if step_holes > STEP_ORDER_COMPACT_HOLES:
+		_compact_step_order()
+
+
+func set_controlled_mode(value: bool) -> void:
+	controlled_mode = value
+	set_physics_process(value)
+	for bullet in active_bullets:
+		if bullet != null and is_instance_valid(bullet):
+			bullet.set_controlled(value)
+
+
+func _drop_from_step_order(bullet) -> void:
+	var index: int = int(bullet.step_index)
+	if index >= 0 and index < step_order.size() and step_order[index] == bullet:
+		step_order[index] = null
+		step_holes += 1
+	bullet.step_index = -1
+
+
+func _compact_step_order() -> void:
+	var compacted: Array = []
+	for bullet in step_order:
+		if bullet != null and is_instance_valid(bullet) and bullet.is_active:
+			bullet.step_index = compacted.size()
+			compacted.append(bullet)
+	step_order = compacted
+	step_holes = 0
+
+
 func recycle_bullet(bullet) -> void:
 	if bullet == null:
 		return
+	_drop_from_step_order(bullet)
 	_remove_active_bullet_fast(bullet)
 	_unregister_active_bullet(bullet)
 	if inactive_bullets.find(bullet) < 0:
 		inactive_bullets.append(bullet)
 	recycled_bullets_this_second += 1
+	recycled_bullets_total += 1
 	bullet.deactivate()
 	if trail_layer != null and is_instance_valid(trail_layer) and trail_layer.has_method("request_trail_redraw"):
 		trail_layer.request_trail_redraw()
@@ -180,6 +241,11 @@ func get_debug_metrics() -> Dictionary:
 	return {
 		"active_bullets": get_active_count(),
 		"tracked_queue_total": get_tracked_queue_total(),
+		"step_order_size": step_order.size(),
+		"step_holes": step_holes,
+		"step_calls": step_calls,
+		"controlled_mode": controlled_mode,
+		"next_spawn_serial": next_spawn_serial,
 		"spawned_bullets_per_second": spawned_bullets_per_second,
 		"recycled_bullets_per_second": recycled_bullets_per_second,
 		"expired_bullets_per_second": expired_bullets_per_second,
@@ -195,6 +261,7 @@ func get_debug_metrics() -> Dictionary:
 
 func notify_bullet_expired() -> void:
 	expired_bullets_this_second += 1
+	expired_bullets_total += 1
 
 func notify_bullet_trail_changed(bullet, new_segments: int) -> void:
 	if bullet == null or not is_instance_valid(bullet):
@@ -382,11 +449,24 @@ func _obtain_bullet_with_visual_profile():
 	bullet.trail_max_points = int(visual_profile.get("trail_points", GameConfig.get_normal_trail_points()))
 	return bullet
 
-func _finalize_spawned_bullet(bullet):
+func _finalize_spawned_bullet(bullet, assign_new_serial: bool = true):
 	var bullet_id: int = bullet.get_instance_id()
 	active_bullet_indices[bullet_id] = active_bullets.size()
 	active_bullets.append(bullet)
-	active_spawn_order.append(bullet_id)
+	# 新生成无条件拿新序号；恢复保留校验过的历史序号。
+	if assign_new_serial or int(bullet.spawn_serial) <= 0:
+		if next_spawn_serial > SaveGameCodec.MAX_SPAWN_SERIAL:
+			# 理论上不可达（2^53 发），但必须在自增前挡住，不能回绕成重复序号。
+			push_error("[BulletPool] spawn_serial exhausted; recycling the new bullet")
+			recycle_bullet(bullet)
+			return null
+		bullet.spawn_serial = next_spawn_serial
+		next_spawn_serial = mini(next_spawn_serial + 1, SaveGameCodec.MAX_SPAWN_SERIAL + 1)
+	else:
+		next_spawn_serial = maxi(next_spawn_serial, mini(int(bullet.spawn_serial) + 1, SaveGameCodec.MAX_SPAWN_SERIAL + 1))
+	bullet.step_index = step_order.size()
+	step_order.append(bullet)
+	bullet.set_controlled(controlled_mode)
 	peak_active_count = maxi(peak_active_count, active_bullets.size())
 	_register_active_bullet(bullet)
 	spawned_bullets_this_second += 1
@@ -419,41 +499,18 @@ func _remove_active_bullet_at(idx: int) -> void:
 	if removed_bullet_id >= 0:
 		active_bullet_indices.erase(removed_bullet_id)
 	if active_bullets.is_empty():
-		active_spawn_order.clear()
-		active_spawn_cursor = 0
-	elif active_spawn_cursor >= ACTIVE_SPAWN_ORDER_COMPACT_CURSOR_THRESHOLD:
-		_compact_active_spawn_order()
+		step_holes = 0
 
 func _get_oldest_active_bullet():
-	while active_spawn_cursor < active_spawn_order.size():
-		var bullet_id: int = int(active_spawn_order[active_spawn_cursor])
-		var idx: int = int(active_bullet_indices.get(bullet_id, -1))
-		if idx < 0 or idx >= active_bullets.size():
-			active_spawn_cursor += 1
-			continue
-		var bullet = active_bullets[idx]
-		if bullet == null or not is_instance_valid(bullet):
-			active_spawn_cursor += 1
-			continue
-		if bullet.get_instance_id() != bullet_id or not bullet.is_active:
-			active_spawn_cursor += 1
-			continue
-		return bullet
+	# 权威生成顺序 = step_order（按 spawn_serial 追加、回收即置空）。
+	# 不再用对象池节点 ID 判断身份：节点回收后复用时，ID 会指向新炮弹。
+	for bullet in step_order:
+		if bullet != null and is_instance_valid(bullet) and bullet.is_active:
+			return bullet
 	return null
 
 func _compact_active_spawn_order() -> void:
-	if active_spawn_order.is_empty():
-		active_spawn_cursor = 0
-		return
-	if active_spawn_cursor <= 0:
-		return
-	var compacted: Array[int] = []
-	for i in range(active_spawn_cursor, active_spawn_order.size()):
-		var bullet_id: int = int(active_spawn_order[i])
-		if active_bullet_indices.has(bullet_id):
-			compacted.append(bullet_id)
-	active_spawn_order = compacted
-	active_spawn_cursor = 0
+	_compact_step_order()
 
 func _rebuild_active_bullet_indices() -> void:
 	active_bullet_indices.clear()

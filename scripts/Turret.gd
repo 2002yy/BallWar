@@ -157,26 +157,28 @@ func restore_from_state(state: Dictionary) -> void:
 
 	sweep_phase = float(state.get("turret_sweep_phase", sweep_phase))
 	rotation = float(state.get("turret_rotation", rotation))
-	burst_origin_angle = rotation
+	burst_origin_angle = float(state.get("turret_burst_origin_angle", rotation))
 	burst_remaining = clampi(int(state.get("turret_burst_remaining", 0)), 0, GameConfig.get_max_pending_count())
 	burst_total = clampi(int(state.get("turret_burst_total", burst_remaining)), burst_remaining, GameConfig.get_max_pending_count())
-	burst_index = clampi(int(state.get("turret_burst_index", 0)), 0, GameConfig.get_max_pending_count())
-	burst_timer = clampf(float(state.get("turret_burst_timer", 0.0)), 0.0, 1.0)
-	burst_progress_emit_timer = 0.0
-	burst_last_reported_remaining = burst_remaining
+	# burst_index 是连续射击的脉冲下标，可以超过队列上限；它只用于节奏取模。
+	burst_index = maxi(0, int(state.get("turret_burst_index", 0)))
+	# 负值表示本 tick 已到发射点，是正常追赶状态；长局里也可能更负，不能夹。
+	burst_timer = float(state.get("turret_burst_timer", 0.0))
+	# 控制仓的 locked_remaining 只在节流信号触发时同步；恢复节流状态，
+	# 否则续局后第一次同步会早于/晚于连续局，长局切点立刻分叉。
+	burst_progress_emit_timer = float(state.get("turret_burst_progress_emit_timer", 0.0))
+	burst_last_reported_remaining = int(state.get("turret_burst_last_reported_remaining", burst_remaining))
 
 	var should_lock: bool = bool(state.get("turret_burst_locked", false)) and burst_remaining > 0 and not is_destroyed
-	_set_burst_locked(should_lock)
+	# 恢复期间不发 burst_lock_changed：控制仓的 locked 状态已按存档恢复，
+	# 信号回调会用新的 turret 状态覆盖它，反而制造切点差异。
+	burst_locked = should_lock
 
-	if is_destroyed:
-		burst_remaining = 0
-		burst_total = 0
-		burst_index = 0
-		burst_timer = 0.0
-		burst_last_reported_remaining = 0
-		_set_burst_locked(false)
-
-	burst_progress.emit(faction_id, burst_remaining)
+	# 已摧毁的炮台在实时逻辑里会清空剩余/总数，但 burst_index 与 burst_timer
+	# 会保留最后值；它们仍在模拟哈希里。恢复必须原样保留存档值，
+	# 不能在这里二次清零，否则长局中炮台被摧毁后的切点会立刻分叉。
+	# 不在这里 emit burst_progress：控制仓的 locked_remaining 已按存档恢复，
+	# 强制同步会把“节流后的旧值”改成当前剩余，反而破坏切点一致性。
 	queue_redraw()
 
 func _next_burst_interval() -> float:

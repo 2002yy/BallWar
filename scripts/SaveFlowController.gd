@@ -399,7 +399,9 @@ static func write_game_progress_result(
 	event_roulette_controller,
 	game_elapsed_time: float,
 	is_game_over: bool,
-	winner_label
+	winner_label,
+	match_random = null,
+	win_check_timer: float = 0.0
 ) -> Dictionary:
 	if battlefield == null:
 		return {
@@ -417,7 +419,9 @@ static func write_game_progress_result(
 		game_elapsed_time,
 		is_game_over,
 		selected_save_slot,
-		winner_label
+		winner_label,
+		match_random,
+		win_check_timer
 	)
 	return _write_json_atomically(save_path, data)
 
@@ -462,7 +466,34 @@ static func _read_save_dictionary(path: String) -> Dictionary:
 	var json := JSON.new()
 	var parse_result: Error = json.parse(file.get_as_text())
 	if parse_result == OK and json.data is Dictionary:
-		var integrity_result: Dictionary = SaveGameCodec.inspect_payload_integrity(json.data)
+		var decode_errors: Array = []
+		var payload: Dictionary = SaveGameCodec.decode_exact_values(json.data, decode_errors)
+		if not decode_errors.is_empty():
+			return {
+				"ok": false,
+				"error_message": "存档数值标记损坏：%s" % str(decode_errors.slice(0, 3)),
+			}
+		var integrity_result: Dictionary = SaveGameCodec.inspect_payload_integrity(payload)
+		var payload_version: String = str(payload.get("save_version", ""))
+		if SaveGameCodec.is_supported_save_version(payload_version):
+			var bullet_check: Dictionary = SaveGameCodec.validate_bullet_serials_for_version(payload)
+			if not bool(bullet_check.get("ok", true)):
+				return {
+					"ok": false,
+					"error_message": "存档炮弹序号损坏：%s" % str(bullet_check.get("error", "unknown")),
+				}
+			var event_check: Dictionary = SaveGameCodec.validate_event_state_for_version(payload)
+			if not bool(event_check.get("ok", true)):
+				return {
+					"ok": false,
+					"error_message": "存档事件状态损坏：%s" % str(event_check.get("error", "unknown")),
+				}
+			var capacity_check: Dictionary = SaveGameCodec.validate_bullet_capacity_for_version(payload)
+			if not bool(capacity_check.get("ok", true)):
+				return {
+					"ok": false,
+					"error_message": "存档炮弹数量损坏：%s" % str(capacity_check.get("error", "unknown")),
+				}
 		var integrity_status: String = str(integrity_result.get("integrity_status", SaveGameCodec.INTEGRITY_STATUS_MISSING))
 		return {
 			"ok": true,
@@ -508,7 +539,7 @@ static func _merge_message(base_message: String, extra_message: String) -> Strin
 static func _write_json_atomically(save_path: String, data: Dictionary) -> Dictionary:
 	var temp_path: String = get_temp_path(save_path)
 	var backup_path: String = get_backup_path(save_path)
-	var json_text: String = JSON.stringify(data)
+	var json_text: String = JSON.stringify(SaveGameCodec.encode_exact_values(data), "", true, true)
 	var had_existing: bool = FileAccess.file_exists(save_path)
 
 	_remove_if_exists(temp_path)

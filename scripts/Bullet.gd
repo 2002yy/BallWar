@@ -13,6 +13,10 @@ var battlefield
 var target_turrets = {}
 var last_cell = Vector2i(-999, -999)
 var age = 0.0
+var controlled: bool = false
+var spawn_serial: int = 0
+var spawn_frame: int = -1
+var step_index: int = -1
 var trail_points = []
 var trail_max_points = 8
 var pool
@@ -28,11 +32,11 @@ var last_trail_position: Vector2 = Vector2.INF
 func get_trail_segment_count() -> int:
 	return maxi(0, trail_points.size() - 1)
 
-func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, new_battlefield, new_target_turrets = {}, random_source: RandomNumberGenerator = null) -> void:
+func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, new_battlefield, new_target_turrets = {}, random_source: RandomNumberGenerator = null, roll_hit_timer: bool = true, normalize_direction: bool = true) -> void:
 	var previous_segments: int = get_trail_segment_count()
 	faction_id = new_faction_id
 	global_position = new_position
-	direction = new_direction.normalized()
+	direction = new_direction.normalized() if normalize_direction else new_direction
 	if direction.length() <= 0.001:
 		direction = Vector2.RIGHT
 	battlefield = new_battlefield
@@ -42,9 +46,12 @@ func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, n
 	speed = GameConfig.BULLET_SPEED
 	last_cell = Vector2i(-999, -999)
 	age = 0.0
-	if random_source == null:
-		random_source = RandomNumberGenerator.new()
-	turret_hit_check_timer = random_source.randf_range(0.0, GameConfig.TURRET_HIT_CHECK_INTERVAL)
+	spawn_serial = 0
+	spawn_frame = Engine.get_physics_frames()
+	if roll_hit_timer:
+		if random_source == null:
+			random_source = RandomNumberGenerator.new()
+		turret_hit_check_timer = random_source.randf_range(0.0, GameConfig.TURRET_HIT_CHECK_INTERVAL)
 	trail_sample_timer = 0.0
 	last_trail_position = global_position
 	trail_points.clear()
@@ -71,12 +78,13 @@ func activate() -> void:
 	is_active = true
 	visible = true
 	set_process(true)
-	set_physics_process(true)
+	set_physics_process(not controlled)
 	z_index = 30
 
 func deactivate() -> void:
 	var previous_segments: int = get_trail_segment_count()
 	is_active = false
+	spawn_serial = 0
 	visible = false
 	set_process(false)
 	set_physics_process(false)
@@ -119,12 +127,14 @@ func restore_from_state(state: Dictionary, new_battlefield, new_target_turrets =
 	var stored_position: Vector2 = SaveGameCodec.arr_to_vec2(state.get("position", [0, 0]), Vector2.ZERO)
 	var has_battlefield_space: bool = is_instance_valid(new_battlefield) and state.get("position_space") == SaveGameCodec.BULLET_BATTLEFIELD_SPACE
 	var restored_position: Vector2 = new_battlefield.to_global(stored_position) if has_battlefield_space else stored_position
-	var restored_direction: Vector2 = SaveGameCodec.arr_to_vec2(state.get("direction", [1, 0]), Vector2.RIGHT).normalized()
+	var restored_direction: Vector2 = SaveGameCodec.arr_to_vec2(state.get("direction", [1, 0]), Vector2.RIGHT)
 	if restored_direction.length() <= 0.001:
 		restored_direction = Vector2.RIGHT
 
-	setup(restored_faction_id, restored_position, restored_direction, new_battlefield, new_target_turrets)
+	setup(restored_faction_id, restored_position, restored_direction, new_battlefield, new_target_turrets, null, false, false)
 	age = clampf(float(state.get("age", 0.0)), 0.0, GameConfig.BULLET_MAX_LIFETIME)
+	spawn_serial = maxi(0, int(state.get("spawn_serial", 0)))
+	turret_hit_check_timer = clampf(float(state.get("turret_hit_check_timer", turret_hit_check_timer)), 0.0, GameConfig.TURRET_HIT_CHECK_INTERVAL)
 	last_cell = SaveGameCodec.arr_to_vec2i(state.get("last_cell", [-999, -999]))
 
 	var restored_trail_points: Array = []
@@ -144,8 +154,20 @@ func _despawn() -> void:
 	else:
 		queue_free()
 
+func set_controlled(value: bool) -> void:
+	controlled = value
+	if is_active:
+		set_physics_process(not value)
+
+
 func _physics_process(_delta: float) -> void:
-	var delta: float = MatchClock.STEP_SECONDS
+	if controlled:
+		return
+	step_tick(MatchClock.STEP_SECONDS)
+
+
+# 由 BulletPool 按稳定生成序号逐颗调用：A 移动 → A 结算 → B 移动 → B 结算。
+func step_tick(delta: float) -> void:
 	if not is_active:
 		return
 	if battlefield == null:

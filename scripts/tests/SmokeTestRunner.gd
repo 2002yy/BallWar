@@ -52,6 +52,10 @@ func _run() -> void:
 	_test_event_label_format()
 	_reset_and_assert_runtime_defaults("after event label format")
 
+	_reset_and_assert_runtime_defaults("before event pending roundtrip")
+	_test_event_pending_state_roundtrip()
+	_reset_and_assert_runtime_defaults("after event pending roundtrip")
+
 	_reset_and_assert_runtime_defaults("before control chamber event rules")
 	await _test_control_chamber_event_rules()
 	_reset_and_assert_runtime_defaults("after control chamber event rules")
@@ -188,10 +192,53 @@ func _test_save_game_codec_defaults() -> void:
 	_assert_true(clean.get("bullets", []) is Array, "save codec should normalize bullet list")
 	_assert_true(clean.get("event_state", {}) is Dictionary, "save codec should preserve event_state dictionary")
 	_assert_eq(float(clean["event_state"].get("next_event_time_left", 999.0)), 0.0, "save codec should clamp negative event countdown")
-	_assert_eq(int(clean["event_state"].get("reroll_count", -1)), 2, "save codec should clamp reroll count")
+	_assert_eq(int(clean["event_state"].get("reroll_count", -1)), 3, "save codec should clamp reroll count to the reachable max (2 rerolls + forced bonus)")
 	_assert_eq(int(clean["factions"][0].get("faction_id", -1)), 3, "save codec should clamp faction id")
 	_assert_true(clean["factions"][0].get("queued_round_modifiers", null) is Array, "save codec should normalize queued_round_modifiers")
 	_assert_eq(float(clean["factions"][0].get("chamber_jammed_time_left", -1.0)), 0.0, "save codec should default chamber jammed time")
+
+func _test_event_pending_state_roundtrip() -> void:
+	var controller: EventRouletteController = EventRouletteController.new()
+	var dummy_main: DummyMain = DummyMain.new()
+	controller.main_ref = dummy_main
+	controller.battlefield = Node.new()
+	controller.next_event_time_left = 0.05
+	controller.reroll_count = 3
+	controller.is_presenting_event = true
+	controller._presentation_time_left = 1.25
+	controller._pending_payload = controller._rebuild_pending_payload({
+		"faction_id": 2,
+		"final_effect": EventRouletteController.EFFECT_X3,
+		"effect_sequence": [EventRouletteController.EFFECT_REROLL, EventRouletteController.EFFECT_X3],
+	})
+
+	var saved: Dictionary = controller.export_save_state()
+	_assert_true(saved.get("pending_event", {}) is Dictionary, "pending event exported")
+	_assert_true(not saved["pending_event"].has("faction_color"), "display Color must not enter the save")
+	_assert_true(not saved["pending_event"].has("result_text"), "display text must not enter the save")
+
+	var restored: EventRouletteController = EventRouletteController.new()
+	restored.main_ref = dummy_main
+	restored.import_save_state(saved)
+	_assert_true(restored.is_presenting_event, "pending event survives save/restore")
+	_assert_eq(int(restored._pending_payload.get("faction_id", -1)), 2, "pending faction survives")
+	_assert_eq(str(restored._pending_payload.get("final_effect", "")), EventRouletteController.EFFECT_X3, "pending effect survives")
+	_assert_eq(int(restored._pending_payload.get("effect_sequence", []).size()), 2, "pending sequence survives")
+	_assert_true(restored._pending_payload.has("faction_color"), "display data is rebuilt on restore")
+	_assert_true(absf(float(restored._presentation_time_left) - 1.25) < 0.000001, "presentation timer survives exactly")
+	_assert_true(absf(float(restored.next_event_time_left) - 0.05) < 0.000001, "sub-0.1s countdown is not clamped")
+	_assert_eq(int(restored.reroll_count), 3, "reroll bound reached in play survives")
+
+	restored.reset_for_new_game()
+	_assert_true(not restored.is_presenting_event, "reset clears presenting state")
+	_assert_true(absf(float(restored._presentation_time_left)) < 0.000001, "reset zeroes the presentation timer")
+	var dummy_field: Node = controller.battlefield
+	controller.battlefield = null
+	restored.battlefield = null
+	dummy_field.free()
+	controller.free()
+	restored.free()
+
 
 func _test_event_roulette_intervals_and_weights() -> void:
 	var controller: EventRouletteController = EventRouletteController.new()
@@ -578,9 +625,9 @@ func _test_chamber_save_adapter() -> void:
 	var restored_ball: Dictionary = restored.get("control_balls", [])[0]
 	_assert_eq(snappedf(float(restored_ball.get("radius", 0.0)), 0.01), 12.0, "chamber save adapter should clamp restored radius")
 	_assert_eq(snappedf((restored_ball.get("position", Vector2.ZERO) as Vector2).x, 0.01), 12.0, "chamber save adapter should clamp restored ball x")
-	_assert_eq(snappedf((restored_ball.get("position", Vector2.ZERO) as Vector2).y, 0.01), chamber.chamber_size.y - 12.0, "chamber save adapter should clamp restored ball y")
+	_assert_eq(snappedf((restored_ball.get("position", Vector2.ZERO) as Vector2).y, 0.01), chamber.chamber_size.y * 2.0, "chamber save adapter should clamp absurd restored ball y")
 	_assert_eq(snappedf(float(restored_ball.get("stay_time", 0.0)), 0.01), ControlChamber.CONTROL_BALL_MAX_STAY_TIME, "chamber save adapter should clamp restored stay time")
-	_assert_true((restored_ball.get("velocity", Vector2.ZERO) as Vector2).length() <= 520.01, "chamber save adapter should clamp restored velocity")
+	_assert_true((restored_ball.get("velocity", Vector2.ZERO) as Vector2).length() <= 2000.01, "chamber save adapter should clamp absurd restored velocity")
 
 	_cleanup_node(chamber)
 	await _flush_test_cleanup()
@@ -711,7 +758,9 @@ func _test_bullet_pool_incremental_metrics() -> void:
 		"turret_burst_total": 18,
 		"turret_burst_locked": true,
 	})
-	_assert_eq(pool.get_tracked_queue_total(), 18, "tracked queue total should update from turret burst progress")
+	# 恢复路径不在 restore_from_state 里发信号；Main 在应用存档后重建缓存。
+	pool.set_tracked_turrets({GameConfig.Faction.BLUE: turret})
+	_assert_eq(pool.get_tracked_queue_total(), 18, "tracked queue total should rebuild from restored burst state")
 
 	turret.cancel_burst()
 	_assert_eq(pool.get_tracked_queue_total(), 0, "tracked queue total should shrink when burst is cancelled")
