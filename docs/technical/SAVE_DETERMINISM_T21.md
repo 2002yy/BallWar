@@ -226,7 +226,48 @@ t=1869  BASE pending=1 ...            <- 解锁时状态被写成 1
 - 版本兼容判断先于炮弹序号校验：未知版本（如 `9.9.9`）仍走原有的“版本不兼容”路径，不再被误判为空存档。
 - 数值往返测试使用合法 schema 或正确编码层；读取失败后不再访问空数组。
 
-## 15. 复现
+## 15. T2.2-C1-F：事件进行中存档
+
+### 15.1 存什么
+
+已抽出、尚未应用的事件属于模拟状态。存档只保留决定结果的字段：
+
+| 字段 | 说明 |
+|---|---|
+| `is_presenting_event` | 是否处于待生效阶段 |
+| `pending_event.faction_id` / `final_effect` / `effect_sequence` | 抽取结果 |
+| `presentation_time_left` | 剩余展示/生效时间 |
+| `next_event_time_left` / `current_event_interval` / `reroll_count` | 计时与重转状态 |
+
+`faction_color`、`result_text`、`effect_items` 等展示字段**不入档**，恢复时用阵营 + 效果重新构造，存档不依赖美术实现。
+
+### 15.2 修掉的三个边界
+
+1. **倒计时钳位**：`import_save_state` 原来用 `maxf(0.1, ...)`，合法的小于 0.1 秒的倒计时会被改写。改成 `maxf(0.0, ...)`，只有缺失或非法才回退初始值。
+2. **重转上限**：`_roll_effect_sequence` 在 `reroll_count += 1` 之后才判断 `> MAX_REROLL_COUNT`，实际可达 3；存档清洗和恢复原来钳到 0–2。现在按可达范围 0–3 保存，玩法规则不变。
+3. **展示计时器残留**：`_finish_event_round()` 没有归零 `_presentation_time_left`，可能留下负数并进入哈希。现在回合结束与新局重置都归零；`_start_event_round()` 也改为**先**写计时器再发 `event_round_started`，回调读到的是完整快照。
+
+### 15.3 探针改为按业务顺序取炮弹
+
+`bullet_rules` 原来遍历 `get_active_bullets()`（swap-remove 容器），会把容器排列差异当成模拟分叉。现在按 `step_order`（`spawn_serial` 升序）取，并把 `spawn_serial`、`next_spawn_serial` 纳入哈希。
+
+这项修正有实际影响：60.6s / 62.0s 两个事件切点在旧探针下“分叉”，逐字段比对后炮弹状态完全一致、只是容器顺序不同；改为业务顺序后通过。
+
+### 15.4 验证
+
+| 检查 | 结果 |
+|---|---|
+| 事件进行中切点 60.6 / 61.2 / 62.0 / 63.5 / 65.0 秒 | 0..5400 全一致（含待生效 `add_ball`） |
+| 在途炮弹切点 5 / 10 / 15 秒 | 0..3600 全一致 |
+| 空战场切点 20 / 30 / 45 秒 | 0..3600 全一致 |
+| 150 秒同进程 / 跨进程 | 0..9000 / 1200..9000 全一致 |
+| `SmokeTestRunner` | 237 checks（含待生效事件往返、<0.1s 倒计时、重转上限） |
+| 全量 headless 套件 | 通过 |
+| CI | 46260296060 三项绿 |
+
+旧档缺少待生效事件字段时按“未在展示”恢复，不声称能重建从未保存过的历史状态。
+
+## 16. 复现
 
 ```bash
 GODOT_BIN=... BALLWAR_MATCH_SEED=12345 BALLWAR_SAVE_RESUME_AT=20 \
