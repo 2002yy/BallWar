@@ -186,7 +186,7 @@ for script in "${RUNNERS[@]}"; do
 	fi
 	TEMP_DIRS+=("$iso")
 	log="$LOGS/${script}.log"
-	APPDATA="$(to_native "$iso")" PWD="$ROOT_RUN" MSYS2_ARG_CONV_EXCL='*' \
+	APPDATA="$(to_native "$iso")" XDG_DATA_HOME="$iso" PWD="$ROOT_RUN" MSYS2_ARG_CONV_EXCL='*' \
 		"$GODOT" --headless --audio-driver Dummy --path "$ROOT_RUN" \
 		--script "res://scripts/tests/${script}.gd" > "$log" 2>&1
 	status=$?
