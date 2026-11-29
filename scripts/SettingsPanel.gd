@@ -11,6 +11,7 @@ signal settings_changed(settings: Dictionary)
 @onready var master_slider: HSlider = get_node("PanelMargin/MainVBox/MasterVolumeRow/MasterVolumeSlider")
 @onready var sfx_slider: HSlider = get_node("PanelMargin/MainVBox/SfxVolumeRow/SfxVolumeSlider")
 @onready var music_slider: HSlider = get_node("PanelMargin/MainVBox/MusicVolumeRow/MusicVolumeSlider")
+@onready var hint_label: Label = get_node("PanelMargin/MainVBox/HintLabel")
 
 var current_settings: Dictionary = {}
 # Dragging a slider fires value_changed per pixel; writing the JSON file that
@@ -23,6 +24,10 @@ const VOLUME_SAVE_DELAY := 0.35
 func _ready() -> void:
 	current_settings = PlayerSettingsStoreClass.load_settings()
 	_apply_settings_to_controls()
+	# V03.2C: 配色名称从战场顶栏撤下来了，改在这里显示。本局配色是开局选定的，
+	# 战斗中不给切换入口（切换会动到领土/炮台的呈现状态，不在本阶段范围内）。
+	if hint_label != null and is_instance_valid(hint_label):
+		hint_label.text = "当前配色：%s ｜ 音量即时生效并自动保存" % GameConfig.get_palette_name()
 
 	performance_check.toggled.connect(_on_setting_toggled)
 	low_effect_check.toggled.connect(_on_setting_toggled)

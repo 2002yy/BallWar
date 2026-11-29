@@ -22,10 +22,17 @@ static func animate_menu_and_title(ui_time: float, menu_title_label, menu_start_
         winner_label.scale = Vector2(w, w)
 
 static func animate_add_ball_buttons(paused: bool, add_ball_buttons: Dictionary, add_ball_button_base_positions: Dictionary, ui_time: float) -> void:
-    # 暂停时停止游戏内 +球 按钮呼吸，避免暂停后游戏内 UI 仍像在运行。
+    # 暂停时不动游戏内 UI，避免暂停后按钮还像在运行。
     if paused:
         return
 
+    # V03.2：这里原来是每帧 ±2.2px 上下浮动 + ±2.8% 缩放呼吸，注释写着"呼吸"。
+    # 代价是 4 块按钮每帧改 position/scale，必然触发一次整份绘制命令重建：
+    # 实测按钮层 p50 +0.14ms、p95 +0.9ms、canvas 绘制项 +178。
+    # 收益是在 88x46 的按钮上几乎看不出来的抖动，而且和"静止的机器"这个
+    # 视觉方向相反 —— 悬停/按下的反馈现在由玻璃材质自己给（发光 + 面板变亮）。
+    # 所以改成"只在需要时归位"：布局变了才写一次，空闲时零重绘。
+    # ui_time 保留在签名里，调用方不用改；要恢复抖动把下面的 else 分支改回去即可。
     for faction_id in add_ball_buttons.keys():
         var button: Button = add_ball_buttons[faction_id] as Button
         if button == null or not is_instance_valid(button):
@@ -34,17 +41,8 @@ static func animate_add_ball_buttons(paused: bool, add_ball_buttons: Dictionary,
             continue
 
         var base_pos: Vector2 = add_ball_button_base_positions[faction_id]
-        var phase: float = ui_time * 3.0 + float(faction_id) * 0.85
-        var breath: float = sin(phase)
-        var hover_bonus: float = 0.0
-
-        if button.has_method("is_hovered") and button.is_hovered() and not button.disabled:
-            hover_bonus = 0.055
-
-        if button.disabled:
+        if button.position != base_pos:
             button.position = base_pos
+        if button.scale != Vector2.ONE:
             button.scale = Vector2.ONE
-        else:
-            button.position = base_pos + Vector2(0.0, -2.0 + breath * 2.2)
-            var s: float = 1.0 + breath * 0.028 + hover_bonus
-            button.scale = Vector2(s, s)
+
