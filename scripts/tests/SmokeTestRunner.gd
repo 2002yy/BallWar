@@ -188,7 +188,7 @@ func _test_save_game_codec_defaults() -> void:
 	_assert_true(clean.get("bullets", []) is Array, "save codec should normalize bullet list")
 	_assert_true(clean.get("event_state", {}) is Dictionary, "save codec should preserve event_state dictionary")
 	_assert_eq(float(clean["event_state"].get("next_event_time_left", 999.0)), 0.0, "save codec should clamp negative event countdown")
-	_assert_eq(int(clean["event_state"].get("reroll_count", -1)), 2, "save codec should clamp reroll count")
+	_assert_eq(int(clean["event_state"].get("reroll_count", -1)), 3, "save codec should clamp reroll count to the reachable max (2 rerolls + forced bonus)")
 	_assert_eq(int(clean["factions"][0].get("faction_id", -1)), 3, "save codec should clamp faction id")
 	_assert_true(clean["factions"][0].get("queued_round_modifiers", null) is Array, "save codec should normalize queued_round_modifiers")
 	_assert_eq(float(clean["factions"][0].get("chamber_jammed_time_left", -1.0)), 0.0, "save codec should default chamber jammed time")

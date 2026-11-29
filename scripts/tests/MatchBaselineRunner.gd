@@ -305,12 +305,21 @@ func _capture_loop(max_ticks: int) -> void:
 				await physics_frame
 				guard += 1
 			_resumed = true
-		if _main.runtime != null and _main.runtime.bullet_pool != null and _tick >= 295 and _tick <= 305:
+		var in_window: bool = (_tick >= 295 and _tick <= 305) or (_detail_from >= 0 and _tick >= _detail_from and _tick <= _detail_to)
+		if _main.runtime != null and _main.runtime.bullet_pool != null and in_window:
 			var pool = _main.runtime.bullet_pool
 			var first_serial: int = -1
 			if pool.step_order.size() > 0 and pool.step_order[0] != null and is_instance_valid(pool.step_order[0]):
 				first_serial = int(pool.step_order[0].spawn_serial)
-			print("[T21R] tick=%d elapsed=%s frozen=%s bullets=%d slots=%d step_calls=%d next=%d first_serial=%d" % [
+			var ec = _main.runtime.event_controller
+			var presenting: String = "n/a"
+			var pending_text: String = "n/a"
+			var cast_left: String = "n/a"
+			if ec != null and is_instance_valid(ec):
+				presenting = str(ec.is_presenting_event)
+				pending_text = "%d:%s" % [int(ec._pending_payload.get("faction_id", -1)), str(ec._pending_payload.get("final_effect", ""))]
+				cast_left = var_to_bytes(float(ec._presentation_time_left)).hex_encode()
+			print("[T21R] tick=%d elapsed=%s frozen=%s bullets=%d slots=%d step_calls=%d next=%d first_serial=%d presenting=%s pending=%s cast_left=%s" % [
 				_tick,
 				var_to_bytes(float(_main.game_elapsed_time)).hex_encode(),
 				str(_main.is_simulation_frozen()),
@@ -319,6 +328,9 @@ func _capture_loop(max_ticks: int) -> void:
 				pool.step_calls,
 				pool.next_spawn_serial,
 				first_serial,
+				presenting,
+				pending_text,
+				cast_left,
 			])
 		_record_tick()
 		if _main.is_game_over:
@@ -423,13 +435,21 @@ func _sim_state() -> Dictionary:
 
 	var bullet_rules: Array[int] = []
 	if _main.runtime.bullet_pool != null and is_instance_valid(_main.runtime.bullet_pool):
-		for bullet in _main.runtime.bullet_pool.get_active_bullets():
-			if bullet == null or not is_instance_valid(bullet):
-				continue
-			bullet_rules.append(hash([bullet.faction_id, bullet.global_position, bullet.direction,
+		# 按权威推进顺序取炮弹，不跟 swap-remove 的内部容器顺序。
+		var ordered_bullets: Array = []
+		var pool_obj = _main.runtime.bullet_pool
+		if "step_order" in pool_obj:
+			for candidate in pool_obj.step_order:
+				if candidate != null and is_instance_valid(candidate) and candidate.is_active:
+					ordered_bullets.append(candidate)
+		else:
+			ordered_bullets = pool_obj.get_active_bullets()
+		for bullet in ordered_bullets:
+			bullet_rules.append(hash([bullet.faction_id, int(bullet.spawn_serial), bullet.global_position, bullet.direction,
 				bullet.age, bullet.speed, bullet.last_cell, bullet.turret_hit_check_timer]))
-			bullets.append("%d:%.2f:%.2f" % [
+			bullets.append("%d:%d:%.2f:%.2f" % [
 				int(bullet.faction_id),
+				int(bullet.spawn_serial),
 				float(bullet.global_position.x),
 				float(bullet.global_position.y)
 			])
@@ -461,7 +481,8 @@ func _sim_state() -> Dictionary:
 	var payload: Array = [
 		owners_hash, turret_h, chamber_h, bullet_h, event_h,
 		_main.game_elapsed_time, _main.win_check_timer, _main.is_game_over,
-		_main.runtime.match_random.simulation_states()
+		_main.runtime.match_random.simulation_states(),
+		int(_main.runtime.bullet_pool.next_spawn_serial) if _main.runtime.bullet_pool != null and is_instance_valid(_main.runtime.bullet_pool) else -1
 	]
 	return {
 		"sim_hash": hash(payload),

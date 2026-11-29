@@ -111,6 +111,9 @@ func setup(new_main_ref, new_battlefield, new_chambers: Dictionary, new_turrets:
 
 func reset_for_new_game() -> void:
 	event_roulette_enabled = true
+	is_presenting_event = false
+	_pending_payload.clear()
+	_presentation_time_left = 0.0
 	next_event_time_left = _compute_initial_delay()
 	current_event_interval = _compute_current_interval()
 	last_event_faction = -1
@@ -164,17 +167,70 @@ func export_save_state() -> Dictionary:
 		"last_event_effect": last_event_effect,
 		"reroll_count": reroll_count,
 		"event_history": history_export,
+		# 已抽出、尚未应用的事件是模拟状态：只存决定结果的字段。
+		"is_presenting_event": is_presenting_event,
+		"presentation_time_left": _presentation_time_left,
+		"pending_event": _pending_simulation_state(),
+	}
+
+
+func _pending_simulation_state() -> Dictionary:
+	if _pending_payload.is_empty():
+		return {}
+	var sequence: Array = []
+	for effect_name in _pending_payload.get("effect_sequence", []):
+		sequence.append(str(effect_name))
+	return {
+		"faction_id": int(_pending_payload.get("faction_id", -1)),
+		"final_effect": str(_pending_payload.get("final_effect", "")),
+		"effect_sequence": sequence,
+	}
+
+
+# 从模拟字段重建完整展示 payload；存档不依赖 Color 等美术实现。
+func _rebuild_pending_payload(saved: Dictionary) -> Dictionary:
+	var faction_id: int = int(saved.get("faction_id", -1))
+	var final_effect: String = str(saved.get("final_effect", ""))
+	if faction_id < 0 or final_effect == "":
+		return {}
+	var sequence: Array = []
+	for effect_name in saved.get("effect_sequence", []):
+		sequence.append(str(effect_name))
+	return {
+		"faction_id": faction_id,
+		"faction_name": _faction_display_name(faction_id),
+		"faction_items": _faction_item_names(),
+		"faction_color": GameConfig.faction_color(faction_id),
+		"effect_sequence": sequence,
+		"effect_items": ["重转", "本次 +10", "本次 x2", "本次 x3", "加 1 球", "控制仓短路"],
+		"final_effect": final_effect,
+		"final_effect_index": _effect_item_index(final_effect),
+		"final_effect_name": _effect_display_name(final_effect),
+		"result_text": _result_display_text(faction_id, final_effect),
+		"grid_size": main_ref.selected_grid_size if main_ref != null else 40,
 	}
 
 func import_save_state(data: Dictionary) -> void:
 	event_roulette_enabled = bool(data.get("event_roulette_enabled", true))
-	next_event_time_left = maxf(0.1, float(data.get("next_event_time_left", _compute_initial_delay())))
+	# 合法倒计时可能小于 0.1 秒，不能钳位改变它；只有缺失或非法才回退到初始值。
+	next_event_time_left = maxf(0.0, float(data.get("next_event_time_left", _compute_initial_delay())))
 	current_event_interval = maxf(0.0, float(data.get("current_event_interval", _compute_current_interval())))
 	last_event_faction = int(data.get("last_event_faction", -1))
 	last_event_effect = str(data.get("last_event_effect", ""))
-	reroll_count = clampi(int(data.get("reroll_count", 0)), 0, MAX_REROLL_COUNT)
+	# 重转上限会再多重转一次才短路，因此实际可达 MAX_REROLL_COUNT + 1。
+	reroll_count = clampi(int(data.get("reroll_count", 0)), 0, MAX_REROLL_COUNT + 1)
 	is_presenting_event = false
 	_pending_payload.clear()
+	_presentation_time_left = 0.0
+	var pending: Dictionary = data.get("pending_event", {}) if data.get("pending_event", {}) is Dictionary else {}
+	if bool(data.get("is_presenting_event", false)) and not pending.is_empty():
+		var rebuilt: Dictionary = _rebuild_pending_payload(pending)
+		if not rebuilt.is_empty():
+			_pending_payload = rebuilt
+			is_presenting_event = true
+			_presentation_time_left = maxf(0.0, float(data.get("presentation_time_left", 0.0)))
+			if view_ref != null and is_instance_valid(view_ref):
+				view_ref.play_event(rebuilt)
 	event_history.clear()
 	event_history.append({
 		"log_text": mode_header_text(),
@@ -200,10 +256,10 @@ func _start_event_round() -> void:
 
 	_pending_payload = resolved
 	is_presenting_event = true
-	_force_event_label_refresh()
-	event_round_started.emit(resolved)
-
 	_presentation_time_left = EventRouletteView.duration_for_effect_count(resolved["effect_sequence"].size())
+	_force_event_label_refresh()
+	# 先形成完整的待应用状态（含剩余时间），再发信号，回调里读到的就是一致快照。
+	event_round_started.emit(resolved)
 	if view_ref != null and is_instance_valid(view_ref):
 		view_ref.play_event(resolved)
 
@@ -302,6 +358,8 @@ func _apply_positive_modifier(chamber, modifier: Dictionary) -> void:
 func _finish_event_round(payload: Dictionary) -> void:
 	is_presenting_event = false
 	_pending_payload.clear()
+	# 非展示状态必须有规范值，不能让上一轮的负计时器残留进哈希。
+	_presentation_time_left = 0.0
 	var game_time: float = _elapsed_time()
 	var log_text: String = generate_log_text(payload, game_time)
 	event_history.append({

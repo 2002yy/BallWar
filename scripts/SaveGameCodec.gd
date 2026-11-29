@@ -6,6 +6,8 @@ const SAVE_SCHEMA_VERSION: String = "2.2.0"
 const BULLET_BATTLEFIELD_SPACE: String = "battlefield"
 const CURRENT_SAVE_VERSION: String = SAVE_SCHEMA_VERSION
 const MAX_RESTORE_CONTROL_BALLS: int = 8
+# 事件重转：超过上限后再重转一次才短路，实际可达 3。
+const MAX_EVENT_REROLL_COUNT: int = 3
 const PAYLOAD_HASH_KEY: String = "payload_hash"
 const FLOAT_MARKER_KEY: String = "__f64"
 const INT_MARKER_KEY: String = "__i64"
@@ -394,9 +396,27 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 			"current_event_interval": maxf(0.0, float(event_state.get("current_event_interval", 0.0))),
 			"last_event_faction": clampi(int(event_state.get("last_event_faction", -1)), -1, 3),
 			"last_event_effect": str(event_state.get("last_event_effect", "")),
-			"reroll_count": clampi(int(event_state.get("reroll_count", 0)), 0, 2),
+			"reroll_count": clampi(int(event_state.get("reroll_count", 0)), 0, MAX_EVENT_REROLL_COUNT),
 			"event_history": fixed_history,
+			"is_presenting_event": false,
+			"presentation_time_left": 0.0,
+			"pending_event": {},
 		}
+		var pending_state = event_state.get("pending_event", {})
+		if bool(event_state.get("is_presenting_event", false)) and pending_state is Dictionary and not (pending_state as Dictionary).is_empty():
+			var pending_sequence: Array = []
+			for item in (pending_state as Dictionary).get("effect_sequence", []):
+				pending_sequence.append(str(item))
+			var pending_faction: int = clampi(int((pending_state as Dictionary).get("faction_id", -1)), -1, 3)
+			var pending_effect: String = str((pending_state as Dictionary).get("final_effect", ""))
+			if pending_faction >= 0 and pending_effect != "":
+				clean["event_state"]["is_presenting_event"] = true
+				clean["event_state"]["presentation_time_left"] = maxf(0.0, float(event_state.get("presentation_time_left", 0.0)))
+				clean["event_state"]["pending_event"] = {
+					"faction_id": pending_faction,
+					"final_effect": pending_effect,
+					"effect_sequence": pending_sequence,
+				}
 	else:
 		clean["event_state"] = {}
 
