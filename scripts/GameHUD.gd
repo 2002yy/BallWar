@@ -343,12 +343,17 @@ func _try_attach_event_log(layout: Dictionary, view_size: Vector2, mobile_mode: 
 	event_log_toggle_btn = Button.new()
 	event_log_toggle_btn.name = "EventLogToggle"
 	event_log_toggle_btn.text = "◀"
-	event_log_toggle_btn.position = Vector2(event_log_rect.position.x - btn_size - 2.0, event_log_rect.position.y + 4.0)
-	event_log_toggle_btn.size = Vector2(btn_size, btn_size)
+	var toggle_rect: Rect2 = hud_positions.get(
+		"event_log_toggle_rect",
+		Rect2(Vector2(event_log_rect.position.x - btn_size - 2.0, event_log_rect.position.y + 4.0), Vector2(btn_size, btn_size))
+	)
+	event_log_toggle_btn.position = toggle_rect.position
+	event_log_toggle_btn.size = toggle_rect.size
+	event_log_toggle_btn.custom_minimum_size = toggle_rect.size
 	event_log_toggle_btn.add_theme_font_size_override("font_size", 10 if mobile_mode else 12)
 	event_log_toggle_btn.add_theme_color_override("font_color", Color(0.72, 0.82, 1.0))
 	event_log_toggle_btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	event_log_toggle_btn.self_modulate = Color(0.06, 0.10, 0.18, 0.70)
+	event_log_toggle_btn.self_modulate = Color.WHITE
 	event_log_toggle_btn.tooltip_text = "显示/隐藏事件日志"
 	event_log_toggle_btn.process_mode = Node.PROCESS_MODE_ALWAYS
 	event_log_toggle_btn.pressed.connect(_toggle_event_log)
