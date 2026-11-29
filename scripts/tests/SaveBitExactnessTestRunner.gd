@@ -4,6 +4,7 @@ const TestAssert = preload("res://scripts/tests/TestAssert.gd")
 const SaveGameCodec = preload("res://scripts/SaveGameCodec.gd")
 const SaveFlowController = preload("res://scripts/SaveFlowController.gd")
 const ControlChamberScript = preload("res://scripts/ControlChamber.gd")
+const ChamberSaveAdapterScript = preload("res://scripts/ChamberSaveAdapter.gd")
 
 const TEMP_SAVE_PATH: String = "user://t21_float_roundtrip.save"
 
@@ -34,6 +35,7 @@ func _run() -> void:
 	_test_left_gate_keeps_pending_in_sync(t)
 	_test_cross_quality_capacity(t)
 	_test_structural_rejections(t)
+	_test_restored_simulation_fields_not_normalized(t)
 	_test_backup_fallback(t)
 	t.report("SaveBitExactnessTest")
 	quit(0 if t.failures.is_empty() else 1)
@@ -256,6 +258,58 @@ func _test_structural_rejections(t: TestAssert) -> void:
 	good_event["event_state"]["pending_event"]["final_effect"] = "x3"
 	good_event["event_state"]["pending_event"]["effect_sequence"] = ["reroll", "x3"]
 	t.that(bool(SaveGameCodec.validate_event_state_for_version(good_event).get("ok", false)), "valid pending event accepted")
+
+
+func _test_restored_simulation_fields_not_normalized(t: TestAssert) -> void:
+	# 长局切点：已摧毁炮台的 burst_index/timer、控制仓底部球位都不能在恢复时被“修正”。
+	var turret = Turret.new()
+	root.add_child(turret)
+	turret.restore_from_state({
+		"turret_health": 0,
+		"turret_destroyed": true,
+		"turret_burst_remaining": 0,
+		"turret_burst_total": 0,
+		"turret_burst_index": 7,
+		"turret_burst_timer": -0.42,
+		"turret_burst_progress_emit_timer": 0.031,
+		"turret_burst_last_reported_remaining": 12,
+	})
+	t.eq(int(turret.burst_index), 7, "destroyed turret keeps burst_index")
+	t.eq(_bits(float(turret.burst_timer)), _bits(-0.42), "destroyed turret keeps burst_timer bit-exactly")
+	t.eq(_bits(float(turret.burst_progress_emit_timer)), _bits(0.031), "turret keeps progress emit timer")
+	t.eq(int(turret.burst_last_reported_remaining), 12, "turret keeps last reported remaining")
+	turret.free()
+
+	var ball_state: Dictionary = ChamberSaveAdapterScript._sanitize_control_ball_state(
+		{
+			"position": [99.0, 283.0],
+			"velocity": [-89.5, 278.3],
+			"radius": 5.4,
+			"stay_time": 6.6,
+		},
+		Vector2(100.0, 286.0),
+		5.4
+	)
+	t.eq(_bits(float((ball_state["position"] as Vector2).y)), _bits(283.0), "control ball keeps its real out-of-clamp y")
+	t.eq(var_to_bytes(ball_state["velocity"]).hex_encode(), var_to_bytes(Vector2(-89.5, 278.3)).hex_encode(), "control ball keeps its real velocity")
+	t.eq(_bits(float(ball_state["radius"])), _bits(5.4), "control ball keeps its radius")
+
+	var chamber = ControlChamberScript.new()
+	root.add_child(chamber)
+	chamber.pending_count = 2048
+	chamber.chamber_state.pending_count = 2048
+	chamber.locked_remaining = 867
+	chamber.chamber_state.locked_remaining = 0
+	chamber.is_locked = true
+	chamber.chamber_state.is_locked = true
+	var collected = ChamberSaveAdapterScript.collect_state(chamber)
+	chamber.locked_remaining = 0
+	chamber.chamber_state.locked_remaining = 0
+	chamber.restore_from_state(collected)
+	t.eq(int(chamber.locked_remaining), 867, "shadow locked_remaining restored")
+	t.eq(int(chamber.chamber_state.locked_remaining), 0, "stale chamber_state locked_remaining preserved")
+	t.that(chamber.is_locked, "lock state restored")
+	chamber.free()
 
 
 func _test_backup_fallback(t: TestAssert) -> void:

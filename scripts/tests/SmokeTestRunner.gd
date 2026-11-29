@@ -625,9 +625,9 @@ func _test_chamber_save_adapter() -> void:
 	var restored_ball: Dictionary = restored.get("control_balls", [])[0]
 	_assert_eq(snappedf(float(restored_ball.get("radius", 0.0)), 0.01), 12.0, "chamber save adapter should clamp restored radius")
 	_assert_eq(snappedf((restored_ball.get("position", Vector2.ZERO) as Vector2).x, 0.01), 12.0, "chamber save adapter should clamp restored ball x")
-	_assert_eq(snappedf((restored_ball.get("position", Vector2.ZERO) as Vector2).y, 0.01), chamber.chamber_size.y - 12.0, "chamber save adapter should clamp restored ball y")
+	_assert_eq(snappedf((restored_ball.get("position", Vector2.ZERO) as Vector2).y, 0.01), chamber.chamber_size.y * 2.0, "chamber save adapter should clamp absurd restored ball y")
 	_assert_eq(snappedf(float(restored_ball.get("stay_time", 0.0)), 0.01), ControlChamber.CONTROL_BALL_MAX_STAY_TIME, "chamber save adapter should clamp restored stay time")
-	_assert_true((restored_ball.get("velocity", Vector2.ZERO) as Vector2).length() <= 520.01, "chamber save adapter should clamp restored velocity")
+	_assert_true((restored_ball.get("velocity", Vector2.ZERO) as Vector2).length() <= 2000.01, "chamber save adapter should clamp absurd restored velocity")
 
 	_cleanup_node(chamber)
 	await _flush_test_cleanup()
@@ -758,7 +758,9 @@ func _test_bullet_pool_incremental_metrics() -> void:
 		"turret_burst_total": 18,
 		"turret_burst_locked": true,
 	})
-	_assert_eq(pool.get_tracked_queue_total(), 18, "tracked queue total should update from turret burst progress")
+	# 恢复路径不在 restore_from_state 里发信号；Main 在应用存档后重建缓存。
+	pool.set_tracked_turrets({GameConfig.Faction.BLUE: turret})
+	_assert_eq(pool.get_tracked_queue_total(), 18, "tracked queue total should rebuild from restored burst state")
 
 	turret.cancel_burst()
 	_assert_eq(pool.get_tracked_queue_total(), 0, "tracked queue total should shrink when burst is cancelled")

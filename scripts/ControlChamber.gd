@@ -405,7 +405,10 @@ func restore_from_state(state: Dictionary) -> void:
 
 	chamber_state.reset(1)
 	chamber_state.pending_count = int(restored_state.get("chamber_pending_count", 1))
-	chamber_state.locked_remaining = int(restored_state.get("chamber_locked_remaining", 0))
+	chamber_state.locked_remaining = int(restored_state.get(
+		"chamber_state_locked_remaining",
+		restored_state.get("chamber_locked_remaining", 0)
+	))
 	chamber_state.jammed_time_left = float(restored_state.get("chamber_jammed_time_left", 0.0))
 	chamber_state.queued_round_modifiers.clear()
 	for modifier in restored_state.get("queued_round_modifiers", []):
@@ -451,6 +454,9 @@ func restore_from_state(state: Dictionary) -> void:
 
 	chamber_state.is_locked = bool(restored_state.get("chamber_is_locked", false))
 	_sync_shadow_fields()
+	# 影子值可能高于 chamber_state（连续局里 update_locked_remaining 只更新影子），
+	# 恢复后保持这个差值，别让下一次 set_locked 把显示值改回旧状态。
+	locked_remaining = int(restored_state.get("chamber_locked_remaining", locked_remaining))
 	ball_count_changed.emit(faction_id, balls.size())
 	_update_label()
 	_force_visual_redraw()

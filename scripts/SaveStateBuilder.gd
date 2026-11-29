@@ -28,6 +28,10 @@ static func build_faction_states(chambers: Dictionary, turrets: Dictionary) -> A
 		faction_state["turret_burst_timer"] = turret.burst_timer if turret != null else 0.0
 		faction_state["turret_burst_locked"] = turret.burst_locked if turret != null else false
 		faction_state["turret_burst_origin_angle"] = turret.burst_origin_angle if turret != null else 0.0
+		# 这两个是“何时把 burst_remaining 同步到控制仓”的节流状态，会决定
+		# chamber.locked_remaining 在存档切点后的值；必须一起保存。
+		faction_state["turret_burst_progress_emit_timer"] = turret.burst_progress_emit_timer if turret != null else 0.0
+		faction_state["turret_burst_last_reported_remaining"] = turret.burst_last_reported_remaining if turret != null else -1
 		factions.append(faction_state)
 	return factions
 
@@ -50,6 +54,7 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 		"factions": build_faction_states(chambers, turrets),
 		"bullets": SaveGameCodec.collect_bullet_states(bullet_container),
 		"next_spawn_serial": int(bullet_container.next_spawn_serial) if bullet_container != null and is_instance_valid(bullet_container) and bullet_container.get("next_spawn_serial") != null else 1,
+		"bullet_pool_tracked_queue_total": int(bullet_container.get_tracked_queue_total()) if bullet_container != null and is_instance_valid(bullet_container) and bullet_container.has_method("get_tracked_queue_total") else 0,
 		"winner_text": winner_label.text if winner_label != null else "",
 		"event_state": event_roulette_controller.export_save_state() if event_roulette_controller != null else {},
 	}

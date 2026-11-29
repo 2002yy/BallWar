@@ -64,6 +64,7 @@ var _resumed: bool = false
 var _save_only_at: float = 0.0
 var _bullet_set_mismatches: int = 0
 var _continue_saved: bool = false
+var _cold_restore_reported: bool = false
 var _start_tick: int = 0
 
 
@@ -150,9 +151,11 @@ func _run() -> void:
 		return
 
 	_main._start_game(GRID_SIZE, true, false)
+	_hook_event_probe()
 
 	if _continue_saved:
 		_main._continue_saved_game()
+		_hook_event_probe()
 		# 冷启动时场景在物理步之后才进树，第一帧不会 tick；从 start_tick-1 起算，
 		# 让循环里第一次记录正好落在 start_tick。
 		_tick = maxi(0, _start_tick - 1)
@@ -285,8 +288,30 @@ func _capture_loop(max_ticks: int) -> void:
 		await physics_frame
 		if _main != null and _main.has_method("is_simulation_frozen") and bool(_main.is_simulation_frozen()):
 			continue
+		if _continue_saved and not _cold_restore_reported:
+			_cold_restore_reported = true
+			if _main.runtime != null and _main.runtime.bullet_pool != null:
+				var cold_pool = _main.runtime.bullet_pool
+				print("[T21RS] tick=%d bullets=%d next=%d batches=%d created=%d recycled=%d expired=%d" % [
+					_tick + 1,
+					cold_pool.get_active_count(),
+					cold_pool.next_spawn_serial,
+					_main.restore_batches_completed,
+					_main.restore_bullets_created,
+					cold_pool.recycled_bullets_total,
+					cold_pool.expired_bullets_total,
+				])
 		_tick += 1
 		if not _resumed and _save_only_at > 0.0 and _tick >= int(round(_save_only_at * float(_ticks_per_second))):
+			var save_pool = _main.runtime.bullet_pool if _main.runtime != null else null
+			if save_pool != null:
+				print("[T21CUT] tick=%d bullets=%d next=%d recycled=%d expired=%d" % [
+					_tick,
+					save_pool.get_active_count(),
+					save_pool.next_spawn_serial,
+					save_pool.recycled_bullets_total,
+					save_pool.expired_bullets_total,
+				])
 			var save_result: Dictionary = _main._save_game_progress()
 			_resumed = true
 			if not bool(save_result.get("ok", false)):
@@ -298,6 +323,15 @@ func _capture_loop(max_ticks: int) -> void:
 			quit(0)
 			return
 		if not _resumed and _save_resume_at > 0.0 and _tick >= resume_tick:
+			var cut_pool = _main.runtime.bullet_pool if _main.runtime != null else null
+			if cut_pool != null:
+				print("[T21CUT] tick=%d bullets=%d next=%d recycled=%d expired=%d" % [
+					_tick,
+					cut_pool.get_active_count(),
+					cut_pool.next_spawn_serial,
+					cut_pool.recycled_bullets_total,
+					cut_pool.expired_bullets_total,
+				])
 			var saved: Dictionary = _main._save_game_progress()
 			if not bool(saved.get("ok", false)):
 				_end_reason = "resume_save_failed"
@@ -309,6 +343,17 @@ func _capture_loop(max_ticks: int) -> void:
 			while _main.has_method("is_simulation_frozen") and bool(_main.is_simulation_frozen()) and guard < 600:
 				await physics_frame
 				guard += 1
+			if _main.runtime != null and _main.runtime.bullet_pool != null:
+				var restored_pool = _main.runtime.bullet_pool
+				print("[T21RS] tick=%d bullets=%d next=%d batches=%d created=%d recycled=%d expired=%d" % [
+					_tick,
+					restored_pool.get_active_count(),
+					restored_pool.next_spawn_serial,
+					_main.restore_batches_completed,
+					_main.restore_bullets_created,
+					restored_pool.recycled_bullets_total,
+					restored_pool.expired_bullets_total,
+				])
 			_resumed = true
 		var in_window: bool = (_tick >= 295 and _tick <= 305) or (_detail_from >= 0 and _tick >= _detail_from and _tick <= _detail_to)
 		if _main.runtime != null and _main.runtime.bullet_pool != null and in_window:
@@ -398,10 +443,41 @@ func _assert_bullet_sets_match(pool_obj, ordered_bullets: Array) -> void:
 		])
 
 
+func _hook_event_probe() -> void:
+	if _main == null or _main.runtime == null:
+		return
+	var controller = _main.runtime.event_controller
+	if controller == null or not is_instance_valid(controller):
+		return
+	if controller.event_round_started.is_connected(_on_probe_event_started):
+		return
+	controller.event_round_started.connect(_on_probe_event_started)
+	controller.event_round_finished.connect(_on_probe_event_finished)
+
+
+func _on_probe_event_started(payload: Dictionary) -> void:
+	var sequence: Array = []
+	for effect_name in payload.get("effect_sequence", []):
+		sequence.append(str(effect_name))
+	print("[T21EV] start tick=%d faction=%d effect=%s seq=%s" % [
+		_tick,
+		int(payload.get("faction_id", -1)),
+		str(payload.get("final_effect", "")),
+		JSON.stringify(sequence),
+	])
+
+
+func _on_probe_event_finished(payload: Dictionary) -> void:
+	print("[T21EV] finish tick=%d faction=%d effect=%s" % [
+		_tick,
+		int(payload.get("faction_id", -1)),
+		str(payload.get("final_effect", "")),
+	])
+
+
 func _record_tick() -> void:
 	if _trace_file == null:
 		return
-
 	var state: Dictionary = _sim_state()
 	# perf columns (proc/phys) are recorded but never hashed into sim_hash
 	_trace_lines.append("%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d" % [
@@ -684,6 +760,16 @@ func _write_detail(state: Dictionary) -> void:
 		return
 	for sig in state["turret_sig"]:
 		_detail_file.store_line("%d\tturret\t%s" % [_tick, str(sig)])
+	for fid in _main.runtime.turrets.keys():
+		var turret = _main.runtime.turrets[fid]
+		if turret == null or not is_instance_valid(turret):
+			continue
+		_detail_file.store_line("%d\tturret_extra\tfid:%d rem:%d total:%d idx:%d timer:%.17f prog:%.17f last:%d locked:%d" % [
+			_tick, int(fid), int(turret.burst_remaining), int(turret.burst_total),
+			int(turret.burst_index), float(turret.burst_timer),
+			float(turret.burst_progress_emit_timer), int(turret.burst_last_reported_remaining),
+			1 if bool(turret.burst_locked) else 0,
+		])
 	if OS.get_environment("BALLWAR_T21_TRACE") == "1":
 		for fid in _main.runtime.turrets.keys():
 			var turret = _main.runtime.turrets[fid]
@@ -698,6 +784,19 @@ func _write_detail(state: Dictionary) -> void:
 			])
 	for sig in state["chamber_sig"]:
 		_detail_file.store_line("%d\tchamber\t%s" % [_tick, str(sig)])
+	for fid in _main.runtime.chambers.keys():
+		var chamber = _main.runtime.chambers[fid]
+		if chamber == null or not is_instance_valid(chamber):
+			continue
+		var release_index: int = chamber.balls.find(chamber.release_ball) if chamber.release_ball != null else -1
+		_detail_file.store_line("%d\tchamber_extra\tfid:%d pending:%d lockrem:%d locked:%d damaged:%d jam:%.17f balls:%d release:%d queued:%d state_pending:%d state_lockrem:%d state_locked:%d state_jam:%.17f" % [
+			_tick, int(fid), int(chamber.pending_count), int(chamber.locked_remaining),
+			1 if bool(chamber.is_locked) else 0, 1 if bool(chamber.is_damaged) else 0,
+			float(chamber.jammed_time_left), chamber.balls.size(), release_index,
+			chamber.chamber_state.queued_round_modifiers.size(),
+			int(chamber.chamber_state.pending_count), int(chamber.chamber_state.locked_remaining),
+			1 if bool(chamber.chamber_state.is_locked) else 0, float(chamber.chamber_state.jammed_time_left),
+		])
 	if OS.get_environment("BALLWAR_T21_TRACE") == "1":
 		for fid in _main.runtime.chambers.keys():
 			var chamber = _main.runtime.chambers[fid]

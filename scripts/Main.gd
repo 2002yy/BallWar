@@ -1183,6 +1183,13 @@ func _apply_saved_state(restore_input) -> void:
 		func(chamber): chamber.set_locked(false),
 		Callable(self, "_refresh_add_ball_button")
 	)
+	# 炮台 burst_remaining 已恢复；BulletPool 的队列总量是它的派生缓存，
+	# 必须按恢复后的值重建，否则炮台射击节奏会在续局后换档。
+	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool) and runtime.bullet_pool.has_method("set_tracked_turrets"):
+		runtime.bullet_pool.set_tracked_turrets(runtime.turrets)
+		# 队列总量是节流后的缓存，可能落后于炮台剩余数；有存档值时用存档值。
+		if restore_data.has("bullet_pool_tracked_queue_total"):
+			runtime.bullet_pool.tracked_queue_total = maxi(0, int(restore_data.get("bullet_pool_tracked_queue_total", 0)))
 
 	SaveStateApplier.apply_event_state(runtime.event_controller, {"event_state": restore_plan.event_state})
 

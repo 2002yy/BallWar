@@ -28,6 +28,9 @@ var recycled_bullets_this_second: int = 0
 var recycled_bullets_per_second: int = 0
 var expired_bullets_this_second: int = 0
 var expired_bullets_per_second: int = 0
+# 累积计数只用于验收记录，不参与模拟哈希。
+var recycled_bullets_total: int = 0
+var expired_bullets_total: int = 0
 var last_visual_profile: Dictionary = {
 	"simple_draw": false,
 	"reduce_visual_effects": false,
@@ -190,6 +193,7 @@ func recycle_bullet(bullet) -> void:
 	if inactive_bullets.find(bullet) < 0:
 		inactive_bullets.append(bullet)
 	recycled_bullets_this_second += 1
+	recycled_bullets_total += 1
 	bullet.deactivate()
 	if trail_layer != null and is_instance_valid(trail_layer) and trail_layer.has_method("request_trail_redraw"):
 		trail_layer.request_trail_redraw()
@@ -257,6 +261,7 @@ func get_debug_metrics() -> Dictionary:
 
 func notify_bullet_expired() -> void:
 	expired_bullets_this_second += 1
+	expired_bullets_total += 1
 
 func notify_bullet_trail_changed(bullet, new_segments: int) -> void:
 	if bullet == null or not is_instance_valid(bullet):

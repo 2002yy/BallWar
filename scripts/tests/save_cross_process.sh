@@ -63,9 +63,10 @@ run "$PAIR_DIR" BALLWAR_PROBE_TOKEN="${PAIR_DIR##*/}" "${COMMON[@]}" \
 echo "[xproc] save rc=$?"
 
 printf '%s' "${PAIR_DIR##*/}" > "$PAIR_DIR/.ballwar-probe-resume"
+START_TICK="$(awk "BEGIN { printf \"%d\", $SAVE_AT * 60 }")"
 echo "[xproc] continue (process B, cold start)"
 run "$PAIR_DIR" BALLWAR_PROBE_TOKEN="${PAIR_DIR##*/}" "${COMMON[@]}" \
-  BALLWAR_CONTINUE_SAVED=1 BALLWAR_START_TICK=$((SAVE_AT * 60)) \
+  BALLWAR_CONTINUE_SAVED=1 BALLWAR_START_TICK="$START_TICK" \
   BALLWAR_TRACE_LABEL="${PREFIX}_resume" > "$PAIR_DIR/resume.log" 2>&1
 echo "[xproc] continue rc=$?"
 

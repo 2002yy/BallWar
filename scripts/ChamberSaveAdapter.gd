@@ -5,6 +5,7 @@ static func default_state() -> Dictionary:
 	return {
 		"chamber_pending_count": 1,
 		"chamber_locked_remaining": 0,
+		"chamber_state_locked_remaining": 0,
 		"chamber_is_locked": false,
 		"chamber_is_damaged": false,
 		"chamber_ball_count": 0,
@@ -21,6 +22,9 @@ static func collect_state(chamber) -> Dictionary:
 
 	state["chamber_pending_count"] = chamber.pending_count
 	state["chamber_locked_remaining"] = chamber.locked_remaining
+	# 影子和 chamber_state 可能故意不同（update_locked_remaining 只更新影子）；
+	# 两个都存，恢复时才能保持后续 set_locked/unlock 的行为。
+	state["chamber_state_locked_remaining"] = chamber.chamber_state.locked_remaining
 	state["chamber_is_locked"] = chamber.is_locked
 	state["chamber_is_damaged"] = chamber.is_damaged
 	state["chamber_ball_count"] = chamber.get_ball_count()
@@ -40,6 +44,11 @@ static func restore_state(state: Dictionary, context: Dictionary) -> Dictionary:
 
 	restored["chamber_pending_count"] = clampi(int(state.get("chamber_pending_count", 1)), 1, max_pending_count)
 	restored["chamber_locked_remaining"] = clampi(int(state.get("chamber_locked_remaining", 0)), 0, max_pending_count)
+	restored["chamber_state_locked_remaining"] = clampi(
+		int(state.get("chamber_state_locked_remaining", restored["chamber_locked_remaining"])),
+		0,
+		max_pending_count
+	)
 	restored["chamber_jammed_time_left"] = maxf(0.0, float(state.get("chamber_jammed_time_left", 0.0)))
 	restored["chamber_is_locked"] = bool(state.get("chamber_is_locked", false))
 	restored["chamber_is_damaged"] = bool(state.get("chamber_is_damaged", false))
@@ -71,14 +80,17 @@ static func _sanitize_queued_round_modifiers(modifiers) -> Array:
 	return sanitized
 
 static func _sanitize_control_ball_state(ball_state: Dictionary, chamber_size: Vector2, default_ball_radius: float) -> Dictionary:
+	# 恢复必须保留存档里的实际物理状态。控制球可以停在普通夹取范围之外
+	# （例如释放口下方），把它钳回“看起来合法”的位置会立刻改变模拟。
+	# 只对明显超出物理世界的损坏值保留安全边界。
 	var radius: float = clampf(float(ball_state.get("radius", default_ball_radius)), 3.0, 12.0)
 	var pos: Vector2 = SaveGameCodec.arr_to_vec2(
 		ball_state.get("position", [chamber_size.x * 0.5, 18.0]),
 		Vector2(chamber_size.x * 0.5, 18.0)
 	)
-	pos.x = clampf(pos.x, radius, chamber_size.x - radius)
-	pos.y = clampf(pos.y, radius, chamber_size.y - radius)
-	var vel: Vector2 = SaveGameCodec.arr_to_vec2(ball_state.get("velocity", [0, 0]), Vector2.ZERO).limit_length(520.0)
+	pos.x = clampf(pos.x, radius, maxf(radius, chamber_size.x - radius))
+	pos.y = clampf(pos.y, radius, maxf(radius, chamber_size.y * 2.0))
+	var vel: Vector2 = SaveGameCodec.arr_to_vec2(ball_state.get("velocity", [0, 0]), Vector2.ZERO).limit_length(2000.0)
 	var stay_value: float = clampf(_float_text(ball_state, "stay_time", 0.0), 0.0, ControlChamber.CONTROL_BALL_MAX_STAY_TIME)
 	if OS.get_environment("BALLWAR_T21_TRACE") == "1":
 		print("[T21P3] text=%s json=%s out_bits=%s out=%s" % [
