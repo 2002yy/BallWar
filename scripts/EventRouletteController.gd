@@ -306,12 +306,10 @@ func _finish_event_round(payload: Dictionary) -> void:
 		"faction_id": int(payload.get("faction_id", -1)),
 		"final_effect": str(payload.get("final_effect", "")),
 	})
-	if event_history.size() > MAX_EVENT_HISTORY + 1:
-		while event_history.size() > MAX_EVENT_HISTORY + 1:
-			if event_history.size() > 1 and event_history[0].get("is_mode_header", false):
-				event_history.remove_at(1)
-			else:
-				event_history.pop_front()
+	# The mode header no longer occupies a history slot. Match the codec's
+	# 24-entry limit so saving a long match cannot discard its newest event.
+	while event_history.size() > MAX_EVENT_HISTORY:
+		event_history.pop_front()
 	_schedule_next_event()
 	event_round_finished.emit(payload)
 	_force_event_label_refresh()
