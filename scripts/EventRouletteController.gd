@@ -58,6 +58,8 @@ static func generate_log_text(payload: Dictionary, game_time_seconds: float) -> 
 	var result_text: String = str(payload.get("result_text", ""))
 	return "[%s] %s" % [time_prefix, result_text]
 
+# 完整胜负条件文案。V03.2C 之后不再写入事件日志（模式已常驻顶部信息行），
+# 保留给"需要一句话说明本局规则"的只读场景。
 static func mode_header_text() -> String:
 	var mode_name: String = GameConfig.get_game_mode_name()
 	match mode_name:
@@ -117,11 +119,9 @@ func reset_for_new_game() -> void:
 	is_presenting_event = false
 	_pending_payload.clear()
 	event_history.clear()
-	event_history.append({
-		"log_text": mode_header_text(),
-		"is_mode_header": true,
-		"game_time": 0.0,
-	})
+	# V03.2C: 模式不再写进事件日志。模式已经常驻顶部信息行，日志里再放一条
+	# 同样的"模式：…（消灭对手）"会变成浮在战场右上角的第二份重复信息。
+	# 老存档里仍可能带 is_mode_header 条目，下面的读取/裁切逻辑保留兼容。
 	_force_event_label_refresh()
 
 func _physics_process(_delta: float) -> void:
@@ -174,11 +174,9 @@ func import_save_state(data: Dictionary) -> void:
 	is_presenting_event = false
 	_pending_payload.clear()
 	event_history.clear()
-	event_history.append({
-		"log_text": mode_header_text(),
-		"is_mode_header": true,
-		"game_time": 0.0,
-	})
+	# V03.2C: 模式不再写进事件日志。模式已经常驻顶部信息行，日志里再放一条
+	# 同样的"模式：…（消灭对手）"会变成浮在战场右上角的第二份重复信息。
+	# 老存档里仍可能带 is_mode_header 条目，下面的读取/裁切逻辑保留兼容。
 	var saved_history: Array = data.get("event_history", [])
 	if saved_history is Array:
 		for entry in saved_history:

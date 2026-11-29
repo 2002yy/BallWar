@@ -1,7 +1,6 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" path="res://scripts/GameHUD.gd" id="1_hud"]
-[ext_resource type="Script" path="res://scripts/HudBadge.gd" id="2_badge"]
 [ext_resource type="Script" path="res://scripts/ui/GlassButton.gd" id="3_glass"]
 
 [node name="GameHUD" type="CanvasLayer"]
@@ -75,6 +74,17 @@ theme_override_constants/outline_size = 2
 theme_override_font_sizes/font_size = 15
 horizontal_alignment = 2
 
+[node name="ModeLabel" type="Label" parent="TopPanel"]
+layout_mode = 0
+offset_left = 452.0
+offset_top = 6.0
+offset_right = 550.0
+offset_bottom = 28.0
+theme_override_colors/font_color = Color(0.60, 0.68, 0.80, 1)
+theme_override_font_sizes/font_size = 13
+text = "· 基础模式"
+horizontal_alignment = 2
+
 [node name="BarBG" type="Panel" parent="TopPanel"]
 self_modulate = Color(0.9, 0.94, 1, 0.9)
 layout_mode = 0
@@ -111,7 +121,7 @@ offset_left = 8.0
 offset_top = 17.0
 offset_right = 156.0
 offset_bottom = 24.0
-color = Color(0.085, 0.105, 0.135, 0.95)
+color = Color(0.115, 0.140, 0.180, 1)
 
 [node name="Fill" type="ColorRect" parent="TopPanel/BarBG/BarInner/BlueSegment"]
 layout_mode = 0
@@ -200,7 +210,7 @@ offset_left = 8.0
 offset_top = 17.0
 offset_right = 156.0
 offset_bottom = 24.0
-color = Color(0.085, 0.105, 0.135, 0.95)
+color = Color(0.115, 0.140, 0.180, 1)
 
 [node name="Fill" type="ColorRect" parent="TopPanel/BarBG/BarInner/RedSegment"]
 layout_mode = 0
@@ -289,7 +299,7 @@ offset_left = 8.0
 offset_top = 17.0
 offset_right = 156.0
 offset_bottom = 24.0
-color = Color(0.085, 0.105, 0.135, 0.95)
+color = Color(0.115, 0.140, 0.180, 1)
 
 [node name="Fill" type="ColorRect" parent="TopPanel/BarBG/BarInner/GreenSegment"]
 layout_mode = 0
@@ -378,7 +388,7 @@ offset_left = 8.0
 offset_top = 17.0
 offset_right = 156.0
 offset_bottom = 24.0
-color = Color(0.085, 0.105, 0.135, 0.95)
+color = Color(0.115, 0.140, 0.180, 1)
 
 [node name="Fill" type="ColorRect" parent="TopPanel/BarBG/BarInner/YellowSegment"]
 layout_mode = 0
@@ -439,39 +449,6 @@ theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
 theme_override_constants/outline_size = 2
 theme_override_font_sizes/font_size = 10
 text = "炮台 存活"
-
-[node name="Badge" type="Control" parent="TopPanel"]
-layout_mode = 0
-offset_left = 237.0
-offset_top = 60.0
-offset_right = 265.0
-offset_bottom = 88.0
-script = ExtResource("2_badge")
-
-[node name="GameTitleLabel" type="Label" parent="TopPanel"]
-layout_mode = 0
-offset_top = 64.0
-offset_right = 710.0
-offset_bottom = 92.0
-theme_override_colors/font_color = Color(1, 0.95, 0.72, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_constants/outline_size = 5
-theme_override_font_sizes/font_size = 31
-text = "领土战争"
-horizontal_alignment = 1
-
-[node name="PaletteLabel" type="Label" parent="TopPanel"]
-layout_mode = 0
-offset_left = 544.0
-offset_top = 66.0
-offset_right = 696.0
-offset_bottom = 88.0
-theme_override_colors/font_color = Color(0.88, 0.92, 1, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_constants/outline_size = 1
-theme_override_font_sizes/font_size = 16
-text = "配色：默认随机"
-horizontal_alignment = 2
 
 [node name="FPSBg" type="ColorRect" parent="."]
 process_mode = 3

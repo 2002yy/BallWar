@@ -12,6 +12,19 @@ static func format_time_text(seconds: float) -> String:
 	var ss: int = total_seconds % 60
 	return "%02d:%02d" % [mm, ss]
 
+# 顶部信息行用的模式短名。事件日志里的 mode_header_text() 带完整胜负条件，
+# 那一行是给玩家查规则用的；信息行只有一个短语的位置，所以单独给一份。
+static func mode_short_name() -> String:
+	var mode_name: String = GameConfig.get_game_mode_name()
+	if mode_name == GameConfig.GAME_MODE_OCCUPATION:
+		return "占领模式"
+	if mode_name == GameConfig.GAME_MODE_TIMED:
+		return "限时模式"
+	if mode_name == GameConfig.GAME_MODE_WILD:
+		return "狂野模式"
+	return "基础模式"
+
+
 static func current_stage_name(game_elapsed_time: float) -> String:
 	var mode_name: String = GameConfig.get_game_mode_name()
 	if mode_name == GameConfig.GAME_MODE_OCCUPATION:

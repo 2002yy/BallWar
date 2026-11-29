@@ -194,14 +194,34 @@ static func _calculate_hud_positions(
 		top_panel_h = 98.0
 
 	var top_panel_rect := Rect2(Vector2((viewport_size.x - top_panel_w) * 0.5, 8.0), Vector2(top_panel_w, top_panel_h))
-	var leader_label_rect := Rect2(top_panel_rect.position + Vector2(16.0, 4.0), Vector2(176.0, 24.0))
-	var timer_label_rect := Rect2(top_panel_rect.position + Vector2((top_panel_rect.size.x - 110.0) * 0.5, 1.0), Vector2(110.0, 26.0))
-	var stage_label_rect := Rect2(top_panel_rect.position + Vector2(top_panel_rect.size.x - 182.0, 4.0), Vector2(168.0, 24.0))
-	var bar_bg_rect := Rect2(top_panel_rect.position + Vector2(18.0, 31.0), Vector2(top_panel_rect.size.x - 36.0, float(profile.get("bar_h", 36.0))))
+
+	# V03.2C: the persistent title, brand badge and palette name are gone from the
+	# battle screen, so the same panel height now carries one 22 px info row plus
+	# noticeably taller faction cards. The panel height and the board position are
+	# untouched - only the split inside the panel moved.
+	#
+	# header  6..28   (22)   leader | timer | stage + mode
+	# gap     28..30  (2)
+	# cards   30..80  (50)   bar_bg, bar_inner inset 3 -> 44 px card
+	# pad     80..88  (8)
+	var header_h: float = 22.0
+	var header_y: float = top_panel_rect.position.y + 6.0
+	var leader_label_rect := Rect2(Vector2(top_panel_rect.position.x + 16.0, header_y), Vector2(212.0, header_h))
+	var timer_label_rect := Rect2(Vector2(top_panel_rect.position.x + (top_panel_w - 110.0) * 0.5, header_y - 3.0), Vector2(110.0, 26.0))
+	# Right block: stage then mode, both right aligned, 10 px apart. Sized so the
+	# whole block ends 16 px inside the panel and never reaches the control
+	# chambers on the right (they start past the panel edge).
+	var stage_w: float = 104.0 if is_mobile else 120.0
+	var mode_w: float = 96.0 if is_mobile else 112.0
+	var header_right: float = top_panel_rect.position.x + top_panel_w - 16.0
+	var mode_label_rect := Rect2(Vector2(header_right - mode_w, header_y), Vector2(mode_w, header_h))
+	var stage_label_rect := Rect2(Vector2(header_right - mode_w - 10.0 - stage_w, header_y), Vector2(stage_w, header_h))
+	var bar_h: float = maxf(float(profile.get("bar_h", 36.0)), top_panel_h - header_h - 16.0)
+	var bar_bg_rect := Rect2(
+		Vector2(top_panel_rect.position.x + 18.0, header_y + header_h + 2.0),
+		Vector2(top_panel_w - 36.0, bar_h)
+	)
 	var bar_inner_rect := Rect2(bar_bg_rect.position + Vector2(3.0, 3.0), bar_bg_rect.size - Vector2(6.0, 6.0))
-	var badge_rect := Rect2(top_panel_rect.position + Vector2(top_panel_rect.size.x * 0.5 - 118.0, 60.0), Vector2(28.0, 28.0))
-	var title_rect := Rect2(top_panel_rect.position + Vector2(0.0, top_panel_rect.size.y - 26.0), Vector2(top_panel_rect.size.x, 28.0))
-	var palette_rect := Rect2(top_panel_rect.position + Vector2(top_panel_rect.size.x - 166.0, 66.0), Vector2(152.0, 22.0))
 	var winner_label_rect := Rect2(Vector2(0.0, float(profile.get("winner_y", 666.0))), Vector2(viewport_size.x, 34.0))
 
 	# Bottom row. Player event line on the left, developer readout on the right,
@@ -261,11 +281,9 @@ static func _calculate_hud_positions(
 		"leader_label_rect": leader_label_rect,
 		"timer_label_rect": timer_label_rect,
 		"stage_label_rect": stage_label_rect,
+		"mode_label_rect": mode_label_rect,
 		"bar_bg_rect": bar_bg_rect,
 		"bar_inner_rect": bar_inner_rect,
-		"badge_rect": badge_rect,
-		"title_rect": title_rect,
-		"palette_rect": palette_rect,
 		"winner_label_rect": winner_label_rect,
 		"fps_bg_rect": fps_bg_rect,
 		"fps_label_rect": fps_label_rect,

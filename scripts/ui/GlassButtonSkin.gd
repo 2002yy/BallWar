@@ -184,6 +184,16 @@ static func paint(c: CanvasItem, rect: Rect2, accent: Color, state: int, opts: D
 
 
 
+# 键盘焦点环。自绘皮肤会把引擎默认的焦点框一起清掉，所以要自己补一圈：
+# 4px 暗环打底 + 2px 亮环压上，浅底和深底都能读出来；轮廓跟着按钮的切削走。
+static func draw_focus_ring(c: CanvasItem, rect: Rect2, accent: Color, cut: float = 5.0) -> void:
+	var glow: Color = accent.lerp(Color.WHITE, 0.55)
+	var loop: PackedVector2Array = chamfer(rect, cut)
+	loop.append(loop[0])
+	c.draw_polyline(loop, Color(0.0, 0.0, 0.0, 0.72), 4.0, true)
+	c.draw_polyline(loop, Color(glow.r, glow.g, glow.b, 0.95), 2.0, true)
+
+
 # 居左/居中/居右画一段文字，带 1px 黑描边保证在任何透明度的玻璃上都可读。
 static func draw_label(c: CanvasItem, text_value: String, rect: Rect2, font: Font,
 		font_size: int, color: Color, align: int = HORIZONTAL_ALIGNMENT_CENTER, outline: int = 2) -> void:

@@ -13,11 +13,9 @@ const CARD_GAP: float = 6.0
 @onready var leader_label: Label = get_node("TopPanel/LeaderLabel")
 @onready var timer_label: Label = get_node("TopPanel/TimerLabel")
 @onready var stage_label: Label = get_node("TopPanel/StageLabel")
+@onready var mode_label: Label = get_node("TopPanel/ModeLabel")
 @onready var top_bar_shell: Panel = get_node("TopPanel/BarBG")
 @onready var top_bar_inner: ColorRect = get_node("TopPanel/BarBG/BarInner")
-@onready var badge: Control = get_node("TopPanel/Badge")
-@onready var game_title_label: Label = get_node("TopPanel/GameTitleLabel")
-@onready var palette_label: Label = get_node("TopPanel/PaletteLabel")
 
 @onready var fps_bg: ColorRect = get_node("FPSBg")
 @onready var fps_label: Label = get_node("FPSLabel")
@@ -75,6 +73,14 @@ func setup_static(controller_ref, view_size: Vector2, current_layout: Dictionary
 	stage_label.position = stage_label_rect.position - top_panel.position
 	stage_label.size = stage_label_rect.size
 
+	# V03.2C: match mode moved out of the event log header and into this row.
+	# It is fixed for the whole match, so it is written once here, not per frame.
+	var mode_label_rect: Rect2 = hud_positions.get("mode_label_rect", Rect2(top_panel.position + Vector2(top_panel.size.x - 128.0, 6.0), Vector2(112.0, 22.0)))
+	mode_label.position = mode_label_rect.position - top_panel.position
+	mode_label.size = mode_label_rect.size
+	mode_label.text = "· %s" % RuntimeHudController.mode_short_name()
+	mode_label.add_theme_font_size_override("font_size", 12 if mobile_mode else 13)
+
 	var bar_bg_rect: Rect2 = hud_positions.get(
 		"bar_bg_rect",
 		Rect2(top_panel.position + Vector2(18.0, 31.0), Vector2(top_panel.size.x - 36.0, float(layout.get("bar_h", 36.0))))
@@ -90,25 +96,6 @@ func setup_static(controller_ref, view_size: Vector2, current_layout: Dictionary
 	top_bar_inner.size = bar_inner_rect.size
 	top_bar_total_width = top_bar_inner.size.x
 	_layout_top_bar_segments(mobile_mode)
-
-	var badge_rect: Rect2 = hud_positions.get("badge_rect", Rect2(top_panel.position + Vector2(top_panel.size.x * 0.5 - 118.0, 60.0), Vector2(28.0, 28.0)))
-	badge.position = badge_rect.position - top_panel.position
-	badge.size = badge_rect.size
-
-	var title_rect: Rect2 = hud_positions.get("title_rect", Rect2(top_panel.position + Vector2(0.0, top_panel.size.y - 26.0), Vector2(top_panel.size.x, 28.0)))
-	game_title_label.position = title_rect.position - top_panel.position
-	game_title_label.size = title_rect.size
-	game_title_label.add_theme_font_size_override("font_size", 24 if mobile_mode else int(layout.get("title_font", 31)))
-
-	if mobile_mode:
-		palette_label.visible = false
-	else:
-		palette_label.visible = true
-		var palette_rect: Rect2 = hud_positions.get("palette_rect", Rect2(top_panel.position + Vector2(top_panel.size.x - 166.0, 66.0), Vector2(152.0, 22.0)))
-		palette_label.position = palette_rect.position - top_panel.position
-		palette_label.size = palette_rect.size
-		palette_label.text = "配色：%s" % GameConfig.get_palette_name()
-		palette_label.add_theme_font_size_override("font_size", int(layout.get("palette_font", 16)))
 
 	_layout_side_buttons(view_size, mobile_mode, layout)
 	_layout_bottom_hud(view_size, mobile_mode, layout)
@@ -134,7 +121,6 @@ func get_static_parts() -> Dictionary:
 		"top_bar_state_labels": top_bar_state_labels,
 		"top_bar_total_width": top_bar_total_width,
 		"winner_label": winner_label,
-		"game_title_label": game_title_label,
 		"pause_overlay": pause_overlay,
 		"pause_button": pause_button,
 		"exit_button": exit_button,
@@ -192,6 +178,22 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 	var count: int = factions.size()
 	var card_w: float = (band.x - CARD_GAP * float(count - 1)) / float(count)
 	var card_h: float = band.y
+
+	# V03.2C card anatomy. The track width is deliberately unchanged
+	# (card_w - 16 = 146.5 px), so 24 % is still ~35 px: the length was always
+	# right, what was wrong was a 7 px bar sitting on the text like an underline.
+	# Height and breathing room are what changed.
+	#
+	#   3 .. 3+name_h    name (left) / percentage (right)
+	#   track_y .. +9    full track well
+	#   state_y .. +12   turret state
+	var pad_x: float = 8.0
+	var track_w: float = maxf(0.0, card_w - pad_x * 2.0)
+	var track_h: float = clampf(round(card_h * 0.21), 8.0, 10.0)
+	var state_h: float = clampf(card_h * 0.27, 11.0, 13.0)
+	var track_y: float = card_h - 2.0 - state_h - 3.0 - track_h
+	var name_h: float = maxf(12.0, track_y - 3.0 - 2.0)
+	var state_y: float = card_h - 2.0 - state_h
 	var x: float = 0.0
 	for faction_id in factions:
 		var segment: Panel = top_bar_segments.get(faction_id, null)
@@ -207,18 +209,18 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 
 		var track: ColorRect = segment.get_node_or_null("Track") as ColorRect
 		if track != null:
-			track.position = Vector2(8.0, 15.0)
-			track.size = Vector2(maxf(0.0, card_w - 16.0), 7.0)
+			track.position = Vector2(pad_x, track_y)
+			track.size = Vector2(track_w, track_h)
 
 		var fill: ColorRect = segment.get_node("Fill") as ColorRect
-		fill.position = track.position if track != null else Vector2(8.0, 16.0)
-		fill.size = Vector2(0.0, track.size.y if track != null else 6.0)
+		fill.position = track.position if track != null else Vector2(pad_x, track_y)
+		fill.size = Vector2(0.0, track_h)
 		fill.color = GameConfig.faction_color(faction_id)
 
 		var gloss: ColorRect = segment.get_node_or_null("Gloss") as ColorRect
 		if gloss != null:
 			gloss.position = fill.position
-			gloss.size = Vector2(0.0, 2.0)
+			gloss.size = Vector2(0.0, maxf(2.0, floorf(track_h * 0.30)))
 
 		var bottom_shadow: ColorRect = segment.get_node_or_null("BottomShadow") as ColorRect
 		if bottom_shadow != null:
@@ -226,27 +228,29 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 
 		var name_label: Label = top_bar_name_labels.get(faction_id, null)
 		if name_label != null:
-			name_label.position = Vector2(8.0, 1.0)
-			name_label.size = Vector2(maxf(0.0, card_w - 74.0), 13.0)
+			name_label.position = Vector2(pad_x, 2.0)
+			name_label.size = Vector2(maxf(0.0, card_w - 82.0), name_h)
 			name_label.text = GameConfig.faction_name(faction_id)
 			name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment
-			name_label.add_theme_font_size_override("font_size", 11 if mobile_mode else 10)
+			name_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP as VerticalAlignment
+			name_label.add_theme_font_size_override("font_size", 11 if mobile_mode else 11)
 			name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.56))
 
 		var value_label: Label = top_bar_labels.get(faction_id, null)
 		if value_label != null:
-			value_label.position = Vector2(maxf(0.0, card_w - 74.0), -2.0)
-			value_label.size = Vector2(66.0, 17.0)
+			value_label.position = Vector2(maxf(0.0, card_w - 82.0), 0.0)
+			value_label.size = Vector2(74.0, name_h + 3.0)
 			value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT as HorizontalAlignment
 			value_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP as VerticalAlignment
-			value_label.add_theme_font_size_override("font_size", 17 if mobile_mode else 15)
+			value_label.add_theme_font_size_override("font_size", 17 if mobile_mode else 17)
 
 		var state_label: Label = top_bar_state_labels.get(faction_id, null)
 		if state_label != null:
-			state_label.position = Vector2(8.0, card_h - 12.0)
-			state_label.size = Vector2(maxf(0.0, card_w - 16.0), 11.0)
+			state_label.position = Vector2(pad_x, state_y)
+			state_label.size = Vector2(maxf(0.0, card_w - pad_x * 2.0), state_h)
 			state_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment
-			state_label.add_theme_font_size_override("font_size", 10 if mobile_mode else 9)
+			state_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP as VerticalAlignment
+			state_label.add_theme_font_size_override("font_size", 10 if mobile_mode else 10)
 
 		if segment.has_node("Separator"):
 			(segment.get_node("Separator") as ColorRect).visible = false
@@ -278,14 +282,15 @@ func _layout_bottom_hud(view_size: Vector2, mobile_mode: bool, current_layout: D
 	var fps_bg_rect: Rect2 = hud_positions.get("fps_bg_rect", Rect2(Vector2(396.0, 652.0), Vector2(714.0, 30.0)))
 	fps_bg.position = fps_bg_rect.position
 	fps_bg.size = fps_bg_rect.size
-	fps_bg.visible = not mobile_mode
+	# 可见性不在这里决定。这里是几何函数，每次 resize 都会跑；以前它无条件写
+	# visible = not mobile_mode，会把玩家在设置里关掉的开发读数又打开。
+	# 唯一的所有者是 Main._apply_performance_setting()。
 
 	var fps_label_rect: Rect2 = hud_positions.get("fps_label_rect", Rect2(Vector2(402.0, 649.0), Vector2(702.0, 24.0)))
 	fps_label.position = fps_label_rect.position
 	fps_label.size = fps_label_rect.size
 	fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT as HorizontalAlignment
 	fps_label.add_theme_font_size_override("font_size", 10)
-	fps_label.visible = not mobile_mode
 
 	var default_event_rect := Rect2(
 		Vector2(view_size.x - 272.0, view_size.y - 84.0),

@@ -50,7 +50,19 @@ func _ready() -> void:
 		add_theme_color_override(key, Color(0.0, 0.0, 0.0, 0.0))
 	add_theme_constant_override("outline_size", 0)
 
+	# 清空 focus 样式盒会连带删掉引擎默认的焦点框，键盘用户就看不出当前停在哪个
+	# 按钮上。这里自己画一圈焦点环，并把 focus 状态接进重绘。
+	focus_mode = Control.FOCUS_ALL
+	if not focus_entered.is_connected(_on_focus_changed):
+		focus_entered.connect(_on_focus_changed)
+	if not focus_exited.is_connected(_on_focus_changed):
+		focus_exited.connect(_on_focus_changed)
+
 	_label = text
+	queue_redraw()
+
+
+func _on_focus_changed() -> void:
 	queue_redraw()
 
 
@@ -101,3 +113,6 @@ func _draw() -> void:
 	var font_size: int = get_theme_font_size("font_size")
 	GlassSkin.draw_label(self, _label, content, font, font_size, GlassSkin.label_color(_state),
 		HORIZONTAL_ALIGNMENT_CENTER, 2)
+
+	if has_focus():
+		GlassSkin.draw_focus_ring(self, rect.grow(-2.0), _accent)

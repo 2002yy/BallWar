@@ -12,7 +12,13 @@ extends SceneTree
 #   D 0% + 淘汰      —— 读数 0%，状态"已淘汰"，卡片压暗，读数变灰
 #   E 虚假最小宽度已删除 —— 分配 4 个阵营 1% 时，填充宽度必须严格等于轨道 1%，
 #                        不得出现旧代码的 50px 下限或 4px 最小填充
+#   F 轨道本身看得见   —— V03.2C 回归：把 Track 压到比卡片底还暗（0.022 对
+#                        0.035），对比度掉到 1.04:1，空轨道在实机上等于不存在。
+#                        本项要求轨道比卡片底更亮，且对比度 >= 1.18:1。
+#   G 卡片解剖         —— 轨道高 8-10px、宽 = 卡宽-16、三段（名次行/轨道/炮台
+#                        状态）互不重叠，且带间距。
 #
+# 设置 CARDS_OUT=<目录> 时同时导出五态整帧 PNG，供人工目视复核。
 # 退出码 0 全过。
 
 const MAIN_SCENE = preload("res://scenes/Main.tscn")
@@ -24,11 +30,15 @@ var _names: Dictionary = {}
 var _states: Dictionary = {}
 var _fails: Array[String] = []
 var _passes: int = 0
+var _shot_dir: String = ""
 var _factions: Array = [GameConfig.Faction.BLUE, GameConfig.Faction.RED,
 	GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]
 
 
 func _initialize() -> void:
+	_shot_dir = OS.get_environment("CARDS_OUT")
+	if not _shot_dir.is_empty():
+		DirAccess.make_dir_recursive_absolute(_shot_dir)
 	call_deferred("_run")
 
 
@@ -76,10 +86,17 @@ func _run() -> void:
 			return
 
 	_check_100()
+	await _dump("01_100pct")
 	_check_sub_one_percent()
+	await _dump("02_sub_one")
 	_check_zero_alive()
+	await _dump("03_zero_alive")
 	_check_zero_eliminated()
+	await _dump("04_zero_eliminated")
 	_check_no_fake_minimum()
+	await _dump("05_one_percent_each")
+	_check_track_visible()
+	_check_card_anatomy()
 
 	print("[CardState] summary: %d passed, %d failed" % [_passes, _fails.size()])
 	if _fails.is_empty():
@@ -199,3 +216,97 @@ func _check_no_fake_minimum() -> void:
 	else:
 		_fail("no fake minimum", "fill=%.3f expected %.3f; card_w=%.1f text=%s" % [
 			got, expect, card_w, _text(red)])
+
+
+# --- V03.2C guards -----------------------------------------------------------
+# 这两项是因为一次真实回归而加的：把 Track 从 0.085 压到 0.022（比卡片底还暗），
+# 上面五个状态断言全部照旧通过，但实机上空轨道对比度只有 1.04:1，等于不存在。
+# 状态对不代表看得见。
+
+func _dump(tag: String) -> void:
+	if _shot_dir.is_empty():
+		print("[CardState] shot dir not set, skipping %s" % tag)
+		return
+	await RenderingServer.frame_post_draw
+	var tex: ViewportTexture = get_root().get_texture()
+	if tex == null:
+		print("[CardState] no viewport texture for %s" % tag)
+		return
+	var img: Image = tex.get_image()
+	if img == null:
+		print("[CardState] no image for %s" % tag)
+		return
+	var path: String = "%s/%s.png" % [_shot_dir, tag]
+	var err: int = img.save_png(path)
+	print("[CardState] shot %s -> %s (err=%d)" % [tag, path, err])
+
+
+func _linearize(channel: float) -> float:
+	if channel <= 0.03928:
+		return channel / 12.92
+	return pow((channel + 0.055) / 1.055, 2.4)
+
+
+func _luminance(c: Color) -> float:
+	return 0.2126 * _linearize(c.r) + 0.7152 * _linearize(c.g) + 0.0722 * _linearize(c.b)
+
+
+func _contrast(a: Color, b: Color) -> float:
+	var la: float = _luminance(a)
+	var lb: float = _luminance(b)
+	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+
+
+func _over(fg: Color, bg: Color) -> Color:
+	return Color(
+		fg.r * fg.a + bg.r * (1.0 - fg.a),
+		fg.g * fg.a + bg.g * (1.0 - fg.a),
+		fg.b * fg.a + bg.b * (1.0 - fg.a))
+
+
+func _check_track_visible() -> void:
+	# 轨道是"槽"，卡片是"面"。槽必须比面亮，否则玩家看到的是面。
+	# 底色链路：BarInner -> CardBg(alpha) -> Track(alpha)，忽略 BarInner 自身
+	# 0.84 的 alpha（它下面只有顶栏面板，不影响槽/面之间的相对关系）。
+	var fid: int = GameConfig.Faction.BLUE
+	var seg: Panel = _segs[fid]
+	var track: ColorRect = seg.get_node("Track") as ColorRect
+	var card: ColorRect = seg.get_node("CardBg") as ColorRect
+	var inner: ColorRect = seg.get_parent() as ColorRect
+	var base: Color = inner.color if inner != null else Color(0.03, 0.05, 0.09)
+	var card_px: Color = _over(Color(card.color, 1.0), base)
+	var track_px: Color = _over(track.color, card_px)
+	var ratio: float = _contrast(card_px, track_px)
+	var lighter: bool = _luminance(track_px) > _luminance(card_px)
+	if lighter and ratio >= 1.18:
+		_ok("track visible", "track %s vs card %s = %.2f:1" % [
+			track_px.to_html(false), card_px.to_html(false), ratio])
+	else:
+		_fail("track visible", "track %s vs card %s = %.2f:1 lighter=%s (need lighter and >=1.18:1)" % [
+			track_px.to_html(false), card_px.to_html(false), ratio, lighter])
+
+
+func _check_card_anatomy() -> void:
+	# 名次行 / 轨道 / 炮台状态三段不得重叠，轨道高 8-10px，宽 = 卡宽-16。
+	# 不用 Label.size 判间距：Label 的 size 会被字体最小尺寸撑大，量出来的是
+	# 引擎的下限而不是我们的排版意图。这里直接判我们控制的两个事实——轨道
+	# 落在卡片中段、上下都留出空档。
+	var fid: int = GameConfig.Faction.BLUE
+	var seg: Panel = _segs[fid]
+	var track: ColorRect = seg.get_node("Track") as ColorRect
+	var card_w: float = seg.size.x
+	var card_h: float = seg.size.y
+	var want_w: float = card_w - 16.0
+	var track_top: float = track.position.y
+	var track_bottom: float = track.position.y + track.size.y
+	var ok_size: bool = absf(track.size.x - want_w) < 0.05 \
+		and track.size.y >= 8.0 and track.size.y <= 10.0
+	# 上方至少留出一个名字行的高度（>=16），下方至少留出炮台状态行（>=14）。
+	var ok_gaps: bool = track_top >= 16.0 and track_bottom <= card_h - 14.0
+	if ok_size and ok_gaps:
+		_ok("card anatomy", "card %.1fx%.1f track %.1fx%.1f at y %.1f-%.1f" % [
+			card_w, card_h, track.size.x, track.size.y, track_top, track_bottom])
+	else:
+		_fail("card anatomy", "track %.1fx%.1f at y %.1f-%.1f (card %.1fx%.1f, want w %.1f h 8-10, top>=16, bottom<=%.1f)" % [
+			track.size.x, track.size.y, track_top, track_bottom, card_w, card_h,
+			want_w, card_h - 14.0])

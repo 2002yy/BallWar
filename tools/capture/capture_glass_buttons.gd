@@ -114,6 +114,43 @@ func _run() -> void:
 	await _measure("side_disabled", side)
 	await _force_states(side, GlassButtonState.NORMAL, side.keys())
 
+	# 键盘焦点与暂停文字都要求按钮照常 _process：上面 _force_states 为了钉住
+	# 强制态把 set_process 关掉了，这里必须先还回去，否则拍到的是冻结的旧文字。
+	_restore_process(side, balls)
+	await process_frame
+
+	# --- 键盘焦点：默认 focus 样式盒被清空，焦点必须仍然看得见 ------------
+	# 四个功能按钮都设了 FOCUS_ALL 并在 _draw 末尾画焦点环，这里只负责证明
+	# 它真的画出来了——截图 + focus 状态双重取证。
+	var pause_btn: Control = _node_of(side, "pause") as Control
+	if pause_btn != null:
+		await _unhover()
+		await _capture_region("side_focus_off", side_rect)
+		pause_btn.grab_focus()
+		await process_frame
+		await process_frame
+		await _capture_region("side_focus", side_rect)
+		await _capture_each("side_focus", side)
+		_record("focus ring visible", pause_btn.has_focus() and pause_btn.get_draw_mode() != 2,
+			"pause.focus_mode=%d draw_mode=%d" % [pause_btn.focus_mode, pause_btn.get_draw_mode()])
+		pause_btn.release_focus()
+		await process_frame
+
+	# --- 暂停 / 继续：文字必须原地切换 -----------------------------------
+	if pause_btn != null:
+		var label_idle: String = pause_btn.text
+		_main._toggle_pause()
+		await process_frame
+		await process_frame
+		var label_paused: String = pause_btn.text
+		await _capture_region("side_paused", side_rect)
+		_main._toggle_pause()
+		await process_frame
+		await process_frame
+		var label_back: String = pause_btn.text
+		_record("pause label toggles", label_paused == "继续" and label_back == "暂停",
+			"%s -> %s -> %s" % [label_idle, label_paused, label_back])
+
 	# --- 四个 +球 按钮：普通 / 悬停 / 按下 / 锁定 / 损坏 / 已满 ------------
 	var ball_rect: Rect2 = _union(_rects(balls.values()), 8.0)
 	await _capture_region("addball_normal", ball_rect)
@@ -232,6 +269,17 @@ func _hover(node) -> void:
 	var motion := InputEventMouseMotion.new()
 	motion.position = center
 	motion.global_position = center
+	get_root().push_input(motion)
+	for i in 3:
+		await process_frame
+
+
+# 移开鼠标。焦点环必须能在"没有悬停"的前提下单独拍出来，否则分不清是悬停
+# 高亮还是焦点环。
+func _unhover() -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = Vector2(8.0, 700.0)
+	motion.global_position = Vector2(8.0, 700.0)
 	get_root().push_input(motion)
 	for i in 3:
 		await process_frame
