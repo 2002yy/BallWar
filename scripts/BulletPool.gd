@@ -2,6 +2,12 @@ extends Node2D
 class_name BulletPool
 
 var match_random: MatchRandom
+var collision_resolver: BulletCollisionResolver
+var interceptor_guidance_enabled: bool = false
+var _next_spawn_sequence: int = 1
+var _collision_step: Array = []
+var _collision_survivors: Array = []
+var _pending_cluster_splits: Array[Dictionary] = []
 
 var inactive_bullets: Array = []
 var active_bullets: Array = []
@@ -12,7 +18,7 @@ var peak_active_count: int = 0
 var visual_pressure_update_timer: float = 0.0
 var trail_layer
 var tracked_turrets: Dictionary = {}
-var tracked_queue_by_faction: Dictionary = {}
+var tracked_queue_by_slot: Dictionary = {}
 var tracked_queue_total: int = 0
 var bullet_trail_segments: Dictionary = {}
 var trail_segments_total: int = 0
@@ -32,6 +38,8 @@ var last_visual_profile: Dictionary = {
 	"trail_degrade_reason": "none",
 }
 
+# Keep a central shot when there is room for only part of the fan.
+const CLUSTER_FAN_DEGREES := [0.0, -30.0, 30.0, -60.0, 60.0]
 const VISUAL_PRESSURE_UPDATE_INTERVAL: float = 0.35
 const PRIORITY: Dictionary = {
 	"none": 0,
@@ -42,6 +50,71 @@ const PRIORITY: Dictionary = {
 	"fps_low": 5,
 }
 const ACTIVE_SPAWN_ORDER_COMPACT_CURSOR_THRESHOLD: int = 256
+
+func _ready() -> void:
+	set_physics_process(false)
+
+func enable_projectile_collision(cell_size: float, guide_interceptors: bool = false) -> void:
+	collision_resolver = BulletCollisionResolver.new(cell_size)
+	interceptor_guidance_enabled = guide_interceptors
+	set_physics_process(true)
+
+func _physics_process(_delta: float) -> void:
+	if collision_resolver == null or active_bullets.is_empty():
+		return
+	# Snapshot before advancing: the pool swaps entries when a bullet expires.
+	_collision_step.assign(active_bullets)
+	if interceptor_guidance_enabled:
+		collision_resolver.guide_interceptors(_collision_step)
+	_collision_survivors.clear()
+	for bullet in _collision_step:
+		if is_instance_valid(bullet) and bullet.is_active and bullet.advance_tick():
+			_collision_survivors.append(bullet)
+	if _collision_survivors.size() > 1:
+		collision_resolver.resolve(_collision_survivors, self)
+	for bullet in _collision_survivors:
+		if bullet.is_active:
+			bullet.resolve_tick()
+	if not _pending_cluster_splits.is_empty():
+		_flush_cluster_splits()
+
+func queue_cluster_split(faction: int, impact: Vector2, heading: Vector2, field: Battlefield, targets: Dictionary) -> void:
+	_pending_cluster_splits.append({
+		"faction": faction, "impact": impact, "heading": heading, "field": field, "targets": targets,
+	})
+
+func _flush_cluster_splits() -> void:
+	# Dispatch after the survivor loop. A child may reuse a just-recycled
+	# projectile node, so starting it earlier could tick that node twice.
+	var cap := GameConfig.get_max_active_bullets()
+	for split in _pending_cluster_splits:
+		var count := mini(CLUSTER_FAN_DEGREES.size(), cap - get_active_count())
+		if count <= 0:
+			break
+		var heading: Vector2 = split.heading
+		for index in range(count):
+			var direction := heading.rotated(deg_to_rad(CLUSTER_FAN_DEGREES[index]))
+			spawn_bullet(split.faction, split.impact, direction, split.field, split.targets)
+		_show_cluster_fan(split.faction, split.impact, heading, split.field.cell_size, count)
+	_pending_cluster_splits.clear()
+
+func _show_cluster_fan(faction: int, impact: Vector2, heading: Vector2, cell_size: int, count: int) -> void:
+	if DisplayServer.get_name() == "headless" or not is_inside_tree():
+		return
+	var flash := Line2D.new()
+	flash.position = to_local(impact)
+	flash.z_index = 31
+	flash.width = 1.8
+	flash.default_color = GameConfig.faction_color(faction).lightened(0.75)
+	flash.add_point(Vector2.ZERO)
+	for index in range(count):
+		var direction := heading.rotated(deg_to_rad(CLUSTER_FAN_DEGREES[index]))
+		flash.add_point(direction * cell_size * 1.5)
+		flash.add_point(Vector2.ZERO)
+	add_child(flash)
+	var fade := flash.create_tween()
+	fade.tween_property(flash, "modulate:a", 0.0, 0.18)
+	fade.tween_callback(flash.queue_free)
 
 func _process(delta: float) -> void:
 	visual_pressure_update_timer -= delta
@@ -67,19 +140,19 @@ func set_trail_layer(new_trail_layer) -> void:
 func set_tracked_turrets(turret_map: Dictionary) -> void:
 	_disconnect_tracked_turrets()
 	tracked_turrets = turret_map
-	tracked_queue_by_faction.clear()
+	tracked_queue_by_slot.clear()
 	tracked_queue_total = 0
-	for faction_id in tracked_turrets.keys():
-		var turret = tracked_turrets[faction_id]
+	for slot in tracked_turrets:
+		var turret = tracked_turrets[slot]
 		if turret == null or not is_instance_valid(turret):
 			continue
-		tracked_queue_by_faction[faction_id] = int(turret.get("burst_remaining"))
-		tracked_queue_total += int(tracked_queue_by_faction[faction_id])
-		var progress_callable: Callable = Callable(self, "_on_tracked_turret_burst_progress")
+		tracked_queue_by_slot[slot] = int(turret.get("burst_remaining"))
+		tracked_queue_total += int(tracked_queue_by_slot[slot])
+		var progress_callable: Callable = Callable(self, "_on_tracked_turret_burst_progress").bind(slot)
 		if not turret.burst_progress.is_connected(progress_callable):
 			turret.burst_progress.connect(progress_callable)
 
-func spawn_bullet(faction_id: int, pos: Vector2, dir: Vector2, battlefield, target_turrets: Dictionary = {}):
+func spawn_bullet(faction_id: int, pos: Vector2, dir: Vector2, battlefield, target_turrets: Dictionary = {}, projectile_type: int = WeaponRuleset.BulletType.STANDARD):
 	var max_active: int = GameConfig.get_max_active_bullets()
 	while active_bullets.size() >= max_active and active_bullets.size() > 0:
 		var oldest_bullet = _get_oldest_active_bullet()
@@ -94,7 +167,7 @@ func spawn_bullet(faction_id: int, pos: Vector2, dir: Vector2, battlefield, targ
 	var random_source: RandomNumberGenerator = null
 	if match_random != null:
 		random_source = match_random.get_stream(MatchRandom.Stream.PROJECTILE, faction_id)
-	bullet.setup(faction_id, pos, dir, battlefield, target_turrets, random_source)
+	bullet.setup(faction_id, pos, dir, battlefield, target_turrets, random_source, projectile_type)
 	bullet.activate()
 	return _finalize_spawned_bullet(bullet)
 
@@ -138,6 +211,7 @@ func recycle_bullet(bullet) -> void:
 		trail_layer.request_trail_redraw()
 
 func clear_active() -> void:
+	_pending_cluster_splits.clear()
 	var copy: Array = active_bullets.duplicate()
 	for bullet in copy:
 		recycle_bullet(bullet)
@@ -333,20 +407,21 @@ func _estimate_visible_canvas_items() -> int:
 	return get_active_count() + estimate_trail_segments()
 
 func _disconnect_tracked_turrets() -> void:
-	var progress_callable: Callable = Callable(self, "_on_tracked_turret_burst_progress")
-	for turret in tracked_turrets.values():
+	for slot in tracked_turrets:
+		var turret = tracked_turrets[slot]
 		if turret == null or not is_instance_valid(turret):
 			continue
+		var progress_callable: Callable = Callable(self, "_on_tracked_turret_burst_progress").bind(slot)
 		if turret.burst_progress.is_connected(progress_callable):
 			turret.burst_progress.disconnect(progress_callable)
 
-func _on_tracked_turret_burst_progress(faction_id, remaining) -> void:
-	var previous_remaining: int = int(tracked_queue_by_faction.get(faction_id, 0))
+func _on_tracked_turret_burst_progress(_faction_id, remaining, slot) -> void:
+	var previous_remaining: int = int(tracked_queue_by_slot.get(slot, 0))
 	var next_remaining: int = maxi(0, int(remaining))
 	if previous_remaining == next_remaining:
 		return
 	tracked_queue_total += next_remaining - previous_remaining
-	tracked_queue_by_faction[faction_id] = next_remaining
+	tracked_queue_by_slot[slot] = next_remaining
 
 func _register_active_bullet(bullet) -> void:
 	if bullet == null or not is_instance_valid(bullet):
@@ -380,9 +455,12 @@ func _obtain_bullet_with_visual_profile():
 	bullet.simple_draw = bool(visual_profile.get("simple_draw", false))
 	bullet.reduce_visual_effects = bool(visual_profile.get("reduce_visual_effects", false))
 	bullet.trail_max_points = int(visual_profile.get("trail_points", GameConfig.get_normal_trail_points()))
+	bullet.controlled_by_pool = collision_resolver != null
 	return bullet
 
 func _finalize_spawned_bullet(bullet):
+	bullet.spawn_sequence = _next_spawn_sequence
+	_next_spawn_sequence += 1
 	var bullet_id: int = bullet.get_instance_id()
 	active_bullet_indices[bullet_id] = active_bullets.size()
 	active_bullets.append(bullet)

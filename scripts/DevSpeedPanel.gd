@@ -1,6 +1,7 @@
 extends CanvasLayer
 
 const SAMPLE_USEC: int = 400_000
+const MIXED_MAPS := [MatchConfig.CLASSIC_MAP_ID, MatchConfig.CENTRAL_FORTRESS_ID]
 
 var clock: MatchClock
 var _main: Node
@@ -16,6 +17,12 @@ var _reset_tool_inputs: Callable
 var _panel: PanelContainer
 var _toggle: Button
 var _stats: Label
+var _ammo_box: VBoxContainer
+var _ammo_recipe: OptionButton
+var _ammo_map: OptionButton
+var _ammo_map_start: Button
+var _ammo_faction: OptionButton
+var _ammo_receipt: Label
 var _pause: Button
 var _step: Button
 var _speed_buttons: Dictionary = {}
@@ -41,7 +48,13 @@ func begin_match() -> void:
 	_sample_tick = clock.ticks
 	_toggle.show()
 	_reset_tool_inputs.call()
+	_ammo_box.visible = _main.mixed_lab_enabled
+	_ammo_faction.select(0)
+	if _ammo_box.visible:
+		_ammo_map.select(MIXED_MAPS.find(_main.runtime.match_config.map_id))
+		_ammo_recipe.select(_main.runtime.match_config.mixed_ammo_recipe)
 	for i in 4:
+		_ammo_faction.set_item_text(i, GameConfig.faction_name(i))
 		_goal_factions.set_item_text(i + 1, GameConfig.faction_name(i))
 		_action_factions.set_item_text(i, GameConfig.faction_name(i))
 
@@ -55,6 +68,7 @@ func reset_match() -> void:
 	_status.text = ""
 	_advance_box.hide()
 	_construct_box.hide()
+	_ammo_box.hide()
 	_panel.offset_top = -228
 	_actual_speed = 0.0
 	_panel.hide()
@@ -91,6 +105,8 @@ func _input(event: InputEvent) -> void:
 			if _finished_usec == 0:
 				clock.request_step()
 		KEY_ESCAPE:
+			if _main._construction_faction >= 0:
+				return
 			if not _tools.is_advancing() and clock.speed == 1:
 				return
 			_stop_advance("已取消，恢复 1×", false)
@@ -116,8 +132,15 @@ func _update_panel(now: int) -> void:
 		_main.game_elapsed_time, float(now - _started_usec) / 1000000.0,
 		0.0 if paused or finished else _actual_speed, clock.speed, Engine.get_frames_per_second()
 	]
+	var pool: BulletPool = _main.runtime.bullet_pool
+	if is_instance_valid(pool) and pool.collision_resolver != null:
+		_stats.text += "\n炮弹互撞已抵消 %d 发" % pool.collision_resolver.removed_projectiles
+		if pool.interceptor_guidance_enabled:
+			_stats.text += " · 拦截 %d 发" % pool.collision_resolver.intercepted_projectiles
 	if _constructed:
 		_stats.text += "\n调试构造战况"
+	if _ammo_box.visible:
+		_update_ammo_receipt(finished)
 	_pause.text = "继续 F9" if paused else "暂停 F9"
 	_pause.disabled = finished
 	_step.disabled = not paused or finished
@@ -186,6 +209,65 @@ func _build_panel() -> void:
 	_step.pressed.connect(clock.request_step)
 	actions.add_child(_step)
 	_build_tools(content)
+	_build_ammo_tools(content)
+
+func _build_ammo_tools(content: VBoxContainer) -> void:
+	_ammo_box = VBoxContainer.new()
+	content.add_child(_ammo_box)
+	var map_row := HBoxContainer.new()
+	_ammo_box.add_child(map_row)
+	_ammo_map = OptionButton.new()
+	_ammo_map.add_item("经典平原")
+	_ammo_map.add_item("中央要塞")
+	map_row.add_child(_ammo_map)
+	_ammo_map_start = Button.new()
+	_ammo_map_start.text = "按所选地图开新局"
+	_ammo_map_start.pressed.connect(_start_selected_ammo_map)
+	map_row.add_child(_ammo_map_start)
+
+	var row := HBoxContainer.new()
+	_ammo_box.add_child(row)
+	var title := Label.new()
+	title.text = "下轮配方"
+	row.add_child(title)
+	_ammo_recipe = OptionButton.new()
+	for recipe in WeaponRuleset.MIXED_RECIPE_NAMES:
+		_ammo_recipe.add_item(recipe)
+	_ammo_recipe.item_selected.connect(_main.set_mixed_ammo_recipe)
+	row.add_child(_ammo_recipe)
+
+	_ammo_faction = _make_faction_picker(false)
+	_ammo_faction.tooltip_text = "查看所选阵营的最近一轮"
+	row.add_child(_ammo_faction)
+	_ammo_receipt = Label.new()
+	_ammo_box.add_child(_ammo_receipt)
+
+func _start_selected_ammo_map() -> void:
+	if _ammo_map.selected >= 0 and _main.switch_mixed_arena(MIXED_MAPS[_ammo_map.selected]):
+		_panel.show()
+
+func _update_ammo_receipt(finished: bool) -> void:
+	_ammo_map_start.disabled = _ammo_map.selected < 0 or MIXED_MAPS[_ammo_map.selected] == _main.runtime.match_config.map_id
+	_ammo_recipe.disabled = finished
+	var recipe: int = _main.runtime.match_config.mixed_ammo_recipe
+	if _ammo_recipe.selected != recipe:
+		_ammo_recipe.select(recipe)
+	var receipt: Dictionary = _main.runtime.mixed_volley_receipts.get(_ammo_faction.selected, {})
+	if receipt.is_empty():
+		_ammo_receipt.text = "等待这一方开火"
+		return
+	var text := "%s · 已发 %d/%d 火力" % [
+		WeaponRuleset.MIXED_RECIPE_NAMES[receipt.recipe], receipt.emitted_fire, receipt.planned_fire]
+	if receipt.turret_id > 0:
+		text += " · 炮台 %d" % receipt.turret_id
+	var listed := 0
+	for type_id in WeaponRuleset.BulletType.values():
+		if not receipt.planned.has(type_id):
+			continue
+		text += "\n" if listed % 3 == 0 else "  "
+		text += "%s %d/%d" % [WeaponRuleset.BULLET_NAMES[type_id], receipt.emitted.get(type_id, 0), receipt.planned[type_id]]
+		listed += 1
+	_ammo_receipt.text = text
 
 func before_simulation_step() -> void:
 	if _tools.is_advancing() and _tools.goal_reached():

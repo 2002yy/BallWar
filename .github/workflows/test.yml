@@ -81,6 +81,11 @@ jobs:
               EndToEndContinueMainTestRunner.gd
               BoardCoordinatesTestRunner.gd
               AudioIsolationTestRunner.gd
+              ReserveEconomyTestRunner.gd
+              LuckyBlastTestRunner.gd
+              ReserveLabTestRunner.gd
+              ConstructionTestRunner.gd
+              ProjectileCollisionTestRunner.gd
     steps:
       - uses: actions/checkout@v4
       - name: Restore cached Godot

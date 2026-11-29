@@ -14,6 +14,60 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 	var color: Color = s.get("color", Color.WHITE)
 	var radius: float = float(s.get("radius", 5.0))
 
+	var heavy_energy: float = s.get("heavy_energy", 0.0)
+	if heavy_energy > 0.0:
+		c.draw_circle(Vector2.ZERO, radius, Color(0.10, 0.12, 0.16))
+		c.draw_circle(Vector2.ZERO, radius * 0.72, color.lightened(0.15))
+		c.draw_arc(Vector2.ZERO, radius * 0.86, -PI * 0.5, -PI * 0.5 + TAU * heavy_energy,
+			24, color.lightened(0.75), 1.8, true)
+		return
+
+	if bool(s.get("homing_round", false)):
+		var heading: Vector2 = s.get("heading", Vector2.RIGHT)
+		var side := heading.orthogonal() * radius * 0.9
+		c.draw_circle(Vector2.ZERO, radius, Color(0.10, 0.12, 0.16))
+		c.draw_polyline(PackedVector2Array([-heading * radius * 0.55 + side, heading * radius * 1.3,
+			-heading * radius * 0.55 - side]), color.lightened(0.8), 1.8, true)
+		return
+
+	var interceptor_energy: float = s.get("interceptor_energy", 0.0)
+	if interceptor_energy > 0.0:
+		c.draw_circle(Vector2.ZERO, radius, color.lightened(0.9))
+		c.draw_circle(Vector2.ZERO, radius * 0.55, Color(0.10, 0.12, 0.16))
+		c.draw_arc(Vector2.ZERO, radius * 1.45, -PI * 0.5, -PI * 0.5 + TAU * interceptor_energy, 16,
+			color.lightened(0.8), 1.5, true)
+		return
+
+	if bool(s.get("cluster_round", false)):
+		var heading: Vector2 = s.get("heading", Vector2.RIGHT)
+		var side := heading.orthogonal()
+		c.draw_circle(Vector2.ZERO, radius * 1.15, Color(0.10, 0.12, 0.16))
+		var light := color.lightened(0.6)
+		c.draw_circle(heading * radius * 0.48, radius * 0.36, light)
+		c.draw_circle((-heading + side) * radius * 0.35, radius * 0.36, light)
+		c.draw_circle((-heading - side) * radius * 0.35, radius * 0.36, light)
+		return
+
+	if bool(s.get("explosive_round", false)):
+		c.draw_circle(Vector2.ZERO, radius, Color(0.10, 0.12, 0.16))
+		c.draw_arc(Vector2.ZERO, radius * 0.76, 0.0, TAU, 16, color.lightened(0.6), 1.5, true)
+		c.draw_circle(Vector2.ZERO, radius * 0.34, Color(1.0, 0.72, 0.27))
+		return
+
+	if bool(s.get("piercing_round", false)):
+		var heading: Vector2 = s.get("heading", Vector2.RIGHT)
+		var side := heading.orthogonal() * radius * 0.78
+		var tail := -heading * radius
+		c.draw_colored_polygon(PackedVector2Array([heading * radius * 1.75, tail + side, tail - side]), Color(0.10, 0.12, 0.16))
+		c.draw_colored_polygon(PackedVector2Array([heading * radius * 1.18, tail * 0.72 + side * 0.56, tail * 0.72 - side * 0.56]), color.lightened(0.55))
+		return
+
+	if bool(s.get("velocity_round", false)):
+		var heading: Vector2 = s.get("heading", Vector2.RIGHT)
+		c.draw_line(-heading * radius * 2.4, heading * radius, Color(0.10, 0.12, 0.16), radius * 1.65, true)
+		c.draw_line(-heading * radius * 1.8, heading * radius * 0.8, color.lightened(0.55), radius, true)
+		return
+
 	if bool(s.get("simple", false)):
 		c.draw_circle(Vector2.ZERO, radius, color)
 		return

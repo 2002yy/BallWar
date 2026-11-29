@@ -6,15 +6,22 @@ class_name MatchConfig
 # 后续地图/弹种接入时，新字段只在这里扩展，不再散落到 GameConfig 静态变量。
 
 const CLASSIC_MAP_ID: String = "classic_plains"
-const KNOWN_MAP_IDS: Array[String] = [CLASSIC_MAP_ID]
+const CENTRAL_FORTRESS_ID: String = "central_fortress"
+const BREACH_FORTRESS_ID: String = "breach_fortress"
+const KNOWN_MAP_IDS: Array[String] = [CLASSIC_MAP_ID, CENTRAL_FORTRESS_ID, BREACH_FORTRESS_ID]
 
 var map_id: String = CLASSIC_MAP_ID
 var weapon_ruleset_id: String = WeaponRuleset.CLASSIC_ID
 var weapon_ruleset: WeaponRuleset
+var mixed_ammo_recipe: int = WeaponRuleset.MixedRecipe.BALANCED
 var grid_size: int = GameConfig.GRID_SIZE
 var mode_name: String = GameConfig.GAME_MODE_BASIC
 var quality_name: String = GameConfig.QUALITY_MEDIUM
 var seed_value: int = -1
+var reserve_economy_enabled: bool = false
+var additive_gate_bonus: int = 0
+var construction_enabled: bool = false
+var reserve_price_preset: ReserveEconomy.PricePreset = ReserveEconomy.PricePreset.STANDARD
 
 func _init() -> void:
 	weapon_ruleset = WeaponRuleset.for_id(weapon_ruleset_id)
@@ -41,6 +48,8 @@ func sanitize() -> void:
 	if not WeaponRuleset.KNOWN_IDS.has(weapon_ruleset_id):
 		weapon_ruleset_id = WeaponRuleset.CLASSIC_ID
 	weapon_ruleset = WeaponRuleset.for_id(weapon_ruleset_id)
+	if weapon_ruleset_id == WeaponRuleset.MIXED_LAB_ID and not weapon_ruleset.set_mixed_recipe(mixed_ammo_recipe):
+		mixed_ammo_recipe = WeaponRuleset.MixedRecipe.BALANCED
 
 func allocate_volley(fire: int, shares: Dictionary = {}) -> Dictionary:
 	if weapon_ruleset == null:

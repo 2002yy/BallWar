@@ -10,8 +10,14 @@ signal destroyed(faction_id)
 signal damaged(faction_id, amount)
 signal burst_lock_changed(faction_id, locked)
 signal burst_progress(faction_id, remaining)
+signal projectile_emitted(faction_id: int, type_id: int)
+signal neutral_claim_requested(turret: Turret, faction_id: int)
+
+const NEUTRAL_FACTION: int = -1
+const MUZZLE_DISTANCE: float = GameConfig.TURRET_RADIUS + 17.0
 
 var faction_id: int = GameConfig.Faction.BLUE
+var turret_id: int = 0
 var battlefield
 var bullet_container
 var all_turrets = {}
@@ -33,6 +39,7 @@ var destroy_anim_time: float = -1.0
 var muzzle_flash: float = 0.0
 
 var burst_remaining: int = 0
+var _burst_types: Array[int] = []
 var burst_total: int = 0
 var burst_interval: float = GameConfig.BURST_FIRE_INTERVAL
 var burst_timer: float = 0.0
@@ -84,6 +91,7 @@ func _physics_process(_delta: float) -> void:
 				burst_timer += _next_burst_interval()
 			else:
 				burst_total = 0
+				_burst_types.clear()
 				_emit_burst_progress(true)
 				_set_burst_locked(false)
 
@@ -120,14 +128,29 @@ func _inward_center_angle() -> float:
 			return 0.0
 
 func fire_burst(count: int) -> void:
-	if is_destroyed:
-		return
-	if battlefield == null or bullet_container == null:
-		return
-	if burst_remaining > 0:
+	_start_burst(clampi(count, 1, GameConfig.get_max_pending_count()), [])
+
+func fire_volley(volley: Dictionary) -> void:
+	var types: Array[int] = []
+	var limit := GameConfig.get_max_pending_count()
+	var ordered_types := volley.keys()
+	ordered_types.sort()
+	for type_id in ordered_types:
+		var count := clampi(int(volley[type_id]), 0, limit - types.size())
+		for shot in range(count):
+			types.append(type_id)
+	if not types.is_empty():
+		_start_burst(types.size(), types)
+
+func can_accept_burst() -> bool:
+	return not is_destroyed and is_instance_valid(battlefield) and is_instance_valid(bullet_container) and burst_remaining == 0
+
+func _start_burst(count: int, types: Array[int]) -> void:
+	if not can_accept_burst():
 		return
 
-	burst_remaining = clampi(count, 1, GameConfig.get_max_pending_count())
+	_burst_types = types
+	burst_remaining = count
 	burst_total = burst_remaining
 	burst_timer = 0.0
 	burst_index = 0
@@ -137,8 +160,17 @@ func fire_burst(count: int) -> void:
 	burst_progress.emit(faction_id, burst_remaining)
 	_set_burst_locked(true)
 
+func remaining_firepower() -> int:
+	if _burst_types.is_empty():
+		return burst_remaining
+	var fire := 0
+	for index in range(burst_index, _burst_types.size()):
+		fire += int(WeaponRuleset.DEFAULT_COSTS.get(_burst_types[index], 1))
+	return fire
+
 func cancel_burst() -> int:
 	var remaining: int = burst_remaining
+	_burst_types.clear()
 	burst_remaining = 0
 	burst_total = 0
 	burst_index = 0
@@ -150,6 +182,7 @@ func cancel_burst() -> int:
 	return remaining
 
 func restore_from_state(state: Dictionary) -> void:
+	_burst_types.clear()
 	health = clampi(int(state.get("turret_health", GameConfig.TURRET_MAX_HEALTH)), 0, max_health)
 	is_destroyed = bool(state.get("turret_destroyed", false))
 	damage_flash = 0.0
@@ -250,14 +283,20 @@ func _spawn_bullet() -> void:
 	var shot_direction: Vector2 = Vector2.RIGHT.rotated(shot_angle).normalized()
 	# v1.9.27：子弹方向与当前可见炮管方向完全一致。
 	# 移除 lateral_wave 出生点横向摆动，避免炮口方向与弹道看起来不一致。
-	var muzzle_distance: float = GameConfig.TURRET_RADIUS + 17.0
-	var spawn_position: Vector2 = global_position + shot_direction * muzzle_distance
+	var spawn_position: Vector2 = global_position + shot_direction * MUZZLE_DISTANCE
 
-	if _bullet_container_can_spawn:
+	var type_id := WeaponRuleset.BulletType.STANDARD
+	if burst_index < _burst_types.size():
+		type_id = _burst_types[burst_index]
+	if bullet_container is BulletPool:
+		var bullet: Bullet = bullet_container.spawn_bullet(faction_id, spawn_position, shot_direction, battlefield, all_turrets, type_id)
+		if is_instance_valid(bullet):
+			projectile_emitted.emit(faction_id, bullet.type_id)
+	elif _bullet_container_can_spawn:
 		bullet_container.spawn_bullet(faction_id, spawn_position, shot_direction, battlefield, all_turrets)
 	else:
 		var bullet = Bullet.new()
-		bullet.setup(faction_id, spawn_position, shot_direction, battlefield, all_turrets, projectile_random)
+		bullet.setup(faction_id, spawn_position, shot_direction, battlefield, all_turrets, projectile_random, type_id)
 		bullet_container.add_child(bullet)
 
 func _current_burst_shot_angle() -> float:
@@ -278,6 +317,19 @@ func _current_total_queue() -> int:
 			total += int(turret.burst_remaining)
 	return total
 
+func receive_projectile_hit(attacker: int, damage: int) -> bool:
+	if faction_id == NEUTRAL_FACTION:
+		neutral_claim_requested.emit(self, attacker)
+		return faction_id == attacker
+	take_damage(damage)
+	return true
+
+func capture_for_faction(new_faction_id: int) -> void:
+	faction_id = new_faction_id
+	center_angle = _inward_center_angle()
+	rotation = center_angle
+	queue_redraw()
+
 func take_damage(amount: int) -> void:
 	if is_destroyed:
 		return
@@ -296,6 +348,7 @@ func _destroy() -> void:
 		return
 	is_destroyed = true
 	destroy_anim_time = 0.0
+	_burst_types.clear()
 	burst_remaining = 0
 	burst_total = 0
 	burst_last_reported_remaining = 0
@@ -320,3 +373,6 @@ func _draw() -> void:
 		"burst_ratio": float(burst_remaining) / float(maxi(1, burst_total)),
 		"locked": burst_locked,
 	})
+	if faction_id == NEUTRAL_FACTION and not is_destroyed:
+		draw_string_outline(ThemeDB.fallback_font, Vector2(-14, -25), "中立", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 14, 3, Color.BLACK)
+		draw_string(ThemeDB.fallback_font, Vector2(-14, -25), "中立", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 14, Color.WHITE)
