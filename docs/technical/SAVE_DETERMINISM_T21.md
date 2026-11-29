@@ -193,7 +193,40 @@ t=1869  BASE pending=1 ...            <- 解锁时状态被写成 1
 
 回归：`BulletStepOrderTestRunner` 29 checks（真实生成/回收/复用、序号唯一递增、恢复排序、重复/非法/旧档迁移）；20/30/45 秒切点、150 秒同进程、150 秒跨进程全部一致；全量 headless 套件通过。
 
-## 14. 复现
+## 14. T2.2-C1：在途炮弹、事件冻结与恢复回归
+
+### 14.1 覆盖范围的更正
+
+之前所有“150 秒一致”的存档切点（20/30/45 秒）**存档瞬间 `bullets = 0`**。也就是说那些结果只证明了“空战场恢复后继续运行一致”，从未覆盖在途炮弹。新增 5/10/15 秒切点（切点弹量 1/1/4）后才暴露真实分叉。
+
+### 14.2 找到的三个真实缺陷
+
+1. **事件控制器显式覆盖了冻结。** `EventRouletteController.setup()` 里 `process_mode = PAUSABLE`（固定时钟本身没问题），这会让它不继承 `game_layer` 的 `DISABLED`，恢复屏障期间多推进一格。改为 `INHERIT`：正常随 `game_layer` 暂停，恢复时随其冻结。
+2. **屏障解除时机错位。** 当帧恢复 `process_mode` 会让子树在本帧剩余时间补跑一格；先改成帧末 `call_deferred`，再把“屏障标记”与“真正解冻”对齐成三阶段：`RESTORING`（建弹，禁模拟禁保存）→ `RELEASE_PENDING`（队列空，仍冻结）→ `RUNNING`（帧末解冻）。`is_simulation_frozen()` 在整个 RELEASE_PENDING 期间仍为 true。
+3. **控制球卡住状态没有入档。** `stuck_states`（pos/time/y）不在存档里，恢复时被 `_reset_stuck_state()` 清成默认值。10 秒切点因此只在 chamber 上分叉。现在随 `control_balls` 保存并恢复，`validate_save_data` 的白名单也不再丢弃它。
+
+### 14.3 事件进行中存档（已知缺口，未修）
+
+`export_save_state()` 不保存 `is_presenting_event` / `_pending_payload` / `_presentation_time_left`，`import_save_state()` 还会主动清空待应用事件。如果在“已抽出结果、尚未生效”阶段保存，恢复后该效果会丢失。这是模拟状态缺口，不是动画问题，列为 C1 待办。
+
+### 14.4 验证
+
+| 检查 | 结果 |
+|---|---|
+| 5 / 10 / 15 秒（在途炮弹 1/1/4 发） | 0..3600 全一致 |
+| 20 / 30 / 45 秒（空战场） | 0..3600 全一致 |
+| 150 秒同进程续局 | 0..9000 全一致 |
+| `SaveFlowControllerTestRunner` | 190 checks |
+| `SaveBitExactnessTestRunner` | 41 checks |
+| 全量 headless 套件 | 通过（DEV-SPEED 需 dev token） |
+| CI | 46245752796 三项绿 |
+
+### 14.5 CI 回归修复
+
+- 版本兼容判断先于炮弹序号校验：未知版本（如 `9.9.9`）仍走原有的“版本不兼容”路径，不再被误判为空存档。
+- 数值往返测试使用合法 schema 或正确编码层；读取失败后不再访问空数组。
+
+## 15. 复现
 
 ```bash
 GODOT_BIN=... BALLWAR_MATCH_SEED=12345 BALLWAR_SAVE_RESUME_AT=20 \
