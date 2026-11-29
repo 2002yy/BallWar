@@ -5,6 +5,7 @@ const ChamberBallPhysicsScript = preload("res://scripts/ChamberBallPhysics.gd")
 const ChamberDrawModelScript = preload("res://scripts/ChamberDrawModel.gd")
 const ChamberRendererScript = preload("res://scripts/ChamberRenderer.gd")
 const ChamberSaveAdapterScript = preload("res://scripts/ChamberSaveAdapter.gd")
+const ArtStyleScript = preload("res://scripts/render/ArtStyle.gd")
 
 signal release_requested(faction_id, bullet_count, chamber)
 signal ball_count_changed(faction_id, count)
@@ -76,7 +77,10 @@ var jammed_time_left: float = 0.0
 var queued_round_modifiers: Array = []
 
 var name_label
-var count_label
+# V03.3：76px 待发数字退役，改由渲染层在铭牌右侧画固定格计数器。
+# 这里只保留"该显示什么"这件事本身（仍是权威文案），不再持有 Label 节点。
+var pending_display: String = "0"
+var pending_value: int = 0
 var ball_label
 var is_damaged: bool = false
 var is_locked: bool = false
@@ -109,16 +113,6 @@ func _process(delta: float) -> void:
 
 	if is_damaged:
 		damage_anim_t += delta
-
-	if count_label != null:
-		var pulse_amp: float = 0.06
-		if jammed_time_left > 0.0:
-			pulse_amp = 0.14
-		elif is_locked:
-			pulse_amp = 0.10
-		elif is_damaged:
-			pulse_amp = 0.04
-		count_label.modulate = Color(1, 1, 1, 0.26 + pulse_amp * absf(sin(Time.get_ticks_msec() / 220.0)))
 
 	if ball_label != null:
 		if is_damaged:
@@ -301,35 +295,26 @@ func _apply_queued_round_modifiers() -> void:
 		_update_label()
 
 func _create_labels() -> void:
+	# 名字左对齐，把铭牌右半让给计数器。字号与配色不变。
 	name_label = Label.new()
-	name_label.position = Vector2(0, 4)
-	name_label.size = Vector2(chamber_size.x, 24)
-	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER as HorizontalAlignment
+	name_label.position = Vector2(12, 9)
+	name_label.size = Vector2(34, 22)
+	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment
 	name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER as VerticalAlignment
-	name_label.add_theme_font_size_override("font_size", 17)
+	name_label.add_theme_font_size_override("font_size", 16)
 	name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.72))
 	name_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	name_label.add_theme_constant_override("outline_size", 3)
 	add_child(name_label)
-
-	count_label = Label.new()
-	count_label.position = Vector2(0, 116)
-	count_label.size = Vector2(chamber_size.x, 88)
-	count_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER as HorizontalAlignment
-	count_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER as VerticalAlignment
-	count_label.add_theme_font_size_override("font_size", 76)
-	count_label.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.28))
-	count_label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.60))
-	count_label.add_theme_constant_override("outline_size", 4)
-	count_label.scale = Vector2.ONE
-	add_child(count_label)
 
 	ball_label = Label.new()
 	ball_label.position = Vector2(0, chamber_size.y - gate_height - 24.0)
 	ball_label.size = Vector2(chamber_size.x, 22)
 	ball_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER as HorizontalAlignment
 	ball_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER as VerticalAlignment
-	ball_label.add_theme_font_size_override("font_size", 17)
+	# 15px：球数量是辅助信息（裁定 3），不该比铭牌上的待发数字更响。
+	# 卡阻倒计时也走这一行，15px 在实际尺寸下仍然读得出。
+	ball_label.add_theme_font_size_override("font_size", 15)
 	ball_label.add_theme_color_override("font_color", Color.WHITE)
 	ball_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	ball_label.add_theme_constant_override("outline_size", 3)
@@ -609,20 +594,26 @@ func _update_label() -> void:
 	name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.80))
 
 	if is_damaged:
-		count_label.text = "X"
+		pending_display = "X"
+		pending_value = 0
 		ball_label.text = "\u4ed3\u5ba4\u635f\u574f"
 		return
 
 	if jammed_time_left > 0.0:
-		count_label.text = str(pending_count)
+		pending_display = str(pending_count)
+		pending_value = pending_count
 		ball_label.text = "\u5361\u963b %ds" % ceili(jammed_time_left)
 		return
 
 	if is_locked:
-		count_label.text = str(locked_remaining)
+		# 发射期间显示的是"本轮实际剩余火力"，分母仍是同一个待发上限，
+		# 这样比例线的长度才有可比性，不会中途换标尺。
+		pending_display = str(locked_remaining)
+		pending_value = locked_remaining
 		ball_label.text = "\u9501\u5b9a\u4e2d"
 	else:
-		count_label.text = str(pending_count)
+		pending_display = str(pending_count)
+		pending_value = pending_count
 		ball_label.text = "\u5f85\u547d \u00b7 %d\u7403" % balls.size()
 
 func set_game_elapsed_time(value: float) -> void:
@@ -649,6 +640,9 @@ func _build_draw_snapshot() -> Dictionary:
 		"chamber_size": chamber_size,
 		"gate_height": gate_height,
 		"peg_radius": peg_radius,
+		# 逐钉半径：贴墙的 4 排钉只有一半埋在壁里（_effective_peg_radius），
+		# 碰撞用这个值，渲染也必须用这个值，否则画出来的钉会探出舱体。
+		"peg_radii": peg_collision_radii,
 		"pegs": pegs,
 		"is_damaged": is_damaged,
 		"is_locked": is_locked,
@@ -661,6 +655,10 @@ func _build_draw_snapshot() -> Dictionary:
 		"gate_start_release_ratio": GATE_START_RELEASE_RATIO,
 		"gate_end_release_ratio": GATE_END_RELEASE_RATIO,
 		"gate_min_ratio": GATE_MIN_RATIO,
+		"counter_text": pending_display,
+		"display_value": pending_value,
+		"display_max": GameConfig.get_max_pending_count(),
+		"low_effect": ArtStyleScript.low_effect(),
 	})
 
 func _draw() -> void:
