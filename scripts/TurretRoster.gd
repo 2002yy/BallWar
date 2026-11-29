@@ -12,7 +12,7 @@ var _next_id: int = 1
 
 
 func _valid_entity(turret) -> bool:
-	if not is_instance_valid(turret) or not turret is Node:
+	if typeof(turret) != TYPE_OBJECT or not is_instance_valid(turret) or not turret is Node:
 		return false
 	var faction = turret.get("faction_id")
 	return faction is int and faction >= NEUTRAL_FACTION and faction <= 3 and turret.get("is_destroyed") is bool
