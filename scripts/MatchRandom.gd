@@ -127,16 +127,19 @@ func restore_states(entries) -> bool:
 	for entry in entries:
 		if not (entry is Array) or entry.size() < 3:
 			return false
+		if not (entry[0] is int or entry[0] is float) or not (entry[1] is int or entry[1] is float):
+			return false
+		if not is_finite(float(entry[0])) or float(entry[0]) < 0.0 or float(entry[0]) > float(Stream.EXTRA_TURRET):
+			return false
+		if not is_finite(float(entry[1])) or float(entry[1]) < -2147483648.0 or float(entry[1]) > float(MAX_ENTITY_ID):
+			return false
 		var channel: int = int(entry[0])
 		var faction: int = int(entry[1])
-		if not is_simulation_stream(channel):
+		if float(channel) != float(entry[0]) or float(faction) != float(entry[1]) or not is_simulation_stream(channel):
 			return false
 		if channel == Stream.EXTRA_TURRET:
-			# JSON legacy numeric identifiers may arrive as floats. Accept only
-			# exact bounded integers and never truncate to a Vector2i alias.
-			if not (entry[1] is int or entry[1] is float):
-				return false
-			if not is_finite(float(entry[1])) or float(entry[1]) < 1.0 or float(entry[1]) > float(MAX_ENTITY_ID) or float(entry[1]) != float(faction):
+			# Entity IDs must not truncate to a Vector2i alias.
+			if faction <= 0:
 				return false
 			if not entry[2] is String or not (entry[2] as String).is_valid_int():
 				return false
