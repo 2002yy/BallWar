@@ -69,6 +69,7 @@ jobs:
               FireLedgerTestRunner.gd
               TurretIdentityTestRunner.gd
               FortressTerrainTestRunner.gd
+              ResourceAccountsTestRunner.gd
               StartMenuSceneTestRunner.gd
               GameHUDSceneTestRunner.gd
               EventRouletteSceneTestRunner.gd
