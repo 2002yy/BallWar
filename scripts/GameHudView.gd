@@ -78,4 +78,6 @@ static func refresh_add_ball_button(faction_id: int, add_ball_buttons: Dictionar
 	else:
 		button.set_button_status("normal", "+球")
 
-	button.self_modulate = GameConfig.faction_color(faction_id)
+	# 不在这里写 self_modulate：V03.2 起按钮自己用 faction_id 取阵营色。
+	# modulate 会乘到整块自绘内容上，把白字压成阵营色（蓝底蓝字），
+	# 也会把钢框和玻璃一起染色，四态的分层就没了。

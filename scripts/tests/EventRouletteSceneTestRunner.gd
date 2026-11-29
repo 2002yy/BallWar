@@ -45,6 +45,29 @@ func _run() -> void:
 			stage_panel_count += 1
 	t.eq(stage_panel_count, 1, "setup should reuse scene StagePanel")
 
+	# V03.2C: removing the decorative header must not change the persisted
+	# history window or discard the latest result on restore.
+	var old_mode: String = GameConfig.get_game_mode_name()
+	GameConfig.set_game_mode_by_name(GameConfig.GAME_MODE_BASIC)
+	var controller := EventRouletteController.new()
+	controller.reset_for_new_game()
+	t.eq(controller.event_history.size(), 0, "mode header no longer occupies event history")
+	for i in range(EventRouletteController.MAX_EVENT_HISTORY + 1):
+		controller._finish_event_round({"faction_id": 0, "final_effect": EventRouletteController.EFFECT_ADD_BALL, "result_text": "event %d" % i})
+	t.eq(controller.event_history.size(), EventRouletteController.MAX_EVENT_HISTORY, "runtime history uses save-compatible limit")
+	var exported: Dictionary = controller.export_save_state()
+	var history: Array = exported.get("event_history", [])
+	t.eq(history.size(), EventRouletteController.MAX_EVENT_HISTORY, "export keeps exactly 24 results")
+	if not history.is_empty():
+		t.that(str(history[0].get("log_text", "")).ends_with("event 1"), "oldest result evicted")
+		t.that(str(history[-1].get("log_text", "")).ends_with("event 24"), "latest result retained")
+	var restored := EventRouletteController.new()
+	restored.import_save_state(exported)
+	t.eq(restored.export_save_state().get("event_history", []), history, "history round trip retains the full window")
+	controller.free()
+	restored.free()
+	GameConfig.set_game_mode_by_name(old_mode)
+
 	t.report("[EventRouletteSceneTest]")
 
 	if t.failures.is_empty():

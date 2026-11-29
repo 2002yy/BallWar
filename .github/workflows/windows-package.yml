@@ -1,0 +1,113 @@
+name: Windows package verification
+
+on:
+  pull_request:
+    paths:
+      - tools/build_windows.py
+      - .github/workflows/windows-package.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-package-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Disable checkout line-ending conversion on disposable runner
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install matching Godot and export templates outside checkout
+        shell: pwsh
+        run: |
+          $match = [regex]::Match((Get-Content .github/workflows/test.yml -Raw), '(?m)^\s*GODOT_VERSION:\s*([0-9.]+)-stable\s*$')
+          if (-not $match.Success) { throw 'Missing stable CI engine version' }
+          $version = $match.Groups[1].Value
+          $tag = "$version-stable"
+          $install = Join-Path $env:RUNNER_TEMP 'ballwar-godot'
+          New-Item -ItemType Directory -Path $install -ErrorAction Stop | Out-Null
+          $base = "https://github.com/godotengine/godot/releases/download/$tag"
+          $engineZip = Join-Path $install 'engine.zip'
+          $templateZip = Join-Path $install 'templates.zip'
+          curl.exe --fail --location --retry 3 "$base/Godot_v${tag}_win64.exe.zip" -o $engineZip
+          if ($LASTEXITCODE -ne 0) { throw 'Engine download failed' }
+          curl.exe --fail --location --retry 3 "$base/Godot_v${tag}_export_templates.tpz" -o $templateZip
+          if ($LASTEXITCODE -ne 0) { throw 'Template download failed' }
+          Expand-Archive -LiteralPath $engineZip -DestinationPath $install
+          $templateStaging = Join-Path $install 'template-staging'
+          Expand-Archive -LiteralPath $templateZip -DestinationPath $templateStaging
+          $dest = Join-Path $env:APPDATA "Godot/export_templates/$version.stable"
+          New-Item -ItemType Directory -Path $dest -Force | Out-Null
+          $templateDir = Join-Path $templateStaging 'templates'
+          $required = Join-Path $templateDir 'windows_release_x86_64.exe'
+          if (-not (Test-Path $required -PathType Leaf)) { throw "Template missing: $required" }
+          # Preserve optional console-wrapper files used by the current preset.
+          Get-ChildItem -LiteralPath $templateDir -Filter 'windows_release_x86_64*' -File |
+            Copy-Item -Destination $dest
+          $engine = Get-ChildItem -Path $install -Filter '*_win64_console.exe' -File -Recurse | Select-Object -First 1
+          if (-not $engine) { throw 'Console executable missing' }
+          "GODOT_EXE=$($engine.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PACKAGE_OUT=$(Join-Path $env:RUNNER_TEMP 'ballwar-package')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Export and verify archive
+        shell: pwsh
+        run: |
+          python tools/build_windows.py --godot "$env:GODOT_EXE" --out "$env:PACKAGE_OUT"
+          if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
+      - name: Launch extracted package in headless mode
+        shell: pwsh
+        run: |
+          $manifest = Get-Content (Join-Path $env:PACKAGE_OUT 'build-manifest.json') -Raw | ConvertFrom-Json
+          $archive = Join-Path $env:PACKAGE_OUT $manifest.package.name
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.package.sha256) { throw 'Archive digest mismatch' }
+          $unpacked = Join-Path $env:RUNNER_TEMP 'ballwar-unpacked'
+          Expand-Archive -LiteralPath $archive -DestinationPath $unpacked
+          foreach ($file in $manifest.files) {
+            $path = Join-Path $unpacked $file.name
+            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $file.sha256) { throw "File digest mismatch: $($file.name)" }
+          }
+          # The hosted runner is disposable; do not run against player data.
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'ballwar-smoke-user'
+          New-Item -ItemType Directory -Path $env:APPDATA -Force | Out-Null
+          $log = Join-Path $env:PACKAGE_OUT 'runtime-smoke.log'
+          $exe = Join-Path $unpacked 'BallWar.exe'
+          $p = Start-Process -FilePath $exe -WorkingDirectory $unpacked -ArgumentList @('--headless','--audio-driver','Dummy','--quit-after','120','--log-file',('"' + $log + '"')) -PassThru
+          if (-not $p.WaitForExit(60000)) {
+            Stop-Process -Id $p.Id -Force
+            throw 'Exported executable did not exit'
+          }
+          if ($p.ExitCode -ne 0 -or -not (Test-Path $log)) { throw "Exported executable failed: $($p.ExitCode)" }
+          if (Select-String -LiteralPath $log -Pattern 'SCRIPT ERROR|^ERROR:' -Quiet) { throw 'Runtime smoke logged errors' }
+          $evidence = @{
+            source_commit = $manifest.source_commit
+            archive_sha256 = $manifest.package.sha256
+            headless_launch = 'pass'
+            interactive_windows_acceptance = 'not_tested'
+          }
+          $evidence | ConvertTo-Json | Set-Content (Join-Path $env:PACKAGE_OUT 'runtime-smoke.json')
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-package-logs
+          path: ${{ runner.temp }}/ballwar-package/*.log
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload verified candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-package-candidate
+          path: |
+            ${{ runner.temp }}/ballwar-package/*.zip
+            ${{ runner.temp }}/ballwar-package/build-manifest.json
+            ${{ runner.temp }}/ballwar-package/runtime-smoke.json
+          if-no-files-found: error
+          retention-days: 7

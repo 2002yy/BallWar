@@ -516,7 +516,15 @@ func _apply_audio_settings() -> void:
 func _refresh_chassis() -> void:
 	if board_chassis == null or not is_instance_valid(board_chassis):
 		return
-	board_chassis.setup(_view_size, _board_screen_rect(), _chamber_screen_rects(), ArtStyleScript.low_effect())
+	# 布局字典是机架结构的唯一几何来源（底座/承重梁/立板/仪表塔都从它推导），
+	# 不在这里做任何坐标换算；机架内部用棋盘缩放比把设计坐标映射到屏幕坐标。
+	board_chassis.setup(
+		_view_size,
+		_board_screen_rect(),
+		_chamber_screen_rects(),
+		ArtStyleScript.low_effect(),
+		_board_layout
+	)
 
 
 func _create_turrets() -> void:
@@ -575,6 +583,7 @@ func _create_ui() -> void:
 		"top_bar_segments": hud_nodes.get("top_bar_segments", {}),
 		"top_bar_labels": hud_nodes.get("top_bar_labels", {}),
 		"top_bar_name_labels": hud_nodes.get("top_bar_name_labels", {}),
+		"top_bar_state_labels": hud_nodes.get("top_bar_state_labels", {}),
 		"top_bar_total_width": hud_nodes.get("top_bar_total_width", 0.0),
 	})
 	runtime.set_hud_ref("opening_banner", null)
@@ -710,12 +719,22 @@ func _stop_all_actions_for_game_over() -> void:
 
 func _on_scores_changed(counts: Dictionary) -> void:
 	current_score_counts = counts.duplicate()
+	# Turret state is presentation input only: it changes what the card says,
+	# never what the simulation does. A faction can sit at 0% with its turret
+	# alive, and that must not read as eliminated.
+	var turret_states: Dictionary = {}
+	for faction_id in [GameConfig.Faction.BLUE, GameConfig.Faction.RED,
+			GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]:
+		var turret = runtime.turrets.get(faction_id)
+		turret_states[faction_id] = turret != null and is_instance_valid(turret) \
+			and bool(turret.is_destroyed)
 	RuntimeHudController.update_top_bar(
 		counts,
 		_ui_runtime_ref("top_bar_segments", {}),
 		_ui_runtime_ref("top_bar_labels", {}),
 		_ui_runtime_ref("top_bar_name_labels", {}),
-		float(_ui_runtime_ref("top_bar_total_width", 0.0)),
+		_ui_runtime_ref("top_bar_state_labels", {}),
+		turret_states,
 		is_mobile_layout
 	)
 	RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time)
