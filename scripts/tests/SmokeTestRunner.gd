@@ -52,6 +52,10 @@ func _run() -> void:
 	_test_event_label_format()
 	_reset_and_assert_runtime_defaults("after event label format")
 
+	_reset_and_assert_runtime_defaults("before event pending roundtrip")
+	_test_event_pending_state_roundtrip()
+	_reset_and_assert_runtime_defaults("after event pending roundtrip")
+
 	_reset_and_assert_runtime_defaults("before control chamber event rules")
 	await _test_control_chamber_event_rules()
 	_reset_and_assert_runtime_defaults("after control chamber event rules")
@@ -192,6 +196,49 @@ func _test_save_game_codec_defaults() -> void:
 	_assert_eq(int(clean["factions"][0].get("faction_id", -1)), 3, "save codec should clamp faction id")
 	_assert_true(clean["factions"][0].get("queued_round_modifiers", null) is Array, "save codec should normalize queued_round_modifiers")
 	_assert_eq(float(clean["factions"][0].get("chamber_jammed_time_left", -1.0)), 0.0, "save codec should default chamber jammed time")
+
+func _test_event_pending_state_roundtrip() -> void:
+	var controller: EventRouletteController = EventRouletteController.new()
+	var dummy_main: DummyMain = DummyMain.new()
+	controller.main_ref = dummy_main
+	controller.battlefield = Node.new()
+	controller.next_event_time_left = 0.05
+	controller.reroll_count = 3
+	controller.is_presenting_event = true
+	controller._presentation_time_left = 1.25
+	controller._pending_payload = controller._rebuild_pending_payload({
+		"faction_id": 2,
+		"final_effect": EventRouletteController.EFFECT_X3,
+		"effect_sequence": [EventRouletteController.EFFECT_REROLL, EventRouletteController.EFFECT_X3],
+	})
+
+	var saved: Dictionary = controller.export_save_state()
+	_assert_true(saved.get("pending_event", {}) is Dictionary, "pending event exported")
+	_assert_true(not saved["pending_event"].has("faction_color"), "display Color must not enter the save")
+	_assert_true(not saved["pending_event"].has("result_text"), "display text must not enter the save")
+
+	var restored: EventRouletteController = EventRouletteController.new()
+	restored.main_ref = dummy_main
+	restored.import_save_state(saved)
+	_assert_true(restored.is_presenting_event, "pending event survives save/restore")
+	_assert_eq(int(restored._pending_payload.get("faction_id", -1)), 2, "pending faction survives")
+	_assert_eq(str(restored._pending_payload.get("final_effect", "")), EventRouletteController.EFFECT_X3, "pending effect survives")
+	_assert_eq(int(restored._pending_payload.get("effect_sequence", []).size()), 2, "pending sequence survives")
+	_assert_true(restored._pending_payload.has("faction_color"), "display data is rebuilt on restore")
+	_assert_true(absf(float(restored._presentation_time_left) - 1.25) < 0.000001, "presentation timer survives exactly")
+	_assert_true(absf(float(restored.next_event_time_left) - 0.05) < 0.000001, "sub-0.1s countdown is not clamped")
+	_assert_eq(int(restored.reroll_count), 3, "reroll bound reached in play survives")
+
+	restored.reset_for_new_game()
+	_assert_true(not restored.is_presenting_event, "reset clears presenting state")
+	_assert_true(absf(float(restored._presentation_time_left)) < 0.000001, "reset zeroes the presentation timer")
+	var dummy_field: Node = controller.battlefield
+	controller.battlefield = null
+	restored.battlefield = null
+	dummy_field.free()
+	controller.free()
+	restored.free()
+
 
 func _test_event_roulette_intervals_and_weights() -> void:
 	var controller: EventRouletteController = EventRouletteController.new()
