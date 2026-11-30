@@ -129,7 +129,12 @@ func _test_event_log_label(parts: Dictionary, t: TestAssert) -> void:
 		return
 
 	t.eq(log_label.mouse_filter, Control.MOUSE_FILTER_IGNORE, "event_log_label mouse_filter is IGNORE")
-	t.eq(log_label.scroll_active, false, "event_log_label scroll_active is false")
+	# The log keeps its allocated rect and follows the newest entry instead of
+	# growing past the lower rack button, so scrolling is intentionally enabled.
+	t.eq(log_label.scroll_active, true, "event_log_label scroll_active is true")
+	t.eq(log_label.scroll_following, true, "event_log_label follows newest entry")
+	t.eq(log_label.fit_content, false, "event_log_label fit_content is false")
+	t.eq(log_label.clip_contents, true, "event_log_label clips to its rect")
 	t.eq(log_label.selection_enabled, false, "event_log_label selection_enabled is false")
 	t.eq(log_label.bbcode_enabled, true, "event_log_label bbcode_enabled is true")
 
