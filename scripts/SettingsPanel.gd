@@ -8,6 +8,8 @@ signal settings_changed(settings: Dictionary)
 @onready var performance_check: CheckButton = get_node("PanelMargin/MainVBox/PerformanceCheck")
 @onready var low_effect_check: CheckButton = get_node("PanelMargin/MainVBox/LowEffectCheck")
 @onready var event_log_check: CheckButton = get_node("PanelMargin/MainVBox/EventLogCheck")
+@onready var vsync_check: CheckButton = get_node("PanelMargin/MainVBox/VsyncCheck")
+@onready var fps_option: OptionButton = get_node("PanelMargin/MainVBox/FpsLimitRow/FpsLimitOption")
 @onready var master_slider: HSlider = get_node("PanelMargin/MainVBox/MasterVolumeRow/MasterVolumeSlider")
 @onready var sfx_slider: HSlider = get_node("PanelMargin/MainVBox/SfxVolumeRow/SfxVolumeSlider")
 @onready var music_slider: HSlider = get_node("PanelMargin/MainVBox/MusicVolumeRow/MusicVolumeSlider")
@@ -23,6 +25,7 @@ const VOLUME_SAVE_DELAY := 0.35
 
 func _ready() -> void:
 	current_settings = PlayerSettingsStoreClass.load_settings()
+	_populate_fps_options()
 	_apply_settings_to_controls()
 	# V03.2C: 配色名称从战场顶栏撤下来了，改在这里显示。本局配色是开局选定的，
 	# 战斗中不给切换入口（切换会动到领土/炮台的呈现状态，不在本阶段范围内）。
@@ -32,6 +35,8 @@ func _ready() -> void:
 	performance_check.toggled.connect(_on_setting_toggled)
 	low_effect_check.toggled.connect(_on_setting_toggled)
 	event_log_check.toggled.connect(_on_setting_toggled)
+	vsync_check.toggled.connect(_on_setting_toggled)
+	fps_option.item_selected.connect(_on_fps_selected)
 	master_slider.value_changed.connect(_on_volume_changed)
 	sfx_slider.value_changed.connect(_on_volume_changed)
 	music_slider.value_changed.connect(_on_volume_changed)
@@ -49,13 +54,31 @@ func _process(delta: float) -> void:
 		_flush_volume_save()
 
 
+func _populate_fps_options() -> void:
+	fps_option.clear()
+	fps_option.add_item("60 FPS", 60)
+	fps_option.add_item("120 FPS", 120)
+	fps_option.add_item("不限帧", 0)
+	fps_option.tooltip_text = "只限制渲染帧率，物理模拟固定 60 Hz"
+
+
 func _apply_settings_to_controls() -> void:
 	performance_check.set_pressed_no_signal(bool(current_settings.get("show_performance_info", true)))
 	low_effect_check.set_pressed_no_signal(bool(current_settings.get("low_effect_mode", false)))
 	event_log_check.set_pressed_no_signal(bool(current_settings.get("show_event_log", true)))
+	vsync_check.set_pressed_no_signal(bool(current_settings.get("vsync_enabled", true)))
+	_select_fps(int(current_settings.get("fps_limit", 60)))
 	master_slider.set_value_no_signal(_unit(current_settings, "master_volume", 0.7))
 	sfx_slider.set_value_no_signal(_unit(current_settings, "sfx_volume", 0.55))
 	music_slider.set_value_no_signal(_unit(current_settings, "music_volume", 0.6))
+
+
+func _select_fps(fps: int) -> void:
+	for i in fps_option.item_count:
+		if fps_option.get_item_id(i) == fps:
+			fps_option.select(i)
+			return
+	fps_option.select(0)
 
 
 func _unit(settings: Dictionary, key: String, fallback: float) -> float:
@@ -70,6 +93,13 @@ func _on_setting_toggled(_pressed: bool) -> void:
 	current_settings["show_performance_info"] = performance_check.button_pressed
 	current_settings["low_effect_mode"] = low_effect_check.button_pressed
 	current_settings["show_event_log"] = event_log_check.button_pressed
+	current_settings["vsync_enabled"] = vsync_check.button_pressed
+	PlayerSettingsStoreClass.save_settings(current_settings)
+	settings_changed.emit(current_settings.duplicate())
+
+
+func _on_fps_selected(index: int) -> void:
+	current_settings["fps_limit"] = fps_option.get_item_id(index)
 	PlayerSettingsStoreClass.save_settings(current_settings)
 	settings_changed.emit(current_settings.duplicate())
 
