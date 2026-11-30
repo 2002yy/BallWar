@@ -320,13 +320,14 @@ func _update_visual_trace(delta: float) -> void:
 	_request_trail_redraw()
 
 func _try_hit_enemy_turret() -> bool:
-	for target_faction_id in target_turrets:
-		if target_faction_id == faction_id:
+	# The dictionary key identifies a target slot, not its allegiance.
+	# Keep caller insertion order (classic targeting precedence is unchanged).
+	for target_id in target_turrets:
+		var turret = target_turrets[target_id]
+		if not is_instance_valid(turret) or turret.is_destroyed:
 			continue
-		var turret = target_turrets[target_faction_id]
-		if turret == null:
-			continue
-		if turret.is_destroyed:
+		# Neutral structures are not combat targets until capture is implemented.
+		if turret.faction_id == faction_id or turret.faction_id < 0:
 			continue
 		var hit_radius_sq: float = GameConfig.TURRET_HIT_RADIUS * GameConfig.TURRET_HIT_RADIUS
 		if global_position.distance_squared_to(turret.global_position) <= hit_radius_sq:

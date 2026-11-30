@@ -26,6 +26,7 @@ func _check(value: bool, label: String) -> void:
 func _run() -> void:
 	_test_random()
 	_test_roster()
+	_test_real_combat_entities()
 	print("[TurretIdentityTest] %s (%d checks, %d failures)" % ["PASS" if _failures == 0 else "FAIL", _checks, _failures])
 	quit(0 if _failures == 0 else 1)
 
@@ -138,3 +139,78 @@ func _test_roster() -> void:
 	second.free()
 	neutral.free()
 	enemy.free()
+
+
+func _test_real_combat_entities() -> void:
+	# Real turret/bullet/pool nodes, manually stepped at a fixed simulation
+	# boundary. No production mode, save file, or random experiment launcher.
+	var world := Node2D.new()
+	world.process_mode = Node.PROCESS_MODE_DISABLED
+	root.add_child(world)
+	var field := Battlefield.new()
+	field.configure(20)
+	world.add_child(field)
+	var pool := BulletPool.new()
+	pool.match_random = MatchRandom.new(20001)
+	world.add_child(pool)
+
+	var primary := Turret.new()
+	primary.setup(0, Vector2(60, 60), field, pool)
+	world.add_child(primary)
+	var auxiliary := Turret.new()
+	auxiliary.setup(0, Vector2(100, 100), field, pool)
+	world.add_child(auxiliary)
+	var enemy := Turret.new()
+	enemy.setup(1, Vector2(300, 100), field, pool)
+	world.add_child(enemy)
+	# Stable entity keys deliberately differ from factions: key 1 is blue,
+	# key 2 is red, key 5 is another blue. Classic order stays 1,2,5.
+	var targets: Dictionary = {1: primary, 2: enemy}
+	for turret in [primary, auxiliary, enemy]:
+		turret.set_all_turrets(targets)
+	pool.set_tracked_turrets(targets)
+	primary.fire_burst(10)
+	enemy.fire_burst(7)
+	_check(pool.get_tracked_queue_total() == 17, "real initial firing queues tracked")
+	# Existing progress cache can legitimately lag actual burst_remaining.
+	primary.burst_remaining = 8
+	targets[5] = auxiliary
+	_check(pool.track_turret(5, auxiliary), "new entity joins real pool")
+	_check(pool.get_tracked_queue_total() == 17, "adding entity does not reset throttled caches")
+	_check(not pool.track_turret(6, auxiliary) and not pool.track_turret(5, enemy), "duplicate ID or node cannot register")
+	auxiliary.fire_burst(4)
+	_check(pool.get_tracked_queue_total() == 21, "same-faction queues add rather than overwrite")
+	_check(primary.cancel_burst() == 8 and pool.get_tracked_queue_total() == 11, "cancel only clears primary queue")
+	auxiliary._physics_process(MatchClock.STEP_SECONDS)
+	_check(pool.get_active_count() == 1 and auxiliary.burst_remaining == 3, "auxiliary creates real ordinary projectile")
+	var bullet: Bullet = pool.step_order[0] if not pool.step_order.is_empty() else null
+	if bullet != null:
+		_check(bullet.faction_id == 0 and bullet.spawn_serial == 1, "auxiliary uses faction allegiance and normal spawn order")
+		bullet.global_position = primary.global_position
+		var friendly_health: int = primary.health
+		_check(not bullet._try_hit_enemy_turret() and primary.health == friendly_health, "entity ID one is not enemy faction one")
+		bullet.global_position = auxiliary.global_position
+		var auxiliary_health: int = auxiliary.health
+		_check(not bullet._try_hit_enemy_turret() and auxiliary.health == auxiliary_health, "another same-faction entity is not hit")
+		bullet.global_position = enemy.global_position
+		var enemy_health: int = enemy.health
+		_check(bullet._try_hit_enemy_turret() and enemy.health == enemy_health - GameConfig.BULLET_DAMAGE, "real enemy entity takes ordinary damage")
+	# Red projectile existed before auxiliary joined; the live target map
+	# reference exposes later registrations without copying every bullet.
+	targets.erase(5)
+	var incoming: Bullet = pool.spawn_bullet(1, auxiliary.global_position, Vector2.RIGHT, field, targets)
+	targets[5] = auxiliary
+	var hp: int = auxiliary.health
+	_check(incoming._try_hit_enemy_turret() and auxiliary.health == hp - GameConfig.BULLET_DAMAGE, "in-flight target map sees new entity")
+	auxiliary.take_damage(auxiliary.health)
+	_check(auxiliary.is_destroyed and pool.get_tracked_queue_total() == 7, "destroyed auxiliary clears only its own cached queue")
+	_check(not incoming._try_hit_enemy_turret(), "destroyed entity no longer a target")
+
+	# Rebinding is the restore boundary, not the auxiliary-creation path.
+	pool.set_tracked_turrets({2: enemy})
+	primary.burst_progress.emit(0, 99)
+	auxiliary.burst_progress.emit(0, 99)
+	_check(pool.get_tracked_queue_total() == 7, "old progress connections disconnected on rebind")
+	enemy.cancel_burst()
+	_check(pool.get_tracked_queue_total() == 0, "new binding still receives progress exactly once")
+	world.free()
