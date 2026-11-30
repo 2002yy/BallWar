@@ -1,6 +1,9 @@
 extends RefCounted
 class_name GameSceneBuilder
 
+const BulletRenderMode = preload("res://scripts/render/BulletRenderMode.gd")
+const BulletBatchLayerScript = preload("res://scripts/render/BulletBatchLayer.gd")
+
 # Owner callback contract for the current builder wiring.
 # Required methods:
 # - _on_scores_changed(counts: Dictionary)
@@ -32,6 +35,16 @@ static func create_battlefield(owner, game_layer: Node, grid_size: int, current_
     bullet_container.name = "BulletPool"
     game_layer.add_child(bullet_container)
     bullet_container.set_trail_layer(bullet_trail_layer)
+
+    # P4.2 prototype: batch rendering is opt-in via BALLWAR_BULLET_LAYOUT and
+    # never changes simulation, spawn order or the trail layer's own state.
+    if BulletRenderMode.is_batch():
+        var batch_layer = BulletBatchLayerScript.new()
+        batch_layer.name = "BulletBatchLayer"
+        batch_layer.z_index = 0
+        game_layer.add_child(batch_layer)
+        batch_layer.setup(bullet_container, BulletRenderMode.current())
+        bullet_container.set_batch_renderer(batch_layer)
 
     return {
         "battlefield": battlefield,

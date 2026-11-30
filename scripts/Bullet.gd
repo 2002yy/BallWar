@@ -21,6 +21,8 @@ var trail_points = []
 var trail_max_points = 8
 var pool
 var trail_layer
+# P4.2 prototype: when set, the batch layer draws this bullet instead.
+var batch_renderer
 var _cached_map_size: float = 0.0
 var is_active: bool = false
 var simple_draw: bool = false
@@ -63,6 +65,10 @@ func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, n
 
 func set_trail_layer(new_trail_layer) -> void:
 	trail_layer = new_trail_layer
+
+func set_batch_renderer(new_batch_renderer) -> void:
+	batch_renderer = new_batch_renderer
+	queue_redraw()
 
 func get_visual_radius() -> float:
 	return _visual_radius()
@@ -340,6 +346,8 @@ func _visual_radius() -> float:
 	return GameConfig.BULLET_RADIUS
 
 func _draw() -> void:
+	if batch_renderer != null and is_instance_valid(batch_renderer):
+		return
 	BulletRendererScript.draw(self, {
 		"color": GameConfig.faction_color(faction_id),
 		"radius": _visual_radius(),

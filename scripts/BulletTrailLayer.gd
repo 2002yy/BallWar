@@ -2,6 +2,9 @@ extends Node2D
 class_name BulletTrailLayer
 
 var bullet_pool
+# P4.2 prototype: the batch layer takes over drawing; this node keeps tracking
+# dirty/drawable bullets so the batched path reuses the same pressure logic.
+var batch_owner
 var redraw_timer: float = 0.0
 var force_redraw: bool = true
 var drawable_trail_bullets: Array = []
@@ -73,6 +76,8 @@ func _current_redraw_interval() -> float:
 			return LOW_TRAIL_REDRAW_INTERVAL
 
 func _draw() -> void:
+	if batch_owner != null and is_instance_valid(batch_owner):
+		return
 	if bullet_pool == null or not is_instance_valid(bullet_pool):
 		return
 
