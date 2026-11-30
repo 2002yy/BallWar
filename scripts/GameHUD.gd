@@ -37,6 +37,7 @@ var top_bar_state_labels: Dictionary = {}
 var top_bar_total_width: float = 0.0
 var event_log_label: RichTextLabel
 var event_log_toggle_btn: Button
+var event_log_panel: Panel = null
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -328,27 +329,59 @@ func _try_attach_event_log(layout: Dictionary, view_size: Vector2, mobile_mode: 
 	event_log_label.fit_content = true
 
 	var hud_positions: Dictionary = layout.get("hud_positions", {})
-	var event_log_rect: Rect2 = hud_positions.get("event_log_rect", Rect2(Vector2(view_size.x - 290.0 - 10.0, 106.0), Vector2(290.0, 230.0)))
-	event_log_label.position = event_log_rect.position
-	event_log_label.size = event_log_rect.size
+	var event_log_rect: Rect2 = hud_positions.get(
+		"event_log_rect",
+		Rect2(Vector2(10.0, maxf(10.0, view_size.y - 270.0)), Vector2(view_size.x - 20.0, 216.0))
+	)
+
+	# 独立面板：日志不再是浮在画面上的裸文字。它从底栏事件行向上展开，
+	# 位置由 LayoutCoordinator 保证不压控制仓与交互按钮（见那里的注释）。
+	event_log_panel = Panel.new()
+	event_log_panel.name = "EventLogPanel"
+	event_log_panel.process_mode = Node.PROCESS_MODE_ALWAYS
+	event_log_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var panel_style := StyleBoxFlat.new()
+	panel_style.bg_color = Color(0.035, 0.048, 0.075, 0.97)
+	panel_style.border_color = Color(0.26, 0.34, 0.46, 0.90)
+	panel_style.set_border_width_all(1)
+	panel_style.set_corner_radius_all(5)
+	event_log_panel.add_theme_stylebox_override("panel", panel_style)
+	event_log_panel.position = event_log_rect.position
+	event_log_panel.size = event_log_rect.size
+	event_log_panel.visible = false
+	add_child(event_log_panel)
+
+	# fit_content 关掉：面板高度固定，文字在里面换行并裁切，不会顶出面板。
+	event_log_label.fit_content = false
+	event_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	event_log_label.position = event_log_rect.position + Vector2(10.0, 8.0)
+	event_log_label.size = Vector2(maxf(40.0, event_log_rect.size.x - 20.0), maxf(20.0, event_log_rect.size.y - 16.0))
 	event_log_label.add_theme_font_size_override("normal_font_size", 11 if mobile_mode else 13)
 	event_log_label.add_theme_color_override("default_color", Color(0.88, 0.92, 1.0, 0.94))
 	event_log_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.5))
 	event_log_label.add_theme_constant_override("shadow_offset_x", 1)
 	event_log_label.add_theme_constant_override("shadow_offset_y", 1)
 	event_log_label.add_theme_constant_override("shadow_size", 1)
+	event_log_label.visible = false
 	add_child(event_log_label)
 
+	# 开关在底栏事件行右端：位置由布局给，不再自己从面板左缘倒推
+	# （倒推就是当初把它压到控制仓上的写法）。
 	var btn_size: float = 18.0 if mobile_mode else 20.0
+	var toggle_rect: Rect2 = hud_positions.get(
+		"event_log_toggle_rect",
+		Rect2(Vector2(maxf(10.0, view_size.x - 30.0), maxf(10.0, view_size.y - 48.0)), Vector2(btn_size, btn_size))
+	)
 	event_log_toggle_btn = Button.new()
 	event_log_toggle_btn.name = "EventLogToggle"
-	event_log_toggle_btn.text = "◀"
-	event_log_toggle_btn.position = Vector2(event_log_rect.position.x - btn_size - 2.0, event_log_rect.position.y + 4.0)
-	event_log_toggle_btn.size = Vector2(btn_size, btn_size)
-	event_log_toggle_btn.add_theme_font_size_override("font_size", 10 if mobile_mode else 12)
-	event_log_toggle_btn.add_theme_color_override("font_color", Color(0.72, 0.82, 1.0))
+	event_log_toggle_btn.text = "▲"
+	event_log_toggle_btn.position = toggle_rect.position
+	event_log_toggle_btn.size = toggle_rect.size
+	event_log_toggle_btn.add_theme_font_size_override("font_size", 11 if mobile_mode else 13)
+	event_log_toggle_btn.add_theme_color_override("font_color", Color(0.88, 0.94, 1.0))
 	event_log_toggle_btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	event_log_toggle_btn.self_modulate = Color(0.06, 0.10, 0.18, 0.70)
+	# 提亮：alpha 0.70 的深蓝在底栏黑底上几乎看不见（实测对比度过低）。
+	event_log_toggle_btn.self_modulate = Color(0.14, 0.21, 0.34, 0.96)
 	event_log_toggle_btn.tooltip_text = "显示/隐藏事件日志"
 	event_log_toggle_btn.process_mode = Node.PROCESS_MODE_ALWAYS
 	event_log_toggle_btn.pressed.connect(_toggle_event_log)
@@ -359,8 +392,10 @@ func _toggle_event_log() -> void:
 		return
 	var visible_now: bool = event_log_label.visible
 	event_log_label.visible = not visible_now
+	if event_log_panel != null and is_instance_valid(event_log_panel):
+		event_log_panel.visible = event_log_label.visible
 	if event_log_toggle_btn != null and is_instance_valid(event_log_toggle_btn):
-		event_log_toggle_btn.text = "▶" if event_log_label.visible else "◀"
+		event_log_toggle_btn.text = "▼" if event_log_label.visible else "▲"
 
 func update_event_log(log_text: String) -> void:
 	if event_log_label == null or not is_instance_valid(event_log_label):

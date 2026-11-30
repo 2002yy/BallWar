@@ -137,3 +137,17 @@ func _test_event_log_label(parts: Dictionary, t: TestAssert) -> void:
 	if log_label.get_parent() != null:
 		parent_has_toggle = log_label.get_parent().has_node("EventLogToggle")
 	t.that(parent_has_toggle, "event_log_label parent has EventLogToggle button")
+
+	# 输入检查：点一次开、点两次关，面板与文字必须同进同退。
+	# 面板默认收起（日志从常驻改为底栏抽屉），所以这条同时验证了"初始不可见"。
+	var panel = log_label.get_parent().get("event_log_panel")
+	var btn = log_label.get_parent().get_node_or_null("EventLogToggle")
+	t.that(panel != null, "EventLogPanel exists")
+	t.that(btn != null, "EventLogToggle exists")
+	if panel == null or btn == null:
+		return
+	t.that(not panel.visible and not log_label.visible, "log starts collapsed")
+	btn.emit_signal("pressed")
+	t.that(panel.visible and log_label.visible, "one press expands panel and text together")
+	btn.emit_signal("pressed")
+	t.that(not panel.visible and not log_label.visible, "second press collapses both")

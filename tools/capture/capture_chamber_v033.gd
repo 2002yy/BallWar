@@ -280,6 +280,27 @@ func _frame() -> void:
 		await process_frame
 		waited += get_root().get_process_delta_time() if get_root().get_process_delta_time() > 0.0 else 0.016
 
+	# 事件日志面板：CAPTURE_LOG_OPEN=1 时先点开再截，用来验收"展开态不遮机架"。
+	if _env("CAPTURE_LOG_OPEN", "0") == "1":
+		var btn: Node = _find_by_name(main, "EventLogToggle")
+		var panel: Node = btn.get_parent().get("event_log_panel") if btn != null else null
+		if btn != null:
+			# 直接置位而不点按：展开态截图只关心布局，点击行为由
+			# GameHUDSceneTestRunner 的输入断言覆盖（见 event log toggle 那条）。
+			var lg: RichTextLabel = btn.get_parent().get("event_log_label")
+			var pn: Panel = btn.get_parent().get("event_log_panel")
+			if lg != null:
+				lg.visible = true
+			if pn != null:
+				pn.visible = true
+			if lg != null and pn != null and lg.text.strip_edges().is_empty():
+				lg.text = "[color=#9fb4d0]（暂无事件）[/color]"
+			for i in range(3):
+				await process_frame
+		print("[Chamber] log toggle=%s panel=%s visible=%s" % [
+			str(btn != null), str(panel != null),
+			str(panel != null and (panel as CanvasItem).visible)])
+
 	var frame_name: String = "%s%s" % [_tag, _frame_tag()]
 	await RenderingServer.frame_post_draw
 	var err: int = get_root().get_texture().get_image().save_png("%s/%s_full.png" % [_out_dir, frame_name])
@@ -325,3 +346,13 @@ func _frame_tag() -> String:
 func _env(key: String, fallback: String) -> String:
 	var v: String = OS.get_environment(key).strip_edges()
 	return fallback if v.is_empty() else v
+
+
+func _find_by_name(root: Node, target: String) -> Node:
+	if root.name == target:
+		return root
+	for child in root.get_children():
+		var hit: Node = _find_by_name(child, target)
+		if hit != null:
+			return hit
+	return null

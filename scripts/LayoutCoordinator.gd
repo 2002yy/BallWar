@@ -12,8 +12,11 @@ const CHAMBER_BOTTOM_TURRET_GAP: float = 8.0
 const FPS_BG_SIZE: Vector2 = Vector2(714.0, 30.0)
 const FPS_LABEL_SIZE: Vector2 = Vector2(702.0, 24.0)
 const EVENT_LABEL_SIZE: Vector2 = Vector2(332.0, 24.0)
-const EVENT_LOG_WIDTH: float = 290.0
-const EVENT_LOG_MAX_HEIGHT: float = 230.0
+# 事件日志面板：从底栏事件行向上展开，最大 216px，最矮不低于 96px（窗口
+# 太矮时继续压缩，但绝不越过最低控制仓的下沿）。原来的 EVENT_LOG_WIDTH 不再
+# 需要：面板宽度直接等于事件行宽度，随窗口自适应。
+const EVENT_LOG_MAX_HEIGHT: float = 168.0
+const EVENT_LOG_MIN_HEIGHT: float = 96.0
 const EVENT_LOG_LINE_HEIGHT: float = 20.0
 
 # 四角 → 阵营 ID 的唯一权威映射。正式战斗的炮台/控制仓坐标与主菜单预览的
@@ -95,7 +98,7 @@ static func calculate_layout(grid_size: int, viewport_size: Vector2, is_mobile: 
 	var side_x: float = viewport_size.x - side_button_size.x - SIDE_MARGIN
 	var side_button_positions := _calculate_side_buttons(side_x, side_button_size)
 
-	var hud_positions := _calculate_hud_positions(viewport_size, profile, is_mobile, side_button_positions, side_button_size)
+	var hud_positions := _calculate_hud_positions(viewport_size, profile, is_mobile, side_button_positions, side_button_size, chamber_positions, chamber_size)
 	var roulette_stage_rect := _calculate_roulette(grid_size, viewport_size, is_mobile, bf_rect)
 	var start_menu_layout := _calculate_start_menu_layout(viewport_size, is_mobile)
 
@@ -185,7 +188,9 @@ static func _calculate_hud_positions(
 	profile: Dictionary,
 	is_mobile: bool,
 	side_button_positions: Dictionary,
-	side_button_size: Vector2
+	side_button_size: Vector2,
+	chamber_positions: Dictionary = {},
+	chamber_size: Vector2 = Vector2.ZERO
 ) -> Dictionary:
 	var top_panel_w: float = float(profile.get("top_panel_w", 710.0))
 	var top_panel_h: float = float(profile.get("top_panel_h", 90.0))
@@ -243,6 +248,69 @@ static func _calculate_hud_positions(
 	var fps_bg_rect := Rect2(Vector2(row_margin, dev_row_y - 2.0), Vector2(row_inner, 20.0))
 	var fps_label_rect := Rect2(Vector2(row_margin + 6.0, dev_row_y - 1.0), Vector2(row_inner - 12.0, 18.0))
 
+	# 事件日志：开关放底栏事件行右端，日志本体是从底栏向上展开的独立面板。
+	#
+	# 原来开关挂在视口右缘（x = viewport.x - 290 - 10 - 22），而机架右侧控制仓
+	# 在 grid40/60 已经伸到那里：grid60 开关 100% 落在舱体矩形内，grid40 是
+	# 77%；日志面板本体与 grid40 红方舱重叠 20×219 px，一旦有文字就压在舱体
+	# 右缘上。这是 HUD 与机架的横向分配缺陷，不是控制仓的问题。
+	#
+	# 约束（裁定）：不缩棋盘、不挪控制仓、不改模拟坐标。所以面板只能向下
+	# 找空间——底栏两行是唯一永远空着的横向地带。面板上沿取"最低一间控制仓
+	# 的下沿 + 8px"与"事件行上方 216px"两者的较小值，保证任何网格下都不压
+	# 控制仓；它必然覆盖棋盘下沿，这是底栏抽屉的固有代价，面板打开时由玩家
+	# 自己关掉。
+	var toggle_size: Vector2 = Vector2(18.0, 18.0) if is_mobile else Vector2(20.0, 20.0)
+	var toggle_gap: float = 8.0
+
+	var log_bottom: float = event_row_y - 6.0
+	var log_top: float = log_bottom - EVENT_LOG_MAX_HEIGHT
+	# 横向先让：面板带的纵向区间 [log_top, log_bottom] 内，如果有控制仓伸进来
+	# （小窗口 + 大网格时会这样），就把左右边界收到仓体内侧，面板改走"仓与仓
+	# 之间那条空档"。仓体整段在带子之上或之下时不参与约束——1120×720 下四间
+	# 仓都在带子上方，面板就还是通栏。
+	var log_left: float = row_margin
+	var log_right: float = viewport_size.x - row_margin
+	var clamped: bool = false
+	for fid in chamber_positions.keys():
+		var cpos: Vector2 = chamber_positions[fid]
+		var ch_bottom: float = cpos.y + chamber_size.y
+		if ch_bottom <= log_top + 1.0 or cpos.y >= log_bottom - 1.0:
+			continue
+		if cpos.x + chamber_size.x * 0.5 < viewport_size.x * 0.5:
+			log_left = maxf(log_left, cpos.x + chamber_size.x + toggle_gap)
+		else:
+			log_right = minf(log_right, cpos.x - toggle_gap)
+		clamped = true
+	if log_right - log_left < 200.0:
+		# 空档太窄（极端窗口）：退回通栏，宁可压棋盘也不做一条读不了的细缝。
+		log_left = row_margin
+		log_right = viewport_size.x - row_margin
+		clamped = false
+
+	# 纵向：横向已经让到仓间空档里时，那条缝上下都没有控制仓，面板可以一直
+	# 长到 216px；只有退回通栏时才需要拿最低一间仓的下沿去夹它（否则会压仓）。
+	if not clamped:
+		var chamber_bottom: float = 0.0
+		for fid2 in chamber_positions.keys():
+			var cpos2: Vector2 = chamber_positions[fid2]
+			chamber_bottom = maxf(chamber_bottom, cpos2.y + chamber_size.y)
+		log_top = maxf(log_top, chamber_bottom + 8.0)
+	var log_h: float = log_bottom - log_top
+	if log_h < 24.0:
+		# 极端窗口（底栏本身已经在仓体下方）：保底留一行，宁可压棋盘。
+		log_h = 24.0
+	var event_log_rect := Rect2(Vector2(log_left, log_bottom - log_h), Vector2(log_right - log_left, log_h))
+
+	# 开关在事件行右端、面板右边界之内：两者永远同一条竖线，且都不会碰到
+	# 右侧控制仓（面板右边界已经让到仓体内侧了）。
+	var event_log_toggle_rect := Rect2(
+		Vector2(log_right - toggle_size.x, event_row_y + (20.0 - toggle_size.y) * 0.5),
+		toggle_size
+	)
+	# 事件行文字给开关让位，两段绝不重叠。
+	event_label_rect.size.x = maxf(96.0, event_log_toggle_rect.position.x - toggle_gap - event_label_rect.position.x)
+
 	var bottom_hud_rect := Rect2(
 		Vector2(minf(fps_bg_rect.position.x, event_label_rect.position.x), minf(event_label_rect.position.y, fps_bg_rect.position.y)),
 		Vector2(
@@ -268,14 +336,6 @@ static func _calculate_hud_positions(
 		Vector2(settings_panel_size.x, maxf(settings_panel_height, 120.0))
 	)
 
-	var event_log_rect := Rect2(
-		Vector2(viewport_size.x - EVENT_LOG_WIDTH - SIDE_MARGIN, top_panel_rect.position.y + top_panel_rect.size.y + 8.0),
-		Vector2(EVENT_LOG_WIDTH, EVENT_LOG_MAX_HEIGHT)
-	)
-	if is_mobile:
-		event_log_rect.size.x = minf(event_log_rect.size.x, 260.0)
-		event_log_rect.position.x = viewport_size.x - event_log_rect.size.x - 6.0
-
 	return {
 		"top_panel_rect": top_panel_rect,
 		"leader_label_rect": leader_label_rect,
@@ -291,6 +351,7 @@ static func _calculate_hud_positions(
 		"bottom_hud_rect": bottom_hud_rect,
 		"settings_panel_rect": settings_panel_rect,
 		"event_log_rect": event_log_rect,
+		"event_log_toggle_rect": event_log_toggle_rect,
 	}
 
 static func _calculate_roulette(grid_size: int, viewport_size: Vector2, is_mobile: bool, battlefield_rect: Rect2) -> Rect2:

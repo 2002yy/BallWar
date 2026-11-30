@@ -53,6 +53,7 @@ func _run() -> void:
 	_test_roulette_centered()
 	_test_event_perf_no_overlap()
 	_test_button_not_under_chamber()
+	_test_event_log_clear_of_rack()
 	await _test_runtime_layout_application(40, false)
 	await _test_runtime_layout_application(40, true)
 
@@ -135,6 +136,53 @@ func _test_button_not_under_chamber() -> void:
 			var bpos: Vector2 = layout["add_ball_button_positions"][faction_id]
 			var bsize: Vector2 = layout.get("add_ball_button_size", Vector2(96, 42))
 			_assert.that(bpos.x + bsize.x < cpos.x or bpos.x > cpos.x + csize.x, "btn %d not under chamber %d" % [faction_id, grid_size])
+
+
+# 事件日志开关与面板不得压到机架。原来的开关挂在视口右缘，grid40/60 下
+# 直接落在右侧控制仓矩形里（grid60 达 100%），日志面板本体与 grid40 红方舱
+# 重叠 20×219px。这条断言把"不许再压回去"钉在六种网格 × 四种窗口尺寸上。
+const LOG_TEST_VIEWPORTS := [
+	Vector2(1120, 720), Vector2(1120, 840), Vector2(1680, 720), Vector2(1024, 576),
+]
+
+func _test_event_log_clear_of_rack() -> void:
+	for grid_size in GRID_SIZES:
+		for view in LOG_TEST_VIEWPORTS:
+			var layout: Dictionary = LayoutCoordinator.calculate_layout(grid_size, view, false)
+			var hud: Dictionary = layout["hud_positions"]
+			var toggle: Rect2 = hud["event_log_toggle_rect"]
+			var panel: Rect2 = hud["event_log_rect"]
+			var event_rect: Rect2 = hud["event_label_rect"]
+			var fps_rect: Rect2 = hud["fps_bg_rect"]
+			var csize: Vector2 = layout["chamber_size"]
+			var bsize: Vector2 = layout.get("add_ball_button_size", Vector2(96, 42))
+			var ssize: Vector2 = layout["side_button_size"]
+			var tag: String = "%dx%d@%dx%d" % [grid_size, grid_size, int(view.x), int(view.y)]
+
+			var view_rect := Rect2(Vector2.ZERO, view)
+			_assert.that(view_rect.encloses(toggle), "toggle inside viewport %s" % tag)
+			_assert.that(view_rect.encloses(panel), "panel inside viewport %s" % tag)
+			_assert.that(not toggle.intersects(event_rect), "toggle clear of event line %s" % tag)
+			_assert.that(toggle.position.y >= event_rect.position.y - 1.0, "toggle sits in event row %s" % tag)
+
+			for faction_id in layout["chamber_positions"].keys():
+				var crect := Rect2(layout["chamber_positions"][faction_id], csize)
+				_assert.that(not toggle.intersects(crect), "toggle clear of chamber %d %s" % [faction_id, tag])
+				_assert.that(not panel.intersects(crect), "panel clear of chamber %d %s" % [faction_id, tag])
+			for key in layout["side_button_positions"].keys():
+				var srect := Rect2(layout["side_button_positions"][key], ssize)
+				_assert.that(not toggle.intersects(srect), "toggle clear of side button %s %s" % [key, tag])
+				_assert.that(not panel.intersects(srect), "panel clear of side button %s %s" % [key, tag])
+			for faction_id in layout["add_ball_button_positions"].keys():
+				var arect := Rect2(layout["add_ball_button_positions"][faction_id], bsize)
+				_assert.that(not toggle.intersects(arect), "toggle clear of add-ball %d %s" % [faction_id, tag])
+				_assert.that(not panel.intersects(arect), "panel clear of add-ball %d %s" % [faction_id, tag])
+
+			# 面板从事件行向上长，底边必须在事件行之上；且不盖上方两块 HUD。
+			_assert.that(panel.end.y <= event_rect.position.y, "panel above event row %s" % tag)
+			_assert.that(not panel.intersects(fps_rect), "panel clear of dev row %s" % tag)
+			_assert.that(panel.size.y >= 24.0, "panel has usable height %s (%.0f)" % [tag, panel.size.y])
+
 
 func _test_runtime_layout_application(grid_size: int, is_mobile: bool) -> void:
 	var owner := DummyOwner.new()
