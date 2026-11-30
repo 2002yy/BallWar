@@ -14,8 +14,11 @@ var controlled_mode: bool = true
 var step_calls: int = 0
 const STEP_ORDER_COMPACT_HOLES: int = 64
 var peak_active_count: int = 0
+var last_step_usec: int = 0
 var visual_pressure_update_timer: float = 0.0
 var trail_layer
+# P4.2 prototype: body batching. Null means every bullet keeps its own _draw.
+var batch_renderer
 var tracked_turrets: Dictionary = {}
 var tracked_queue_by_faction: Dictionary = {}
 var tracked_queue_total: int = 0
@@ -70,6 +73,12 @@ func set_trail_layer(new_trail_layer) -> void:
 	trail_layer = new_trail_layer
 	if trail_layer != null and is_instance_valid(trail_layer) and trail_layer.has_method("setup"):
 		trail_layer.setup(self )
+
+func set_batch_renderer(new_batch_renderer) -> void:
+	batch_renderer = new_batch_renderer
+	for bullet in active_bullets:
+		if bullet != null and is_instance_valid(bullet) and bullet.has_method("set_batch_renderer"):
+			bullet.set_batch_renderer(batch_renderer)
 
 func set_tracked_turrets(turret_map: Dictionary) -> void:
 	_disconnect_tracked_turrets()
@@ -146,6 +155,7 @@ func _physics_process(_delta: float) -> void:
 # 同一物理帧内生成的炮弹从下一帧才开始推进，避免“谁先被树调用”的隐式差异。
 func step_controlled(delta: float) -> void:
 	step_calls += 1
+	var step_started: int = Time.get_ticks_usec()
 	var frame: int = Engine.get_physics_frames()
 	for index in range(step_order.size()):
 		var bullet = step_order[index]
@@ -156,6 +166,8 @@ func step_controlled(delta: float) -> void:
 		bullet.step_tick(delta)
 	if step_holes > STEP_ORDER_COMPACT_HOLES:
 		_compact_step_order()
+	# Presentation-side instrumentation only; nothing reads this for rules.
+	last_step_usec = Time.get_ticks_usec() - step_started
 
 
 func set_controlled_mode(value: bool) -> void:
@@ -444,6 +456,8 @@ func _obtain_bullet_with_visual_profile():
 	bullet.pool = self
 	if bullet.has_method("set_trail_layer"):
 		bullet.set_trail_layer(trail_layer)
+	if bullet.has_method("set_batch_renderer"):
+		bullet.set_batch_renderer(batch_renderer)
 	bullet.simple_draw = bool(visual_profile.get("simple_draw", false))
 	bullet.reduce_visual_effects = bool(visual_profile.get("reduce_visual_effects", false))
 	bullet.trail_max_points = int(visual_profile.get("trail_points", GameConfig.get_normal_trail_points()))

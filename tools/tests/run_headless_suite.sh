@@ -168,6 +168,7 @@ DEFAULT_RUNNERS=(
 	EndToEndContinueMainTestRunner
 	BoardCoordinatesTestRunner
 	AudioIsolationTestRunner
+	MultimeshBatchTestRunner
 )
 
 if [ "$#" -gt 0 ]; then
