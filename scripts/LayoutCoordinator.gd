@@ -14,6 +14,8 @@ const FPS_LABEL_SIZE: Vector2 = Vector2(702.0, 24.0)
 const EVENT_LABEL_SIZE: Vector2 = Vector2(332.0, 24.0)
 const EVENT_LOG_WIDTH: float = 290.0
 const EVENT_LOG_MAX_HEIGHT: float = 230.0
+const EVENT_LOG_SIDE_GAP: float = 8.0
+const EVENT_LOG_TOP_GAP: float = 54.0
 const EVENT_LOG_LINE_HEIGHT: float = 20.0
 
 # 四角 → 阵营 ID 的唯一权威映射。正式战斗的炮台/控制仓坐标与主菜单预览的
@@ -95,7 +97,7 @@ static func calculate_layout(grid_size: int, viewport_size: Vector2, is_mobile: 
 	var side_x: float = viewport_size.x - side_button_size.x - SIDE_MARGIN
 	var side_button_positions := _calculate_side_buttons(side_x, side_button_size)
 
-	var hud_positions := _calculate_hud_positions(viewport_size, profile, is_mobile, side_button_positions, side_button_size)
+	var hud_positions := _calculate_hud_positions(viewport_size, profile, is_mobile, side_button_positions, side_button_size, chamber_positions, chamber_size, add_ball_button_positions, button_size)
 	var roulette_stage_rect := _calculate_roulette(grid_size, viewport_size, is_mobile, bf_rect)
 	var start_menu_layout := _calculate_start_menu_layout(viewport_size, is_mobile)
 
@@ -185,7 +187,11 @@ static func _calculate_hud_positions(
 	profile: Dictionary,
 	is_mobile: bool,
 	side_button_positions: Dictionary,
-	side_button_size: Vector2
+	side_button_size: Vector2,
+	chamber_positions: Dictionary,
+	chamber_size: Vector2,
+	add_ball_button_positions: Dictionary,
+	add_ball_button_size: Vector2
 ) -> Dictionary:
 	var top_panel_w: float = float(profile.get("top_panel_w", 710.0))
 	var top_panel_h: float = float(profile.get("top_panel_h", 90.0))
@@ -268,13 +274,15 @@ static func _calculate_hud_positions(
 		Vector2(settings_panel_size.x, maxf(settings_panel_height, 120.0))
 	)
 
-	var event_log_rect := Rect2(
-		Vector2(viewport_size.x - EVENT_LOG_WIDTH - SIDE_MARGIN, top_panel_rect.position.y + top_panel_rect.size.y + 8.0),
-		Vector2(EVENT_LOG_WIDTH, EVENT_LOG_MAX_HEIGHT)
+	var event_log_rect: Rect2 = _calculate_event_log_rect(
+		viewport_size,
+		chamber_positions,
+		chamber_size,
+		add_ball_button_positions,
+		add_ball_button_size,
+		bottom_hud_rect
 	)
-	if is_mobile:
-		event_log_rect.size.x = minf(event_log_rect.size.x, 260.0)
-		event_log_rect.position.x = viewport_size.x - event_log_rect.size.x - 6.0
+	var event_log_toggle_rect: Rect2 = _calculate_event_log_toggle_rect(event_log_rect)
 
 	return {
 		"top_panel_rect": top_panel_rect,
@@ -291,7 +299,42 @@ static func _calculate_hud_positions(
 		"bottom_hud_rect": bottom_hud_rect,
 		"settings_panel_rect": settings_panel_rect,
 		"event_log_rect": event_log_rect,
+		"event_log_toggle_rect": event_log_toggle_rect,
 	}
+
+static func _calculate_event_log_rect(
+	viewport_size: Vector2,
+	chamber_positions: Dictionary,
+	chamber_size: Vector2,
+	add_ball_button_positions: Dictionary,
+	add_ball_button_size: Vector2,
+	bottom_hud_rect: Rect2
+) -> Rect2:
+	# V03.2C 收口：日志面板放进右侧机架、两块 +球 按钮之间，不再贴视口右缘。
+	# 战场矩形、炮台/控制仓坐标都不动；只改 HUD 的落点。
+	var red_pos: Vector2 = chamber_positions.get(GameConfig.Faction.RED, Vector2.ZERO)
+	var x: float = red_pos.x + chamber_size.x + EVENT_LOG_SIDE_GAP
+	var top_button: Vector2 = add_ball_button_positions.get(GameConfig.Faction.RED, Vector2.ZERO)
+	var bottom_button: Vector2 = add_ball_button_positions.get(GameConfig.Faction.YELLOW, Vector2.ZERO)
+	var y: float = top_button.y + add_ball_button_size.y + EVENT_LOG_TOP_GAP
+	var bottom_limit: float = bottom_button.y - EVENT_LOG_SIDE_GAP
+	var available_w: float = viewport_size.x - x - SIDE_MARGIN
+	var available_h: float = minf(bottom_limit, bottom_hud_rect.position.y - 8.0) - y
+	var width: float = minf(EVENT_LOG_WIDTH, maxf(0.0, available_w))
+	var height: float = minf(EVENT_LOG_MAX_HEIGHT, maxf(0.0, available_h))
+	if width <= 0.0 or height <= 0.0:
+		return Rect2(Vector2.ZERO, Vector2.ZERO)
+	return Rect2(Vector2(x, y), Vector2(width, height))
+
+
+static func _calculate_event_log_toggle_rect(event_log_rect: Rect2) -> Rect2:
+	# Button 的最小尺寸由主题字体/内边距决定（实测 24×31），布局和运行时都按它来。
+	var button_size := Vector2(24.0, 31.0)
+	return Rect2(
+		Vector2(event_log_rect.position.x, event_log_rect.position.y - button_size.y - 4.0),
+		button_size
+	)
+
 
 static func _calculate_roulette(grid_size: int, viewport_size: Vector2, is_mobile: bool, battlefield_rect: Rect2) -> Rect2:
 	var compact: bool = grid_size >= 40

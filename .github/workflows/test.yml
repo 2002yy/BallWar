@@ -65,11 +65,13 @@ jobs:
           - label: Core UI and gameplay
             scripts: |
               SmokeTestRunner.gd
+              ChamberV033TestRunner.gd
               MatchRandomTestRunner.gd
               FireLedgerTestRunner.gd
               TurretIdentityTestRunner.gd
               FortressTerrainTestRunner.gd
               ResourceAccountsTestRunner.gd
+              BulletStepOrderTestRunner.gd
               StartMenuSceneTestRunner.gd
               GameHUDSceneTestRunner.gd
               EventRouletteSceneTestRunner.gd
@@ -78,7 +80,9 @@ jobs:
             scripts: |
               GameStateCoordinatorTestRunner.gd
               SaveFlowControllerTestRunner.gd
+              SaveBitExactnessTestRunner.gd
               RestorePlanTestRunner.gd
+              RestoreLifecycleTestRunner.gd
               IntegrationTestRunner.gd
               LayoutSanityTestRunner.gd
               SettingsAndResultTestRunner.gd

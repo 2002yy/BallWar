@@ -27,10 +27,15 @@ static func build_faction_states(chambers: Dictionary, turrets: Dictionary) -> A
 		faction_state["turret_burst_index"] = turret.burst_index if turret != null else 0
 		faction_state["turret_burst_timer"] = turret.burst_timer if turret != null else 0.0
 		faction_state["turret_burst_locked"] = turret.burst_locked if turret != null else false
+		faction_state["turret_burst_origin_angle"] = turret.burst_origin_angle if turret != null else 0.0
+		# 这两个是“何时把 burst_remaining 同步到控制仓”的节流状态，会决定
+		# chamber.locked_remaining 在存档切点后的值；必须一起保存。
+		faction_state["turret_burst_progress_emit_timer"] = turret.burst_progress_emit_timer if turret != null else 0.0
+		faction_state["turret_burst_last_reported_remaining"] = turret.burst_last_reported_remaining if turret != null else -1
 		factions.append(faction_state)
 	return factions
 
-static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battlefield, bullet_container, event_roulette_controller, game_elapsed_time: float, is_game_over: bool, selected_save_slot: int, winner_label) -> Dictionary:
+static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battlefield, bullet_container, event_roulette_controller, game_elapsed_time: float, is_game_over: bool, selected_save_slot: int, winner_label, match_random = null, win_check_timer: float = 0.0) -> Dictionary:
 	var core_payload: Dictionary = {
 		"save_version": SaveGameCodec.get_current_save_version(),
 		"save_slot": selected_save_slot,
@@ -41,11 +46,19 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 		"time_limit_minutes": GameConfig.get_time_limit_minutes(),
 		"owners": battlefield.owners,
 		"game_elapsed_time": game_elapsed_time,
+		"game_elapsed_time_text": SaveGameCodec.float_to_text(game_elapsed_time),
+		"win_check_timer": float(win_check_timer),
+		"win_check_timer_text": SaveGameCodec.float_to_text(float(win_check_timer)),
 		"is_game_over": is_game_over,
 		"match_finished": is_game_over || winner_label != null and is_instance_valid(winner_label) and winner_label.text != "",
 		"factions": build_faction_states(chambers, turrets),
 		"bullets": SaveGameCodec.collect_bullet_states(bullet_container),
+		"next_spawn_serial": int(bullet_container.next_spawn_serial) if bullet_container != null and is_instance_valid(bullet_container) and bullet_container.get("next_spawn_serial") != null else 1,
+		"bullet_pool_tracked_queue_total": int(bullet_container.get_tracked_queue_total()) if bullet_container != null and is_instance_valid(bullet_container) and bullet_container.has_method("get_tracked_queue_total") else 0,
 		"winner_text": winner_label.text if winner_label != null else "",
 		"event_state": event_roulette_controller.export_save_state() if event_roulette_controller != null else {},
 	}
+	if match_random != null:
+		core_payload["match_seed"] = int(match_random.root_seed)
+		core_payload["match_random_states"] = match_random.serialize_states()
 	return SaveGameCodec.attach_payload_hash(core_payload)

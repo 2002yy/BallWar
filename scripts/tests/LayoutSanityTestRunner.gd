@@ -53,6 +53,7 @@ func _run() -> void:
 	_test_roulette_centered()
 	_test_event_perf_no_overlap()
 	_test_button_not_under_chamber()
+	_test_event_log_safe_area()
 	await _test_runtime_layout_application(40, false)
 	await _test_runtime_layout_application(40, true)
 
@@ -136,6 +137,33 @@ func _test_button_not_under_chamber() -> void:
 			var bsize: Vector2 = layout.get("add_ball_button_size", Vector2(96, 42))
 			_assert.that(bpos.x + bsize.x < cpos.x or bpos.x > cpos.x + csize.x, "btn %d not under chamber %d" % [faction_id, grid_size])
 
+func _test_event_log_safe_area() -> void:
+	for viewport in [Vector2(1024, 720), Vector2(1120, 720), Vector2(1280, 720), Vector2(1920, 1080)]:
+		for grid_size in GRID_SIZES:
+			var layout: Dictionary = LayoutCoordinator.calculate_layout(grid_size, viewport, false)
+			var hud: Dictionary = layout["hud_positions"]
+			var log_rect: Rect2 = hud["event_log_rect"]
+			var toggle_rect: Rect2 = hud["event_log_toggle_rect"]
+			var bf: Rect2 = layout["battlefield_rect"]
+			var label := "event log %dx%d @ %dx%d" % [grid_size, grid_size, int(viewport.x), int(viewport.y)]
+			_assert.that(_rect_inside_viewport(log_rect, viewport), "%s: panel inside" % label)
+			_assert.that(_rect_inside_viewport(toggle_rect, viewport), "%s: toggle inside" % label)
+			_assert.that(not log_rect.intersects(bf), "%s: panel not over battlefield" % label)
+			_assert.that(not toggle_rect.intersects(bf), "%s: toggle not over battlefield" % label)
+			_assert.that(not log_rect.intersects(hud["bottom_hud_rect"]), "%s: panel not over bottom HUD" % label)
+			_assert.that(not toggle_rect.intersects(log_rect), "%s: toggle outside panel" % label)
+			for faction_id in [GameConfig.Faction.BLUE, GameConfig.Faction.RED, GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]:
+				var chamber_rect := Rect2(layout["chamber_positions"][faction_id], layout["chamber_size"])
+				_assert.that(not log_rect.intersects(chamber_rect), "%s: panel not over chamber %d" % [label, faction_id])
+				_assert.that(not toggle_rect.intersects(chamber_rect), "%s: toggle not over chamber %d" % [label, faction_id])
+				var button_rect := Rect2(layout["add_ball_button_positions"][faction_id], layout["add_ball_button_size"])
+				_assert.that(not log_rect.intersects(button_rect), "%s: panel not over add-ball %d" % [label, faction_id])
+				_assert.that(not toggle_rect.intersects(button_rect), "%s: toggle not over add-ball %d" % [label, faction_id])
+			for key in layout["side_button_positions"]:
+				var side_rect := Rect2(layout["side_button_positions"][key], layout["side_button_size"])
+				_assert.that(not log_rect.intersects(side_rect), "%s: panel not over side button %s" % [label, key])
+				_assert.that(not toggle_rect.intersects(side_rect), "%s: toggle not over side button %s" % [label, key])
+
 func _test_runtime_layout_application(grid_size: int, is_mobile: bool) -> void:
 	var owner := DummyOwner.new()
 	var layout: Dictionary = _build_layout(grid_size, DEFAULT_VIEWPORT, is_mobile)
@@ -176,12 +204,45 @@ func _test_runtime_layout_application(grid_size: int, is_mobile: bool) -> void:
 	_assert_vec2_close(hud.exit_button.position, layout["side_button_positions"]["exit"], "%s: exit button uses layout" % label)
 	_assert_vec2_close(hud.fps_label.position, hud_positions["fps_label_rect"].position, "%s: fps label uses layout" % label)
 	_assert_vec2_close(hud.event_label.position, hud_positions["event_label_rect"].position, "%s: event label uses layout" % label)
+	_assert_vec2_close(hud.event_log_label.position, hud_positions["event_log_rect"].position, "%s: event log uses layout" % label)
+	_assert_vec2_close(hud.event_log_toggle_btn.position, hud_positions["event_log_toggle_rect"].position, "%s: event log toggle uses layout" % label)
+	_assert_vec2_close(hud.event_log_toggle_btn.size, hud_positions["event_log_toggle_rect"].size, "%s: event log toggle size uses layout" % label)
+	var runtime_toggle_rect := Rect2(hud.event_log_toggle_btn.position, hud.event_log_toggle_btn.size)
+	_assert.that(not runtime_toggle_rect.intersects(layout["battlefield_rect"]), "%s: event log toggle runtime not over battlefield" % label)
+	for faction_id in [GameConfig.Faction.BLUE, GameConfig.Faction.RED, GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]:
+		var runtime_chamber_rect := Rect2(layout["chamber_positions"][faction_id], layout["chamber_size"])
+		_assert.that(not runtime_toggle_rect.intersects(runtime_chamber_rect), "%s: event log toggle runtime not over chamber %d" % [label, faction_id])
 	_assert_vec2_close(hud.winner_label.position, hud_positions["winner_label_rect"].position, "%s: winner label uses layout" % label)
 
 	var roulette_stage_rect: Rect2 = layout["roulette_stage_rect"]
 	_assert_vec2_close(roulette.stage_panel.position, Vector2(roulette_stage_rect.position.x, roulette._stage_hidden_y), "%s: roulette stage x uses layout" % label)
 	_assert_vec2_close(roulette.stage_panel.size, roulette_stage_rect.size, "%s: roulette size uses layout" % label)
 	_assert.that(abs(roulette._stage_shown_y - roulette_stage_rect.position.y) < 0.01, "%s: roulette shown y uses layout" % label)
+
+	# The resize entry reuses an existing HUD instead of creating new nodes.
+	var original_log_id: int = hud.event_log_label.get_instance_id()
+	var original_toggle_id: int = hud.event_log_toggle_btn.get_instance_id()
+	var long_log: String = ("[color=#ffffff]19:00 测试事件：非常长的历史内容，用于触发自动换行。[/color]\n").repeat(30)
+	hud.update_event_log(long_log)
+	hud.event_log_label.visible = false
+	hud.event_log_toggle_btn.text = "◀"
+	var resized_view := Vector2(1280, 720)
+	var resized_layout: Dictionary = _build_layout(grid_size, resized_view, is_mobile)
+	hud.setup_static(owner, resized_view, resized_layout, is_mobile)
+	await process_frame
+	var resized_hud: Dictionary = resized_layout["hud_positions"]
+	_assert.eq(hud.event_log_label.get_instance_id(), original_log_id, "%s: resize reuses log node" % label)
+	_assert.eq(hud.event_log_toggle_btn.get_instance_id(), original_toggle_id, "%s: resize reuses toggle node" % label)
+	_assert.that(not hud.event_log_label.visible, "%s: resize preserves collapsed state" % label)
+	_assert.eq(hud.event_log_label.text, long_log, "%s: resize preserves event text" % label)
+	_assert_vec2_close(hud.event_log_label.position, resized_hud["event_log_rect"].position, "%s: resize updates log position" % label)
+	_assert_vec2_close(hud.event_log_toggle_btn.position, resized_hud["event_log_toggle_rect"].position, "%s: resize updates toggle position" % label)
+	hud.event_log_toggle_btn.pressed.emit()
+	await process_frame
+	await process_frame
+	_assert.that(hud.event_log_label.visible, "%s: toggle still opens log after resize" % label)
+	_assert_vec2_close(hud.event_log_label.size, resized_hud["event_log_rect"].size, "%s: long wrapped history stays in allocated rectangle" % label)
+	_assert.that(not hud.event_log_label.fit_content and hud.event_log_label.clip_contents and hud.event_log_label.scroll_following, "%s: bounded history follows latest event" % label)
 
 	if roulette.get_parent() != null:
 		roulette.queue_free()

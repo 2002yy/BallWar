@@ -5,6 +5,7 @@ const ChamberBallPhysicsScript = preload("res://scripts/ChamberBallPhysics.gd")
 const ChamberDrawModelScript = preload("res://scripts/ChamberDrawModel.gd")
 const ChamberRendererScript = preload("res://scripts/ChamberRenderer.gd")
 const ChamberSaveAdapterScript = preload("res://scripts/ChamberSaveAdapter.gd")
+const ArtStyleScript = preload("res://scripts/render/ArtStyle.gd")
 
 signal release_requested(faction_id, bullet_count, chamber)
 signal ball_count_changed(faction_id, count)
@@ -71,11 +72,15 @@ var peg_radius: float = PEG_RADIUS
 var random_source := RandomNumberGenerator.new()
 var stuck_states: Dictionary = {}
 var ball_stay_times: Dictionary = {}
+var _t21_trace_steps: int = 0
 var jammed_time_left: float = 0.0
 var queued_round_modifiers: Array = []
 
 var name_label
-var count_label
+# V03.3：76px 待发数字退役，改由渲染层在铭牌右侧画固定格计数器。
+# 这里只保留"该显示什么"这件事本身（仍是权威文案），不再持有 Label 节点。
+var pending_display: String = "0"
+var pending_value: int = 0
 var ball_label
 var is_damaged: bool = false
 var is_locked: bool = false
@@ -108,16 +113,6 @@ func _process(delta: float) -> void:
 
 	if is_damaged:
 		damage_anim_t += delta
-
-	if count_label != null:
-		var pulse_amp: float = 0.06
-		if jammed_time_left > 0.0:
-			pulse_amp = 0.14
-		elif is_locked:
-			pulse_amp = 0.10
-		elif is_damaged:
-			pulse_amp = 0.04
-		count_label.modulate = Color(1, 1, 1, 0.26 + pulse_amp * absf(sin(Time.get_ticks_msec() / 220.0)))
 
 	if ball_label != null:
 		if is_damaged:
@@ -300,35 +295,26 @@ func _apply_queued_round_modifiers() -> void:
 		_update_label()
 
 func _create_labels() -> void:
+	# 名字左对齐，把铭牌右半让给计数器。字号与配色不变。
 	name_label = Label.new()
-	name_label.position = Vector2(0, 4)
-	name_label.size = Vector2(chamber_size.x, 24)
-	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER as HorizontalAlignment
+	name_label.position = Vector2(12, 9)
+	name_label.size = Vector2(34, 22)
+	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment
 	name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER as VerticalAlignment
-	name_label.add_theme_font_size_override("font_size", 17)
+	name_label.add_theme_font_size_override("font_size", 16)
 	name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.72))
 	name_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	name_label.add_theme_constant_override("outline_size", 3)
 	add_child(name_label)
-
-	count_label = Label.new()
-	count_label.position = Vector2(0, 116)
-	count_label.size = Vector2(chamber_size.x, 88)
-	count_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER as HorizontalAlignment
-	count_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER as VerticalAlignment
-	count_label.add_theme_font_size_override("font_size", 76)
-	count_label.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.28))
-	count_label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.60))
-	count_label.add_theme_constant_override("outline_size", 4)
-	count_label.scale = Vector2.ONE
-	add_child(count_label)
 
 	ball_label = Label.new()
 	ball_label.position = Vector2(0, chamber_size.y - gate_height - 24.0)
 	ball_label.size = Vector2(chamber_size.x, 22)
 	ball_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER as HorizontalAlignment
 	ball_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER as VerticalAlignment
-	ball_label.add_theme_font_size_override("font_size", 17)
+	# 15px：球数量是辅助信息（裁定 3），不该比铭牌上的待发数字更响。
+	# 卡阻倒计时也走这一行，15px 在实际尺寸下仍然读得出。
+	ball_label.add_theme_font_size_override("font_size", 15)
 	ball_label.add_theme_color_override("font_color", Color.WHITE)
 	ball_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	ball_label.add_theme_constant_override("outline_size", 3)
@@ -404,7 +390,10 @@ func restore_from_state(state: Dictionary) -> void:
 
 	chamber_state.reset(1)
 	chamber_state.pending_count = int(restored_state.get("chamber_pending_count", 1))
-	chamber_state.locked_remaining = int(restored_state.get("chamber_locked_remaining", 0))
+	chamber_state.locked_remaining = int(restored_state.get(
+		"chamber_state_locked_remaining",
+		restored_state.get("chamber_locked_remaining", 0)
+	))
 	chamber_state.jammed_time_left = float(restored_state.get("chamber_jammed_time_left", 0.0))
 	chamber_state.queued_round_modifiers.clear()
 	for modifier in restored_state.get("queued_round_modifiers", []):
@@ -431,6 +420,13 @@ func restore_from_state(state: Dictionary) -> void:
 			add_child(ball)
 			balls.append(ball)
 			_reset_stuck_state(ball)
+			var restored_stuck = ball_state.get("stuck_state", {})
+			if restored_stuck is Dictionary and not (restored_stuck as Dictionary).is_empty():
+				stuck_states[ball.get_instance_id()] = {
+					"pos": restored_stuck.get("pos", Vector2.ZERO),
+					"time": float(restored_stuck.get("time", 0.0)),
+					"y": float(restored_stuck.get("y", 0.0)),
+				}
 			set_ball_stay_time(ball, float(ball_state.get("stay_time", 0.0)))
 	else:
 		var ball_count: int = int(restored_state.get("chamber_ball_count", 0))
@@ -443,6 +439,9 @@ func restore_from_state(state: Dictionary) -> void:
 
 	chamber_state.is_locked = bool(restored_state.get("chamber_is_locked", false))
 	_sync_shadow_fields()
+	# 影子值可能高于 chamber_state（连续局里 update_locked_remaining 只更新影子），
+	# 恢复后保持这个差值，别让下一次 set_locked 把显示值改回旧状态。
+	locked_remaining = int(restored_state.get("chamber_locked_remaining", locked_remaining))
 	ball_count_changed.emit(faction_id, balls.size())
 	_update_label()
 	_force_visual_redraw()
@@ -494,6 +493,16 @@ func _physics_process(_delta: float) -> void:
 		ball.velocity = ball_state_update.get("velocity", ball.velocity)
 		stuck_states[ball_id] = ball_state_update.get("stuck_state", stuck_states.get(ball_id, {}))
 		ball_stay_times[ball_id] = float(ball_state_update.get("stay_time", ball_stay_times.get(ball_id, 0.0)))
+		if OS.get_environment("BALLWAR_T21_TRACE") == "1" and _t21_trace_steps < 3:
+			print("[T21P4] faction=%d ball=%d step=%d bits=%s value=%s" % [
+				faction_id,
+				ball_id,
+				_t21_trace_steps,
+				SaveGameCodec.float_to_text(float(ball_stay_times[ball_id])),
+				String.num(float(ball_stay_times[ball_id]), 17),
+			])
+			if ball_id == balls[balls.size() - 1].get_instance_id():
+				_t21_trace_steps += 1
 
 		if bool(step_result.get("relaunch_request", false)):
 			_relaunch_control_ball(ball)
@@ -511,7 +520,8 @@ func _physics_process(_delta: float) -> void:
 
 func _on_left_gate(ball) -> void:
 	var gate_multiplier: int = GameConfig.get_gate_multiplier()
-	pending_count = clampi(pending_count * gate_multiplier, 1, GameConfig.get_max_pending_count())
+	chamber_state.apply_pending_multiplier(gate_multiplier, GameConfig.get_max_pending_count())
+	pending_count = chamber_state.pending_count
 	_update_label()
 	gate_multiplier_applied.emit(faction_id, gate_multiplier, pending_count)
 	_relaunch_control_ball(ball)
@@ -584,20 +594,26 @@ func _update_label() -> void:
 	name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.80))
 
 	if is_damaged:
-		count_label.text = "X"
+		pending_display = "X"
+		pending_value = 0
 		ball_label.text = "\u4ed3\u5ba4\u635f\u574f"
 		return
 
 	if jammed_time_left > 0.0:
-		count_label.text = str(pending_count)
+		pending_display = str(pending_count)
+		pending_value = pending_count
 		ball_label.text = "\u5361\u963b %ds" % ceili(jammed_time_left)
 		return
 
 	if is_locked:
-		count_label.text = str(locked_remaining)
+		# 发射期间显示的是"本轮实际剩余火力"，分母仍是同一个待发上限，
+		# 这样比例线的长度才有可比性，不会中途换标尺。
+		pending_display = str(locked_remaining)
+		pending_value = locked_remaining
 		ball_label.text = "\u9501\u5b9a\u4e2d"
 	else:
-		count_label.text = str(pending_count)
+		pending_display = str(pending_count)
+		pending_value = pending_count
 		ball_label.text = "\u5f85\u547d \u00b7 %d\u7403" % balls.size()
 
 func set_game_elapsed_time(value: float) -> void:
@@ -624,6 +640,9 @@ func _build_draw_snapshot() -> Dictionary:
 		"chamber_size": chamber_size,
 		"gate_height": gate_height,
 		"peg_radius": peg_radius,
+		# 逐钉半径：贴墙的 4 排钉只有一半埋在壁里（_effective_peg_radius），
+		# 碰撞用这个值，渲染也必须用这个值，否则画出来的钉会探出舱体。
+		"peg_radii": peg_collision_radii,
 		"pegs": pegs,
 		"is_damaged": is_damaged,
 		"is_locked": is_locked,
@@ -636,6 +655,10 @@ func _build_draw_snapshot() -> Dictionary:
 		"gate_start_release_ratio": GATE_START_RELEASE_RATIO,
 		"gate_end_release_ratio": GATE_END_RELEASE_RATIO,
 		"gate_min_ratio": GATE_MIN_RATIO,
+		"counter_text": pending_display,
+		"display_value": pending_value,
+		"display_max": GameConfig.get_max_pending_count(),
+		"low_effect": ArtStyleScript.low_effect(),
 	})
 
 func _draw() -> void:
