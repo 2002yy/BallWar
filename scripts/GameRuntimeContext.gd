@@ -8,6 +8,11 @@ var turrets: Dictionary = {}
 # The classic faction map remains the primary-turret compatibility view.
 # The roster binds physical identities once per world, not once per resize.
 var turret_roster: TurretRoster = null
+# Only the debug lab uses the entity-keyed target map and round-robin routing.
+# Never serialize this world with the four-faction classic schema.
+var multi_turret_lab: bool = false
+var combat_turrets: Dictionary = {}
+var last_dispatched_turret: Dictionary = {}
 var chambers: Dictionary = {}
 var hud: Dictionary = {}
 var ui_runtime: Dictionary = {}
@@ -23,6 +28,9 @@ func reset() -> void:
     bullet_pool = null
     turrets.clear()
     turret_roster = null
+    multi_turret_lab = false
+    combat_turrets.clear()
+    last_dispatched_turret.clear()
     chambers.clear()
     hud.clear()
     ui_runtime.clear()
