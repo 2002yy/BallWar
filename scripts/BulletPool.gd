@@ -17,7 +17,7 @@ var peak_active_count: int = 0
 var visual_pressure_update_timer: float = 0.0
 var trail_layer
 var tracked_turrets: Dictionary = {}
-var tracked_queue_by_faction: Dictionary = {}
+var tracked_queue_by_entity: Dictionary = {}
 var tracked_queue_total: int = 0
 var bullet_trail_segments: Dictionary = {}
 var trail_segments_total: int = 0
@@ -72,19 +72,30 @@ func set_trail_layer(new_trail_layer) -> void:
 		trail_layer.setup(self )
 
 func set_tracked_turrets(turret_map: Dictionary) -> void:
+	# Rebuild only at the existing initialization/restore boundary. Snapshot
+	# bindings so changing a caller's live target map cannot lose connections.
+	var bindings: Dictionary = turret_map.duplicate()
 	_disconnect_tracked_turrets()
-	tracked_turrets = turret_map
-	tracked_queue_by_faction.clear()
+	tracked_turrets = {}
+	tracked_queue_by_entity.clear()
 	tracked_queue_total = 0
-	for faction_id in tracked_turrets.keys():
-		var turret = tracked_turrets[faction_id]
-		if turret == null or not is_instance_valid(turret):
-			continue
-		tracked_queue_by_faction[faction_id] = int(turret.get("burst_remaining"))
-		tracked_queue_total += int(tracked_queue_by_faction[faction_id])
-		var progress_callable: Callable = Callable(self, "_on_tracked_turret_burst_progress")
-		if not turret.burst_progress.is_connected(progress_callable):
-			turret.burst_progress.connect(progress_callable)
+	for entity_id in bindings:
+		track_turret(entity_id, bindings[entity_id])
+
+
+func track_turret(entity_id: int, turret) -> bool:
+	# Adding a new combat entity must not refresh other turrets' throttled
+	# progress caches, which are simulation state in the classic save format.
+	# Classic callers still use faction keys 0..3; entity maps use stable IDs.
+	if entity_id < 0 or not is_instance_valid(turret) or tracked_turrets.has(entity_id) or tracked_turrets.values().has(turret):
+		return false
+	tracked_turrets[entity_id] = turret
+	var remaining: int = int(turret.get("burst_remaining"))
+	tracked_queue_by_entity[entity_id] = remaining
+	tracked_queue_total += remaining
+	var progress_callable: Callable = Callable(self, "_on_tracked_turret_burst_progress").bind(entity_id)
+	turret.burst_progress.connect(progress_callable)
+	return true
 
 func spawn_bullet(faction_id: int, pos: Vector2, dir: Vector2, battlefield, target_turrets: Dictionary = {}):
 	var max_active: int = GameConfig.get_max_active_bullets()
@@ -400,20 +411,23 @@ func _estimate_visible_canvas_items() -> int:
 	return get_active_count() + estimate_trail_segments()
 
 func _disconnect_tracked_turrets() -> void:
-	var progress_callable: Callable = Callable(self, "_on_tracked_turret_burst_progress")
-	for turret in tracked_turrets.values():
-		if turret == null or not is_instance_valid(turret):
+	for entity_id in tracked_turrets:
+		var turret = tracked_turrets[entity_id]
+		if not is_instance_valid(turret):
 			continue
+		var progress_callable: Callable = Callable(self, "_on_tracked_turret_burst_progress").bind(entity_id)
 		if turret.burst_progress.is_connected(progress_callable):
 			turret.burst_progress.disconnect(progress_callable)
 
-func _on_tracked_turret_burst_progress(faction_id, remaining) -> void:
-	var previous_remaining: int = int(tracked_queue_by_faction.get(faction_id, 0))
+func _on_tracked_turret_burst_progress(_faction_id, remaining, entity_id: int) -> void:
+	if not tracked_queue_by_entity.has(entity_id):
+		return
+	var previous_remaining: int = int(tracked_queue_by_entity[entity_id])
 	var next_remaining: int = maxi(0, int(remaining))
 	if previous_remaining == next_remaining:
 		return
 	tracked_queue_total += next_remaining - previous_remaining
-	tracked_queue_by_faction[faction_id] = next_remaining
+	tracked_queue_by_entity[entity_id] = next_remaining
 
 func _register_active_bullet(bullet) -> void:
 	if bullet == null or not is_instance_valid(bullet):

@@ -1,0 +1,219 @@
+extends RefCounted
+class_name FortressTerrain
+
+# Independent candidate derived from #68. All geometry is board-local.
+# Wall IDs are fixed by layout; destroying one must never renumber another.
+# This module owns walls only, not the owner grid or projectile state.
+const WALL_HEALTH: int = 3
+const CONTACT_OFFSET: float = 0.01
+const MAX_REFLECTIONS: int = 4
+const NEUTRAL_OWNER: int = -1
+
+var _grid_size: int
+var _cell_size: int
+var _breakable: bool
+var _origins: Array[Vector2i] = []
+var _rects: Array[Rect2] = []
+var _health: Array[int] = []
+
+
+func _init(grid_size: int, cell_size: int, walls_breakable: bool = false) -> void:
+	_grid_size = grid_size
+	_cell_size = cell_size
+	_breakable = walls_breakable
+	# The six supported layouts use the same four 2x2 walls as #68.
+	if not grid_size in [10, 20, 30, 40, 50, 60] or cell_size < 1 or cell_size > 1024:
+		return
+	var center: int = grid_size >> 1
+	var gap: int = clampi(ceili(28.0 / float(cell_size)), 2, center - 2)
+	for x in [center - gap - 2, center + gap]:
+		for y in [center - gap - 2, center + gap]:
+			_origins.append(Vector2i(x, y))
+			_rects.append(Rect2(x * cell_size, y * cell_size, 2 * cell_size, 2 * cell_size))
+			_health.append(WALL_HEALTH)
+
+
+func is_valid_layout() -> bool:
+	return _rects.size() == 4
+
+
+func wall_rect(wall_id: int) -> Rect2:
+	if wall_id < 1 or wall_id > _rects.size():
+		return Rect2()
+	return _rects[wall_id - 1]
+
+
+func wall_hp(wall_id: int) -> int:
+	if wall_id < 1 or wall_id > _health.size():
+		return -1
+	return _health[wall_id - 1]
+
+
+func active_wall_ids() -> Array[int]:
+	var ids: Array[int] = []
+	for index in range(_health.size()):
+		if _health[index] > 0:
+			ids.append(index + 1)
+	return ids
+
+
+func _wall_cells(wall_id: int) -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	var origin: Vector2i = _origins[wall_id - 1]
+	for dx in range(2):
+		for dy in range(2):
+			cells.append(origin + Vector2i(dx, dy))
+	return cells
+
+
+func blocked_cells() -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	for wall_id in active_wall_ids():
+		cells.append_array(_wall_cells(wall_id))
+	return cells
+
+
+func claimable_cell_count() -> int:
+	return _grid_size * _grid_size - active_wall_ids().size() * 4 if is_valid_layout() else 0
+
+
+func damage_wall(wall_id: int, damage: int) -> Dictionary:
+	if not _breakable or wall_hp(wall_id) <= 0 or damage <= 0:
+		return {"ok": false, "opened": []}
+	var hp: int = maxi(0, wall_hp(wall_id) - mini(damage, wall_hp(wall_id)))
+	_health[wall_id - 1] = hp
+	# Caller must atomically mark these newly claimable cells neutral and
+	# refresh score counts. No owner state lives in this terrain module.
+	return {"ok": true, "hp": hp, "opened": _wall_cells(wall_id) if hp == 0 else []}
+
+
+func export_wall_health() -> Array[int]:
+	return _health.duplicate()
+
+
+func restore_wall_health(values: Array) -> bool:
+	# Runtime state transfer only; full game save schema belongs to G2/G6.
+	if not is_valid_layout() or values.size() != _health.size():
+		return false
+	var candidate: Array[int] = []
+	for hp in values:
+		if not hp is int or hp < 0 or hp > WALL_HEALTH or (not _breakable and hp != WALL_HEALTH):
+			return false
+		candidate.append(hp)
+	_health = candidate
+	return true
+
+
+func territory_summary(owners: Array) -> Dictionary:
+	# No cached counts here: independent oracle for future Battlefield/HUD tests.
+	# Intentionally validates the input without clamping an invalid owner to blue.
+	if not is_valid_layout() or owners.size() != _grid_size:
+		return {"ok": false}
+	var blocked: Dictionary = {}
+	for cell in blocked_cells():
+		blocked[cell] = true
+	var counts: Array[int] = [0, 0, 0, 0]
+	var neutral: int = 0
+	for x in range(_grid_size):
+		var column = owners[x]
+		if not column is Array or column.size() != _grid_size:
+			return {"ok": false}
+		for y in range(_grid_size):
+			var owner = column[y]
+			if not owner is int or owner < NEUTRAL_OWNER or owner > 3:
+				return {"ok": false}
+			if blocked.has(Vector2i(x, y)):
+				continue
+			if owner == NEUTRAL_OWNER:
+				neutral += 1
+			else:
+				counts[owner] += 1
+	return {"ok": true, "counts": counts, "neutral": neutral, "claimable": claimable_cell_count()}
+
+
+func has_turret_clearance(position: Vector2, distance: float) -> bool:
+	if not is_valid_layout() or not position.is_finite() or not is_finite(distance) or distance < 0.0:
+		return false
+	for wall_id in active_wall_ids():
+		var wall: Rect2 = wall_rect(wall_id)
+		var nearest: Vector2 = position.clamp(wall.position, wall.end)
+		if nearest.distance_squared_to(position) <= distance * distance:
+			return false
+	return true
+
+
+func first_contact(start: Vector2, movement: Vector2) -> Dictionary:
+	# Point sweep as in the #68 prototype. Projectile radius and board-edge
+	# reflection are separate integration decisions, not silently added here.
+	if not is_valid_layout() or not start.is_finite() or not movement.is_finite():
+		return {"ok": false, "error": "invalid sweep"}
+	var best: float = INF
+	var hit_id: int = 0
+	var normal: Vector2 = Vector2.ZERO
+	for wall_id in active_wall_ids():
+		var wall: Rect2 = wall_rect(wall_id)
+		if start.x > wall.position.x and start.x < wall.end.x and start.y > wall.position.y and start.y < wall.end.y:
+			return {"ok": false, "error": "start inside active wall"}
+		if movement == Vector2.ZERO:
+			continue
+		var entry: Vector3 = _wall_entry(start, movement, wall)
+		# IDs are ascending; equal fractions retain the lower ID.
+		if entry.x < best:
+			best = entry.x
+			hit_id = wall_id
+			normal = Vector2(entry.y, entry.z)
+	return {"ok": true, "wall_id": hit_id, "fraction": best, "normal": normal}
+
+
+func reflect_motion(start: Vector2, movement: Vector2) -> Dictionary:
+	var position: Vector2 = start
+	var remaining: Vector2 = movement
+	var heading: Vector2 = movement.normalized()
+	var segments: Array = []
+	var contacts: Array[int] = []
+	for attempt in range(MAX_REFLECTIONS + 1):
+		var contact: Dictionary = first_contact(position, remaining)
+		if not contact.get("ok", false):
+			return contact
+		if int(contact["wall_id"]) == 0:
+			if remaining != Vector2.ZERO:
+				segments.append([position, position + remaining])
+			return {"ok": true, "position": position + remaining, "heading": heading, "segments": segments, "contacts": contacts, "truncated": false}
+		if attempt == MAX_REFLECTIONS:
+			# Report the dropped motion explicitly instead of tunneling.
+			return {"ok": true, "position": position, "heading": heading, "segments": segments, "contacts": contacts, "truncated": true}
+		var impact: Vector2 = position + remaining * float(contact["fraction"])
+		segments.append([position, impact])
+		contacts.append(int(contact["wall_id"]))
+		var normal: Vector2 = contact["normal"]
+		var flip := Vector2(-1.0 if normal.x != 0.0 else 1.0, -1.0 if normal.y != 0.0 else 1.0)
+		position = impact + normal * CONTACT_OFFSET
+		remaining *= flip * (1.0 - float(contact["fraction"]))
+		heading *= flip
+	return {"ok": false, "error": "unreachable reflection state"}
+
+
+func _wall_entry(start: Vector2, movement: Vector2, wall: Rect2) -> Vector3:
+	var entry: float = -INF
+	var exit: float = INF
+	var normal: Vector2 = Vector2.ZERO
+	for axis in range(2):
+		if movement[axis] == 0.0:
+			# A trajectory tangent to the face does not enter wall interior.
+			if start[axis] <= wall.position[axis] or start[axis] >= wall.end[axis]:
+				return Vector3(INF, 0, 0)
+			continue
+		var first: float = (wall.position[axis] - start[axis]) / movement[axis]
+		var second: float = (wall.end[axis] - start[axis]) / movement[axis]
+		var axis_entry: float = minf(first, second)
+		exit = minf(exit, maxf(first, second))
+		if axis_entry > entry:
+			entry = axis_entry
+			normal = Vector2.ZERO
+			normal[axis] = -signf(movement[axis])
+		elif axis_entry == entry:
+			normal[axis] = -signf(movement[axis])
+	# A departing boundary (exit == 0) and a corner graze are not an entry.
+	if entry < 0.0 or entry > 1.0 or entry >= exit:
+		return Vector3(INF, 0, 0)
+	return Vector3(entry, normal.x, normal.y)

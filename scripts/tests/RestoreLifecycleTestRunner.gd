@@ -40,6 +40,9 @@ func _run() -> void:
 
 	await _test_event_presentation_resume()
 	_cleanup_all()
+
+	await _test_multi_turret_lab()
+	_cleanup_all()
 	await _flush(8)
 
 	_assert.report("RestoreLifecycleTest")
@@ -88,6 +91,18 @@ func _add_and_start(main: Node2D, grid_size: int = 20) -> void:
 func _flush(frames: int = 3) -> void:
 	for i in range(frames):
 		await process_frame
+
+
+func _check_classic_turret_bindings(main: Node2D, label: String) -> void:
+	var roster: TurretRoster = main.runtime.turret_roster
+	_assert.that(roster != null, "%s: real match binds turret roster" % label)
+	if roster == null:
+		return
+	_assert.eq(roster.next_id(), 5, "%s: next entity ID follows four classic IDs" % label)
+	for faction_id in range(4):
+		var turret = main.runtime.turrets.get(faction_id)
+		_assert.that(is_instance_valid(turret) and roster.entity(faction_id + 1) == turret, "%s: faction %d maps to stable entity" % [label, faction_id])
+	_assert.eq(roster.live_factions(), [0, 1, 2, 3], "%s: all four factions initially live" % label)
 
 
 func _spawn_bullets(main: Node2D, count: int) -> void:
@@ -211,6 +226,7 @@ func _test_multi_batch_cross_quality() -> void:
 	var saved: Dictionary = await _make_saved_battle(main, 6000)
 	var saved_map: Dictionary = _states_by_serial(saved["states"])
 	_assert.eq(saved_map.size(), 6000, "saved state count is 6000")
+	_check_classic_turret_bindings(main, "before save exit")
 
 	main._save_and_exit_to_menu()
 	await _flush()
@@ -218,6 +234,7 @@ func _test_multi_batch_cross_quality() -> void:
 
 	_assert.that(bool(main._restore_barrier_active), "continue starts in RESTORING")
 	_assert.eq(int(main.bullet_restore_queue.pending_count()), 6000, "all 6000 states are queued before the first batch")
+	_check_classic_turret_bindings(main, "restoring")
 	_assert.eq(int(main.restore_bullets_created), 0, "no bullet exists before the first restore frame")
 	_assert.that(main.is_simulation_frozen(), "simulation is frozen at RESTORING")
 
@@ -229,6 +246,7 @@ func _test_multi_batch_cross_quality() -> void:
 	_assert.eq(int(release.get("created", 0)), 6000, "every saved bullet was created through the queue")
 	_assert.gte(int(release.get("batches", 0)), 3, "restore crossed at least three batches")
 	_assert.that(not bool(main.is_simulation_frozen()), "barrier released after the final batch")
+	_check_classic_turret_bindings(main, "after barrier release")
 
 	var pool = main.runtime.bullet_pool
 	_assert.eq(int(pool.get_active_count()), 6000, "active bullet count is 6000 before the first tick")
@@ -367,6 +385,7 @@ func _test_restore_interruptions() -> void:
 	_assert.eq(_file_bytes(SAVE_PATH), bytes_before, "incomplete restore did not overwrite the valid save")
 	_assert.that(not bool(main._restore_barrier_active), "exit clears the barrier")
 	_assert.that(main.runtime.battlefield == null, "exit frees the restoring match")
+	_assert.that(main.runtime.turret_roster == null, "exit clears turret identity bindings")
 	_assert.that(not main.is_simulation_frozen(), "menu is not frozen by the stale barrier")
 	var status_label = main.menu_status_label
 	_assert.that(status_label != null and is_instance_valid(status_label) and str(status_label.text).contains("恢复"),
@@ -388,6 +407,7 @@ func _test_restore_interruptions() -> void:
 	_assert.eq(int(main.game_layer.process_mode), int(Node.PROCESS_MODE_PAUSABLE), "new layer runs PAUSABLE, not DISABLED")
 	await _flush(3)
 	_assert.that(main.game_elapsed_time > 0.0, "new match after restart advances normally")
+	_check_classic_turret_bindings(main, "new world after interrupted restore")
 
 	Fixtures.cleanup_node(main)
 	await _flush()
@@ -541,5 +561,91 @@ func _test_event_presentation_resume() -> void:
 	_assert.that(main.game_elapsed_time > elapsed_before, "simulation is not blocked after the event")
 	_assert.that(float(ec2.next_event_time_left) > 0.0, "no duplicate event was scheduled immediately")
 
+	Fixtures.cleanup_node(main)
+	await _flush()
+
+
+# G2-B2: run the real Main lab entry in the isolated runner profile.
+func _test_multi_turret_lab() -> void:
+	var main: Node2D = _make_main()
+	await _add_and_start(main, 20)
+	var original_save: Dictionary = main._save_game_progress()
+	_assert.that(bool(original_save.get("ok", false)), "classic save exists before lab")
+	_assert.that(bool(main._save_game_progress().get("ok", false)), "second classic save creates backup")
+	var bytes_before: String = _file_bytes(SAVE_PATH)
+	var backup_before: String = _file_bytes(SAVE_PATH + ".bak")
+	_assert.that(not bytes_before.is_empty() and not backup_before.is_empty(), "classic slot and backup bytes available")
+	_assert.that(not main.start_multi_turret_lab(10), "lab rejects overlapping small layout")
+	_assert.that(main.start_multi_turret_lab(20), "real Main multi-turret lab starts")
+	var roster: TurretRoster = main.runtime.turret_roster
+	var pool: BulletPool = main.runtime.bullet_pool
+	_assert.eq(main.runtime.combat_turrets.size(), 8, "four primaries and four auxiliaries")
+	_assert.eq(roster.next_id(), 9, "eight stable identities")
+	_assert.eq(roster.live_ids(0), [1, 5], "blue entity membership")
+	_assert.eq(_file_bytes(SAVE_PATH), bytes_before, "opening lab did not delete classic slot")
+	var primary: Turret = roster.entity(1)
+	var auxiliary: Turret = roster.entity(5)
+	var chamber: ControlChamber = main.runtime.chambers[0]
+	var enemy_aux: Turret = roster.entity(6)
+	_assert.that(primary != null and auxiliary != null and enemy_aux != null, "actual turret nodes present")
+	if primary == null or auxiliary == null or enemy_aux == null:
+		Fixtures.cleanup_node(main)
+		await _flush()
+		return
+	_assert.eq(auxiliary.max_health, ceili(float(primary.max_health) / 2.0), "auxiliary half health prototype")
+	_assert.that(auxiliary.sweep_random != primary.sweep_random, "independent sweep stream")
+	_assert.that(auxiliary.all_turrets.has(8) and primary.all_turrets.has(8), "shared live entity target map")
+	chamber.chamber_state.pending_count = 10
+	chamber.pending_count = 10
+	chamber._on_right_gate(chamber.balls[0])
+	_assert.that(chamber.linked_turret == primary and primary.burst_remaining == 10 and auxiliary.burst_remaining == 0, "first batch goes to primary")
+	main._on_chamber_release_requested(0, 99, chamber)
+	_assert.eq(primary.burst_remaining, 10, "duplicate release does not add a burst")
+	_assert.eq(pool.get_tracked_queue_total(), 10, "one queue after duplicate release")
+	primary.cancel_burst()
+	chamber.chamber_state.pending_count = 7
+	chamber.pending_count = 7
+	chamber._on_right_gate(chamber.balls[0])
+	_assert.that(chamber.linked_turret == auxiliary and auxiliary.burst_remaining == 7, "second batch goes to auxiliary")
+	primary.burst_progress.emit(0, 3)
+	primary.burst_lock_changed.emit(0, false)
+	_assert.that(chamber.is_locked and chamber.locked_remaining == 7, "inactive primary progress and unlock cannot alter active chamber")
+	primary.burst_progress.emit(0, 0)
+	primary.take_damage(primary.health)
+	_assert.that(not chamber.is_damaged and chamber.linked_turret == auxiliary and chamber.is_locked, "primary destroyed during auxiliary burst leaves chamber intact")
+	_assert.that(main.runtime.turrets[0] == auxiliary and not main.is_game_over, "living representative survives for event and HUD")
+	_assert.that(main.runtime.event_controller.turrets[0] == auxiliary, "event controller observes living representative")
+	auxiliary._physics_process(MatchClock.STEP_SECONDS)
+	_assert.that(pool.get_active_count() > 0 and auxiliary.burst_remaining < 7, "auxiliary really fires after primary dies")
+	auxiliary.cancel_burst()
+	chamber.chamber_state.pending_count = 4
+	chamber.pending_count = 4
+	chamber._on_right_gate(chamber.balls[0])
+	_assert.that(chamber.linked_turret == auxiliary and auxiliary.burst_remaining == 4, "survivor receives future batches")
+	auxiliary.take_damage(auxiliary.health)
+	_assert.that(chamber.is_damaged and roster.live_ids(0).is_empty(), "last entity destroyed eliminates blue")
+	var red_chamber: ControlChamber = main.runtime.chambers[1]
+	var red_primary: Turret = roster.entity(2)
+	main._on_chamber_release_requested(1, 5, red_chamber)
+	red_primary.take_damage(red_primary.health)
+	_assert.that(not red_chamber.is_damaged and not red_chamber.is_locked and red_chamber.linked_turret == enemy_aux, "active primary death unlocks and relinks surviving chamber")
+	_assert.eq(enemy_aux.burst_remaining, 0, "destroyed queue not duplicated or silently transferred")
+	main._on_chamber_release_requested(1, 5, red_chamber)
+	_assert.eq(enemy_aux.burst_remaining, 5, "next red batch goes to survivor")
+	main._on_chamber_release_requested(2, 6, main.runtime.chambers[2])
+	main._finish_with_winner(3, "lab test")
+	for turret in main.runtime.combat_turrets.values():
+		_assert.eq(int(turret.burst_remaining), 0, "terminal state clears every entity queue")
+	_assert.eq(pool.get_tracked_queue_total(), 0, "terminal state clears aggregate queue")
+	var rejected: Dictionary = main._save_game_progress()
+	_assert.that(not bool(rejected.get("ok", true)), "lab save explicitly rejected")
+	main._save_and_exit_to_menu()
+	await _flush()
+	_assert.eq(_file_bytes(SAVE_PATH), bytes_before, "lab exit preserves classic slot bytes")
+	_assert.eq(_file_bytes(SAVE_PATH + ".bak"), backup_before, "lab exit preserves backup bytes")
+	_assert.that(not main.runtime.multi_turret_lab and main.runtime.combat_turrets.is_empty(), "lab state cleared on exit")
+	_continue_from_menu(main, GameConfig.QUALITY_MEDIUM)
+	await _wait_for_restore(main)
+	_assert.that(not main.runtime.multi_turret_lab and main.runtime.turret_roster.next_id() == 5, "classic continue has only four original entities")
 	Fixtures.cleanup_node(main)
 	await _flush()

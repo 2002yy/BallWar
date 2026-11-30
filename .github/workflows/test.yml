@@ -67,6 +67,10 @@ jobs:
               SmokeTestRunner.gd
               ChamberV033TestRunner.gd
               MatchRandomTestRunner.gd
+              FireLedgerTestRunner.gd
+              TurretIdentityTestRunner.gd
+              FortressTerrainTestRunner.gd
+              ResourceAccountsTestRunner.gd
               BulletStepOrderTestRunner.gd
               StartMenuSceneTestRunner.gd
               GameHUDSceneTestRunner.gd
