@@ -249,6 +249,13 @@ func _sync_bodies() -> void:
 			_upload_body_layer(layer, items, count)
 		body_instances += count
 
+	# A bucket that went empty must stop drawing: otherwise the last instance
+	# buffer of that faction/tier keeps rendering after its bullets are gone.
+	for layer in _body_layers:
+		if layer != null and layer.count <= 0:
+			layer.mm.visible_instance_count = 0
+			layer.mmi.visible = false
+
 	draw_calls_estimate = _count_visible_body_layers()
 	if mode == MODE_BATCH_TRAIL:
 		draw_calls_estimate += (1 if trail_dot_instances > 0 else 0) + (1 if trail_line_instances > 0 else 0)
