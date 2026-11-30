@@ -38,5 +38,7 @@ common/physics_ticks_per_second=60
 
 [rendering]
 
-renderer/rendering_method="gl_compatibility"
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="gl_compatibility"
+rendering_device/driver.windows="vulkan"
 textures/vram_compression/import_etc2_astc=true
