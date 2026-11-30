@@ -56,6 +56,25 @@ theme_override_colors/font_color = Color(0.88, 0.92, 1, 1)
 theme_override_font_sizes/font_size = 14
 button_pressed = true
 
+[node name="VsyncCheck" type="CheckButton" parent="PanelMargin/MainVBox"]
+text = "垂直同步"
+theme_override_colors/font_color = Color(0.88, 0.92, 1, 1)
+theme_override_font_sizes/font_size = 14
+button_pressed = true
+
+[node name="FpsLimitRow" type="HBoxContainer" parent="PanelMargin/MainVBox"]
+theme_override_constants/separation = 6
+
+[node name="FpsLimitLabel" type="Label" parent="PanelMargin/MainVBox/FpsLimitRow"]
+custom_minimum_size = Vector2(64, 0)
+text = "帧率上限"
+theme_override_colors/font_color = Color(0.88, 0.92, 1, 1)
+theme_override_font_sizes/font_size = 12
+
+[node name="FpsLimitOption" type="OptionButton" parent="PanelMargin/MainVBox/FpsLimitRow"]
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 12
+
 [node name="VolumeTitle" type="Label" parent="PanelMargin/MainVBox"]
 text = "音量"
 theme_override_colors/font_color = Color(1, 0.95, 0.72, 1)

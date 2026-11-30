@@ -180,6 +180,15 @@ func _run() -> void:
 	for i in 8:
 		await process_frame
 
+	# Main._ready 会应用玩家的帧率/垂直同步设置（默认 60 + vsync）。性能采集必须
+	# 在它之后重新覆盖，否则 CAPTURE_NO_VSYNC 会被默认设置顶掉、帧时间被 60 钉住。
+	if _env_string("CAPTURE_NO_VSYNC", "") == "1":
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		Engine.max_fps = 0
+	var capture_max_fps: int = _env_int("CAPTURE_MAX_FPS", -1)
+	if capture_max_fps >= 0:
+		Engine.max_fps = capture_max_fps
+
 	if _save_phase != "":
 		await _run_save_restore()
 		_finish()
