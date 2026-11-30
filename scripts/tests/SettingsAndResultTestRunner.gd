@@ -123,6 +123,11 @@ func _test_frame_rate_settings(t: TestAssert) -> void:
 	t.eq(int(PlayerSettingsStore.sanitize_settings({"fps_limit": -1})["fps_limit"]), 60, "negative fps falls back to 60")
 	t.eq(int(PlayerSettingsStore.sanitize_settings({"fps_limit": "abc"})["fps_limit"]), 60, "non-numeric fps falls back to 60")
 	t.eq(int(PlayerSettingsStore.sanitize_settings({"fps_limit": "0"})["fps_limit"]), 0, "string 0 accepted as unlimited")
+	for invalid in [-0.5, 0.5, 120.9, 60.9, INF, NAN, true, "0junk", "120fps", ""]:
+		t.eq(DisplaySettings.normalize_fps(invalid), 60, "invalid fps never truncates to an allowed cap")
+		t.eq(int(PlayerSettingsStore.sanitize_settings({"fps_limit": invalid})["fps_limit"]), 60, "stored fps uses same validation")
+	t.eq(DisplaySettings.normalize_fps(120.0), 120, "integral JSON float accepted")
+	t.eq(DisplaySettings.normalize_fps(" 120 "), 120, "string cap uses same validation")
 
 	t.that(DisplaySettings.apply({"fps_limit": 120, "vsync_enabled": false}, true), "display settings apply")
 	t.eq(Engine.max_fps, 120, "apply sets Engine.max_fps=120")
@@ -135,6 +140,12 @@ func _test_frame_rate_settings(t: TestAssert) -> void:
 	OS.set_environment("BALLWAR_FPS_LIMIT", "60")
 	DisplaySettings.apply({"fps_limit": 120}, false)
 	t.eq(Engine.max_fps, 60, "BALLWAR_FPS_LIMIT overrides saved fps on headless")
+	OS.set_environment("BALLWAR_FPS_LIMIT", "abc")
+	DisplaySettings.apply({"fps_limit": 120}, false)
+	t.eq(Engine.max_fps, 60, "invalid environment cap cannot become unlimited")
+	OS.set_environment("BALLWAR_FPS_LIMIT", "0")
+	DisplaySettings.apply({"fps_limit": 120}, false)
+	t.eq(Engine.max_fps, 0, "explicit environment 0 still selects unlimited")
 	OS.set_environment("BALLWAR_FPS_LIMIT", "")
 	Engine.max_fps = original_fps
 

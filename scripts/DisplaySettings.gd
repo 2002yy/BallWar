@@ -15,10 +15,21 @@ const ALLOWED_FPS: Array[int] = [60, 120, 0]
 
 
 static func normalize_fps(value) -> int:
-	var n: int = FPS_DEFAULT
-	if value is int or value is float:
-		n = int(value)
-	return n if ALLOWED_FPS.has(n) else FPS_DEFAULT
+	# JSON may supply integral floats. Never truncate a fractional or
+	# malformed value to 0, which would accidentally remove the frame cap.
+	if value is int:
+		return value if ALLOWED_FPS.has(value) else FPS_DEFAULT
+	if value is float:
+		if is_finite(value):
+			for allowed in ALLOWED_FPS:
+				if value == float(allowed):
+					return allowed
+	elif value is String:
+		var normalized: String = value.strip_edges()
+		for allowed in ALLOWED_FPS:
+			if normalized == str(allowed):
+				return allowed
+	return FPS_DEFAULT
 
 
 static func fps_from_settings(settings: Dictionary) -> int:
@@ -35,7 +46,7 @@ static func apply(settings: Dictionary, force: bool = false) -> bool:
 	var vsync_enabled: bool = vsync_from_settings(settings)
 	var env_fps: String = OS.get_environment("BALLWAR_FPS_LIMIT").strip_edges()
 	if not env_fps.is_empty():
-		fps = normalize_fps(int(env_fps))
+		fps = normalize_fps(env_fps)
 	var env_vsync: String = OS.get_environment("BALLWAR_VSYNC").strip_edges()
 	if not env_vsync.is_empty():
 		vsync_enabled = env_vsync != "0"
@@ -44,8 +55,12 @@ static func apply(settings: Dictionary, force: bool = false) -> bool:
 	if headless and not force and env_fps.is_empty():
 		return false
 
-	Engine.max_fps = fps
+	if Engine.max_fps != fps:
+		Engine.max_fps = fps
 	if not headless:
-		DisplayServer.window_set_vsync_mode(
-			DisplayServer.VSYNC_ENABLED if vsync_enabled else DisplayServer.VSYNC_DISABLED)
+		var mode := DisplayServer.VSYNC_ENABLED if vsync_enabled else DisplayServer.VSYNC_DISABLED
+		# Audio slider and other settings signals also reach this method;
+		# avoid requesting a new swapchain mode when nothing has changed.
+		if DisplayServer.window_get_vsync_mode() != mode:
+			DisplayServer.window_set_vsync_mode(mode)
 	return true
