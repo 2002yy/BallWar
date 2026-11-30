@@ -19,6 +19,8 @@ func _run() -> void:
 	await _test_settings_persistence(t)
 	_test_atomic_settings_replacement(t)
 	await _flush()
+	await _test_frame_rate_settings(t)
+	await _flush()
 	await _test_performance_toggle(t)
 	await _flush()
 	await _test_event_log_toggle(t)
@@ -84,6 +86,78 @@ func _test_atomic_settings_replacement(t: TestAssert) -> void:
 		DirAccess.remove_absolute(absolute_temp)
 
 	DirAccess.remove_absolute(absolute_path)
+
+
+# === P1b: Frame-rate limit and vsync persistence / application ===
+func _test_frame_rate_settings(t: TestAssert) -> void:
+	print("  [P1b] frame-rate limit and vsync")
+	var original_fps: int = Engine.max_fps
+	var original_physics: int = Engine.physics_ticks_per_second
+	_cleanup_settings_file()
+
+	# 旧版本设置文件没有新字段：必须落回默认值，而不是丢弃整个文件。
+	var legacy: Dictionary = {
+		"show_performance_info": false,
+		"low_effect_mode": true,
+		"show_event_log": false,
+		"master_volume": 0.5,
+		"sfx_volume": 0.5,
+		"music_volume": 0.5,
+	}
+	var file := FileAccess.open("user://player_settings.json", FileAccess.WRITE)
+	file.store_string(JSON.stringify(legacy))
+	file.close()
+	var loaded := PlayerSettingsStore.load_settings()
+	t.eq(int(loaded["fps_limit"]), 60, "legacy settings default fps_limit=60")
+	t.eq(bool(loaded["vsync_enabled"]), true, "legacy settings default vsync=on")
+
+	var prefs := PlayerSettingsStore.default_settings()
+	prefs["fps_limit"] = 120
+	prefs["vsync_enabled"] = false
+	PlayerSettingsStore.save_settings(prefs)
+	var back := PlayerSettingsStore.load_settings()
+	t.eq(int(back["fps_limit"]), 120, "persist fps_limit=120")
+	t.eq(bool(back["vsync_enabled"]), false, "persist vsync=off")
+
+	t.eq(int(PlayerSettingsStore.sanitize_settings({"fps_limit": 999})["fps_limit"]), 60, "invalid fps falls back to 60")
+	t.eq(int(PlayerSettingsStore.sanitize_settings({"fps_limit": -1})["fps_limit"]), 60, "negative fps falls back to 60")
+	t.eq(int(PlayerSettingsStore.sanitize_settings({"fps_limit": "abc"})["fps_limit"]), 60, "non-numeric fps falls back to 60")
+	t.eq(int(PlayerSettingsStore.sanitize_settings({"fps_limit": "0"})["fps_limit"]), 0, "string 0 accepted as unlimited")
+
+	t.that(DisplaySettings.apply({"fps_limit": 120, "vsync_enabled": false}, true), "display settings apply")
+	t.eq(Engine.max_fps, 120, "apply sets Engine.max_fps=120")
+	t.eq(Engine.physics_ticks_per_second, original_physics, "apply keeps physics at 60Hz")
+	DisplaySettings.apply({"fps_limit": 0}, true)
+	t.eq(Engine.max_fps, 0, "apply supports unlimited")
+	t.eq(Engine.physics_ticks_per_second, original_physics, "unlimited does not change physics")
+
+	# 无头探针按指定帧率跑时用环境变量覆盖（determinism 三档验证依赖它）。
+	OS.set_environment("BALLWAR_FPS_LIMIT", "60")
+	DisplaySettings.apply({"fps_limit": 120}, false)
+	t.eq(Engine.max_fps, 60, "BALLWAR_FPS_LIMIT overrides saved fps on headless")
+	OS.set_environment("BALLWAR_FPS_LIMIT", "")
+	Engine.max_fps = original_fps
+
+	var prefs2 := PlayerSettingsStore.default_settings()
+	prefs2["fps_limit"] = 120
+	PlayerSettingsStore.save_settings(prefs2)
+	var panel = SettingsScene.instantiate()
+	get_root().add_child(panel)
+	await process_frame
+	var option: OptionButton = panel.get_node("PanelMargin/MainVBox/FpsLimitRow/FpsLimitOption")
+	var vsync_cb: CheckButton = panel.get_node("PanelMargin/MainVBox/VsyncCheck")
+	t.eq(option.item_count, 3, "fps option has three choices")
+	t.that(option.get_item_id(option.selected) == 120, "panel selects saved 120")
+	t.that(vsync_cb.button_pressed, "panel reflects default vsync=on")
+	option.select(2)
+	option.item_selected.emit(2)
+	vsync_cb.button_pressed = false
+	await process_frame
+	var after_panel := PlayerSettingsStore.load_settings()
+	t.eq(int(after_panel["fps_limit"]), 0, "panel choice persists unlimited")
+	t.eq(bool(after_panel["vsync_enabled"]), false, "panel vsync toggle persists")
+	panel.queue_free()
+	await process_frame
 
 
 # === P1: Settings persistence ===

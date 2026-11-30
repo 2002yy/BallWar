@@ -247,6 +247,7 @@ func _ready() -> void:
 	_view_size = _resolve_view_size()
 	is_mobile_layout = _detect_mobile_layout()
 	player_settings = PlayerSettingsStore.load_settings()
+	DisplaySettings.apply(player_settings)
 	presentation_events = PresentationEventsScript.new()
 	audio_manager = AudioManagerScript.new()
 	audio_manager.name = "AudioManager"
@@ -799,6 +800,7 @@ func _on_player_settings_changed(settings: Dictionary) -> void:
 	# through, so a restart is not needed for any of these.
 	_apply_audio_settings()
 	_apply_performance_setting()
+	DisplaySettings.apply(player_settings)
 	if event_log_changed:
 		_apply_event_log_setting()
 

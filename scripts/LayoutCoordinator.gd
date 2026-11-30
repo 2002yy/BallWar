@@ -257,10 +257,10 @@ static func _calculate_hud_positions(
 		)
 	)
 
-	# Tall enough for the three volume rows added in A4. The panel hangs below the
-	# exit button, so the size is bounded by the viewport height rather than by a
-	# fixed constant.
-	var settings_panel_size: Vector2 = Vector2(278.0, 236.0) if is_mobile else Vector2(300.0, 244.0)
+	# Tall enough for the three volume rows added in A4 plus the P4.2 frame-rate
+	# and vsync rows. The panel hangs below the exit button, so the size is
+	# bounded by the viewport height rather than by a fixed constant.
+	var settings_panel_size: Vector2 = Vector2(278.0, 336.0) if is_mobile else Vector2(300.0, 344.0)
 	var exit_button_pos: Vector2 = side_button_positions.get("exit", Vector2.ZERO)
 	var settings_panel_x: float = clampf(
 		exit_button_pos.x - settings_panel_size.x + side_button_size.x,

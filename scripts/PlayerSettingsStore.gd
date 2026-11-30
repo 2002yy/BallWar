@@ -8,6 +8,8 @@ static func default_settings() -> Dictionary:
 		"show_performance_info": OS.is_debug_build(),
 		"low_effect_mode": false,
 		"show_event_log": true,
+		"fps_limit": 60,
+		"vsync_enabled": true,
 		"master_volume": 0.7,
 		"sfx_volume": 0.55,
 		"music_volume": 0.6,
@@ -58,10 +60,23 @@ static func sanitize_settings(settings: Dictionary) -> Dictionary:
 		"show_performance_info": _coerce_bool(settings.get("show_performance_info", defaults["show_performance_info"]), bool(defaults["show_performance_info"])),
 		"low_effect_mode": _coerce_bool(settings.get("low_effect_mode", defaults["low_effect_mode"]), bool(defaults["low_effect_mode"])),
 		"show_event_log": _coerce_bool(settings.get("show_event_log", defaults["show_event_log"]), bool(defaults["show_event_log"])),
+		"fps_limit": _coerce_fps(settings.get("fps_limit", defaults["fps_limit"]), int(defaults["fps_limit"])),
+		"vsync_enabled": _coerce_bool(settings.get("vsync_enabled", defaults["vsync_enabled"]), bool(defaults["vsync_enabled"])),
 		"master_volume": _coerce_unit(settings.get("master_volume", defaults["master_volume"]), float(defaults["master_volume"])),
 		"sfx_volume": _coerce_unit(settings.get("sfx_volume", defaults["sfx_volume"]), float(defaults["sfx_volume"])),
 		"music_volume": _coerce_unit(settings.get("music_volume", defaults["music_volume"]), float(defaults["music_volume"])),
 	}
+
+
+static func _coerce_fps(value, default_value: int) -> int:
+	var n: int = default_value
+	if value is int or value is float:
+		n = int(value)
+	elif value is String:
+		var normalized: String = value.strip_edges()
+		if normalized.is_valid_int():
+			n = int(normalized)
+	return n if [60, 120, 0].has(n) else default_value
 
 
 static func _coerce_unit(value, default_value: float) -> float:
