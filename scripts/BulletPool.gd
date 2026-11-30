@@ -14,6 +14,22 @@ var controlled_mode: bool = true
 var step_calls: int = 0
 const STEP_ORDER_COMPACT_HOLES: int = 64
 var peak_active_count: int = 0
+# P4.3 profiling instrumentation. Off by default; nothing here feeds rules.
+var last_step_usec: int = 0
+var record_step_times: bool = false
+var step_times_usec: PackedInt32Array = PackedInt32Array()
+var profile_enabled: bool = false
+var prof_loop_usec: int = 0
+var prof_tick_usec: int = 0
+var prof_lifetime_usec: int = 0
+var prof_move_usec: int = 0
+var prof_trail_usec: int = 0
+var prof_turret_usec: int = 0
+var prof_cell_usec: int = 0
+# P4.3 experiment: contiguous position array written during the existing step.
+var render_array_enabled: bool = false
+var render_positions: PackedVector2Array = PackedVector2Array()
+var render_factions: PackedInt32Array = PackedInt32Array()
 var visual_pressure_update_timer: float = 0.0
 var trail_layer
 var tracked_turrets: Dictionary = {}
@@ -146,16 +162,37 @@ func _physics_process(_delta: float) -> void:
 # 同一物理帧内生成的炮弹从下一帧才开始推进，避免“谁先被树调用”的隐式差异。
 func step_controlled(delta: float) -> void:
 	step_calls += 1
+	var step_started: int = Time.get_ticks_usec()
+	var loop_usec: int = 0
 	var frame: int = Engine.get_physics_frames()
+	if profile_enabled:
+		prof_loop_usec = 0
+		prof_tick_usec = 0
+		prof_lifetime_usec = 0
+		prof_move_usec = 0
+		prof_trail_usec = 0
+		prof_turret_usec = 0
+		prof_cell_usec = 0
 	for index in range(step_order.size()):
 		var bullet = step_order[index]
 		if bullet == null or not is_instance_valid(bullet) or not bullet.is_active:
 			continue
 		if bullet.spawn_frame == frame:
 			continue
+		if profile_enabled:
+			loop_usec = Time.get_ticks_usec()
 		bullet.step_tick(delta)
+		if profile_enabled:
+			prof_tick_usec += Time.get_ticks_usec() - loop_usec
 	if step_holes > STEP_ORDER_COMPACT_HOLES:
 		_compact_step_order()
+	last_step_usec = Time.get_ticks_usec() - step_started
+	if profile_enabled:
+		prof_loop_usec = last_step_usec - prof_tick_usec
+		if prof_loop_usec < 0:
+			prof_loop_usec = 0
+	if record_step_times and step_times_usec.size() < 8192:
+		step_times_usec.append(last_step_usec)
 
 
 func set_controlled_mode(value: bool) -> void:
@@ -182,6 +219,19 @@ func _compact_step_order() -> void:
 			compacted.append(bullet)
 	step_order = compacted
 	step_holes = 0
+	if render_array_enabled:
+		_rebuild_render_array()
+
+
+func _rebuild_render_array() -> void:
+	var n: int = step_order.size()
+	render_positions.resize(n)
+	render_factions.resize(n)
+	for i in n:
+		var bullet = step_order[i]
+		if bullet != null and is_instance_valid(bullet):
+			render_positions[i] = bullet.global_position
+			render_factions[i] = int(bullet.faction_id)
 
 
 func recycle_bullet(bullet) -> void:
@@ -466,6 +516,13 @@ func _finalize_spawned_bullet(bullet, assign_new_serial: bool = true):
 		next_spawn_serial = maxi(next_spawn_serial, mini(int(bullet.spawn_serial) + 1, SaveGameCodec.MAX_SPAWN_SERIAL + 1))
 	bullet.step_index = step_order.size()
 	step_order.append(bullet)
+	if render_array_enabled:
+		var slot: int = step_order.size() - 1
+		if slot >= render_positions.size():
+			render_positions.resize(slot + 1)
+			render_factions.resize(slot + 1)
+		render_positions[slot] = bullet.global_position
+		render_factions[slot] = int(bullet.faction_id)
 	bullet.set_controlled(controlled_mode)
 	peak_active_count = maxi(peak_active_count, active_bullets.size())
 	_register_active_bullet(bullet)

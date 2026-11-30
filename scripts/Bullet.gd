@@ -174,12 +174,22 @@ func step_tick(delta: float) -> void:
 		_despawn()
 		return
 
+	var prof: bool = pool != null and is_instance_valid(pool) and pool.profile_enabled
+	var mark: int = 0
+	if prof:
+		mark = Time.get_ticks_usec()
+
 	age += delta
 	if age >= GameConfig.BULLET_MAX_LIFETIME:
 		if pool != null and is_instance_valid(pool) and pool.has_method("notify_bullet_expired"):
 			pool.notify_bullet_expired()
+		if prof:
+			pool.prof_lifetime_usec += Time.get_ticks_usec() - mark
 		_despawn()
 		return
+	if prof:
+		pool.prof_lifetime_usec += Time.get_ticks_usec() - mark
+		mark = Time.get_ticks_usec()
 
 	var map_size: float = _cached_map_size
 	if map_size <= 0.0 and battlefield != null:
@@ -210,24 +220,43 @@ func step_tick(delta: float) -> void:
 		direction = _stabilize_bounce_direction(direction).normalized()
 
 	global_position = battlefield.to_global(local_position)
+	if pool != null and pool.render_array_enabled and step_index >= 0 and step_index < pool.render_positions.size():
+		pool.render_positions[step_index] = global_position
+	if prof:
+		pool.prof_move_usec += Time.get_ticks_usec() - mark
+		mark = Time.get_ticks_usec()
 	_update_visual_trace(delta)
+	if prof:
+		pool.prof_trail_usec += Time.get_ticks_usec() - mark
+		mark = Time.get_ticks_usec()
 
 	turret_hit_check_timer -= delta
 	if turret_hit_check_timer <= 0.0:
 		turret_hit_check_timer = GameConfig.TURRET_HIT_CHECK_INTERVAL
 		if _try_hit_enemy_turret():
+			if prof:
+				pool.prof_turret_usec += Time.get_ticks_usec() - mark
 			_despawn()
 			return
+	if prof:
+		pool.prof_turret_usec += Time.get_ticks_usec() - mark
+		mark = Time.get_ticks_usec()
 
 	var cell = battlefield.world_to_cell(global_position)
 	if not battlefield.is_inside(cell):
+		if prof:
+			pool.prof_cell_usec += Time.get_ticks_usec() - mark
 		return
 
 	if cell == last_cell:
+		if prof:
+			pool.prof_cell_usec += Time.get_ticks_usec() - mark
 		return
 
 	last_cell = cell
 	var result = battlefield.apply_bullet(cell, faction_id)
+	if prof:
+		pool.prof_cell_usec += Time.get_ticks_usec() - mark
 	if result == "HIT_ENEMY_CELL":
 		_despawn()
 
