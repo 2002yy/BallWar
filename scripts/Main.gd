@@ -577,8 +577,9 @@ func start_multi_turret_lab(grid_size: int) -> bool:
 		primary.set_all_turrets(runtime.combat_turrets)
 	# Before any battle tick, install all extra nodes. This is a lab fixture,
 	# not the future material purchase or neutral capture transaction.
+	var placement := ConstructionState.new()
 	for faction_id in range(4):
-		var cell: Vector2i = ConstructionState.new().auxiliary_cell(faction_id, grid_size)
+		var cell: Vector2i = placement.auxiliary_cell(faction_id, grid_size)
 		var local_pos: Vector2 = (Vector2(cell) + Vector2(0.5, 0.5)) * float(runtime.battlefield.cell_size)
 		var turret := Turret.new()
 		turret.setup(faction_id, runtime.battlefield.to_global(local_pos), runtime.battlefield, runtime.bullet_pool)
@@ -729,6 +730,9 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> void:
 		if runtime.multi_turret_lab:
 			chamber.set_linked_turret(target)
 			runtime.last_dispatched_turret[faction_id] = runtime.turret_roster.id_of(target)
+			# The subsequent lock signal reads ChamberState, not just the
+			# display shadow. Initialize both in the new path.
+			chamber.chamber_state.lock(shot_count)
 		chamber.start_locked(shot_count)
 		_refresh_add_ball_button(faction_id)
 		target.fire_burst(shot_count)
