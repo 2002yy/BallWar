@@ -5,6 +5,9 @@ var battlefield = null
 var match_random: MatchRandom
 var bullet_pool = null
 var turrets: Dictionary = {}
+# The classic faction map remains the primary-turret compatibility view.
+# The roster binds physical identities once per world, not once per resize.
+var turret_roster: TurretRoster = null
 var chambers: Dictionary = {}
 var hud: Dictionary = {}
 var ui_runtime: Dictionary = {}
@@ -19,6 +22,7 @@ func reset() -> void:
     match_random = null
     bullet_pool = null
     turrets.clear()
+    turret_roster = null
     chambers.clear()
     hud.clear()
     ui_runtime.clear()
@@ -27,6 +31,24 @@ func reset() -> void:
     current_config.clear()
     current_layout.clear()
     match_config = null
+
+func bind_classic_turrets() -> bool:
+    # Existing saves identify classic turrets by faction. Reconstruct the
+    # same four entity IDs deterministically without changing the save schema,
+    # RNG calls, scene creation order or the old faction-keyed dictionary.
+    var bindings: Array = []
+    if turrets.size() != 4:
+        return false
+    for faction_id in range(4):
+        var turret = turrets.get(faction_id)
+        if not is_instance_valid(turret) or int(turret.faction_id) != faction_id:
+            return false
+        bindings.append({"id": faction_id + 1, "turret": turret})
+    var roster := TurretRoster.new()
+    if not roster.restore_bindings(bindings, 5):
+        return false
+    turret_roster = roster
+    return true
 
 func set_config(config: Dictionary) -> void:
     current_config = config.duplicate(true)

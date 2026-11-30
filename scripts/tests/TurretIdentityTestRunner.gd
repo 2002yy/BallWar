@@ -100,6 +100,8 @@ func _test_roster() -> void:
 	_check(roster.register(first) == 1 and roster.register(second) == 2 and roster.register(neutral) == 3 and roster.register(enemy) == 4, "stable monotonically allocated identities")
 	_check(roster.register(first) == 1 and roster.next_id() == 5, "duplicate node registration idempotent")
 	_check(roster.live_ids(0) == [1, 2], "two living turrets in one faction")
+	_check(roster.live_factions() == [0, 1], "two living same-faction entities count as one faction; neutral excluded")
+	_check(not WinConditionEvaluator.evaluate(GameConfig.GAME_MODE_BASIC, {0: first, 1: enemy}, {}, 100, false, roster).ended, "two living factions continue the match")
 	_check(roster.next_live_turret(0, 1) == second and roster.next_live_turret(0, 2) == first, "stable round robin")
 	first.is_destroyed = true
 	_check(roster.next_live_turret(0, 1) == second and roster.entity(1) == first, "destroyed entity skipped without reassigning identity")
@@ -112,8 +114,14 @@ func _test_roster() -> void:
 	_check(roster.next_live_turret(0, 3) == second, "round robin wraps after capture")
 	second.is_destroyed = true
 	_check(roster.live_ids(0) == [3], "one survivor prevents elimination")
+	_check(not WinConditionEvaluator.evaluate(GameConfig.GAME_MODE_BASIC, {0: first, 1: enemy}, {}, 100, false, roster).ended, "destroyed primary with surviving auxiliary does not end the match")
 	neutral.is_destroyed = true
 	_check(roster.live_ids(0).is_empty() and roster.next_live_turret(0) == null, "last survivor destroyed")
+	var result: Dictionary = WinConditionEvaluator.evaluate(GameConfig.GAME_MODE_WILD, {0: first, 1: enemy}, {}, 100, false, roster)
+	_check(result.ended and result.winner == 1 and not result.draw, "last living faction wins")
+	enemy.is_destroyed = true
+	_check(WinConditionEvaluator.evaluate(GameConfig.GAME_MODE_BASIC, {}, {}, 100, false, roster).draw, "zero living factions draw")
+	enemy.is_destroyed = false
 	_check(not roster.restore_bindings([{"id": 1, "turret": first}, {"id": 1, "turret": enemy}], 5), "duplicate restore id rejected")
 	_check(not roster.restore_bindings([{"id": 1, "turret": first}, {"id": 2, "turret": first}], 5), "duplicate restore node rejected")
 	_check(not roster.restore_bindings([{"id": 5, "turret": enemy}], 5), "next id must exceed all saved identities")

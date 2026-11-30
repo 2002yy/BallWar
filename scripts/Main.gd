@@ -537,6 +537,8 @@ func _refresh_chassis() -> void:
 
 func _create_turrets() -> void:
 	runtime.turrets = GameSceneBuilder.create_turrets(self, board_root, runtime.battlefield, runtime.bullet_pool, _board_layout, runtime.match_random)
+	if not runtime.bind_classic_turrets():
+		push_error("[Main] invalid classic turret identity bindings")
 	for fid in runtime.turrets.keys():
 		var t = runtime.turrets[fid]
 		if t == null or not is_instance_valid(t):
@@ -681,7 +683,10 @@ func _on_turret_burst_lock_changed(faction_id, locked) -> void:
 	_refresh_add_ball_button(faction_id)
 
 func _on_turret_destroyed(faction_id: int) -> void:
-	if runtime.chambers.has(faction_id):
+	# A faction with another living entity is not eliminated. Actual auxiliary
+	# creation, chamber relinking and shot routing remain a later G2 subbatch.
+	var eliminated: bool = runtime.turret_roster == null or runtime.turret_roster.live_ids(faction_id).is_empty()
+	if eliminated and runtime.chambers.has(faction_id):
 		runtime.chambers[faction_id].set_damaged()
 	_refresh_add_ball_button(faction_id)
 	_check_winner()
@@ -698,7 +703,7 @@ func _check_winner() -> void:
 	var time_expired: bool = mode_name == GameConfig.GAME_MODE_TIMED and game_elapsed_time >= GameConfig.get_time_limit_seconds()
 	var total_cells: int = _runtime_grid_size() * _runtime_grid_size()
 
-	var result: Dictionary = WinConditionEvaluator.evaluate(mode_name, runtime.turrets, counts, total_cells, time_expired)
+	var result: Dictionary = WinConditionEvaluator.evaluate(mode_name, runtime.turrets, counts, total_cells, time_expired, runtime.turret_roster)
 
 	if not result.ended:
 		return

@@ -90,6 +90,18 @@ func _flush(frames: int = 3) -> void:
 		await process_frame
 
 
+func _check_classic_turret_bindings(main: Node2D, label: String) -> void:
+	var roster: TurretRoster = main.runtime.turret_roster
+	_assert.that(roster != null, "%s: real match binds turret roster" % label)
+	if roster == null:
+		return
+	_assert.eq(roster.next_id(), 5, "%s: next entity ID follows four classic IDs" % label)
+	for faction_id in range(4):
+		var turret = main.runtime.turrets.get(faction_id)
+		_assert.that(is_instance_valid(turret) and roster.entity(faction_id + 1) == turret, "%s: faction %d maps to stable entity" % [label, faction_id])
+	_assert.eq(roster.live_factions(), [0, 1, 2, 3], "%s: all four factions initially live" % label)
+
+
 func _spawn_bullets(main: Node2D, count: int) -> void:
 	var pool = main.runtime.bullet_pool
 	var battlefield = main.runtime.battlefield
@@ -211,6 +223,7 @@ func _test_multi_batch_cross_quality() -> void:
 	var saved: Dictionary = await _make_saved_battle(main, 6000)
 	var saved_map: Dictionary = _states_by_serial(saved["states"])
 	_assert.eq(saved_map.size(), 6000, "saved state count is 6000")
+	_check_classic_turret_bindings(main, "before save exit")
 
 	main._save_and_exit_to_menu()
 	await _flush()
@@ -218,6 +231,7 @@ func _test_multi_batch_cross_quality() -> void:
 
 	_assert.that(bool(main._restore_barrier_active), "continue starts in RESTORING")
 	_assert.eq(int(main.bullet_restore_queue.pending_count()), 6000, "all 6000 states are queued before the first batch")
+	_check_classic_turret_bindings(main, "restoring")
 	_assert.eq(int(main.restore_bullets_created), 0, "no bullet exists before the first restore frame")
 	_assert.that(main.is_simulation_frozen(), "simulation is frozen at RESTORING")
 
@@ -229,6 +243,7 @@ func _test_multi_batch_cross_quality() -> void:
 	_assert.eq(int(release.get("created", 0)), 6000, "every saved bullet was created through the queue")
 	_assert.gte(int(release.get("batches", 0)), 3, "restore crossed at least three batches")
 	_assert.that(not bool(main.is_simulation_frozen()), "barrier released after the final batch")
+	_check_classic_turret_bindings(main, "after barrier release")
 
 	var pool = main.runtime.bullet_pool
 	_assert.eq(int(pool.get_active_count()), 6000, "active bullet count is 6000 before the first tick")
@@ -367,6 +382,7 @@ func _test_restore_interruptions() -> void:
 	_assert.eq(_file_bytes(SAVE_PATH), bytes_before, "incomplete restore did not overwrite the valid save")
 	_assert.that(not bool(main._restore_barrier_active), "exit clears the barrier")
 	_assert.that(main.runtime.battlefield == null, "exit frees the restoring match")
+	_assert.that(main.runtime.turret_roster == null, "exit clears turret identity bindings")
 	_assert.that(not main.is_simulation_frozen(), "menu is not frozen by the stale barrier")
 	var status_label = main.menu_status_label
 	_assert.that(status_label != null and is_instance_valid(status_label) and str(status_label.text).contains("恢复"),
@@ -388,6 +404,7 @@ func _test_restore_interruptions() -> void:
 	_assert.eq(int(main.game_layer.process_mode), int(Node.PROCESS_MODE_PAUSABLE), "new layer runs PAUSABLE, not DISABLED")
 	await _flush(3)
 	_assert.that(main.game_elapsed_time > 0.0, "new match after restart advances normally")
+	_check_classic_turret_bindings(main, "new world after interrupted restore")
 
 	Fixtures.cleanup_node(main)
 	await _flush()

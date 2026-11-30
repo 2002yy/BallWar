@@ -3,7 +3,8 @@ class_name TurretRoster
 
 # Entity identity only. The turret remains the authority for faction and destroyed
 # state; do not maintain another mutable faction/member index.
-# This module is not yet wired into Main or the classic save format.
+# Classic Main binds IDs 1..4 from faction identities; extra entities and their
+# persistent schema are not enabled yet.
 const NEUTRAL_FACTION: int = -1
 const MAX_ENTITY_ID: int = MatchRandom.MAX_ENTITY_ID
 
@@ -58,6 +59,18 @@ func live_ids(faction_id: int) -> Array[int]:
 			ids.append(int(turret_id))
 	ids.sort()
 	return ids
+
+
+func live_factions() -> Array[int]:
+	var factions: Array[int] = []
+	for turret_id in _by_id:
+		var turret: Node = entity(turret_id)
+		if _valid_entity(turret) and not turret.get("is_destroyed"):
+			var faction: int = int(turret.get("faction_id"))
+			if faction >= 0 and not factions.has(faction):
+				factions.append(faction)
+	factions.sort()
+	return factions
 
 
 func next_live_turret(faction_id: int, after_id: int = 0) -> Node:
