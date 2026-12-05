@@ -26,6 +26,8 @@ var prof_move_usec: int = 0
 var prof_trail_usec: int = 0
 var prof_turret_usec: int = 0
 var prof_cell_usec: int = 0
+# P4.4 kernel experiment switch; 0 is production, set per process by env or tests.
+var sim_kernel_mode: int = 0
 # P4.3 experiment: contiguous position array written during the existing step.
 var render_array_enabled: bool = false
 var render_positions: PackedVector2Array = PackedVector2Array()
@@ -150,6 +152,16 @@ func update_visual_pressure() -> void:
 
 func _ready() -> void:
 	set_physics_process(controlled_mode)
+	var env_mode: String = OS.get_environment("BALLWAR_SIM_KERNEL").strip_edges()
+	if not env_mode.is_empty():
+		sim_kernel_mode = clampi(int(env_mode), 0, 3)
+
+
+func set_sim_kernel_mode(mode: int) -> void:
+	sim_kernel_mode = clampi(mode, 0, 3)
+	for bullet in active_bullets:
+		if bullet != null and is_instance_valid(bullet):
+			bullet.kernel_mode = sim_kernel_mode
 
 
 func _physics_process(_delta: float) -> void:
@@ -494,6 +506,7 @@ func _obtain_bullet_with_visual_profile():
 	bullet.pool = self
 	if bullet.has_method("set_trail_layer"):
 		bullet.set_trail_layer(trail_layer)
+	bullet.kernel_mode = sim_kernel_mode
 	bullet.simple_draw = bool(visual_profile.get("simple_draw", false))
 	bullet.reduce_visual_effects = bool(visual_profile.get("reduce_visual_effects", false))
 	bullet.trail_max_points = int(visual_profile.get("trail_points", GameConfig.get_normal_trail_points()))

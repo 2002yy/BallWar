@@ -46,6 +46,8 @@ var _last_step_calls: int = 0
 var _last_frame_usec: int = 0
 var _last_physics_frames: int = 0
 var _churn_accum: float = 0.0
+var _ticks_recorded: int = 0
+var _ticks_missing: int = 0
 
 var _render_buffer: PackedFloat32Array = PackedFloat32Array()
 var _slot_positions: PackedVector2Array = PackedVector2Array()
@@ -146,6 +148,16 @@ func _run() -> void:
 	quit(0)
 
 
+func _drain_ticks() -> void:
+	var pool = _main.runtime.bullet_pool
+	if pool == null or not is_instance_valid(pool):
+		return
+	var drained: PackedInt32Array = pool.step_times_usec
+	if drained.size() > 0:
+		_tick_us.append_array(drained)
+		pool.step_times_usec = PackedInt32Array()
+
+
 func _on_physics_frame() -> void:
 	var pool = _main.runtime.bullet_pool
 	if pool == null or not is_instance_valid(pool):
@@ -153,10 +165,7 @@ func _on_physics_frame() -> void:
 	if pool.step_calls == _last_step_calls:
 		return
 	_last_step_calls = pool.step_calls
-	var drained: PackedInt32Array = pool.step_times_usec
-	if drained.size() > 0:
-		_tick_us.append_array(drained)
-		pool.step_times_usec = PackedInt32Array()
+	_drain_ticks()
 	if pool.profile_enabled:
 		_stage["ticks"] = int(_stage.get("ticks", 0)) + 1
 		for key in ["loop", "lifetime", "move", "trail", "turret", "cell"]:
@@ -222,6 +231,9 @@ func _reset_metrics() -> void:
 	_write_us.clear()
 	_stage.clear()
 	_last_step_calls = _main.runtime.bullet_pool.step_calls
+	_main.runtime.bullet_pool.step_times_usec = PackedInt32Array()
+	_ticks_recorded = 0
+	_ticks_missing = 0
 	_last_frame_usec = 0
 	_last_physics_frames = Engine.get_physics_frames()
 	_churn_accum = 0.0
@@ -286,6 +298,10 @@ func _measure(tier: int) -> Dictionary:
 		if _build_mode == "pool_array":
 			_array_us.append(_build_from_pool_array())
 	var elapsed_s: float = maxf(0.001, float(Time.get_ticks_usec() - start_usec) / 1000000.0)
+	# Pull the final pending sample so the last tick of the window is counted.
+	_drain_ticks()
+	_ticks_recorded = _tick_us.size()
+	_ticks_missing = maxi(0, total_ticks - _ticks_recorded)
 	var mem_after: float = float(Performance.get_monitor(Performance.MEMORY_STATIC))
 	var pool = _main.runtime.bullet_pool
 
@@ -293,6 +309,8 @@ func _measure(tier: int) -> Dictionary:
 		"frames": _frames.size(),
 		"frame_ms": _stats_f(_frames),
 		"ticks_total": total_ticks,
+		"ticks_recorded": _ticks_recorded,
+		"ticks_missing": _ticks_missing,
 		"sim_time_ratio": snappedf((float(total_ticks) / 60.0) / elapsed_s, 0.003),
 		"ticks_per_frame": _stats_i(_ticks_per_frame),
 		"zero_tick_frames": _count_zero(_ticks_per_frame),
@@ -341,10 +359,13 @@ func _run_natural() -> Dictionary:
 		active_samples.append(n)
 		max_active = maxi(max_active, n)
 	var elapsed_s: float = maxf(0.001, float(Time.get_ticks_usec() - start_usec) / 1000000.0)
+	_drain_ticks()
 	return {
 		"seconds": snappedf(elapsed_s, 0.1),
 		"frame_ms": _stats_f(_frames),
 		"ticks_total": total_ticks,
+		"ticks_recorded": _tick_us.size(),
+		"ticks_missing": maxi(0, total_ticks - _tick_us.size()),
 		"sim_time_ratio": snappedf((float(total_ticks) / 60.0) / elapsed_s, 0.003),
 		"ticks_per_frame": _stats_i(_ticks_per_frame),
 		"zero_tick_frames": _count_zero(_ticks_per_frame),
