@@ -26,6 +26,7 @@ var sweep_amplitude: float = deg_to_rad(50.0) # total sweep about 100 degrees
 var max_health: int = GameConfig.TURRET_MAX_HEALTH
 var health: int = GameConfig.TURRET_MAX_HEALTH
 var is_destroyed: bool = false
+var show_lab_aim: bool = false
 var shows_next_volley: bool = false
 var damage_flash: float = 0.0
 var destroy_anim_time: float = -1.0
@@ -323,6 +324,11 @@ func _draw() -> void:
 		"burst_ratio": float(burst_remaining) / float(maxi(1, burst_total)),
 		"locked": burst_locked,
 	})
-	if shows_next_volley and not is_destroyed:
-		var tip := Vector2.UP * (GameConfig.TURRET_RADIUS + 2.0)
-		draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(-4, -5), tip + Vector2(4, -5)]), Color.WHITE)
+	if show_lab_aim and not is_destroyed:
+		var r := float(GameConfig.TURRET_RADIUS)
+		var muzzle := Vector2.RIGHT * r * 1.8
+		var tip := muzzle + Vector2.RIGHT * (24.0 if shows_next_volley else 17.0)
+		draw_line(muzzle, tip, Color(0.08, 0.1, 0.14, 0.85), 3.0, true)
+		draw_line(muzzle, tip, Color.WHITE if shows_next_volley else color.lightened(0.45), 1.5, true)
+		if shows_next_volley:
+			draw_colored_polygon(PackedVector2Array([tip + Vector2(3, 0), tip + Vector2(-3, -3), tip + Vector2(-3, 3)]), Color.WHITE)

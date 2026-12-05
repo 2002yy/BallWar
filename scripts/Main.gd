@@ -566,6 +566,8 @@ func start_multi_turret_lab(grid_size: int) -> bool:
 		return false
 	for faction_id in range(4):
 		var primary: Turret = runtime.turrets[faction_id]
+		primary.show_lab_aim = true
+		primary.queue_redraw()
 		var entity_id: int = runtime.turret_roster.id_of(primary)
 		runtime.combat_turrets[entity_id] = primary
 		# Only the experimental path changes the source-aware signal bindings.
@@ -588,6 +590,7 @@ func start_multi_turret_lab(grid_size: int) -> bool:
 		if entity_id <= 0:
 			turret.free()
 			return false
+		turret.show_lab_aim = true
 		turret.name = "AuxiliaryTurret_%d" % entity_id
 		turret.sweep_random = runtime.match_random.get_extra_turret_stream(entity_id)
 		turret.projectile_random = runtime.match_random.get_stream(MatchRandom.Stream.PROJECTILE, faction_id)
