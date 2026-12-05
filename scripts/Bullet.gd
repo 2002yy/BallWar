@@ -5,6 +5,7 @@ class_name Bullet
 const BulletRendererScript = preload("res://scripts/render/BulletRenderer.gd")
 
 const MAX_RESTORE_TRAIL_POINTS: int = 3
+const CELL_MARGIN: float = 0.05
 
 var faction_id: int = GameConfig.Faction.BLUE
 var direction: Vector2 = Vector2.RIGHT
@@ -22,6 +23,9 @@ var trail_max_points = 8
 var pool
 var trail_layer
 var _cached_map_size: float = 0.0
+# P4.4 kernel experiment: 0 = production, 1 = reuse local coords, 2 = fast cell,
+# 3 = both. Set from the pool; the production default is always 0.
+var kernel_mode: int = 0
 var is_active: bool = false
 var simple_draw: bool = false
 var reduce_visual_effects: bool = false
@@ -242,7 +246,18 @@ func step_tick(delta: float) -> void:
 		pool.prof_turret_usec += Time.get_ticks_usec() - mark
 		mark = Time.get_ticks_usec()
 
-	var cell = battlefield.world_to_cell(global_position)
+	var cell: Vector2i
+	if kernel_mode >= 2 and last_cell.x != -999 \
+			and battlefield.local_in_cell_margin(last_cell, local_position, CELL_MARGIN):
+		# Still well inside the last captured cell: the same early-out as
+		# `cell == last_cell`, without the transform + floor + bounds work.
+		if prof:
+			pool.prof_cell_usec += Time.get_ticks_usec() - mark
+		return
+	if kernel_mode == 1 or kernel_mode == 3:
+		cell = battlefield.local_to_cell(local_position)
+	else:
+		cell = battlefield.world_to_cell(global_position)
 	if not battlefield.is_inside(cell):
 		if prof:
 			pool.prof_cell_usec += Time.get_ticks_usec() - mark

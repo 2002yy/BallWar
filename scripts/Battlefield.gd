@@ -125,6 +125,18 @@ func world_to_cell(world_position: Vector2) -> Vector2i:
 	var lp: Vector2 = to_local(world_position)
 	return Vector2i(floori(lp.x / float(cell_size)), floori(lp.y / float(cell_size)))
 
+func local_to_cell(local_position: Vector2) -> Vector2i:
+	return Vector2i(floori(local_position.x / float(cell_size)), floori(local_position.y / float(cell_size)))
+
+# Conservative membership test in local space. A margin well above float noise
+# makes "inside" a guarantee, not a guess: callers fall back to the exact
+# world_to_cell path whenever the point is near a boundary.
+func local_in_cell_margin(cell: Vector2i, local_position: Vector2, margin: float) -> bool:
+	var size: float = float(cell_size)
+	var lo := Vector2(float(cell.x) * size, float(cell.y) * size)
+	return local_position.x >= lo.x + margin and local_position.x <= lo.x + size - margin \
+		and local_position.y >= lo.y + margin and local_position.y <= lo.y + size - margin
+
 func is_inside(cell: Vector2i) -> bool:
 	return cell.x >= 0 and cell.y >= 0 and cell.x < grid_size and cell.y < grid_size
 

@@ -56,3 +56,20 @@ godot --path . --rendering-method mobile --resolution 1920x1080 \
 ## 5. 契约测试
 
 `tools/tests/run_headless_suite.sh SimProfileInstrumentationTestRunner`：验证仪表默认关闭、逐 tick 记录、阶段和不超过步墙钟、关闭后不影响推进。
+
+## 6. 内核实验开关（P4.4）
+
+`BALLWAR_SIM_KERNEL=0|1|2|3`，默认 0，生产路径不变：
+
+| 值 | 含义 |
+|---|---|
+| 0 | 生产：`world_to_cell(global_position)` |
+| 1 | 复用已计算的局部坐标 `local_to_cell(local_position)` |
+| 2 | 增量格查询：仍在上一格 margin 内则直接返回，否则回退到生产路径 |
+| 3 | 1 + 2 |
+
+等价性：`SimKernelEquivalenceTestRunner` 在 maps 10–60、600 tick、含边界/角落/回收重发时要求位精确一致；10800 tick 真实种子路径四种内核哈希一致。实测收益约 3% 单 tick（6000 发），默认不启用。
+
+## 7. 采样完整性
+
+探针在 `_reset_metrics()` 清空池内残留样本，在测量窗口结束后主动排空最后一个 tick，并输出 `ticks_recorded` / `ticks_missing`。核对时要求 `ticks_recorded == ticks_total`（正常为 0 missing）。
