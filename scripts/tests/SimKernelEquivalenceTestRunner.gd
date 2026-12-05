@@ -19,11 +19,32 @@ func _initialize() -> void:
 func _run() -> void:
 	var t: TestAssert = TestAssert.new()
 	print("[SimKernelTest] bit-exact equivalence across maps and kernels")
+	_check_default_is_off(t)
 	for grid in GRIDS:
 		for mode in MODES:
 			_check_pair(t, grid, mode)
 	t.report("SimKernelTest")
 	quit(0 if t.failures.is_empty() else 1)
+
+
+func _check_default_is_off(t: TestAssert) -> void:
+	var root_node: Node2D = Node2D.new()
+	root.add_child(root_node)
+	var bf = Battlefield.new()
+	bf.configure(40)
+	root_node.add_child(bf)
+	var pool = BulletPool.new()
+	root_node.add_child(pool)
+	var env_mode: String = OS.get_environment("BALLWAR_SIM_KERNEL").strip_edges()
+	var expected: int = 0 if env_mode.is_empty() else clampi(int(env_mode), 0, 3)
+	t.eq(pool.sim_kernel_mode, expected, "pool default follows env only (expected %d)" % expected)
+	var bullet = pool.spawn_bullet(0, bf.to_global(Vector2(60, 60)), Vector2.RIGHT, bf, {})
+	t.eq(int(bullet.kernel_mode), expected, "spawned bullet inherits the kernel mode")
+	pool.set_sim_kernel_mode(2)
+	t.eq(int(bullet.kernel_mode), 2, "explicit mode reaches active bullets")
+	pool.set_sim_kernel_mode(0)
+	t.eq(int(bullet.kernel_mode), 0, "mode 0 restores the production path")
+	root_node.queue_free()
 
 
 func _check_pair(t: TestAssert, grid: int, mode: int) -> void:
