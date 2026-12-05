@@ -628,6 +628,11 @@ unique_name_in_owner = true
 theme_type_variation = &"GhostButton"
 text = "双炮试玩（不存档）"
 
+[node name="FortressLabButton" type="Button" parent="RootPanel/Columns/StageColumn/PageHost/MatchConfigPage/VBox/ConfigNavRow"]
+unique_name_in_owner = true
+theme_type_variation = &"GhostButton"
+text = "要塞试玩（不存档）"
+
 [node name="StartMatchButton" type="Button" parent="RootPanel/Columns/StageColumn/PageHost/MatchConfigPage/VBox/ConfigNavRow"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 48)

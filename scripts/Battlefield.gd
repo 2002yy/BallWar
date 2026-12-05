@@ -9,6 +9,9 @@ var grid_size: int = GameConfig.GRID_SIZE
 var cell_size: int = GameConfig.CELL_SIZE
 var owners: Array = []
 var owner_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
+# Walls are a separate collision layer. They never write owners and never move
+# the score denominator; the match keeps counting the full grid.
+var fortress = null
 var redraw_pending: bool = false
 var score_emit_pending: bool = false
 var redraw_elapsed: float = 0.0
@@ -79,6 +82,20 @@ func configure(new_grid_size: int) -> void:
 func apply_quality_style() -> void:
 	_ensure_decor_layer()
 	decor_layer.apply_visual_settings()
+
+
+func attach_fortress(terrain) -> bool:
+	# Validation only; this method deliberately does not touch owners/counts.
+	if terrain == null or not terrain.has_method("is_valid_layout") or not bool(terrain.is_valid_layout()):
+		return false
+	fortress = terrain
+	queue_redraw()
+	return true
+
+
+func detach_fortress() -> void:
+	fortress = null
+	queue_redraw()
 
 func mark_decor_dirty() -> void:
 	_ensure_decor_layer()

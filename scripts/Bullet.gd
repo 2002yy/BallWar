@@ -184,6 +184,7 @@ func step_tick(delta: float) -> void:
 	var map_size: float = _cached_map_size
 	if map_size <= 0.0 and battlefield != null:
 		map_size = float(battlefield.grid_size) * float(battlefield.cell_size)
+	var start_local: Vector2 = battlefield.to_local(global_position)
 	var next_position = global_position + direction * speed * delta
 	var local_position = battlefield.to_local(next_position)
 	var bounced = false
@@ -208,6 +209,28 @@ func step_tick(delta: float) -> void:
 
 	if bounced:
 		direction = _stabilize_bounce_direction(direction).normalized()
+
+	# Wall layer runs before turret hits and cell capture: permanent walls
+	# reflect, breakable walls take damage and consume the bullet. Walls never
+	# write owners, and a wall destroyed earlier in this tick is already absent
+	# from the terrain sweep, so later bullets (higher spawn_serial) pass through.
+	var terrain = battlefield.fortress
+	if not bounced and terrain != null and terrain.has_method("first_contact"):
+		var movement: Vector2 = local_position - start_local
+		if movement != Vector2.ZERO:
+			var contact: Dictionary = terrain.first_contact(start_local, movement)
+			if bool(contact.get("ok", false)) and int(contact.get("wall_id", 0)) > 0:
+				var wall_id: int = int(contact["wall_id"])
+				if bool(terrain.is_wall_breakable(wall_id)):
+					terrain.damage_wall(wall_id, GameConfig.BULLET_DAMAGE)
+					_despawn()
+					return
+				var reflected: Dictionary = terrain.reflect_motion(start_local, movement)
+				if bool(reflected.get("ok", false)):
+					local_position = reflected["position"]
+					var heading: Vector2 = reflected["heading"]
+					if heading != Vector2.ZERO:
+						direction = heading.normalized()
 
 	global_position = battlefield.to_global(local_position)
 	_update_visual_trace(delta)

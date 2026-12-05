@@ -4,6 +4,11 @@ class_name FortressTerrain
 # Independent candidate derived from #68. All geometry is board-local.
 # Wall IDs are fixed by layout; destroying one must never renumber another.
 # This module owns walls only, not the owner grid or projectile state.
+#
+# G2-C production scoring never calls territory_summary(): the match keeps
+# Battlefield.owner_counts over the full grid, so walls do not move the winning
+# denominator. The oracle below stays an independent construction/collision
+# diagnostic and is not the score.
 const WALL_HEALTH: int = 3
 const CONTACT_OFFSET: float = 0.01
 const MAX_REFLECTIONS: int = 4
@@ -11,16 +16,15 @@ const NEUTRAL_OWNER: int = -1
 
 var _grid_size: int
 var _cell_size: int
-var _breakable: bool
+var _breakable_ids: Dictionary = {}
 var _origins: Array[Vector2i] = []
 var _rects: Array[Rect2] = []
 var _health: Array[int] = []
 
 
-func _init(grid_size: int, cell_size: int, walls_breakable: bool = false) -> void:
+func _init(grid_size: int, cell_size: int, walls_breakable: bool = false, breakable_wall_ids: Array = []) -> void:
 	_grid_size = grid_size
 	_cell_size = cell_size
-	_breakable = walls_breakable
 	# The six supported layouts use the same four 2x2 walls as #68.
 	if not grid_size in [10, 20, 30, 40, 50, 60] or cell_size < 1 or cell_size > 1024:
 		return
@@ -31,6 +35,25 @@ func _init(grid_size: int, cell_size: int, walls_breakable: bool = false) -> voi
 			_origins.append(Vector2i(x, y))
 			_rects.append(Rect2(x * cell_size, y * cell_size, 2 * cell_size, 2 * cell_size))
 			_health.append(WALL_HEALTH)
+	# An explicit ID list wins; otherwise the legacy boolean means "all four".
+	for raw_id in breakable_wall_ids:
+		if raw_id is int and raw_id >= 1 and raw_id <= _rects.size():
+			_breakable_ids[raw_id] = true
+	if _breakable_ids.is_empty() and walls_breakable:
+		for wall_id in range(1, _rects.size() + 1):
+			_breakable_ids[wall_id] = true
+
+
+func is_wall_breakable(wall_id: int) -> bool:
+	return _breakable_ids.has(wall_id)
+
+
+func wall_count() -> int:
+	return _rects.size()
+
+
+func is_wall_active(wall_id: int) -> bool:
+	return wall_hp(wall_id) > 0
 
 
 func is_valid_layout() -> bool:
@@ -78,7 +101,7 @@ func claimable_cell_count() -> int:
 
 
 func damage_wall(wall_id: int, damage: int) -> Dictionary:
-	if not _breakable or wall_hp(wall_id) <= 0 or damage <= 0:
+	if not is_wall_breakable(wall_id) or wall_hp(wall_id) <= 0 or damage <= 0:
 		return {"ok": false, "opened": []}
 	var hp: int = maxi(0, wall_hp(wall_id) - mini(damage, wall_hp(wall_id)))
 	_health[wall_id - 1] = hp
@@ -96,8 +119,9 @@ func restore_wall_health(values: Array) -> bool:
 	if not is_valid_layout() or values.size() != _health.size():
 		return false
 	var candidate: Array[int] = []
-	for hp in values:
-		if not hp is int or hp < 0 or hp > WALL_HEALTH or (not _breakable and hp != WALL_HEALTH):
+	for index in range(values.size()):
+		var hp = values[index]
+		if not hp is int or hp < 0 or hp > WALL_HEALTH or (not is_wall_breakable(index + 1) and hp != WALL_HEALTH):
 			return false
 		candidate.append(hp)
 	_health = candidate

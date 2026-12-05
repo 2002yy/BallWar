@@ -45,6 +45,10 @@ func _run() -> void:
 	_cleanup_all()
 	await _flush(8)
 
+	await _test_fortress_lab()
+	_cleanup_all()
+	await _flush(8)
+
 	_assert.report("RestoreLifecycleTest")
 	quit(0 if _assert.failures.is_empty() else 1)
 
@@ -665,3 +669,54 @@ func _test_multi_turret_lab() -> void:
 	_assert.that(not main.runtime.multi_turret_lab and main.runtime.turret_roster.next_id() == 5, "classic continue has only four original entities")
 	Fixtures.cleanup_node(main)
 	await _flush()
+
+
+# G2-C: the real Main fortress entry keeps classic saves and scoring intact.
+func _test_fortress_lab() -> void:
+	var main: Node2D = _make_main()
+	await _add_and_start(main, 20)
+	_assert.that(main.runtime.battlefield.fortress == null, "classic start has no fortress layer")
+	_assert.that(not main.runtime.fortress_lab, "classic start is not a fortress lab")
+	var original_save: Dictionary = main._save_game_progress()
+	_assert.that(bool(original_save.get("ok", false)), "classic save exists before fortress lab")
+	_assert.that(bool(main._save_game_progress().get("ok", false)), "second classic save creates backup")
+	var bytes_before: String = _file_bytes(SAVE_PATH)
+	var backup_before: String = _file_bytes(SAVE_PATH + ".bak")
+	_assert.that(not main.start_fortress_lab(10), "fortress lab rejects overlapping small layout")
+	_assert.that(main.start_fortress_lab(20), "real Main fortress lab starts")
+	var terrain = main.runtime.battlefield.fortress
+	_assert.that(terrain != null and bool(terrain.is_valid_layout()), "fortress terrain attached")
+	if terrain == null:
+		Fixtures.cleanup_node(main)
+		await _flush()
+		return
+	_assert.eq(main.runtime.turrets.size(), 4, "fortress match keeps the classic four turrets")
+	_assert.eq(terrain.wall_count(), 4, "four walls on the board")
+	_assert.that(terrain.is_wall_breakable(2) and terrain.is_wall_breakable(3), "diagonal pair is breakable")
+	_assert.that(not terrain.is_wall_breakable(1) and not terrain.is_wall_breakable(4), "the other pair is permanent")
+	var counts_before: Dictionary = main.runtime.battlefield.owner_counts.duplicate()
+	var flat_before: Array = _owners_flat(main.runtime.battlefield)
+	terrain.damage_wall(2, 1)
+	_assert.eq(main.runtime.battlefield.owner_counts, counts_before, "wall damage leaves territory counts alone")
+	_assert.eq(_owners_flat(main.runtime.battlefield), flat_before, "wall damage leaves owners alone")
+	_assert.eq(terrain.wall_hp(2), FortressTerrain.WALL_HEALTH - 1, "wall HP drops by one")
+	var rejected: Dictionary = main._save_game_progress()
+	_assert.that(not bool(rejected.get("ok", true)), "fortress lab save explicitly rejected")
+	main._save_and_exit_to_menu()
+	await _flush()
+	_assert.eq(_file_bytes(SAVE_PATH), bytes_before, "fortress lab exit preserves classic slot bytes")
+	_assert.eq(_file_bytes(SAVE_PATH + ".bak"), backup_before, "fortress lab exit preserves backup bytes")
+	_assert.that(not main.runtime.fortress_lab, "fortress lab state cleared on exit")
+	_continue_from_menu(main, GameConfig.QUALITY_MEDIUM)
+	await _wait_for_restore(main)
+	_assert.that(main.runtime.battlefield.fortress == null, "classic continue has no fortress layer")
+	Fixtures.cleanup_node(main)
+	await _flush()
+
+
+func _owners_flat(bf) -> Array:
+	var flat: Array = []
+	for x in range(bf.grid_size):
+		for y in range(bf.grid_size):
+			flat.append(int(bf.owners[x][y]))
+	return flat
