@@ -595,6 +595,19 @@ func _test_multi_turret_lab() -> void:
 	_assert.eq(auxiliary.max_health, ceili(float(primary.max_health) / 2.0), "auxiliary half health prototype")
 	_assert.that(auxiliary.sweep_random != primary.sweep_random, "independent sweep stream")
 	_assert.that(auxiliary.all_turrets.has(8) and primary.all_turrets.has(8), "shared live entity target map")
+	var red_card: Control = main.runtime.ui_runtime["top_bar_segments"][1]
+	var switcher: Button = red_card.get_node("SwitchNextTurret")
+	var route_label: Label = main.runtime.ui_runtime["top_bar_state_labels"][1]
+	switcher.pressed.emit()
+	_assert.that(enemy_aux.shows_next_volley and not roster.entity(2).shows_next_volley, "board marker follows selected turret")
+	main._on_scores_changed(main.current_score_counts)
+	_assert.that(route_label.text.contains("副炮"), "score refresh preserves selected route")
+	main._on_chamber_release_requested(1, 3, main.runtime.chambers[1])
+	_assert.eq(enemy_aux.burst_remaining, 3, "card sends next batch to selected auxiliary")
+	switcher.pressed.emit()
+	_assert.eq(enemy_aux.burst_remaining, 3, "switching during burst preserves current batch")
+	switcher.pressed.emit()
+	enemy_aux.cancel_burst()
 	chamber.chamber_state.pending_count = 10
 	chamber.pending_count = 10
 	chamber._on_right_gate(chamber.balls[0])

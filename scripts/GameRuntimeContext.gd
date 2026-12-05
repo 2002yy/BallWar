@@ -13,6 +13,7 @@ var turret_roster: TurretRoster = null
 var multi_turret_lab: bool = false
 var combat_turrets: Dictionary = {}
 var last_dispatched_turret: Dictionary = {}
+var selected_next_turret: Dictionary = {}
 var chambers: Dictionary = {}
 var hud: Dictionary = {}
 var ui_runtime: Dictionary = {}
@@ -31,6 +32,7 @@ func reset() -> void:
     multi_turret_lab = false
     combat_turrets.clear()
     last_dispatched_turret.clear()
+    selected_next_turret.clear()
     chambers.clear()
     hud.clear()
     ui_runtime.clear()

@@ -602,8 +602,55 @@ func start_multi_turret_lab(grid_size: int) -> bool:
 		turret.burst_lock_changed.connect(Callable(self, "_on_turret_burst_lock_changed").bind(turret))
 		board_root.add_child(turret)
 	runtime.bullet_pool.set_tracked_turrets(runtime.combat_turrets)
-	_show_center_banner("多炮台实验", "本局不保存", Color(1.0, 0.94, 0.48), true)
+	for faction_id in runtime.chambers:
+		var card: Control = _ui_runtime_ref("top_bar_segments", {})[faction_id]
+		var switcher := Button.new()
+		switcher.name = "SwitchNextTurret"
+		switcher.flat = true
+		card.add_child(switcher)
+		switcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		switcher.tooltip_text = "切换下一批火力的发射位置；当前弹幕继续发射"
+		switcher.pressed.connect(_switch_next_turret.bind(faction_id))
+		_refresh_lab_route(faction_id)
+	_show_center_banner("双炮交火", "点顶部阵营卡，切换下一批火力的发射位置", Color(1.0, 0.94, 0.48), true)
 	return true
+
+
+func _next_lab_turret(faction_id: int) -> Turret:
+	var selected: Turret = runtime.turret_roster.entity(runtime.selected_next_turret.get(faction_id, 0))
+	if selected != null and not selected.is_destroyed:
+		return selected
+	return runtime.turret_roster.next_live_turret(faction_id, runtime.last_dispatched_turret.get(faction_id, 0))
+
+
+func _switch_next_turret(faction_id: int) -> void:
+	if not runtime.multi_turret_lab or is_game_over or is_simulation_frozen():
+		return
+	var targets: Array[int] = runtime.turret_roster.live_ids(faction_id)
+	if targets.size() != 2:
+		return
+	var current: int = runtime.turret_roster.id_of(_next_lab_turret(faction_id))
+	runtime.selected_next_turret[faction_id] = targets[1] if current == targets[0] else targets[0]
+	_refresh_lab_route(faction_id)
+
+
+func _refresh_lab_route(faction_id: int) -> void:
+	var card: Control = _ui_runtime_ref("top_bar_segments", {})[faction_id]
+	var switcher: Button = card.get_node("SwitchNextTurret")
+	var label: Label = _ui_runtime_ref("top_bar_state_labels", {})[faction_id]
+	var count: int = runtime.turret_roster.live_ids(faction_id).size()
+	switcher.disabled = count < 2
+	var next := _next_lab_turret(faction_id)
+	for turret: Turret in runtime.combat_turrets.values():
+		if turret.faction_id == faction_id and turret.shows_next_volley != (turret == next):
+			turret.shows_next_volley = turret == next
+			turret.queue_redraw()
+	if count == 0:
+		label.text = "已淘汰"
+		return
+	var primary: Turret = runtime.turret_roster.entity(faction_id + 1)
+	var role := "主炮" if next == primary else "副炮"
+	label.text = ("下批：%s · 点此切换" if count == 2 else "%s独守") % role
 
 
 func _create_control_chambers() -> void:
@@ -715,7 +762,7 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> void:
 			# launch a concurrent batch or consume a second routing cursor.
 			if is_instance_valid(chamber.linked_turret) and chamber.linked_turret.burst_remaining > 0:
 				return
-			target = runtime.turret_roster.next_live_turret(faction_id, int(runtime.last_dispatched_turret.get(faction_id, 0)))
+			target = _next_lab_turret(faction_id)
 			if not is_instance_valid(target) or target.burst_remaining > 0:
 				chamber.set_locked(false)
 				_refresh_add_ball_button(faction_id)
@@ -731,6 +778,8 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> void:
 		if runtime.multi_turret_lab:
 			chamber.set_linked_turret(target)
 			runtime.last_dispatched_turret[faction_id] = runtime.turret_roster.id_of(target)
+			runtime.selected_next_turret.erase(faction_id)
+			_refresh_lab_route(faction_id)
 			# The subsequent lock signal reads ChamberState, not just the
 			# display shadow. Initialize both in the new path.
 			chamber.chamber_state.lock(shot_count)
@@ -775,6 +824,7 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 				chamber.set_linked_turret(survivor)
 	_refresh_add_ball_button(faction_id)
 	if runtime.multi_turret_lab:
+		_refresh_lab_route(faction_id)
 		_on_scores_changed(current_score_counts)
 	_check_winner()
 
@@ -835,7 +885,8 @@ func _on_scores_changed(counts: Dictionary) -> void:
 		_ui_runtime_ref("top_bar_name_labels", {}),
 		_ui_runtime_ref("top_bar_state_labels", {}),
 		turret_states,
-		is_mobile_layout
+		is_mobile_layout,
+		runtime.multi_turret_lab
 	)
 	RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time)
 

@@ -26,6 +26,7 @@ var sweep_amplitude: float = deg_to_rad(50.0) # total sweep about 100 degrees
 var max_health: int = GameConfig.TURRET_MAX_HEALTH
 var health: int = GameConfig.TURRET_MAX_HEALTH
 var is_destroyed: bool = false
+var shows_next_volley: bool = false
 var damage_flash: float = 0.0
 var destroy_anim_time: float = -1.0
 # Visual only: drives the muzzle flash in TurretRenderer. Never read by any
@@ -322,3 +323,6 @@ func _draw() -> void:
 		"burst_ratio": float(burst_remaining) / float(maxi(1, burst_total)),
 		"locked": burst_locked,
 	})
+	if shows_next_volley and not is_destroyed:
+		var tip := Vector2.UP * (GameConfig.TURRET_RADIUS + 2.0)
+		draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(-4, -5), tip + Vector2(4, -5)]), Color.WHITE)

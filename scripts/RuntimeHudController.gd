@@ -156,7 +156,8 @@ static func update_top_bar(
 	top_bar_name_labels: Dictionary,
 	top_bar_state_labels: Dictionary,
 	turret_states: Dictionary,
-	is_mobile_layout: bool
+	is_mobile_layout: bool,
+	show_lab_route: bool = false
 ) -> void:
 	# O2 double-layer faction card. Layer 1: identity + territory share.
 	# Layer 2: a real proportional bar + turret state.
@@ -228,7 +229,8 @@ static func update_top_bar(
 				state_label.text = "已淘汰"
 				state_label.add_theme_color_override("font_color", Color(0.92, 0.42, 0.40))
 			else:
-				state_label.text = "炮台存活"
+				if not show_lab_route:
+					state_label.text = "炮台存活"
 				state_label.add_theme_color_override("font_color", Color(0.66, 0.74, 0.84))
 
 		# An eliminated faction's card is dimmed as a whole, so "0% but alive"
