@@ -169,6 +169,7 @@ DEFAULT_RUNNERS=(
 	BoardCoordinatesTestRunner
 	AudioIsolationTestRunner
 	SimProfileInstrumentationTestRunner
+	SimKernelEquivalenceTestRunner
 )
 
 if [ "$#" -gt 0 ]; then
