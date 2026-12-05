@@ -26,7 +26,7 @@ const GAME_MODE_OCCUPATION: String = "占领模式"
 const GAME_MODE_TIMED: String = "限时模式"
 const GAME_MODE_WILD: String = "狂野模式"
 const OCCUPATION_TARGET_PERCENT: int = 75
-const TIMED_MODE_MIN_MINUTES: int = 5
+const TIMED_MODE_MIN_MINUTES: int = 1
 const TIMED_MODE_MAX_MINUTES: int = 15
 const DEFAULT_TIMED_MODE_MINUTES: int = 5
 

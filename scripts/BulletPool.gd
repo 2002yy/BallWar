@@ -157,6 +157,10 @@ func _physics_process(_delta: float) -> void:
 # 同一物理帧内生成的炮弹从下一帧才开始推进，避免“谁先被树调用”的隐式差异。
 func step_controlled(delta: float) -> void:
 	step_calls += 1
+	if active_bullets.is_empty():
+		step_order.clear()
+		step_holes = 0
+		return
 	var frame: int = Engine.get_physics_frames()
 	for index in range(step_order.size()):
 		var bullet = step_order[index]
@@ -512,8 +516,6 @@ func _remove_active_bullet_at(idx: int) -> void:
 	active_bullets.pop_back()
 	if removed_bullet_id >= 0:
 		active_bullet_indices.erase(removed_bullet_id)
-	if active_bullets.is_empty():
-		step_holes = 0
 
 func _get_oldest_active_bullet():
 	# 权威生成顺序 = step_order（按 spawn_serial 追加、回收即置空）。

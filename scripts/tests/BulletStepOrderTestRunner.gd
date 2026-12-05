@@ -12,6 +12,7 @@ func _run() -> void:
 	_test_real_spawn_cycle(t)
 	_test_drop_and_compact(t)
 	_test_reused_node_gets_new_serial(t)
+	_test_empty_pool(t)
 	_test_restore_order(t)
 	_test_step_and_active_sets_match(t)
 	t.report("BulletStepOrderTest")
@@ -38,6 +39,15 @@ func _test_real_spawn_cycle(t: TestAssert) -> void:
 	t.eq(int(pool.next_spawn_serial), 4, "next serial advances")
 	t.that(bool(pool.controlled_mode), "classic pool drives bullets itself")
 	t.that(not bool(a.is_physics_processing()), "controlled bullets do not self-step")
+	pool.queue_free()
+
+func _test_empty_pool(t: TestAssert) -> void:
+	var pool = _make_pool()
+	for i in 200:
+		pool.recycle_bullet(_spawn(pool))
+	pool.step_controlled(MatchClock.STEP_SECONDS)
+	t.eq(pool.step_order.size(), 0, "empty pool drops all historical slots")
+	t.eq(int(_spawn(pool).step_index), 0, "next wave starts at slot zero")
 	pool.queue_free()
 
 func _test_drop_and_compact(t: TestAssert) -> void:
