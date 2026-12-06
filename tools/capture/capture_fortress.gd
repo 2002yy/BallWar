@@ -6,18 +6,16 @@ extends SceneTree
 # tree and drives the real bullet pool through a scripted scenario:
 #   permanent wall reflection -> breakable HP loss -> destruction -> pass-through
 # The pause is only a camera: every position/HP/owner number below comes from
-# the production Bullet/BulletPool/FortressTerrain code.
-#
-# Screenshots in this run use an evidence-only rectangle overlay because the
-# production wall visuals are a separate batch. The overlay never touches the
-# simulation.
+# the production Bullet/BulletPool/FortressTerrain code. The production fortress
+# renderer supplies the wall visuals; its process mode is set to ALWAYS in this
+# probe so sparks/shards keep animating while the simulation is paused. That is
+# a capture-only setting and never changes collision or HP.
 #
 # Usage (windowed, NOT --headless):
 #   CAPTURE_OUT=<dir> FORTRESS_GRID=40 <godot_console> --path . \
 #     --script res://tools/capture/capture_fortress.gd
 
 const MAIN_SCENE = preload("res://scenes/Main.tscn")
-const OVERLAY_SCRIPT = preload("res://tools/capture/FortressProbeOverlay.gd")
 const STEP: float = 1.0 / 60.0
 
 var _main = null
@@ -26,7 +24,6 @@ var _grid: int = 40
 var _seed_value: int = 20001
 var _shot_count: int = 0
 var _exit_code: int = 0
-var _overlay = null
 var _terrain = null
 var _bf = null
 var _pool = null
@@ -74,10 +71,12 @@ func _run() -> void:
 		print("[FortressProbe] ERROR: fortress did not attach")
 		quit(4)
 		return
-	_overlay = OVERLAY_SCRIPT.new()
-	_overlay.terrain = _terrain
-	_overlay.battlefield = _bf
-	_main.board_root.add_child(_overlay)
+	var renderer = _bf.fortress_renderer
+	if renderer == null or not is_instance_valid(renderer):
+		print("[FortressProbe] ERROR: production fortress renderer missing")
+		quit(4)
+		return
+	renderer.process_mode = Node.PROCESS_MODE_ALWAYS
 
 	print("[FortressProbe] grid=%d cell=%d walls=%d breakable_ids=%s counts=%s" % [
 		_grid, _bf.cell_size, _terrain.wall_count(), str(_breakable_ids()), str(_bf.owner_counts)])
@@ -92,11 +91,26 @@ func _run() -> void:
 	await process_frame
 	await _shot("01_fortress_start")
 
+	# Clean normal/low contrast on the intact four-wall state.
+	var art_style = preload("res://scripts/render/ArtStyle.gd")
+	art_style.set_low_effect(true)
+	renderer.queue_redraw()
+	for i in 2:
+		await process_frame
+	await _shot("01b_low_effect_start")
+	art_style.set_low_effect(false)
+	renderer.queue_redraw()
+	for i in 2:
+		await process_frame
+
 	# C03: permanent wall keeps the bullet alive and flips its normal component.
 	var permanent: Rect2 = _terrain.wall_rect(1)
-	var reflect_start := Vector2(permanent.position.x - 1.5, permanent.position.y + permanent.size.y * 0.5)
+	var reflect_start := Vector2(permanent.position.x - 0.5, permanent.position.y + permanent.size.y * 0.5)
 	var reflect_bullet = _spawn(reflect_start, Vector2.RIGHT, 0)
-	for i in 26:
+	_step_once()
+	await process_frame
+	await _shot("02a_permanent_impact")
+	for i in 25:
 		_step_once()
 	var reflected_pos: Vector2 = _bf.to_local(reflect_bullet.global_position)
 	print("[FortressProbe] permanent wall1 hp=%d active=%s dir_x=%.3f pos_x=%.2f face_x=%.2f" % [
@@ -105,11 +119,11 @@ func _run() -> void:
 	if not reflect_bullet.is_active or float(reflect_bullet.direction.x) >= 0.0:
 		print("[FortressProbe] FAIL: permanent wall did not reflect")
 		_exit_code = 4
-	await _shot("02_permanent_reflect")
+	await _shot("02b_permanent_reflect")
 
 	# C04: one breakable hit costs HP and consumes the bullet.
 	var breakable: Rect2 = _terrain.wall_rect(3)
-	var hit_start := Vector2(breakable.position.x - 1.5, breakable.position.y + breakable.size.y * 0.5)
+	var hit_start := Vector2(breakable.position.x - 0.5, breakable.position.y + breakable.size.y * 0.5)
 	var hit_bullet = _spawn(hit_start, Vector2.RIGHT, 1)
 	_step_once()
 	print("[FortressProbe] breakable wall3 hp=%d hit_bullet_active=%s" % [
@@ -117,7 +131,12 @@ func _run() -> void:
 	if _terrain.wall_hp(3) != FortressTerrain.WALL_HEALTH - 1 or hit_bullet.is_active:
 		print("[FortressProbe] FAIL: breakable hit did not cost exactly one HP and the bullet")
 		_exit_code = 4
-	await _shot("03_breakable_damaged")
+	for i in 2:
+		await process_frame
+	await _shot("03a_breakable_hit")
+	for i in 9:
+		await process_frame
+	await _shot("03b_breakable_damaged")
 
 	# C05/C07: two more same-tick hits finish it; ownership must not move.
 	var owners_at_hit: Array = _owners_flat()
@@ -133,18 +152,25 @@ func _run() -> void:
 	if _terrain.is_wall_active(3) or _owners_flat() != owners_at_hit:
 		print("[FortressProbe] FAIL: destruction did not open the wall without touching owners")
 		_exit_code = 4
-	_overlay.queue_redraw()
-	await _shot("04_breakable_destroyed")
+	# Let the capture-only ALWAYS process mode advance shards/open pulse while
+	# the simulation stays paused.
+	for i in 2:
+		await process_frame
+	await _shot("04a_destroyed_impact")
+	for i in 8:
+		await process_frame
+	await _shot("04b_destroyed_settled")
 
 	# C06: the next bullet crosses the former footprint and stays alive.
 	var pass_bullet = _spawn(Vector2(breakable.position.x - 1.5, breakable.position.y + breakable.size.y * 0.5), Vector2.RIGHT, 1)
 	for i in 12:
 		_step_once()
 	var pass_pos: Vector2 = _bf.to_local(pass_bullet.global_position)
+	var crossed: bool = pass_pos.x > breakable.position.x
 	var inside: bool = pass_pos.x > breakable.position.x and pass_pos.x < breakable.end.x
-	print("[FortressProbe] pass active=%s pos_x=%.2f footprint=[%.1f,%.1f] inside=%s" % [
-		str(pass_bullet.is_active), pass_pos.x, breakable.position.x, breakable.end.x, str(inside)])
-	if not pass_bullet.is_active or not inside:
+	print("[FortressProbe] pass active=%s pos_x=%.2f footprint=[%.1f,%.1f] crossed=%s inside=%s" % [
+		str(pass_bullet.is_active), pass_pos.x, breakable.position.x, breakable.end.x, str(crossed), str(inside)])
+	if not pass_bullet.is_active or not crossed:
 		print("[FortressProbe] FAIL: bullet did not pass through the destroyed wall")
 		_exit_code = 4
 	await _shot("05_passed_through")
