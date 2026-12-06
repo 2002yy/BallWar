@@ -39,6 +39,10 @@ const BOARD_TOP_RESERVE: float = 100.0
 const BOARD_BOTTOM_RESERVE: float = 62.0
 const BOARD_SIDE_PAD: float = 10.0
 
+# G2-B2 lab matches may run shorter than the production menu minimum. This is
+# match-local and cleared on cleanup; it never changes the saved preference.
+const LAB_TIME_LIMIT_SECONDS: float = 60.0
+
 const BoardChassisScript = preload("res://scripts/render/BoardChassis.gd")
 const ArtStyleScript = preload("res://scripts/render/ArtStyle.gd")
 const AudioManagerScript = preload("res://scripts/AudioManager.gd")
@@ -401,7 +405,7 @@ func _create_start_menu() -> void:
 		_show_menu_status(pending_menu_status_message)
 		pending_menu_status_message = ""
 
-func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool = true) -> void:
+func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool = true, lab_time_limit_seconds: float = 0.0) -> void:
 	grid_size = LayoutProfiles.sanitize_grid_size(grid_size)
 	selected_grid_size = grid_size
 	game_elapsed_time = 0.0
@@ -434,6 +438,9 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 
 	_cleanup_menu()
 	_cleanup_game_layer()
+	# Cleanup clears any previous lab override; set the new match-local value
+	# only after cleanup so it is not wiped by this same start.
+	GameConfig.set_lab_time_limit_seconds(lab_time_limit_seconds)
 	runtime.match_random = match_random
 	get_tree().paused = false
 	_sync_runtime_context(grid_size)
@@ -538,6 +545,8 @@ func _refresh_chassis() -> void:
 
 func _create_turrets() -> void:
 	runtime.turrets = GameSceneBuilder.create_turrets(self, board_root, runtime.battlefield, runtime.bullet_pool, _board_layout, runtime.match_random)
+	if not runtime.bind_classic_turrets():
+		push_error("[Main] invalid classic turret identity bindings")
 	for fid in runtime.turrets.keys():
 		var t = runtime.turrets[fid]
 		if t == null or not is_instance_valid(t):
@@ -552,6 +561,107 @@ func _create_turrets() -> void:
 				t.damaged.connect(cb_damaged)
 	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool) and runtime.bullet_pool.has_method("set_tracked_turrets"):
 		runtime.bullet_pool.set_tracked_turrets(runtime.turrets)
+
+# Explicit development entry; ordinary menu and continue paths never call it.
+# The lab is ephemeral until an entity-aware save schema is available.
+func start_multi_turret_lab(grid_size: int) -> bool:
+	if not OS.is_debug_build() or not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
+		return false
+	_start_game(grid_size, true, false, LAB_TIME_LIMIT_SECONDS)
+	runtime.multi_turret_lab = true
+	if runtime.turret_roster == null:
+		return false
+	for faction_id in range(4):
+		var primary: Turret = runtime.turrets[faction_id]
+		primary.show_lab_aim = true
+		primary.queue_redraw()
+		var entity_id: int = runtime.turret_roster.id_of(primary)
+		runtime.combat_turrets[entity_id] = primary
+		# Only the experimental path changes the source-aware signal bindings.
+		primary.destroyed.disconnect(Callable(self, "_on_turret_destroyed"))
+		primary.destroyed.connect(Callable(self, "_on_turret_destroyed").bind(primary))
+		primary.burst_progress.disconnect(Callable(self, "_on_turret_burst_progress"))
+		primary.burst_progress.connect(Callable(self, "_on_turret_burst_progress").bind(primary))
+		primary.burst_lock_changed.disconnect(Callable(self, "_on_turret_burst_lock_changed"))
+		primary.burst_lock_changed.connect(Callable(self, "_on_turret_burst_lock_changed").bind(primary))
+		primary.set_all_turrets(runtime.combat_turrets)
+	# Before any battle tick, install all extra nodes. This is a lab fixture,
+	# not the future material purchase or neutral capture transaction.
+	var placement := ConstructionState.new()
+	for faction_id in range(4):
+		var cell: Vector2i = placement.auxiliary_cell(faction_id, grid_size)
+		var local_pos: Vector2 = (Vector2(cell) + Vector2(0.5, 0.5)) * float(runtime.battlefield.cell_size)
+		var turret := Turret.new()
+		turret.setup(faction_id, runtime.battlefield.to_global(local_pos), runtime.battlefield, runtime.bullet_pool)
+		var entity_id: int = runtime.turret_roster.register(turret)
+		if entity_id <= 0:
+			turret.free()
+			return false
+		turret.show_lab_aim = true
+		turret.name = "AuxiliaryTurret_%d" % entity_id
+		turret.sweep_random = runtime.match_random.get_extra_turret_stream(entity_id)
+		turret.projectile_random = runtime.match_random.get_stream(MatchRandom.Stream.PROJECTILE, faction_id)
+		turret.max_health = ceili(float(turret.max_health) / 2.0)
+		turret.health = turret.max_health
+		runtime.combat_turrets[entity_id] = turret
+		turret.set_all_turrets(runtime.combat_turrets)
+		turret.destroyed.connect(Callable(self, "_on_turret_destroyed").bind(turret))
+		turret.destroyed.connect(Callable(self, "_on_turret_destroyed_sfx"))
+		turret.damaged.connect(Callable(self, "_on_turret_damaged_sfx"))
+		turret.burst_progress.connect(Callable(self, "_on_turret_burst_progress").bind(turret))
+		turret.burst_lock_changed.connect(Callable(self, "_on_turret_burst_lock_changed").bind(turret))
+		board_root.add_child(turret)
+	runtime.bullet_pool.set_tracked_turrets(runtime.combat_turrets)
+	for faction_id in runtime.chambers:
+		var card: Control = _ui_runtime_ref("top_bar_segments", {})[faction_id]
+		var switcher := Button.new()
+		switcher.name = "SwitchNextTurret"
+		switcher.flat = true
+		card.add_child(switcher)
+		switcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		switcher.tooltip_text = "切换下一批火力的发射位置；当前弹幕继续发射"
+		switcher.pressed.connect(_switch_next_turret.bind(faction_id))
+		_refresh_lab_route(faction_id)
+	_show_center_banner("双炮交火", "点顶部阵营卡，切换下一批火力的发射位置", Color(1.0, 0.94, 0.48), true)
+	return true
+
+
+func _next_lab_turret(faction_id: int) -> Turret:
+	var selected: Turret = runtime.turret_roster.entity(runtime.selected_next_turret.get(faction_id, 0))
+	if selected != null and not selected.is_destroyed:
+		return selected
+	return runtime.turret_roster.next_live_turret(faction_id, runtime.last_dispatched_turret.get(faction_id, 0))
+
+
+func _switch_next_turret(faction_id: int) -> void:
+	if not runtime.multi_turret_lab or is_game_over or is_simulation_frozen():
+		return
+	var targets: Array[int] = runtime.turret_roster.live_ids(faction_id)
+	if targets.size() != 2:
+		return
+	var current: int = runtime.turret_roster.id_of(_next_lab_turret(faction_id))
+	runtime.selected_next_turret[faction_id] = targets[1] if current == targets[0] else targets[0]
+	_refresh_lab_route(faction_id)
+
+
+func _refresh_lab_route(faction_id: int) -> void:
+	var card: Control = _ui_runtime_ref("top_bar_segments", {})[faction_id]
+	var switcher: Button = card.get_node("SwitchNextTurret")
+	var label: Label = _ui_runtime_ref("top_bar_state_labels", {})[faction_id]
+	var count: int = runtime.turret_roster.live_ids(faction_id).size()
+	switcher.disabled = count < 2
+	var next := _next_lab_turret(faction_id)
+	for turret: Turret in runtime.combat_turrets.values():
+		if turret.faction_id == faction_id and turret.shows_next_volley != (turret == next):
+			turret.shows_next_volley = turret == next
+			turret.queue_redraw()
+	if count == 0:
+		label.text = "已淘汰"
+		return
+	var primary: Turret = runtime.turret_roster.entity(faction_id + 1)
+	var role := "主炮" if next == primary else "副炮"
+	label.text = ("下批：%s · 点此切换" if count == 2 else "%s独守") % role
+
 
 func _create_control_chambers() -> void:
 	runtime.chambers = GameSceneBuilder.create_control_chambers(self, board_root, runtime.battlefield, runtime.turrets, _board_layout, chamber_scale, BOARD_SPACE, runtime.match_random)
@@ -654,6 +764,19 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> void:
 		return
 
 	if runtime.turrets.has(faction_id):
+		var target: Turret = runtime.turrets[faction_id]
+		if runtime.multi_turret_lab:
+			if is_simulation_frozen() or not is_instance_valid(chamber) or chamber != runtime.chambers.get(faction_id):
+				return
+			# One chamber owns one active burst. A second signal must not
+			# launch a concurrent batch or consume a second routing cursor.
+			if is_instance_valid(chamber.linked_turret) and chamber.linked_turret.burst_remaining > 0:
+				return
+			target = _next_lab_turret(faction_id)
+			if not is_instance_valid(target) or target.burst_remaining > 0:
+				chamber.set_locked(false)
+				_refresh_add_ball_button(faction_id)
+				return
 		# 火力 → 弹种分配。P0 只解锁普通弹，分配总发数等于火力值，和旧行为一致；
 		# P2 起弹种真正进入弹幕时，只需改这里的发射方式，不动分配与配置。
 		var volley: Dictionary = _build_volley(int(bullet_count))
@@ -662,29 +785,57 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> void:
 			chamber.set_locked(false)
 			_refresh_add_ball_button(faction_id)
 			return
+		if runtime.multi_turret_lab:
+			chamber.set_linked_turret(target)
+			runtime.last_dispatched_turret[faction_id] = runtime.turret_roster.id_of(target)
+			runtime.selected_next_turret.erase(faction_id)
+			_refresh_lab_route(faction_id)
+			# The subsequent lock signal reads ChamberState, not just the
+			# display shadow. Initialize both in the new path.
+			chamber.chamber_state.lock(shot_count)
 		chamber.start_locked(shot_count)
 		_refresh_add_ball_button(faction_id)
-		runtime.turrets[faction_id].fire_burst(shot_count)
+		target.fire_burst(shot_count)
 
 func _build_volley(fire: int) -> Dictionary:
 	if runtime.match_config != null and runtime.match_config.has_method("allocate_volley"):
 		return runtime.match_config.allocate_volley(fire)
 	return {WeaponRuleset.BulletType.STANDARD: maxi(0, fire)}
 
-func _on_turret_burst_progress(faction_id, remaining) -> void:
+func _on_turret_burst_progress(faction_id, remaining, source: Turret = null) -> void:
 	if runtime.chambers.has(faction_id):
-		runtime.chambers[faction_id].update_locked_remaining(remaining)
+		var chamber: ControlChamber = runtime.chambers[faction_id]
+		if not runtime.multi_turret_lab or source == chamber.linked_turret:
+			chamber.update_locked_remaining(remaining)
 	_refresh_add_ball_button(faction_id)
 
-func _on_turret_burst_lock_changed(faction_id, locked) -> void:
+func _on_turret_burst_lock_changed(faction_id, locked, source: Turret = null) -> void:
 	if runtime.chambers.has(faction_id):
-		runtime.chambers[faction_id].set_locked(locked)
+		var chamber: ControlChamber = runtime.chambers[faction_id]
+		if not runtime.multi_turret_lab or source == chamber.linked_turret:
+			chamber.set_locked(locked)
 	_refresh_add_ball_button(faction_id)
 
-func _on_turret_destroyed(faction_id: int) -> void:
+func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
+	var eliminated: bool = runtime.turret_roster == null or runtime.turret_roster.live_ids(faction_id).is_empty()
 	if runtime.chambers.has(faction_id):
-		runtime.chambers[faction_id].set_damaged()
+		var chamber: ControlChamber = runtime.chambers[faction_id]
+		if eliminated:
+			chamber.set_damaged()
+		elif runtime.multi_turret_lab:
+			var survivor: Turret = runtime.turret_roster.next_live_turret(faction_id)
+			# The old faction view is used by event eligibility and HUD;
+			# it must point to a living representative, not a dead primary.
+			if runtime.turrets.get(faction_id) == source:
+				runtime.turrets[faction_id] = survivor
+			if chamber.linked_turret == source:
+				# Destroyed turret already emitted zero progress/unlock.
+				# Unfired shots are lost, as in classic; no extra batch/refund.
+				chamber.set_linked_turret(survivor)
 	_refresh_add_ball_button(faction_id)
+	if runtime.multi_turret_lab:
+		_refresh_lab_route(faction_id)
+		_on_scores_changed(current_score_counts)
 	_check_winner()
 
 func _check_winner() -> void:
@@ -699,7 +850,7 @@ func _check_winner() -> void:
 	var time_expired: bool = mode_name == GameConfig.GAME_MODE_TIMED and game_elapsed_time >= GameConfig.get_time_limit_seconds()
 	var total_cells: int = _runtime_grid_size() * _runtime_grid_size()
 
-	var result: Dictionary = WinConditionEvaluator.evaluate(mode_name, runtime.turrets, counts, total_cells, time_expired)
+	var result: Dictionary = WinConditionEvaluator.evaluate(mode_name, runtime.turrets, counts, total_cells, time_expired, runtime.turret_roster)
 
 	if not result.ended:
 		return
@@ -718,7 +869,7 @@ func _stop_all_actions_for_game_over() -> void:
 	if dev_speed != null:
 		dev_speed.finish_match()
 	GameStateCoordinator.stop_actions_for_game_over(
-		runtime.turrets,
+		runtime.combat_turrets if runtime.multi_turret_lab else runtime.turrets,
 		runtime.chambers,
 		Callable(self, "_refresh_add_ball_button"),
 		Callable(self, "_clear_bullets"),
@@ -744,7 +895,8 @@ func _on_scores_changed(counts: Dictionary) -> void:
 		_ui_runtime_ref("top_bar_name_labels", {}),
 		_ui_runtime_ref("top_bar_state_labels", {}),
 		turret_states,
-		is_mobile_layout
+		is_mobile_layout,
+		runtime.multi_turret_lab
 	)
 	RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time)
 
@@ -965,6 +1117,7 @@ func _cleanup_game_layer() -> void:
 		presentation_events.reset_counts()
 	runtime.reset()
 	bullet_restore_queue.reset()
+	GameConfig.clear_lab_time_limit()
 
 func _get_save_path(slot_index: int) -> String:
 	return SaveFlowController.get_save_path(slot_index, SAVE_PATH_TEMPLATE, SAVE_SLOT_COUNT)
@@ -1092,6 +1245,8 @@ func _process_pending_bullet_restore() -> void:
 			restore_bullets_created += 1
 
 func _save_game_progress() -> Dictionary:
+	if runtime.multi_turret_lab:
+		return {"ok": false, "error_message": "多炮台实验暂不支持存档"}
 	if _restore_barrier_active or bullet_restore_queue.pending_count() > 0:
 		# 恢复未完成时存档只会写出半个战场，不能覆盖已有的有效存档。
 		return {"ok": false, "error_message": "恢复尚未完成，暂不能保存"}

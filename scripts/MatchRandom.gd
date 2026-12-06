@@ -1,7 +1,21 @@
 extends RefCounted
 class_name MatchRandom
 
-enum Stream { CHAMBER, TURRET, PROJECTILE, EVENT, PALETTE }
+# Append only: old channel numbers and SHA256 seed derivation must not change.
+enum Stream { CHAMBER, TURRET, PROJECTILE, EVENT, PALETTE, EXTRA_TURRET }
+
+# Vector2i keys have signed 32-bit components. Entity IDs may never alias.
+const MAX_ENTITY_ID: int = 2147483647
+
+
+static func is_simulation_stream(channel: int) -> bool:
+	return channel in [Stream.CHAMBER, Stream.TURRET, Stream.PROJECTILE, Stream.EVENT, Stream.EXTRA_TURRET]
+
+
+func get_extra_turret_stream(turret_id: int) -> RandomNumberGenerator:
+	if turret_id <= 0 or turret_id > MAX_ENTITY_ID:
+		return null
+	return get_stream_raw(Stream.EXTRA_TURRET, turret_id)
 
 var root_seed: int
 var _streams: Dictionary[Vector2i, RandomNumberGenerator] = {}
@@ -27,6 +41,8 @@ func get_stream(channel: Stream, faction: int = -1) -> RandomNumberGenerator:
 
 
 func get_stream_raw(channel: int, stream_faction: int) -> RandomNumberGenerator:
+	if channel == Stream.EXTRA_TURRET and (stream_faction <= 0 or stream_faction > MAX_ENTITY_ID):
+		return null
 	# 存档里的阵营字段已经是“映射后的流身份”，恢复时必须绕过映射，避免二次映射。
 	var key := Vector2i(channel, stream_faction)
 	if not _streams.has(key):
@@ -87,7 +103,7 @@ func simulation_states() -> Array:
 	var keys := _streams.keys()
 	keys.sort()
 	for key in keys:
-		if key.x != Stream.PALETTE:
+		if is_simulation_stream(key.x):
 			entries.append([key, _streams[key].state])
 	return entries
 
@@ -98,7 +114,7 @@ func serialize_states() -> Array:
 	var keys := _streams.keys()
 	keys.sort()
 	for key in keys:
-		if key.x != Stream.PALETTE:
+		if is_simulation_stream(key.x):
 			entries.append([key.x, key.y, str(_streams[key].state)])
 	return entries
 
@@ -111,18 +127,35 @@ func restore_states(entries) -> bool:
 	for entry in entries:
 		if not (entry is Array) or entry.size() < 3:
 			return false
+		if not (entry[0] is int or entry[0] is float) or not (entry[1] is int or entry[1] is float):
+			return false
+		if not is_finite(float(entry[0])) or float(entry[0]) < 0.0 or float(entry[0]) > float(Stream.EXTRA_TURRET):
+			return false
+		if not is_finite(float(entry[1])) or float(entry[1]) < -2147483648.0 or float(entry[1]) > float(MAX_ENTITY_ID):
+			return false
 		var channel: int = int(entry[0])
 		var faction: int = int(entry[1])
-		if channel < Stream.CHAMBER or channel >= Stream.PALETTE:
+		if float(channel) != float(entry[0]) or float(faction) != float(entry[1]) or not is_simulation_stream(channel):
 			return false
+		if channel == Stream.EXTRA_TURRET:
+			# Entity IDs must not truncate to a Vector2i alias.
+			if faction <= 0:
+				return false
+			if not entry[2] is String or not (entry[2] as String).is_valid_int():
+				return false
+			if str(int(entry[2])) != entry[2]:
+				return false
 		parsed.append([channel, faction, int(str(entry[2]))])
 	# 不能清空字典：控制仓/炮台/事件控制器持有的是 RNG 对象引用。
 	# 先把所有已存在的模拟流恢复到“刚派生”的状态，再套用存档状态。
 	var saved: Dictionary = {}
 	for item in parsed:
-		saved[Vector2i(item[0], item[1])] = item[2]
+		var key := Vector2i(item[0], item[1])
+		if saved.has(key):
+			return false
+		saved[key] = item[2]
 	for key in _streams.keys():
-		if key.x == Stream.PALETTE:
+		if not is_simulation_stream(key.x):
 			continue
 		var bytes := ("%d:%d:%d" % [root_seed, key.x, key.y]).sha256_buffer()
 		var fresh := RandomNumberGenerator.new()

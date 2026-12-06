@@ -38,6 +38,7 @@ enum Faction { BLUE, RED, GREEN, YELLOW }
 
 static var _game_mode_name: String = GAME_MODE_BASIC
 static var _timed_mode_minutes: int = DEFAULT_TIMED_MODE_MINUTES
+static var _lab_time_limit_seconds: float = -1.0
 static var _quality_name: String = QUALITY_MEDIUM
 static var _palette_name: String = "经典"
 static var _palette_colors: Array = [
@@ -88,7 +89,17 @@ static func set_time_limit_minutes(minutes: int) -> void:
 static func get_time_limit_minutes() -> int:
 	return clampi(_timed_mode_minutes, TIMED_MODE_MIN_MINUTES, TIMED_MODE_MAX_MINUTES)
 
+# Debug labs may run shorter than the production menu minimum. This override is
+# match-local, never written to preferences/saves, and cleared on match cleanup.
+static func set_lab_time_limit_seconds(seconds: float) -> void:
+	_lab_time_limit_seconds = seconds if seconds > 0.0 else -1.0
+
+static func clear_lab_time_limit() -> void:
+	_lab_time_limit_seconds = -1.0
+
 static func get_time_limit_seconds() -> float:
+	if _lab_time_limit_seconds > 0.0:
+		return _lab_time_limit_seconds
 	return float(get_time_limit_minutes() * 60)
 
 static func get_gate_multiplier() -> int:
@@ -371,6 +382,7 @@ static func _normalize_quality_name(name: String) -> String:
 static func reset_runtime_defaults() -> void:
 	_game_mode_name = GAME_MODE_BASIC
 	_timed_mode_minutes = DEFAULT_TIMED_MODE_MINUTES
+	_lab_time_limit_seconds = -1.0
 	_quality_name = QUALITY_MEDIUM
 	set_palette_by_name("经典")
 

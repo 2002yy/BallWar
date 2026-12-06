@@ -11,6 +11,9 @@ static func evaluate_basic(turrets: Dictionary) -> Dictionary:
 		if turret != null and is_instance_valid(turret) and not turret.is_destroyed:
 			alive_ids.append(faction_id)
 
+	return evaluate_basic_alive_factions(alive_ids)
+
+static func evaluate_basic_alive_factions(alive_ids: Array) -> Dictionary:
 	if alive_ids.size() == 1:
 		return _result(true, int(alive_ids[0]), false, "终局", "basic")
 	if alive_ids.size() == 0:
@@ -61,14 +64,14 @@ static func evaluate_timed(owner_counts: Dictionary, time_expired: bool) -> Dict
 		return _result(true, -1, true, "时间到", "timed")
 	return _result(true, best_id, false, "时间到", "timed")
 
-static func evaluate(mode_name: String, turrets: Dictionary, owner_counts: Dictionary, total_cells: int, time_expired: bool) -> Dictionary:
+static func evaluate(mode_name: String, turrets: Dictionary, owner_counts: Dictionary, total_cells: int, time_expired: bool, roster: TurretRoster = null) -> Dictionary:
 	match mode_name:
 		GameConfig.GAME_MODE_BASIC:
-			return evaluate_basic(turrets)
+			return evaluate_basic_alive_factions(roster.live_factions()) if roster != null else evaluate_basic(turrets)
 		GameConfig.GAME_MODE_OCCUPATION:
 			return evaluate_occupation(owner_counts, maxi(total_cells, 1), GameConfig.get_occupation_target_percent())
 		GameConfig.GAME_MODE_TIMED:
 			return evaluate_timed(owner_counts, time_expired)
 		GameConfig.GAME_MODE_WILD:
-			return evaluate_basic(turrets)
+			return evaluate_basic_alive_factions(roster.live_factions()) if roster != null else evaluate_basic(turrets)
 	return _result(false, -1, false, "", "")

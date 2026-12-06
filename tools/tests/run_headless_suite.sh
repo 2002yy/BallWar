@@ -152,6 +152,10 @@ DEFAULT_RUNNERS=(
 	SmokeTestRunner
 	ChamberV033TestRunner
 	MatchRandomTestRunner
+	FireLedgerTestRunner
+	TurretIdentityTestRunner
+	FortressTerrainTestRunner
+	ResourceAccountsTestRunner
 	BulletStepOrderTestRunner
 	StartMenuSceneTestRunner
 	GameHUDSceneTestRunner

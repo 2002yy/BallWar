@@ -99,6 +99,7 @@ static var _remembered_page: String = PAGE_MAIN
 @onready var palette_option: OptionButton = %PaletteOption
 @onready var reset_button: Button = %ResetDefaultsButton
 @onready var config_back_button: Button = %ConfigBackButton
+@onready var lab_button: Button = %MultiTurretLabButton
 @onready var start_match_button: Button = %StartMatchButton
 
 @onready var help_back_button: Button = %HelpBackButton
@@ -680,6 +681,8 @@ func _update_mode_tip() -> void:
 
 func _refresh_match_summary() -> void:
 	var grid: int = int(_owner.selected_grid_size)
+	lab_button.disabled = grid < 20
+	lab_button.tooltip_text = "需要至少 20 × 20 的地图" if lab_button.disabled else "四方各有主副两座炮台，本局不保存"
 	var map_name: String = str(MAP_DISPLAY_NAMES.get(MatchConfig.CLASSIC_MAP_ID, "经典"))
 	var mode_label: String = _compact_mode_name(str(_owner.selected_game_mode_name))
 	var quality_label: String = str(_owner.selected_quality_name)
@@ -805,6 +808,9 @@ func _connect_signals() -> void:
 		help_back_button.pressed.connect(_on_help_back_pressed)
 	if not help_start_button.pressed.is_connected(_on_nav_start_pressed):
 		help_start_button.pressed.connect(_on_nav_start_pressed)
+	lab_button.visible = OS.is_debug_build()
+	if not lab_button.pressed.is_connected(_on_lab_pressed):
+		lab_button.pressed.connect(_on_lab_pressed)
 	if not start_match_button.pressed.is_connected(_on_start_match_pressed):
 		start_match_button.pressed.connect(_on_start_match_pressed)
 	if not reset_button.pressed.is_connected(_on_reset_pressed):
@@ -854,6 +860,10 @@ func _on_continue_back_pressed() -> void:
 
 func _on_help_back_pressed() -> void:
 	show_page(PAGE_MAIN)
+
+
+func _on_lab_pressed() -> void:
+	_owner.start_multi_turret_lab(int(_owner.selected_grid_size))
 
 
 func _on_start_match_pressed() -> void:
