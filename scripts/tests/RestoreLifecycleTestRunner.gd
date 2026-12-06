@@ -685,6 +685,10 @@ func _test_multi_turret_lab() -> void:
 # to "already spawned" so they advance in the same loop.
 func _test_fortress_with_multi_turrets() -> void:
 	var main: Node2D = _make_main()
+	# This fixture must not depend on the random default seed: a run with no
+	# fortress contact would fail the C07 assertion for reasons unrelated to the
+	# code under test. 20001 is the fixed seed used by the G2-D baselines.
+	main.match_seed = 20001
 	get_root().add_child(main)
 	await _flush()
 	_assert.that(main.start_multi_turret_lab(40), "C07 eight-turret lab starts for fortress")
