@@ -53,6 +53,10 @@ func _run() -> void:
 	_cleanup_all()
 	await _flush(8)
 
+	await _test_fortress_layouts()
+	_cleanup_all()
+	await _flush(8)
+
 	_assert.report("RestoreLifecycleTest")
 	quit(0 if _assert.failures.is_empty() else 1)
 
@@ -765,6 +769,32 @@ func _test_fortress_lab() -> void:
 	_assert.that(main.runtime.battlefield.fortress == null, "classic continue has no fortress layer")
 	Fixtures.cleanup_node(main)
 	await _flush()
+
+
+# G2-C2: the real Main entry must accept every experimental layout, keep four
+# wall entities, and preserve the recorded area and turret clearance.
+func _test_fortress_layouts() -> void:
+	var expected := {"A": 16, "B": 16, "C": 16, "D": 40}
+	for layout_id in ["A", "B", "C", "D"]:
+		var main: Node2D = _make_main()
+		get_root().add_child(main)
+		await _flush()
+		var started: bool = main.start_fortress_lab(40, layout_id)
+		_assert.that(started, "layout %s starts from the real Main entry" % layout_id)
+		if started:
+			var terrain = main.runtime.battlefield.fortress
+			_assert.eq(terrain.wall_count(), 4, "layout %s keeps four wall entities" % layout_id)
+			_assert.eq(terrain.blocked_cells().size(), int(expected[layout_id]), "layout %s covers the recorded area" % layout_id)
+			var clear: bool = true
+			for turret in main.runtime.turrets.values():
+				if turret == null or not is_instance_valid(turret):
+					continue
+				if not terrain.has_turret_clearance(main.runtime.battlefield.to_local(turret.global_position), GameConfig.TURRET_RADIUS):
+					clear = false
+			_assert.that(clear, "layout %s keeps every turret clear of walls" % layout_id)
+			_assert.that(not bool(main._save_game_progress().get("ok", true)), "layout %s rejects saving" % layout_id)
+		Fixtures.cleanup_node(main)
+		await _flush()
 
 
 func _owners_flat(bf) -> Array:

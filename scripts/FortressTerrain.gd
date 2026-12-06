@@ -27,21 +27,29 @@ var _grid_size: int
 var _cell_size: int
 var _breakable_ids: Dictionary = {}
 var _origins: Array[Vector2i] = []
+var _sizes: Array[Vector2i] = []
 var _rects: Array[Rect2] = []
 var _health: Array[int] = []
+var _valid: bool = false
 
 
-func _init(grid_size: int, cell_size: int, walls_breakable: bool = false, breakable_wall_ids: Array = []) -> void:
+func _init(grid_size: int, cell_size: int, walls_breakable: bool = false, breakable_wall_ids: Array = [], wall_specs: Array = []) -> void:
 	_grid_size = grid_size
 	_cell_size = cell_size
-	# The six supported layouts use the same four 2x2 walls as #68.
 	if not grid_size in [10, 20, 30, 40, 50, 60] or cell_size < 1 or cell_size > 1024:
 		return
+	if not wall_specs.is_empty():
+		# Experimental layouts: every spec owns its origin/size/type. The legacy
+		# boolean/ID arguments are ignored so a layout cannot silently change type.
+		_valid = _build_from_specs(wall_specs)
+		return
+	# The six supported baseline layouts use the same four 2x2 walls as #68.
 	var center: int = grid_size >> 1
 	var gap: int = clampi(ceili(28.0 / float(cell_size)), 2, center - 2)
 	for x in [center - gap - 2, center + gap]:
 		for y in [center - gap - 2, center + gap]:
 			_origins.append(Vector2i(x, y))
+			_sizes.append(Vector2i(2, 2))
 			_rects.append(Rect2(x * cell_size, y * cell_size, 2 * cell_size, 2 * cell_size))
 			_health.append(WALL_HEALTH)
 	# An explicit ID list wins; otherwise the legacy boolean means "all four".
@@ -51,6 +59,48 @@ func _init(grid_size: int, cell_size: int, walls_breakable: bool = false, breaka
 	if _breakable_ids.is_empty() and walls_breakable:
 		for wall_id in range(1, _rects.size() + 1):
 			_breakable_ids[wall_id] = true
+	_valid = _rects.size() == 4
+
+
+func _build_from_specs(specs: Array) -> bool:
+	var occupied: Dictionary = {}
+	var origins: Array[Vector2i] = []
+	var sizes: Array[Vector2i] = []
+	var rects: Array[Rect2] = []
+	var health: Array[int] = []
+	var breakable: Dictionary = {}
+	for spec in specs:
+		if not spec is Dictionary:
+			return false
+		var origin = spec.get("origin", Vector2i(-1, -1))
+		var size = spec.get("size", Vector2i.ZERO)
+		if not origin is Vector2i or not size is Vector2i:
+			return false
+		if size.x <= 0 or size.y <= 0:
+			return false
+		if origin.x < 0 or origin.y < 0 or origin.x + size.x > _grid_size or origin.y + size.y > _grid_size:
+			return false
+		for dx in range(size.x):
+			for dy in range(size.y):
+				var cell: Vector2i = origin + Vector2i(dx, dy)
+				if occupied.has(cell):
+					return false
+				occupied[cell] = true
+		origins.append(origin)
+		sizes.append(size)
+		rects.append(Rect2(origin.x * _cell_size, origin.y * _cell_size, size.x * _cell_size, size.y * _cell_size))
+		health.append(WALL_HEALTH)
+		if bool(spec.get("breakable", false)):
+			breakable[rects.size()] = true
+	if rects.is_empty():
+		return false
+	_origins = origins
+	_sizes = sizes
+	_rects = rects
+	_health = health
+	_breakable_ids = breakable
+	return true
+
 
 
 func is_wall_breakable(wall_id: int) -> bool:
@@ -66,7 +116,7 @@ func is_wall_active(wall_id: int) -> bool:
 
 
 func is_valid_layout() -> bool:
-	return _rects.size() == 4
+	return _valid
 
 
 func wall_rect(wall_id: int) -> Rect2:
@@ -92,8 +142,9 @@ func active_wall_ids() -> Array[int]:
 func _wall_cells(wall_id: int) -> Array[Vector2i]:
 	var cells: Array[Vector2i] = []
 	var origin: Vector2i = _origins[wall_id - 1]
-	for dx in range(2):
-		for dy in range(2):
+	var size: Vector2i = _sizes[wall_id - 1]
+	for dx in range(size.x):
+		for dy in range(size.y):
 			cells.append(origin + Vector2i(dx, dy))
 	return cells
 
@@ -106,7 +157,7 @@ func blocked_cells() -> Array[Vector2i]:
 
 
 func claimable_cell_count() -> int:
-	return _grid_size * _grid_size - active_wall_ids().size() * 4 if is_valid_layout() else 0
+	return _grid_size * _grid_size - blocked_cells().size() if is_valid_layout() else 0
 
 
 func damage_wall(wall_id: int, damage: int) -> Dictionary:

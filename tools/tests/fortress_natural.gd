@@ -14,6 +14,7 @@ extends SceneTree
 # NATURAL_SHOT_TIMES=20,60,120 (comma separated seconds)
 
 const MAIN_SCENE = preload("res://scenes/Main.tscn")
+const FORTRESS_LAYOUTS = preload("res://scripts/FortressLayouts.gd")
 
 var _main = null
 var _bf = null
@@ -23,6 +24,7 @@ var _seed_value: int = 20001
 var _seconds: float = 180.0
 var _walls: bool = true
 var _turrets: int = 4
+var _layout: String = "A"
 var _out_path: String = ""
 var _label: String = "natural"
 
@@ -36,6 +38,15 @@ var _stuck_bullets: int = 0
 var _bullet_seen: Dictionary = {}
 var _samples: Array = []
 var _next_sample: float = 0.0
+
+var _heat: Array = []
+var _capture_heat: Array = []
+var _dirs: Array = [0, 0, 0, 0, 0, 0, 0, 0]
+var _last_owners: Array = []
+var _capture_events: int = 0
+var _capture_check: int = 0
+var _shots_fired: int = 0
+var _bullet_cells: Dictionary = {}
 
 var _wall_hits: Dictionary = {}
 var _wall_reflections: Dictionary = {}
@@ -58,8 +69,9 @@ func _run() -> void:
 	_seconds = clampf(_env_float("NATURAL_SECONDS", 180.0), 20.0, 900.0)
 	_walls = _env_int("NATURAL_WALLS", 1) == 1
 	_turrets = _env_int("NATURAL_TURRETS", 4)
+	_layout = _env_string("NATURAL_LAYOUT", "A")
 	_out_path = _env_string("NATURAL_OUT", "")
-	_label = _env_string("NATURAL_LABEL", "g%d_%dt_%s" % [_grid, _turrets, "wall" if _walls else "nowall"])
+	_label = _env_string("NATURAL_LABEL", "g%d_%dt_%s_%s" % [_grid, _turrets, "wall" if _walls else "nowall", _layout])
 	_shot_dir = _env_string("NATURAL_SHOT_DIR", "")
 	_shot_times = _parse_times(_env_string("NATURAL_SHOT_TIMES", "20,60,120"))
 
@@ -83,7 +95,7 @@ func _run() -> void:
 		if started and _walls:
 			started = _attach_fortress()
 	elif _walls:
-		started = bool(_main.start_fortress_lab(_grid))
+		started = bool(_main.start_fortress_lab(_grid, _layout))
 	else:
 		_main._start_game(_grid, true, false)
 		started = true
@@ -100,18 +112,22 @@ func _run() -> void:
 		_terrain.wall_damaged.connect(_on_wall_damaged)
 		_terrain.wall_destroyed.connect(_on_wall_destroyed)
 		_terrain.wall_reflected.connect(_on_wall_reflected)
-		for wall_id in [1, 2, 3, 4]:
+		for wall_id in _terrain.active_wall_ids():
 			_wall_hits[wall_id] = 0
 			_wall_reflections[wall_id] = 0
 	_initial_counts = _bf.owner_counts.duplicate()
 	_last_counts = _initial_counts.duplicate()
+	_init_heat()
+	_last_owners = _owners_flat()
 
 	var banner = _main._hud_ref("opening_banner")
 	if banner != null and is_instance_valid(banner):
 		banner.visible = false
 
-	print("[Natural] label=%s grid=%d seed=%d seconds=%.0f walls=%s turrets=%d terrain=%s" % [
-		_label, _grid, _seed_value, _seconds, str(_walls), _turrets, str(_terrain != null)])
+	print("[Natural] label=%s grid=%d seed=%d seconds=%.0f walls=%s turrets=%d layout=%s terrain=%s wall_count=%d wall_cells=%d" % [
+		_label, _grid, _seed_value, _seconds, str(_walls), _turrets, _layout, str(_terrain != null),
+		_terrain.wall_count() if _terrain != null else 0,
+		_terrain.blocked_cells().size() if _terrain != null else 0])
 
 	var cap: float = _seconds + 2.0
 	while is_instance_valid(_main):
@@ -121,22 +137,29 @@ func _run() -> void:
 			break
 		await process_frame
 		_sample(float(_main.game_elapsed_time))
+		_sample_heat()
 		_maybe_shot(float(_main.game_elapsed_time))
 
+	_shots_fired = maxi(0, int(_main.runtime.bullet_pool.next_spawn_serial) - 1)
 	var result: Dictionary = _build_result()
 	_write_result(result)
-	print("[Natural] done elapsed=%.2f reason=%s counts=%s first_capture=%.2f changes=%d reflections=%d absorbed=%d max_active=%d stuck=%d" % [
+	print("[Natural] done elapsed=%.2f reason=%s counts=%s first_capture=%.2f changes=%d reflections=%d absorbed=%d max_active=%d stuck=%d shots=%d" % [
 		float(result["elapsed"]), str(result["end_reason"]), str(result["final_counts"]),
 		float(result["first_capture_time"]), int(result["owner_changes"]),
 		int(result["reflections"]), int(result["absorptions"]),
-		int(result["max_active_bullets"]), int(result["stuck_bullets"])])
+		int(result["max_active_bullets"]), int(result["stuck_bullets"]), _shots_fired])
 	_main.queue_free()
 	await process_frame
 	quit(0)
 
 
 func _attach_fortress() -> bool:
-	var terrain := FortressTerrain.new(_grid, _main.runtime.battlefield.cell_size, false, [2, 3])
+	var specs: Array = FORTRESS_LAYOUTS.specs(_layout, _grid)
+	var terrain
+	if specs.is_empty():
+		terrain = FortressTerrain.new(_grid, _main.runtime.battlefield.cell_size, false, [2, 3])
+	else:
+		terrain = FortressTerrain.new(_grid, _main.runtime.battlefield.cell_size, false, [], specs)
 	if not terrain.is_valid_layout():
 		return false
 	for turret in _main.runtime.combat_turrets.values():
@@ -207,6 +230,62 @@ func _track_stuck(active: int) -> void:
 	_bullet_seen = live
 
 
+func _init_heat() -> void:
+	_heat = []
+	_capture_heat = []
+	for x in range(_bf.grid_size):
+		var heat_row: Array = []
+		var capture_row: Array = []
+		for y in range(_bf.grid_size):
+			heat_row.append(0)
+			capture_row.append(0)
+		_heat.append(heat_row)
+		_capture_heat.append(capture_row)
+	_dirs = [0, 0, 0, 0, 0, 0, 0, 0]
+	_capture_events = 0
+	_capture_check = 0
+	_bullet_cells.clear()
+
+
+func _owners_flat() -> Array:
+	var flat: Array = []
+	for x in range(_bf.grid_size):
+		for y in range(_bf.grid_size):
+			flat.append(int(_bf.owners[x][y]))
+	return flat
+
+
+func _sample_heat() -> void:
+	for bullet in _main.runtime.bullet_pool.get_active_bullets():
+		if bullet == null or not is_instance_valid(bullet):
+			continue
+		var id: int = int(bullet.get_instance_id())
+		var serial: int = int(bullet.spawn_serial)
+		var state: Dictionary = _bullet_cells.get(id, {"serial": -1, "cell": Vector2i(-1, -1)})
+		if int(state["serial"]) != serial:
+			state = {"serial": serial, "cell": Vector2i(-1, -1)}
+		var cell: Vector2i = _bf.world_to_cell(bullet.global_position)
+		if _bf.is_inside(cell) and cell != state["cell"]:
+			_heat[cell.x][cell.y] = int(_heat[cell.x][cell.y]) + 1
+			var angle: float = bullet.direction.angle()
+			var bin: int = int(floor((angle + PI) / (TAU / 8.0))) % 8
+			_dirs[bin] = int(_dirs[bin]) + 1
+			state["cell"] = cell
+		_bullet_cells[id] = state
+	_capture_check += 1
+	if _capture_check % 30 != 0:
+		return
+	var current: Array = _owners_flat()
+	for index in range(current.size()):
+		if int(current[index]) == int(_last_owners[index]):
+			continue
+		var x: int = index / _bf.grid_size
+		var y: int = index % _bf.grid_size
+		_capture_heat[x][y] = int(_capture_heat[x][y]) + 1
+		_capture_events += 1
+	_last_owners = current
+
+
 func _build_result() -> Dictionary:
 	var final_counts: Dictionary = _bf.owner_counts.duplicate()
 	var hp: Array = _terrain.export_wall_health() if _terrain != null else []
@@ -226,6 +305,7 @@ func _build_result() -> Dictionary:
 		"seconds": _seconds,
 		"walls": _walls,
 		"turrets": _turrets,
+		"layout": _layout,
 		"quality": GameConfig.get_quality_name(),
 		"end_reason": end_reason,
 		"elapsed": snappedf(elapsed, 0.01),
@@ -245,6 +325,11 @@ func _build_result() -> Dictionary:
 		"first_wall_hit_time": snappedf(_first_wall_hit_time, 0.01),
 		"reflections": int(_terrain.total_reflections) if _terrain != null else 0,
 		"absorptions": int(_terrain.total_absorbed) if _terrain != null else 0,
+		"shots_fired": _shots_fired,
+		"capture_events": _capture_events,
+		"heat": _heat,
+		"capture_heat": _capture_heat,
+		"dirs": _dirs,
 		"samples": _samples,
 	}
 

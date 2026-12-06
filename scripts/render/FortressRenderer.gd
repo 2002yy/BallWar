@@ -253,12 +253,18 @@ func _draw_permanent(rect: Rect2, detail: bool) -> void:
 		draw_rect(inner, COLD_MID, true)
 	var glow: float = 0.78 + 0.22 * sin(_pulse * 2.4)
 	var center: Vector2 = rect.get_center()
-	var core_len: float = rect.size.x * 0.56
+	var vertical: bool = rect.size.y > rect.size.x * 1.25
+	var core_from: Vector2
+	var core_to: Vector2
+	if vertical:
+		core_from = Vector2(center.x, center.y - rect.size.y * 0.28)
+		core_to = Vector2(center.x, center.y + rect.size.y * 0.28)
+	else:
+		core_from = Vector2(center.x - rect.size.x * 0.28, center.y)
+		core_to = Vector2(center.x + rect.size.x * 0.28, center.y)
 	if not _low:
-		draw_line(Vector2(center.x - core_len * 0.5, center.y), Vector2(center.x + core_len * 0.5, center.y),
-			Color(COLD_GLOW, 0.16 * glow), 5.0, true)
-	draw_line(Vector2(center.x - core_len * 0.5, center.y), Vector2(center.x + core_len * 0.5, center.y),
-		Color(COLD_EDGE, 0.92), 1.6, true)
+		draw_line(core_from, core_to, Color(COLD_GLOW, 0.16 * glow), 5.0, true)
+	draw_line(core_from, core_to, Color(COLD_EDGE, 0.92), 1.6, true)
 	var half: float = 2.6
 	draw_colored_polygon(PackedVector2Array([
 		center + Vector2(0.0, -half),
@@ -267,11 +273,18 @@ func _draw_permanent(rect: Rect2, detail: bool) -> void:
 		center + Vector2(-half, 0.0),
 	]), Color(COLD_EDGE, 0.95))
 	if detail:
-		var seam: float = rect.size.x / 3.0
-		draw_line(Vector2(rect.position.x + seam, rect.position.y + 4.0), Vector2(rect.position.x + seam, rect.end.y - 4.0),
-			Color(COLD_DARK, 0.9), 1.0, true)
-		draw_line(Vector2(rect.end.x - seam, rect.position.y + 4.0), Vector2(rect.end.x - seam, rect.end.y - 4.0),
-			Color(COLD_DARK, 0.9), 1.0, true)
+		if vertical:
+			var seam_y: float = rect.size.y / 3.0
+			draw_line(Vector2(rect.position.x + 4.0, rect.position.y + seam_y), Vector2(rect.end.x - 4.0, rect.position.y + seam_y),
+				Color(COLD_DARK, 0.9), 1.0, true)
+			draw_line(Vector2(rect.position.x + 4.0, rect.end.y - seam_y), Vector2(rect.end.x - 4.0, rect.end.y - seam_y),
+				Color(COLD_DARK, 0.9), 1.0, true)
+		else:
+			var seam: float = rect.size.x / 3.0
+			draw_line(Vector2(rect.position.x + seam, rect.position.y + 4.0), Vector2(rect.position.x + seam, rect.end.y - 4.0),
+				Color(COLD_DARK, 0.9), 1.0, true)
+			draw_line(Vector2(rect.end.x - seam, rect.position.y + 4.0), Vector2(rect.end.x - seam, rect.end.y - 4.0),
+				Color(COLD_DARK, 0.9), 1.0, true)
 		for corner in [rect.position + Vector2(3.5, 3.5), Vector2(rect.end.x - 3.5, rect.position.y + 3.5),
 				Vector2(rect.position.x + 3.5, rect.end.y - 3.5), rect.end - Vector2(3.5, 3.5)]:
 			draw_circle(corner, 1.25, Color(COLD_EDGE, 0.8))
@@ -311,13 +324,15 @@ func _draw_breakable(rect: Rect2, wall_id: int, hp: int, detail: bool) -> void:
 
 
 func _draw_hp_pips(rect: Rect2, hp: int) -> void:
-	var pip_w: float = maxf(3.0, (rect.size.x - 4.0) / 3.0 - 1.0)
+	var base_w: float = minf(rect.size.x - 4.0, 24.0)
+	var pip_w: float = maxf(3.0, base_w / 3.0 - 1.0)
 	var pip_h: float = 2.5
-	var y: float = rect.position.y - 6.0
 	var total_w: float = pip_w * 3.0 + 3.0
-	draw_rect(Rect2(rect.position.x - 0.5, y - 1.5, total_w, pip_h + 3.0), Color(0.03, 0.04, 0.06, 0.68), true)
+	var start_x: float = rect.get_center().x - total_w * 0.5
+	var y: float = rect.position.y - 6.0
+	draw_rect(Rect2(start_x - 0.5, y - 1.5, total_w, pip_h + 3.0), Color(0.03, 0.04, 0.06, 0.68), true)
 	for index in range(3):
-		var x: float = rect.position.x + 1.0 + index * (pip_w + 1.5)
+		var x: float = start_x + 1.0 + index * (pip_w + 1.5)
 		var color: Color = WARM_EDGE if index < hp else Color(0.20, 0.14, 0.09, 0.9)
 		draw_rect(Rect2(x, y, pip_w, pip_h), color, true)
 

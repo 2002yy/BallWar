@@ -17,6 +17,7 @@ func _check(value: bool, label: String) -> void:
 
 func _run() -> void:
 	_test_layouts()
+	_test_custom_layouts()
 	_test_damage_and_territory()
 	_test_sweeps()
 	print("[FortressTerrainTest] %s (%d checks, %d failures)" % ["PASS" if _failures == 0 else "FAIL", _checks, _failures])
@@ -45,6 +46,39 @@ func _owners(grid: int) -> Array:
 			column.append((1 if x >= grid / 2 else 0) + (2 if y >= grid / 2 else 0))
 		result.append(column)
 	return result
+
+
+func _test_custom_layouts() -> void:
+	var specs: Array = [
+		{"origin": Vector2i(4, 4), "size": Vector2i(1, 4), "breakable": false},
+		{"origin": Vector2i(8, 4), "size": Vector2i(1, 4), "breakable": true},
+		{"origin": Vector2i(4, 10), "size": Vector2i(4, 1), "breakable": true},
+	]
+	var terrain := FortressTerrain.new(20, 10, false, [], specs)
+	_check(terrain.is_valid_layout() and terrain.wall_count() == 3, "custom layout valid with three walls")
+	_check(terrain.active_wall_ids() == [1, 2, 3], "custom layout keeps spec order as stable IDs")
+	_check(not terrain.is_wall_breakable(1) and terrain.is_wall_breakable(2) and terrain.is_wall_breakable(3), "custom layout types follow specs")
+	_check(terrain.blocked_cells().size() == 12 and terrain.claimable_cell_count() == 388, "custom area counts exact cells")
+	_check(not terrain.damage_wall(1, 1).get("ok", false), "custom permanent wall rejects damage")
+	var opened: Dictionary = terrain.damage_wall(2, 3)
+	_check(opened.get("ok", false) and opened.get("opened", []).size() == 4 and terrain.wall_hp(2) == 0, "custom long breakable wall opens four cells")
+	_check(terrain.active_wall_ids() == [1, 3] and terrain.claimable_cell_count() == 392, "custom destruction updates area and IDs")
+	_check(terrain.restore_wall_health([3, 0, 3]), "custom mixed HP restore accepted")
+	_check(not terrain.restore_wall_health([0, 0, 3]), "custom permanent wall cannot restore to zero")
+	_check(not terrain.restore_wall_health([3, 4, 3]), "custom HP above maximum rejected")
+	var wall: Rect2 = terrain.wall_rect(1)
+	_check(wall == Rect2(40, 40, 10, 40), "custom wall rect converted from cells")
+	var hit: Dictionary = terrain.first_contact(Vector2(30, 60), Vector2(30, 0))
+	_check(hit.get("ok", false) and hit.get("wall_id", 0) == 1 and hit.get("normal", Vector2.ZERO) == Vector2.LEFT, "custom vertical wall swept contact")
+	var reflected: Dictionary = terrain.reflect_motion(Vector2(30, 60), Vector2(30, 0))
+	_check(reflected.get("ok", false) and reflected.get("heading", Vector2.ZERO).x < 0.0, "custom vertical wall reflects")
+	for bad in [
+		[{"origin": Vector2i(19, 19), "size": Vector2i(2, 2), "breakable": false}],
+		[{"origin": Vector2i(4, 4), "size": Vector2i(0, 2), "breakable": false}],
+		[{"origin": Vector2i(4, 4), "size": Vector2i(2, 2), "breakable": false},
+			{"origin": Vector2i(5, 5), "size": Vector2i(2, 2), "breakable": false}],
+	]:
+		_check(not FortressTerrain.new(20, 10, false, [], bad).is_valid_layout(), "invalid custom specs rejected")
 
 
 func _test_damage_and_territory() -> void:

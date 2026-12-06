@@ -1,0 +1,91 @@
+extends RefCounted
+class_name FortressLayouts
+
+# G2-C2 experimental wall layouts. Specs use board cell coordinates:
+#   {"origin": Vector2i, "size": Vector2i, "breakable": bool}
+# A is the accepted baseline and keeps the legacy four 2x2 walls; returning an
+# empty spec list selects that legacy construction. B/C/D are experimental and
+# never enter the normal map pool.
+
+const IDS: Array[String] = ["A", "B", "C", "D"]
+
+const LABELS := {
+	"A": "分散墙体（基线）",
+	"B": "边境工事",
+	"C": "中央要塞",
+	"D": "分区战场",
+}
+
+
+static func label(layout_id: String) -> String:
+	return String(LABELS.get(layout_id, layout_id))
+
+
+static func specs(layout_id: String, grid_size: int) -> Array:
+	if not grid_size in [10, 20, 30, 40, 50, 60]:
+		return []
+	match layout_id:
+		"B":
+			return _border_layout(grid_size)
+		"C":
+			return _central_layout(grid_size)
+		"D":
+			return _partition_layout(grid_size)
+		_:
+			return []
+
+
+# Experimental layouts. A keeps the baseline; B/C/D are data-driven positions
+# measured from the no-wall fire map. None enters the normal map pool.
+static func _border_layout(grid_size: int) -> Array:
+	# B: four 2x2 forts at the rim ends of the two quadrant borders. The no-wall
+	# fire map puts the capture hotspots at (0, c-1), (c-1, 0), (n-2, c-1) and
+	# (c-1, n-2); B places the same 16 cells there instead of near the centre.
+	var c: int = grid_size >> 1
+	return [
+		_spec(Vector2i(0, c - 1), Vector2i(2, 2), false),
+		_spec(Vector2i(c - 1, 0), Vector2i(2, 2), true),
+		_spec(Vector2i(grid_size - 2, c - 1), Vector2i(2, 2), true),
+		_spec(Vector2i(c - 1, grid_size - 2), Vector2i(2, 2), false),
+	]
+
+
+static func _central_layout(grid_size: int) -> Array:
+	# C: the same four 2x2 blocks pulled into a tight 6x6 box around the centre.
+	# The 2-cell cross between blocks is the entrance; breakable blocks widen it.
+	var c: int = grid_size >> 1
+	return [
+		_spec(Vector2i(c - 3, c - 3), Vector2i(2, 2), false),
+		_spec(Vector2i(c + 1, c - 3), Vector2i(2, 2), true),
+		_spec(Vector2i(c - 3, c + 1), Vector2i(2, 2), true),
+		_spec(Vector2i(c + 1, c + 1), Vector2i(2, 2), false),
+	]
+
+
+static func _partition_layout(grid_size: int) -> Array:
+	# D: four long 2x5 arms forming a central cross with a 3x3 opening. This is
+	# the high-impact variant: 40 cells, vs 16 for A/B/C. Permanent top/right,
+	# breakable bottom/left.
+	var c: int = grid_size >> 1
+	if c < 6 or c + 7 > grid_size:
+		return []
+	return [
+		_spec(Vector2i(c - 1, c - 6), Vector2i(2, 5), false),
+		_spec(Vector2i(c - 1, c + 2), Vector2i(2, 5), true),
+		_spec(Vector2i(c - 6, c - 1), Vector2i(5, 2), true),
+		_spec(Vector2i(c + 2, c - 1), Vector2i(5, 2), false),
+	]
+
+
+static func _spec(origin: Vector2i, size: Vector2i, breakable: bool) -> Dictionary:
+	return {"origin": origin, "size": size, "breakable": breakable}
+
+
+static func cell_area(specs: Array) -> int:
+	var area: int = 0
+	for spec in specs:
+		if spec is Dictionary:
+			var size = spec.get("size", Vector2i.ZERO)
+			if size is Vector2i:
+				area += size.x * size.y
+	return area

@@ -48,6 +48,7 @@ const LAB_TIME_LIMIT_SECONDS: float = 60.0
 const FORTRESS_BREAKABLE_WALL_IDS: Array[int] = [2, 3]
 
 const BoardChassisScript = preload("res://scripts/render/BoardChassis.gd")
+const FortressLayoutsScript = preload("res://scripts/FortressLayouts.gd")
 const ArtStyleScript = preload("res://scripts/render/ArtStyle.gd")
 const AudioManagerScript = preload("res://scripts/AudioManager.gd")
 const PresentationEventsScript = preload("res://scripts/presentation/PresentationEvents.gd")
@@ -633,7 +634,7 @@ func start_multi_turret_lab(grid_size: int) -> bool:
 # G2-C minimal fortress match. Separate layers by construction: FortressTerrain
 # owns collision/HP only, Battlefield owners and owner_counts are untouched, and
 # the win denominator stays grid_size * grid_size.
-func start_fortress_lab(grid_size: int) -> bool:
+func start_fortress_lab(grid_size: int, layout_id: String = "A") -> bool:
 	if not OS.is_debug_build() or not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
 		return false
 	if runtime.multi_turret_lab:
@@ -641,7 +642,13 @@ func start_fortress_lab(grid_size: int) -> bool:
 	_start_game(grid_size, true, false, LAB_TIME_LIMIT_SECONDS)
 	if runtime.battlefield == null or not is_instance_valid(runtime.battlefield) or runtime.bullet_pool == null:
 		return false
-	var terrain := FortressTerrain.new(grid_size, runtime.battlefield.cell_size, false, FORTRESS_BREAKABLE_WALL_IDS)
+	var specs: Array = FortressLayoutsScript.specs(layout_id, grid_size)
+	var terrain
+	if specs.is_empty():
+		# Layout A keeps the accepted baseline geometry exactly.
+		terrain = FortressTerrain.new(grid_size, runtime.battlefield.cell_size, false, FORTRESS_BREAKABLE_WALL_IDS)
+	else:
+		terrain = FortressTerrain.new(grid_size, runtime.battlefield.cell_size, false, [], specs)
 	if not terrain.is_valid_layout():
 		return false
 	for turret in runtime.turrets.values():
@@ -653,7 +660,7 @@ func start_fortress_lab(grid_size: int) -> bool:
 	if not runtime.battlefield.attach_fortress(terrain):
 		return false
 	runtime.fortress_lab = true
-	_show_center_banner("要塞试玩", "中央 4 座墙：2 永久反射，2 可破坏；本局不存档", Color(1.0, 0.94, 0.48), true)
+	_show_center_banner("要塞试玩 · %s" % layout_id, "%s；本局不存档" % FortressLayoutsScript.label(layout_id), Color(1.0, 0.94, 0.48), true)
 	return true
 
 
