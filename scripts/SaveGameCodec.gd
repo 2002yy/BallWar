@@ -438,12 +438,24 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 	var mode: String = str(clean.get("entity_mode", "classic"))
 	if not mode in ["classic", "multi_turret", "fortress", "fortress_multi"]:
 		return {"ok": false, "error": "unknown entity mode"}
-	if mode in ["multi_turret", "fortress_multi"]:
+	var wants_multi: bool = mode in ["multi_turret", "fortress_multi"]
+	var wants_fortress: bool = mode in ["fortress", "fortress_multi"]
+	var has_fortress: bool = clean.has("fortress")
+	if wants_fortress != has_fortress:
+		return {"ok": false, "error": "entity mode/fortress mismatch"}
+
+	var grid_size: int = int(clean.get("grid_size", 40))
+	var cell_size: int = Battlefield.cell_size_for_grid(grid_size)
+	var board_size: float = float(grid_size * cell_size)
+	var seen_ids: Dictionary = {}
+	var entity_faction: Dictionary = {}
+	var entity_positions: Array = []
+	if wants_multi:
 		var entities = clean.get("combat_entities", [])
 		if not entities is Array or entities.size() != 8:
 			return {"ok": false, "error": "combat entity list size"}
-		var seen_ids: Dictionary = {}
 		var max_id: int = 0
+		var faction_counts: Array[int] = [0, 0, 0, 0]
 		for row in entities:
 			if not row is Dictionary:
 				return {"ok": false, "error": "combat entity row"}
@@ -466,10 +478,38 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				return {"ok": false, "error": "combat entity health"}
 			if not row.get("turret_destroyed") is bool:
 				return {"ok": false, "error": "combat entity destroyed flag"}
+			var destroyed: bool = bool(row.get("turret_destroyed"))
+			# Health and destroyed are two encodings of the same lifecycle fact.
+			# A zero-HP living turret (or a destroyed turret with HP) would make
+			# the restore path guess which field is authoritative.
+			if destroyed and int(health) != 0:
+				return {"ok": false, "error": "destroyed entity with health"}
+			if not destroyed and int(health) <= 0:
+				return {"ok": false, "error": "living entity with zero health"}
+			# Fixed eight-entity mode: IDs 1..4 are primaries and ID-faction is
+			# part of the contract, not an incidental saved value.
+			if int(entity_id) <= 4 and int(faction_id) != int(entity_id) - 1:
+				return {"ok": false, "error": "primary entity faction mapping"}
+			entity_faction[int(entity_id)] = int(faction_id)
+			faction_counts[int(faction_id)] += 1
+			entity_positions.append([Vector2(float(position[0]), float(position[1])), int(faction_id), int(entity_id)])
+		for faction_id in range(4):
+			if faction_counts[faction_id] != 2:
+				return {"ok": false, "error": "faction entity count"}
+		for primary_id in range(1, 5):
+			if not seen_ids.has(primary_id):
+				return {"ok": false, "error": "missing primary entity"}
 		var next_id = clean.get("next_entity_id", max_id + 1)
 		if not next_id is int or next_id <= max_id or next_id > TurretRoster.MAX_ENTITY_ID + 1:
 			return {"ok": false, "error": "next entity id"}
-		for key in ["representative_entity_ids", "selected_next_turret", "last_dispatched_turret", "chamber_linked_turrets"]:
+		var reps = clean.get("representative_entity_ids", {})
+		if not reps is Dictionary:
+			return {"ok": false, "error": "representative_entity_ids shape"}
+		for faction_id in range(4):
+			var rep_id = reps.get(str(faction_id), null)
+			if not rep_id is int or not entity_faction.has(rep_id) or int(entity_faction[rep_id]) != faction_id:
+				return {"ok": false, "error": "representative faction mismatch"}
+		for key in ["selected_next_turret", "last_dispatched_turret", "chamber_linked_turrets"]:
 			var raw = clean.get(key, {})
 			if not raw is Dictionary:
 				return {"ok": false, "error": "%s shape" % key}
@@ -478,9 +518,20 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				var turret_id: int = int(raw[faction_key])
 				if fid < 0 or fid > 3 or turret_id < 0 or turret_id > TurretRoster.MAX_ENTITY_ID:
 					return {"ok": false, "error": "%s value" % key}
-				if turret_id > 0 and not seen_ids.has(turret_id):
-					return {"ok": false, "error": "%s dangling id" % key}
-	if clean.has("fortress"):
+				if turret_id > 0:
+					if not entity_faction.has(turret_id):
+						return {"ok": false, "error": "%s dangling id" % key}
+					if int(entity_faction[turret_id]) != fid:
+						return {"ok": false, "error": "%s faction mismatch" % key}
+	else:
+		if clean.has("combat_entities"):
+			return {"ok": false, "error": "classic save has combat entities"}
+		for key in ["next_entity_id", "representative_entity_ids", "selected_next_turret", "last_dispatched_turret", "chamber_linked_turrets"]:
+			if clean.has(key):
+				return {"ok": false, "error": "classic save has %s" % key}
+
+	var wall_rects: Array = []
+	if has_fortress:
 		var fortress = clean.get("fortress")
 		if not fortress is Dictionary:
 			return {"ok": false, "error": "fortress shape"}
@@ -488,6 +539,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 		var health = fortress.get("wall_health", [])
 		if not specs is Array or specs.is_empty() or not health is Array or health.size() != specs.size():
 			return {"ok": false, "error": "fortress specs/health size"}
+		var occupied: Dictionary = {}
 		for spec in specs:
 			if not spec is Dictionary:
 				return {"ok": false, "error": "fortress spec"}
@@ -501,13 +553,35 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				return {"ok": false, "error": "fortress size"}
 			if int(origin[0]) < 0 or int(origin[1]) < 0:
 				return {"ok": false, "error": "fortress origin"}
-			if int(origin[0]) + int(size[0]) > int(clean.get("grid_size", 40)) or int(origin[1]) + int(size[1]) > int(clean.get("grid_size", 40)):
+			if int(origin[0]) + int(size[0]) > grid_size or int(origin[1]) + int(size[1]) > grid_size:
 				return {"ok": false, "error": "fortress bounds"}
 			if not spec.get("breakable") is bool:
 				return {"ok": false, "error": "fortress breakable flag"}
-		for hp in health:
-			if not hp is int or hp < 0 or hp > 3:
+			for dx in range(int(size[0])):
+				for dy in range(int(size[1])):
+					var cell := Vector2i(int(origin[0]) + dx, int(origin[1]) + dy)
+					if occupied.has(cell):
+						return {"ok": false, "error": "fortress spec overlap"}
+					occupied[cell] = true
+			wall_rects.append(Rect2(
+				float(origin[0]) * float(cell_size), float(origin[1]) * float(cell_size),
+				float(size[0]) * float(cell_size), float(size[1]) * float(cell_size)
+			))
+		for index in range(health.size()):
+			var hp = health[index]
+			if not hp is int or hp < 0 or hp > FortressTerrain.WALL_HEALTH:
 				return {"ok": false, "error": "fortress wall hp"}
+			if not bool(specs[index].get("breakable", false)) and int(hp) != FortressTerrain.WALL_HEALTH:
+				return {"ok": false, "error": "permanent wall hp"}
+
+	for entry in entity_positions:
+		var position: Vector2 = entry[0]
+		if position.x < 0.0 or position.y < 0.0 or position.x > board_size or position.y > board_size:
+			return {"ok": false, "error": "entity outside board"}
+		for wall in wall_rects:
+			var nearest: Vector2 = position.clamp(wall.position, wall.end)
+			if nearest.distance_squared_to(position) <= GameConfig.TURRET_RADIUS * GameConfig.TURRET_RADIUS:
+				return {"ok": false, "error": "entity overlaps wall"}
 	return {"ok": true}
 
 

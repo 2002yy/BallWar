@@ -1211,13 +1211,13 @@ func _clear_bullets() -> void:
 		for node in runtime.bullet_pool.get_children():
 			node.queue_free()
 
-func _restore_bullet_states(states, saved_quality_name: String = "") -> void:
+func _restore_bullet_states(states, saved_quality_name: String = "") -> bool:
 	if runtime.bullet_pool == null or runtime.battlefield == null:
-		return
+		return false
 	if game_layer == null or not is_instance_valid(game_layer):
 		# 没有对局层就没有可冻结/解除的边界，不能把队列留在半激活状态。
 		push_error("[Main] restore requested without a game layer")
-		return
+		return false
 
 	var ordered: Dictionary = SaveGameCodec.sort_bullet_states_by_serial(states)
 	if not bool(ordered.get("ok", false)):
@@ -1225,7 +1225,7 @@ func _restore_bullet_states(states, saved_quality_name: String = "") -> void:
 		# 变成一个“合法但少弹”的对局。
 		pending_menu_status_message = "存档炮弹序号无效：%s" % str(ordered.get("error", "unknown"))
 		push_error(pending_menu_status_message)
-		return
+		return false
 	var ordered_states: Array = ordered.get("bullets", [])
 	# 容量按存档自己的画质算；跨画质续局时当前画质随后会被存档覆盖。
 	var quality_for_capacity: String = saved_quality_name if saved_quality_name != "" else GameConfig.get_quality_name()
@@ -1235,7 +1235,7 @@ func _restore_bullet_states(states, saved_quality_name: String = "") -> void:
 			ordered_states.size(), quality_for_capacity, restore_limit
 		]
 		push_error(pending_menu_status_message)
-		return
+		return false
 
 	_clear_bullets()
 	# 屏障必须在应用存档的当帧就生效：等 Main 下一次 _physics_process 才冻结，
@@ -1249,6 +1249,7 @@ func _restore_bullet_states(states, saved_quality_name: String = "") -> void:
 		game_layer.process_mode = Node.PROCESS_MODE_DISABLED
 	_restore_barrier_active = true
 	bullet_restore_queue.load_states(ordered_states, restore_limit)
+	return true
 
 
 # 恢复屏障：建弹期间冻结整个模拟世界；最后一批完成后空一整帧再放开，
@@ -1392,19 +1393,25 @@ func _continue_saved_game() -> void:
 
 	_continue_from_prepared_payload(prepared)
 
-func _restore_extra_entities(data: Dictionary) -> void:
+func _restore_extra_entities(data: Dictionary) -> bool:
 	var mode: String = str(data.get("entity_mode", "classic"))
-	if mode in ["multi_turret", "fortress_multi"]:
-		if not _restore_combat_entities(data):
-			push_warning("多实体存档恢复失败，按经典布局继续")
-	if data.has("fortress"):
-		if not _restore_fortress(data):
-			push_warning("要塞存档恢复失败，按无墙布局继续")
-	elif mode in ["fortress", "fortress_multi"]:
-		push_warning("存档声明了要塞但缺少墙体状态")
+	var wants_multi: bool = mode in ["multi_turret", "fortress_multi"]
+	var wants_fortress: bool = mode in ["fortress", "fortress_multi"]
+	if wants_multi and not _restore_combat_entities(data):
+		return false
+	if wants_fortress:
+		if not data.has("fortress") or not _restore_fortress(data):
+			return false
+	elif data.has("fortress"):
+		# A classic/multi save with a fortress block is inconsistent: the mode
+		# and the payload disagree about which rules this match is running.
+		return false
+	return true
 
 
 func _restore_fortress(data: Dictionary) -> bool:
+	if runtime.battlefield == null or not is_instance_valid(runtime.battlefield):
+		return false
 	var fortress: Dictionary = data.get("fortress", {})
 	var raw_specs = fortress.get("specs", [])
 	var raw_health = fortress.get("wall_health", [])
@@ -1426,6 +1433,12 @@ func _restore_fortress(data: Dictionary) -> bool:
 	var terrain := FortressTerrain.new(runtime.battlefield.grid_size, runtime.battlefield.cell_size, false, [], specs)
 	if not terrain.is_valid_layout():
 		return false
+	var turret_source: Dictionary = runtime.combat_turrets if runtime.multi_turret_lab else runtime.turrets
+	for turret in turret_source.values():
+		if turret == null or not is_instance_valid(turret):
+			continue
+		if not terrain.has_turret_clearance(runtime.battlefield.to_local(turret.global_position), GameConfig.TURRET_RADIUS):
+			return false
 	if not terrain.restore_wall_health(raw_health):
 		return false
 	if not runtime.battlefield.attach_fortress(terrain):
@@ -1436,11 +1449,13 @@ func _restore_fortress(data: Dictionary) -> bool:
 
 func _restore_combat_entities(data: Dictionary) -> bool:
 	var rows = data.get("combat_entities", [])
-	if not rows is Array or rows.size() < 4:
+	if not rows is Array or rows.size() != 8:
 		return false
-	var base_primaries: Dictionary = runtime.turrets.duplicate()
-	var combat: Dictionary = {}
-	var bindings: Array = []
+	# Validate the whole row set before touching the freshly built match. A
+	# partial restore must never leave eight-entity state half applied.
+	var normalized: Array = []
+	var seen_ids: Dictionary = {}
+	var faction_counts: Array[int] = [0, 0, 0, 0]
 	var max_id: int = 0
 	for row in rows:
 		if not row is Dictionary:
@@ -1448,9 +1463,45 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 		var entity_id: int = int(row.get("entity_id", 0))
 		var faction_id: int = int(row.get("faction_id", -1))
 		var raw_position = row.get("position", [])
-		if entity_id <= 0 or faction_id < 0 or faction_id > 3 or not raw_position is Array or raw_position.size() != 2:
+		if entity_id <= 0 or entity_id > TurretRoster.MAX_ENTITY_ID or seen_ids.has(entity_id):
+			return false
+		if faction_id < 0 or faction_id > 3:
+			return false
+		if not raw_position is Array or raw_position.size() != 2:
 			return false
 		var local_position := Vector2(float(raw_position[0]), float(raw_position[1]))
+		if not local_position.is_finite():
+			return false
+		# Fixed eight-entity contract: IDs 1..4 are the classic primaries and
+		# keep their faction. Extras are IDs >4 and never reuse a primary slot.
+		if entity_id <= 4 and faction_id != entity_id - 1:
+			return false
+		seen_ids[entity_id] = true
+		faction_counts[faction_id] += 1
+		max_id = maxi(max_id, entity_id)
+		normalized.append({
+			"row": row,
+			"id": entity_id,
+			"faction": faction_id,
+			"position": local_position,
+		})
+	for count in faction_counts:
+		if count != 2:
+			return false
+	for primary_id in range(1, 5):
+		if not seen_ids.has(primary_id):
+			return false
+	var next_entity_id: int = int(data.get("next_entity_id", max_id + 1))
+	if next_entity_id <= max_id or next_entity_id > TurretRoster.MAX_ENTITY_ID + 1:
+		return false
+
+	var base_primaries: Dictionary = runtime.turrets.duplicate()
+	var combat: Dictionary = {}
+	var bindings: Array = []
+	for item in normalized:
+		var entity_id: int = int(item["id"])
+		var faction_id: int = int(item["faction"])
+		var local_position: Vector2 = item["position"]
 		var turret: Turret = null
 		if entity_id <= 4:
 			var candidate = base_primaries.get(faction_id)
@@ -1473,28 +1524,21 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 			turret.global_position = runtime.battlefield.to_global(local_position)
 			turret.show_lab_aim = true
 			_bind_multi_turret_signals(turret, false)
-		turret.max_health = maxi(1, int(row.get("max_health", turret.max_health)))
-		turret.restore_from_state(row)
+		turret.max_health = maxi(1, int(item["row"].get("max_health", turret.max_health)))
+		turret.restore_from_state(item["row"])
 		combat[entity_id] = turret
 		bindings.append({"id": entity_id, "turret": turret})
-		max_id = maxi(max_id, entity_id)
-	var next_entity_id: int = int(data.get("next_entity_id", max_id + 1))
 	if not runtime.turret_roster.restore_bindings(bindings, next_entity_id):
 		return false
 	runtime.combat_turrets = combat
 	runtime.multi_turret_lab = true
+	var reps: Dictionary = data.get("representative_entity_ids", {})
 	for faction_id in range(4):
-		var rep_ids: Dictionary = data.get("representative_entity_ids", {})
-		var rep_id: int = int(rep_ids.get(str(faction_id), 0))
+		var rep_id: int = int(reps.get(str(faction_id), 0))
 		var representative = combat.get(rep_id)
-		if representative == null:
-			representative = combat.get(faction_id + 1)
-		if representative == null:
-			var live: Array[int] = runtime.turret_roster.live_ids(faction_id)
-			if not live.is_empty():
-				representative = combat.get(live[0])
-		if representative != null:
-			runtime.turrets[faction_id] = representative
+		if representative == null or int(representative.faction_id) != faction_id:
+			return false
+		runtime.turrets[faction_id] = representative
 	for turret in combat.values():
 		turret.set_all_turrets(combat)
 	runtime.bullet_pool.set_tracked_turrets(combat)
@@ -1516,9 +1560,9 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 	return true
 
 
-func _apply_saved_state(restore_input) -> void:
+func _apply_saved_state(restore_input) -> bool:
 	if runtime.battlefield == null:
-		return
+		return false
 
 	var restore_plan: RestorePlan = restore_input if restore_input is RestorePlan else RestorePlan.build_from_clean_data(restore_input if restore_input is Dictionary else {})
 	var restore_data: Dictionary = restore_plan.to_restore_dictionary()
@@ -1552,14 +1596,16 @@ func _apply_saved_state(restore_input) -> void:
 
 	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
 		runtime.bullet_pool.next_spawn_serial = maxi(1, int(restore_data.get("next_spawn_serial", 1)))
-	_restore_bullet_states(
+	if not _restore_bullet_states(
 		restore_plan.bullet_states,
 		str(restore_data.get("quality_name", GameConfig.get_quality_name()))
-	)
+	):
+		return false
 
 	is_game_over = SaveStateApplier.apply_game_over_state(restore_plan.game_over_state, _hud_ref("winner_label"))
 	if is_game_over:
 		_stop_all_actions_for_game_over()
+	return true
 
 func _continue_from_prepared_payload(prepared: Dictionary) -> void:
 	var execution_plan: Dictionary = SaveFlowController.prepare_continue_start_plan(prepared.get("data", {}), selected_time_limit_minutes)
@@ -1586,11 +1632,18 @@ func _apply_continue_start_plan(execution_plan: Dictionary, restore_plan: Restor
 		GameConfig.set_lab_time_limit_seconds(saved_lab_seconds)
 	game_elapsed_time = float(execution_start_values.get("game_elapsed_time", 0.0))
 	_sync_chamber_game_elapsed_time()
-	_restore_extra_entities(restore_plan.source_data)
-	_apply_saved_state(restore_plan)
+	# A continue is transactional: if any authoritative part of the save cannot
+	# be rebuilt, discard the half-built match and leave the save untouched.
+	if not _restore_extra_entities(restore_plan.source_data):
+		_abort_continue_restore("存档恢复失败：多实体或要塞状态无法重建")
+		return
+	if not _apply_saved_state(restore_plan):
+		_abort_continue_restore("存档恢复失败：炮弹、事件或对局状态无法重建")
+		return
 	if runtime.match_random != null and not _continue_random_states.is_empty():
 		if not runtime.match_random.restore_states(_continue_random_states):
-			push_warning("存档中的随机数状态无效，已按当前种子继续")
+			_abort_continue_restore("存档恢复失败：随机数状态无效")
+			return
 	_continue_match_seed = -1
 	_continue_random_states = []
 	_show_center_banner(
@@ -1599,3 +1652,15 @@ func _apply_continue_start_plan(execution_plan: Dictionary, restore_plan: Restor
 		execution_banner.get("accent", Color(0.84, 0.96, 1.0)),
 		bool(execution_banner.get("auto_hide", true))
 	)
+
+
+func _abort_continue_restore(reason: String) -> void:
+	# Never continue a match whose rules were silently downgraded. Cleanup also
+	# invalidates any pending barrier release and clears the lab time override.
+	pending_menu_status_message = reason
+	push_warning("[Main] %s" % reason)
+	_continue_match_seed = -1
+	_continue_random_states = []
+	_cleanup_game_layer()
+	get_tree().paused = false
+	_create_start_menu()

@@ -73,6 +73,15 @@ var _fixture_tick: int = 0
 var _fixture_kind: String = ""
 var _fixture_wall: int = 3
 var _fixture_target_hp: int = 0
+var _fixture_ok: bool = true
+var _fixture_detail: String = ""
+var _fixture_bullet_ids: Array[int] = []
+var _fixture_applied: bool = false
+var _fixture_failed: bool = false
+var _save_when: String = ""
+var _save_min_at: float = 0.0
+var _adaptive_saved: bool = false
+var _cut_tick_written: int = -1
 
 
 # Counts how many times each clock actually runs, and the real delta sums.
@@ -122,8 +131,14 @@ func _run() -> void:
 	_fixture_kind = _env_string("BALLWAR_FIXTURE_KIND", "").strip_edges().to_lower()
 	_fixture_wall = clampi(_env_int("BALLWAR_FIXTURE_WALL", 3), 1, 8)
 	_fixture_target_hp = clampi(_env_int("BALLWAR_FIXTURE_HP", 0), 0, 3)
+	_save_when = _env_string("BALLWAR_SAVE_WHEN", "").strip_edges().to_lower()
+	_save_min_at = _env_float("BALLWAR_SAVE_MIN_AT", 0.0)
 	if not ["classic", "multi", "fortress", "fortress_multi"].has(_entity_mode):
 		printerr("[Probe] BALLWAR_ENTITY_MODE must be classic|multi|fortress|fortress_multi")
+		quit(2)
+		return
+	if not ["", "natural"].has(_save_when):
+		printerr("[Probe] BALLWAR_SAVE_WHEN must be empty|natural")
 		quit(2)
 		return
 	_ticks_per_second = MatchClock.TICKS_PER_SECOND
@@ -228,6 +243,14 @@ func _run() -> void:
 		return
 	_print_summary()
 	_write_audio_report()
+	if not _resumed and _fixture_kind != "" and not _fixture_applied:
+		printerr("[Probe] FAIL: fixture %s never applied before the run ended" % _fixture_kind)
+		quit(7)
+		return
+	if _fixture_failed:
+		printerr("[Probe] FAIL: fixture %s did not reach its target state" % _fixture_kind)
+		quit(7)
+		return
 	if _bullet_set_mismatches > 0:
 		printerr("[T21X] FAIL: step_order/active_bullets mismatch on %d ticks" % _bullet_set_mismatches)
 		quit(6)
@@ -337,20 +360,64 @@ func _attach_probe_fortress() -> bool:
 
 
 func _apply_fixture() -> void:
+	_fixture_ok = true
+	_fixture_detail = ""
+	_fixture_bullet_ids.clear()
 	var terrain = _main.runtime.battlefield.fortress if _main.runtime.battlefield != null else null
-	if terrain == null or not terrain.is_valid_layout():
-		return
+
 	if _fixture_kind == "volley":
 		for faction_id in _main.runtime.chambers.keys():
 			var chamber = _main.runtime.chambers[faction_id]
 			if chamber != null and is_instance_valid(chamber) and not chamber.is_locked:
 				_main._on_chamber_release_requested(faction_id, 8, chamber)
+		var queued: int = _total_burst_queue()
+		var pending: int = 0
+		for chamber in _main.runtime.chambers.values():
+			if chamber != null and is_instance_valid(chamber):
+				pending += int(chamber.pending_count)
+		_fixture_ok = queued > 0 or pending > 0 or _active_bullet_count() > 0
+		_fixture_detail = "queued=%d pending=%d bullets=%d" % [queued, pending, _active_bullet_count()]
 		return
+
 	if _fixture_kind == "route":
+		var before: Dictionary = _main.runtime.selected_next_turret.duplicate()
 		for faction_id in _main.runtime.chambers.keys():
 			_main._switch_next_turret(int(faction_id))
+		var after: Dictionary = _main.runtime.selected_next_turret.duplicate()
+		_fixture_ok = after != before and not after.is_empty()
+		_fixture_detail = "selected_before=%s selected_after=%s" % [str(before), str(after)]
 		return
+
+	if _fixture_kind == "lifecycle":
+		var roster = _main.runtime.turret_roster
+		var live: Array[int] = roster.live_ids(0)
+		if live.is_empty():
+			_fixture_ok = false
+			_fixture_detail = "no live faction-0 entity"
+			return
+		var destroyed_id: int = int(roster.id_of(_main.runtime.turrets.get(0)))
+		if not live.has(destroyed_id):
+			destroyed_id = live[0]
+		var victim = roster.entity(destroyed_id)
+		var rep_before: int = int(roster.id_of(_main.runtime.turrets.get(0)))
+		var route_before: Dictionary = _main.runtime.selected_next_turret.duplicate()
+		var linked_before: int = int(roster.id_of(_main.runtime.chambers[0].linked_turret)) if _main.runtime.chambers.has(0) else 0
+		if victim != null and is_instance_valid(victim):
+			victim.take_damage(int(victim.health))
+		_main._switch_next_turret(1)
+		var rep_after: int = int(roster.id_of(_main.runtime.turrets.get(0)))
+		var route_after: Dictionary = _main.runtime.selected_next_turret.duplicate()
+		var linked_after: int = int(roster.id_of(_main.runtime.chambers[0].linked_turret)) if _main.runtime.chambers.has(0) else 0
+		_fixture_ok = victim != null and victim.is_destroyed and rep_after > 0 and rep_after != destroyed_id
+		_fixture_ok = _fixture_ok and route_after != route_before and linked_after != linked_before
+		_fixture_detail = "destroyed=%d rep=%d->%d route=%s->%s linked=%d->%d" % [
+			destroyed_id, rep_before, rep_after, str(route_before), str(route_after), linked_before, linked_after
+		]
+		return
+
 	if _fixture_kind == "combo":
+		if not _require_wall_terrain(terrain, "combo"):
+			return
 		for faction_id in _main.runtime.chambers.keys():
 			var chamber = _main.runtime.chambers[faction_id]
 			if chamber != null and is_instance_valid(chamber) and not chamber.is_locked:
@@ -362,25 +429,167 @@ func _apply_fixture() -> void:
 		if wall3 > 0:
 			terrain.damage_wall(3, wall3)
 		_spawn_fixture_bullet(terrain.wall_rect(3), 0.5)
+		var controller = _main.runtime.event_controller
+		if controller != null and is_instance_valid(controller) and not controller.is_presenting_event:
+			controller._start_event_round()
+		var presenting: bool = controller != null and is_instance_valid(controller) and bool(controller.is_presenting_event)
+		_fixture_ok = int(terrain.wall_hp(2)) == 1 and int(terrain.wall_hp(3)) == 0 and presenting
+		_fixture_detail = "wall2=%d wall3=%d event_presenting=%s" % [
+			int(terrain.wall_hp(2)), int(terrain.wall_hp(3)), str(presenting)
+		]
 		return
+
 	if _fixture_kind in ["damage", "destroy", "pass", "multi"]:
+		if not _require_wall_terrain(terrain, _fixture_kind):
+			return
 		var current_hp: int = int(terrain.wall_hp(_fixture_wall))
 		var target_hp: int = 0 if _fixture_kind != "damage" else _fixture_target_hp
+		if _fixture_kind == "multi":
+			# D07: four bullets hit the same live wall in one tick. The first
+			# three actually spend its HP and recycle; the fourth, with a higher
+			# spawn serial, crosses the footprint that same tick.
+			if current_hp != FortressTerrain.WALL_HEALTH:
+				_fixture_ok = false
+				_fixture_detail = "multi fixture needs a full wall, hp=%d" % current_hp
+				return
+			for ratio in [0.25, 0.45, 0.65, 0.85]:
+				var bullet = _spawn_fixture_bullet(terrain.wall_rect(_fixture_wall), ratio)
+				if bullet != null:
+					_fixture_bullet_ids.append(int(bullet.get_instance_id()))
+			_fixture_ok = _fixture_bullet_ids.size() == 4
+			_fixture_detail = "spawned=%d wall_hp_before=%d" % [_fixture_bullet_ids.size(), current_hp]
+			return
 		if current_hp > target_hp:
 			terrain.damage_wall(_fixture_wall, current_hp - target_hp)
 		if _fixture_kind == "pass":
-			_spawn_fixture_bullet(terrain.wall_rect(_fixture_wall), 0.5)
-		elif _fixture_kind == "multi":
-			for ratio in [0.25, 0.5, 0.75]:
-				_spawn_fixture_bullet(terrain.wall_rect(_fixture_wall), ratio)
+			var bullet = _spawn_fixture_bullet(terrain.wall_rect(_fixture_wall), 0.5)
+			_fixture_ok = bullet != null
+			_fixture_detail = "wall_hp=%d bullet=%s" % [int(terrain.wall_hp(_fixture_wall)), str(bullet != null)]
+		else:
+			_fixture_ok = int(terrain.wall_hp(_fixture_wall)) == target_hp
+			_fixture_detail = "wall=%d hp=%d target=%d" % [_fixture_wall, int(terrain.wall_hp(_fixture_wall)), target_hp]
+		return
 
 
-func _spawn_fixture_bullet(wall: Rect2, y_ratio: float) -> void:
-	var start := Vector2(wall.position.x - 0.5, wall.position.y + wall.size.y * y_ratio)
+func _require_wall_terrain(terrain, kind: String) -> bool:
+	if terrain == null or not terrain.is_valid_layout():
+		_fixture_ok = false
+		_fixture_detail = "%s requires a valid fortress" % kind
+		return false
+	return true
+
+
+func _active_bullet_count() -> int:
+	if _main == null or _main.runtime == null or _main.runtime.bullet_pool == null:
+		return 0
+	return int(_main.runtime.bullet_pool.get_active_count())
+
+
+func _spawn_fixture_bullet(wall: Rect2, y_ratio: float):
+	var start := Vector2(wall.position.x - 1.0, wall.position.y + wall.size.y * y_ratio)
 	var cell: Vector2i = _main.runtime.battlefield.world_to_cell(_main.runtime.battlefield.to_global(start))
 	var faction_id: int = int(_main.runtime.battlefield.owners[cell.x][cell.y]) if _main.runtime.battlefield.is_inside(cell) else 0
 	var bullet = _main.runtime.bullet_pool.spawn_bullet(faction_id, _main.runtime.battlefield.to_global(start), Vector2.RIGHT, _main.runtime.battlefield, {})
 	bullet.spawn_frame = -1
+	return bullet
+
+
+func _verify_fixture_target() -> bool:
+	if _fixture_kind == "":
+		return true
+	if not _fixture_ok:
+		print("[Probe] FIXTURE_FAIL kind=%s detail=%s" % [_fixture_kind, _fixture_detail])
+		return false
+	var terrain = _main.runtime.battlefield.fortress if _main.runtime.battlefield != null else null
+	if _fixture_kind == "multi":
+		if terrain == null or int(terrain.wall_hp(_fixture_wall)) != 0:
+			print("[Probe] FIXTURE_FAIL multi wall_hp=%s" % str(terrain.wall_hp(_fixture_wall) if terrain != null else "none"))
+			return false
+		var live_count: int = 0
+		for index in range(_fixture_bullet_ids.size()):
+			var bullet = instance_from_id(_fixture_bullet_ids[index])
+			if bullet != null and is_instance_valid(bullet) and bool(bullet.is_active):
+				live_count += 1
+				if index < 3:
+					print("[Probe] FIXTURE_FAIL multi bullet %d survived" % index)
+					return false
+			elif index == 3:
+				print("[Probe] FIXTURE_FAIL multi pass-through bullet was consumed")
+				return false
+		if live_count != 1:
+			print("[Probe] FIXTURE_FAIL multi live=%d" % live_count)
+			return false
+	if _fixture_kind == "volley" and _active_bullet_count() == 0 and _total_burst_queue() == 0:
+		print("[Probe] FIXTURE_FAIL volley no bullets or queued shots")
+		return false
+	if _fixture_kind in ["damage", "destroy"] and terrain != null:
+		var expected: int = 0 if _fixture_kind == "destroy" else _fixture_target_hp
+		if int(terrain.wall_hp(_fixture_wall)) != expected:
+			print("[Probe] FIXTURE_FAIL %s wall_hp=%d want=%d" % [_fixture_kind, int(terrain.wall_hp(_fixture_wall)), expected])
+			return false
+	if _fixture_kind == "combo":
+		var controller = _main.runtime.event_controller
+		if terrain == null or int(terrain.wall_hp(3)) != 0 or int(terrain.wall_hp(2)) != 1:
+			print("[Probe] FIXTURE_FAIL combo walls")
+			return false
+		if controller == null or not is_instance_valid(controller) or not bool(controller.is_presenting_event):
+			print("[Probe] FIXTURE_FAIL combo event not presenting")
+			return false
+	if _fixture_kind == "lifecycle":
+		var roster = _main.runtime.turret_roster
+		var rep_id: int = int(roster.id_of(_main.runtime.turrets.get(0)))
+		var rep = roster.entity(rep_id)
+		if rep == null or bool(rep.is_destroyed):
+			print("[Probe] FIXTURE_FAIL lifecycle representative is dead")
+			return false
+	return true
+
+
+func _print_fixture_cut() -> void:
+	var terrain = _main.runtime.battlefield.fortress if _main.runtime.battlefield != null else null
+	var controller = _main.runtime.event_controller
+	var presenting: bool = controller != null and is_instance_valid(controller) and bool(controller.is_presenting_event)
+	print("[Probe] FIXTURE_CUT kind=%s tick=%d bullets=%d wall_hp=%s event_presenting=%s selected=%s last=%s reps=%s" % [
+		_fixture_kind, _tick, _active_bullet_count(),
+		str(terrain.export_wall_health() if terrain != null else []),
+		str(presenting),
+		str(_main.runtime.selected_next_turret),
+		str(_main.runtime.last_dispatched_turret),
+		str(_main.runtime.turrets.keys()),
+	])
+
+
+func _natural_cut_ready(min_tick: int) -> bool:
+	var terrain = _main.runtime.battlefield.fortress if _main.runtime.battlefield != null else null
+	if terrain == null or not terrain.is_valid_layout():
+		return false
+	var damaged: bool = false
+	for hp in terrain.export_wall_health():
+		if int(hp) < FortressTerrain.WALL_HEALTH:
+			damaged = true
+			break
+	if not damaged or _active_bullet_count() <= 0:
+		return false
+	var controller = _main.runtime.event_controller
+	if controller != null and is_instance_valid(controller) and bool(controller.is_presenting_event):
+		return true
+	# "Prefer an event" is not "wait forever for one": after a bounded window the
+	# natural wall-damage + in-flight-bullet cut is accepted on its own.
+	return _tick >= min_tick + int(20.0 * float(_ticks_per_second))
+
+
+func _write_cut_tick() -> void:
+	_cut_tick_written = _tick
+	var file: FileAccess = FileAccess.open("user://g2d_cut.json", FileAccess.WRITE)
+	if file != null:
+		file.store_string(JSON.stringify({
+			"tick": _tick,
+			"elapsed": float(_main.game_elapsed_time),
+			"label": _label,
+			"elapsed_text": "%.2f" % float(_main.game_elapsed_time),
+		}))
+		file.close()
+	print("[T21CUT2] tick=%d elapsed=%.3f label=%s" % [_tick, float(_main.game_elapsed_time), _label])
 
 
 func _capture_loop(max_ticks: int) -> void:
@@ -405,7 +614,16 @@ func _capture_loop(max_ticks: int) -> void:
 		_tick += 1
 		if not _resumed and _fixture_tick > 0 and _tick == _fixture_tick:
 			_apply_fixture()
+			_fixture_applied = true
+			print("[Probe] FIXTURE_APPLY kind=%s tick=%d ok=%s detail=%s" % [
+				_fixture_kind, _tick, str(_fixture_ok), _fixture_detail
+			])
 		if not _resumed and _save_only_at > 0.0 and _tick >= int(round(_save_only_at * float(_ticks_per_second))):
+			if not _verify_fixture_target():
+				_fixture_failed = true
+				_end_reason = "fixture_failed"
+				break
+			_print_fixture_cut()
 			var save_pool = _main.runtime.bullet_pool if _main.runtime != null else null
 			if save_pool != null:
 				print("[T21CUT] tick=%d bullets=%d next=%d recycled=%d expired=%d" % [
@@ -420,11 +638,41 @@ func _capture_loop(max_ticks: int) -> void:
 			if not bool(save_result.get("ok", false)):
 				_end_reason = "save_only_failed"
 				break
+			_write_cut_tick()
 			print("[Probe] saved at tick %d and exiting for the cross-process test" % _tick)
 			_flush_trace()
 			_close_detail()
 			quit(0)
 			return
+		if not _resumed and _save_when == "natural" and not _adaptive_saved:
+			var min_tick: int = int(ceil(_save_min_at * float(_ticks_per_second)))
+			if _tick >= min_tick and _natural_cut_ready(min_tick):
+				if not _verify_fixture_target():
+					_fixture_failed = true
+					_end_reason = "fixture_failed"
+					break
+				_print_fixture_cut()
+				var adaptive_pool = _main.runtime.bullet_pool if _main.runtime != null else null
+				if adaptive_pool != null:
+					print("[T21CUT] tick=%d bullets=%d next=%d recycled=%d expired=%d natural=1" % [
+						_tick,
+						adaptive_pool.get_active_count(),
+						adaptive_pool.next_spawn_serial,
+						adaptive_pool.recycled_bullets_total,
+						adaptive_pool.expired_bullets_total,
+					])
+				var adaptive_saved: Dictionary = _main._save_game_progress()
+				_adaptive_saved = true
+				_resumed = true
+				if not bool(adaptive_saved.get("ok", false)):
+					_end_reason = "adaptive_save_failed"
+					break
+				_write_cut_tick()
+				print("[Probe] saved natural cut at tick %d and exiting" % _tick)
+				_flush_trace()
+				_close_detail()
+				quit(0)
+				return
 		if not _resumed and _save_resume_at > 0.0 and _tick >= resume_tick:
 			var cut_pool = _main.runtime.bullet_pool if _main.runtime != null else null
 			if cut_pool != null:
@@ -637,9 +885,11 @@ func _sim_state() -> Dictionary:
 		if is_multi:
 			# Entity IDs are authoritative in the multi/fortress world; include the
 			# faction and stable entity ID so a swap cannot hide behind four reps.
-			turret_sig.append("e%d:f%d:%d:%d:%d:%.4f:%d" % [
+			var local_position: Vector2 = _main.runtime.battlefield.to_local(turret.global_position) if _main.runtime.battlefield != null else turret.global_position
+			turret_sig.append("e%d:f%d:%d:%d:%d:%.4f:%d:%.4f:%.4f" % [
 				entity_id, int(turret.faction_id), health, 1 if destroyed else 0,
-				int(turret.burst_remaining), float(turret.burst_timer), int(turret.burst_index)
+				int(turret.burst_remaining), float(turret.burst_timer), int(turret.burst_index),
+				float(local_position.x), float(local_position.y)
 			])
 			turret_rules.append([entity_id, int(turret.faction_id), turret.sweep_phase, turret.rotation,
 				turret.burst_total, turret.burst_origin_angle, turret.burst_timer, turret.burst_locked])
@@ -744,6 +994,27 @@ func _sim_state() -> Dictionary:
 	]
 	if _main.runtime.battlefield != null and _main.runtime.battlefield.fortress != null:
 		payload.append(wall_h)
+	if is_multi:
+		var rep_ids: Dictionary = {}
+		for faction_id in range(4):
+			rep_ids[faction_id] = int(_main.runtime.turret_roster.id_of(_main.runtime.turrets.get(faction_id)))
+		var linked_ids: Dictionary = {}
+		for faction_id in _main.runtime.chambers.keys():
+			var chamber = _main.runtime.chambers[faction_id]
+			var linked_id: int = 0
+			if chamber != null and is_instance_valid(chamber) and chamber.linked_turret != null and is_instance_valid(chamber.linked_turret):
+				linked_id = int(_main.runtime.turret_roster.id_of(chamber.linked_turret))
+			linked_ids[int(faction_id)] = linked_id
+		payload.append([
+			int(_main.runtime.turret_roster.next_id()),
+			_canonical_id_map(rep_ids),
+			_canonical_id_map(_main.runtime.selected_next_turret),
+			_canonical_id_map(_main.runtime.last_dispatched_turret),
+			_canonical_id_map(linked_ids),
+		])
+	var normal_time_limit: float = float(GameConfig.get_time_limit_minutes() * 60)
+	if not is_equal_approx(GameConfig.get_time_limit_seconds(), normal_time_limit):
+		payload.append(float(GameConfig.get_time_limit_seconds()))
 	return {
 		"sim_hash": hash(payload),
 		"owners_h": owners_hash,
@@ -769,6 +1040,17 @@ func _owners_hash() -> int:
 	if battlefield == null:
 		return 0
 	return int(hash(battlefield.owners))
+
+
+func _canonical_id_map(raw: Dictionary) -> Dictionary:
+	# JSON does not promise key order, and Dictionary hashing is order-sensitive.
+	# The digest must depend on faction->entity content only, not insertion order.
+	var keys: Array = raw.keys()
+	keys.sort()
+	var out: Dictionary = {}
+	for key in keys:
+		out[int(key)] = int(raw[key])
+	return out
 
 
 func _health_total_now() -> int:
