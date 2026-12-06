@@ -577,6 +577,8 @@ func _test_multi_turret_lab() -> void:
 	_assert.that(not bytes_before.is_empty() and not backup_before.is_empty(), "classic slot and backup bytes available")
 	_assert.that(not main.start_multi_turret_lab(10), "lab rejects overlapping small layout")
 	_assert.that(main.start_multi_turret_lab(20), "real Main multi-turret lab starts")
+	_assert.eq(GameConfig.get_time_limit_minutes(), 5, "production menu minimum stays 5 minutes")
+	_assert.eq(GameConfig.get_time_limit_seconds(), 60.0, "lab match uses the 60-second override")
 	var roster: TurretRoster = main.runtime.turret_roster
 	var pool: BulletPool = main.runtime.bullet_pool
 	_assert.eq(main.runtime.combat_turrets.size(), 8, "four primaries and four auxiliaries")
@@ -657,6 +659,7 @@ func _test_multi_turret_lab() -> void:
 	_assert.eq(_file_bytes(SAVE_PATH), bytes_before, "lab exit preserves classic slot bytes")
 	_assert.eq(_file_bytes(SAVE_PATH + ".bak"), backup_before, "lab exit preserves backup bytes")
 	_assert.that(not main.runtime.multi_turret_lab and main.runtime.combat_turrets.is_empty(), "lab state cleared on exit")
+	_assert.eq(GameConfig.get_time_limit_seconds(), 300.0, "lab time override cleared on exit")
 	_continue_from_menu(main, GameConfig.QUALITY_MEDIUM)
 	await _wait_for_restore(main)
 	_assert.that(not main.runtime.multi_turret_lab and main.runtime.turret_roster.next_id() == 5, "classic continue has only four original entities")

@@ -39,6 +39,10 @@ const BOARD_TOP_RESERVE: float = 100.0
 const BOARD_BOTTOM_RESERVE: float = 62.0
 const BOARD_SIDE_PAD: float = 10.0
 
+# G2-B2 lab matches may run shorter than the production menu minimum. This is
+# match-local and cleared on cleanup; it never changes the saved preference.
+const LAB_TIME_LIMIT_SECONDS: float = 60.0
+
 const BoardChassisScript = preload("res://scripts/render/BoardChassis.gd")
 const ArtStyleScript = preload("res://scripts/render/ArtStyle.gd")
 const AudioManagerScript = preload("res://scripts/AudioManager.gd")
@@ -401,7 +405,7 @@ func _create_start_menu() -> void:
 		_show_menu_status(pending_menu_status_message)
 		pending_menu_status_message = ""
 
-func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool = true) -> void:
+func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool = true, lab_time_limit_seconds: float = 0.0) -> void:
 	grid_size = LayoutProfiles.sanitize_grid_size(grid_size)
 	selected_grid_size = grid_size
 	game_elapsed_time = 0.0
@@ -434,6 +438,9 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 
 	_cleanup_menu()
 	_cleanup_game_layer()
+	# Cleanup clears any previous lab override; set the new match-local value
+	# only after cleanup so it is not wiped by this same start.
+	GameConfig.set_lab_time_limit_seconds(lab_time_limit_seconds)
 	runtime.match_random = match_random
 	get_tree().paused = false
 	_sync_runtime_context(grid_size)
@@ -560,7 +567,7 @@ func _create_turrets() -> void:
 func start_multi_turret_lab(grid_size: int) -> bool:
 	if not OS.is_debug_build() or not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
 		return false
-	_start_game(grid_size, true, false)
+	_start_game(grid_size, true, false, LAB_TIME_LIMIT_SECONDS)
 	runtime.multi_turret_lab = true
 	if runtime.turret_roster == null:
 		return false
@@ -1110,6 +1117,7 @@ func _cleanup_game_layer() -> void:
 		presentation_events.reset_counts()
 	runtime.reset()
 	bullet_restore_queue.reset()
+	GameConfig.clear_lab_time_limit()
 
 func _get_save_path(slot_index: int) -> String:
 	return SaveFlowController.get_save_path(slot_index, SAVE_PATH_TEMPLATE, SAVE_SLOT_COUNT)
