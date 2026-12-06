@@ -176,8 +176,13 @@ func step_controlled(delta: float) -> void:
 		bullet_collision_candidates_last_tick = 0
 		return
 	if bullet_collision_enabled:
-		_step_controlled_with_bullet_collisions(delta)
-		return
+		# G3-A is a no-wall experiment. If a fortress is present, keep the
+		# proven classic path instead of predicting past a dynamic wall.
+		var first_bullet = active_bullets[0]
+		var first_field = first_bullet.battlefield if first_bullet != null and is_instance_valid(first_bullet) else null
+		if first_field != null and first_field.fortress == null:
+			_step_controlled_with_bullet_collisions(delta)
+			return
 	bullet_collision_pairs_last_tick = 0
 	bullet_collision_candidates_last_tick = 0
 	var frame: int = Engine.get_physics_frames()

@@ -34,6 +34,7 @@ func _run() -> void:
 	_test_classic_off(t)             # G311
 	_test_determinism(t)             # G312
 	_test_visual_independence(t)     # G313
+	_test_wall_fallback(t)           # G3-A scope guard
 	await _test_restore_barrier(t)   # G314
 	t.report("BulletCollisionTest")
 	quit(0 if t.failures.is_empty() else 1)
@@ -301,6 +302,20 @@ func _test_visual_independence(t: TestAssert) -> void:
 	b.reduce_visual_effects = true
 	_step(pool, 15)
 	t.that(not a.is_active and not b.is_active, "G313 visual flags do not change collision outcome")
+	_free(world)
+
+
+func _test_wall_fallback(t: TestAssert) -> void:
+	var world: Dictionary = _world(GRID, true)
+	var pool = world["pool"]
+	var bf = world["bf"]
+	var terrain := FortressTerrain.new(GRID, bf.cell_size, false, [2, 3])
+	t.that(bf.attach_fortress(terrain), "G3 scope fixture attaches a fortress")
+	var a = _spawn(pool, bf, Vector2(220, 100), Vector2.RIGHT, 0)
+	var b = _spawn(pool, bf, Vector2(300, 100), Vector2.LEFT, 1)
+	_step(pool, 20)
+	t.eq(pool.bullet_collision_pairs_total, 0, "G3 falls back to classic when a fortress is present")
+	t.that(a.is_active and b.is_active, "G3 wall fallback keeps enemy bullets alive")
 	_free(world)
 
 
