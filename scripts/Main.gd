@@ -634,7 +634,7 @@ func start_multi_turret_lab(grid_size: int) -> bool:
 # G2-C minimal fortress match. Separate layers by construction: FortressTerrain
 # owns collision/HP only, Battlefield owners and owner_counts are untouched, and
 # the win denominator stays grid_size * grid_size.
-func start_fortress_lab(grid_size: int, layout_id: String = "A") -> bool:
+func start_fortress_lab(grid_size: int, layout_id: String = "B1") -> bool:
 	if not OS.is_debug_build() or not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
 		return false
 	if runtime.multi_turret_lab:

@@ -7,11 +7,12 @@ class_name FortressLayouts
 # empty spec list selects that legacy construction. B/C/D are experimental and
 # never enter the normal map pool.
 
-const IDS: Array[String] = ["A", "B", "C", "D"]
+const IDS: Array[String] = ["A", "B", "B1", "C", "D"]
 
 const LABELS := {
 	"A": "分散墙体（基线）",
-	"B": "边境工事",
+	"B": "边境工事（实验，贴边）",
+	"B1": "边境工事（内缩一格）",
 	"C": "中央要塞",
 	"D": "分区战场",
 }
@@ -27,6 +28,8 @@ static func specs(layout_id: String, grid_size: int) -> Array:
 	match layout_id:
 		"B":
 			return _border_layout(grid_size)
+		"B1":
+			return _border_layout_b1(grid_size)
 		"C":
 			return _central_layout(grid_size)
 		"D":
@@ -47,6 +50,19 @@ static func _border_layout(grid_size: int) -> Array:
 		_spec(Vector2i(c - 1, 0), Vector2i(2, 2), true),
 		_spec(Vector2i(grid_size - 2, c - 1), Vector2i(2, 2), true),
 		_spec(Vector2i(c - 1, grid_size - 2), Vector2i(2, 2), false),
+	]
+
+
+static func _border_layout_b1(grid_size: int) -> Array:
+	# B1: B moved one cell inward. The wall still straddles the same quadrant
+	# border, but no wall sits on the outer frame, so HP pips and the top wall
+	# stay fully visible.
+	var c: int = grid_size >> 1
+	return [
+		_spec(Vector2i(1, c - 1), Vector2i(2, 2), false),
+		_spec(Vector2i(c - 1, 1), Vector2i(2, 2), true),
+		_spec(Vector2i(grid_size - 3, c - 1), Vector2i(2, 2), true),
+		_spec(Vector2i(c - 1, grid_size - 3), Vector2i(2, 2), false),
 	]
 
 

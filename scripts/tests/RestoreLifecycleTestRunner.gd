@@ -774,8 +774,8 @@ func _test_fortress_lab() -> void:
 # G2-C2: the real Main entry must accept every experimental layout, keep four
 # wall entities, and preserve the recorded area and turret clearance.
 func _test_fortress_layouts() -> void:
-	var expected := {"A": 16, "B": 16, "C": 16, "D": 40}
-	for layout_id in ["A", "B", "C", "D"]:
+	var expected := {"A": 16, "B": 16, "B1": 16, "C": 16, "D": 40}
+	for layout_id in ["A", "B", "B1", "C", "D"]:
 		var main: Node2D = _make_main()
 		get_root().add_child(main)
 		await _flush()

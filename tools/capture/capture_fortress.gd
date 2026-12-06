@@ -106,12 +106,9 @@ func _run() -> void:
 	# C03: permanent wall keeps the bullet alive and flips its normal component.
 	var permanent: Rect2 = _terrain.wall_rect(1)
 	var reflect_start := Vector2(permanent.position.x - 0.5, permanent.position.y + permanent.size.y * 0.5)
-	var reflect_bullet = _spawn(reflect_start, Vector2.RIGHT, 0)
+	var reflect_bullet = _spawn(reflect_start, Vector2.RIGHT, _cell_faction(reflect_start))
 	_step_once()
 	await process_frame
-	await _shot("02a_permanent_impact")
-	for i in 25:
-		_step_once()
 	var reflected_pos: Vector2 = _bf.to_local(reflect_bullet.global_position)
 	print("[FortressProbe] permanent wall1 hp=%d active=%s dir_x=%.3f pos_x=%.2f face_x=%.2f" % [
 		int(_terrain.wall_hp(1)), str(reflect_bullet.is_active), float(reflect_bullet.direction.x),
@@ -119,12 +116,16 @@ func _run() -> void:
 	if not reflect_bullet.is_active or float(reflect_bullet.direction.x) >= 0.0:
 		print("[FortressProbe] FAIL: permanent wall did not reflect")
 		_exit_code = 4
+	await _shot("02a_permanent_impact")
+	for i in 25:
+		_step_once()
 	await _shot("02b_permanent_reflect")
 
 	# C04: one breakable hit costs HP and consumes the bullet.
 	var breakable: Rect2 = _terrain.wall_rect(3)
 	var hit_start := Vector2(breakable.position.x - 0.5, breakable.position.y + breakable.size.y * 0.5)
-	var hit_bullet = _spawn(hit_start, Vector2.RIGHT, 1)
+	var hit_faction: int = _cell_faction(hit_start)
+	var hit_bullet = _spawn(hit_start, Vector2.RIGHT, hit_faction)
 	_step_once()
 	print("[FortressProbe] breakable wall3 hp=%d hit_bullet_active=%s" % [
 		int(_terrain.wall_hp(3)), str(hit_bullet.is_active)])
@@ -141,8 +142,8 @@ func _run() -> void:
 	# C05/C07: two more same-tick hits finish it; ownership must not move.
 	var owners_at_hit: Array = _owners_flat()
 	var finishers: Array = [
-		_spawn(hit_start, Vector2.RIGHT, 1),
-		_spawn(hit_start, Vector2.RIGHT, 1),
+		_spawn(hit_start, Vector2.RIGHT, hit_faction),
+		_spawn(hit_start, Vector2.RIGHT, hit_faction),
 	]
 	_step_once()
 	print("[FortressProbe] destroy hp=%d active_walls=%s finishers_active=%s owners_unchanged=%s" % [
@@ -162,7 +163,8 @@ func _run() -> void:
 	await _shot("04b_destroyed_settled")
 
 	# C06: the next bullet crosses the former footprint and stays alive.
-	var pass_bullet = _spawn(Vector2(breakable.position.x - 1.5, breakable.position.y + breakable.size.y * 0.5), Vector2.RIGHT, 1)
+	var pass_start := Vector2(breakable.position.x - 1.5, breakable.position.y + breakable.size.y * 0.5)
+	var pass_bullet = _spawn(pass_start, Vector2.RIGHT, _cell_faction(pass_start))
 	for i in 12:
 		_step_once()
 	var pass_pos: Vector2 = _bf.to_local(pass_bullet.global_position)
@@ -188,6 +190,13 @@ func _run() -> void:
 		str(save_existed), str(FileAccess.file_exists(save_path))])
 	print("[FortressProbe] done, %d shots, exit=%d" % [_shot_count, _exit_code])
 	quit(_exit_code)
+
+
+func _cell_faction(local_position: Vector2) -> int:
+	var cell: Vector2i = _bf.world_to_cell(_bf.to_global(local_position))
+	if not _bf.is_inside(cell):
+		return 0
+	return int(_bf.owners[cell.x][cell.y])
 
 
 func _spawn(local_position: Vector2, direction: Vector2, faction_id: int):
