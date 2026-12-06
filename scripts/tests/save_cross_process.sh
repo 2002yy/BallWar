@@ -89,6 +89,19 @@ else
 fi
 echo "[xproc] save rc=$?"
 
+if [[ -n "${BALLWAR_FIXTURE_KIND:-}" ]]; then
+  if ! grep -q 'FIXTURE_APPLY' "$PAIR_DIR/save.log"; then
+    echo "[xproc] fixture requested but never applied"
+    tail -40 "$PAIR_DIR/save.log"
+    exit 6
+  fi
+  if grep -Eq 'FIXTURE_FAIL|fixture_failed|fixture .* never applied' "$PAIR_DIR/save.log"; then
+    echo "[xproc] fixture target state failed"
+    grep -E 'FIXTURE_FAIL|fixture_failed|FAIL' "$PAIR_DIR/save.log" | tail -20
+    exit 6
+  fi
+fi
+
 CUT_TICK="$(grep -o '\[T21CUT\] tick=[0-9]*' "$PAIR_DIR/save.log" | tail -1 | cut -d= -f2)"
 if [[ -z "$CUT_TICK" ]]; then
   echo "[xproc] save process did not report a cut tick"
