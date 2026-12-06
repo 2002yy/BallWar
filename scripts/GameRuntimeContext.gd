@@ -13,6 +13,9 @@ var turret_roster: TurretRoster = null
 var multi_turret_lab: bool = false
 # G2-C fortress matches are ephemeral too: wall HP is not in the save schema.
 var fortress_lab: bool = false
+# G3-A bullet duel lab. The collision rule is a simulation switch, but the lab
+# intentionally has no save schema yet.
+var bullet_collision_lab: bool = false
 var combat_turrets: Dictionary = {}
 var last_dispatched_turret: Dictionary = {}
 var selected_next_turret: Dictionary = {}
@@ -33,6 +36,7 @@ func reset() -> void:
     turret_roster = null
     multi_turret_lab = false
     fortress_lab = false
+    bullet_collision_lab = false
     combat_turrets.clear()
     last_dispatched_turret.clear()
     selected_next_turret.clear()
