@@ -43,7 +43,12 @@ const BOARD_SIDE_PAD: float = 10.0
 # match-local and cleared on cleanup; it never changes the saved preference.
 const LAB_TIME_LIMIT_SECONDS: float = 60.0
 
+# G2-C minimal fortress: diagonal pairs keep each faction facing one permanent
+# and one breakable wall. Wall IDs are fixed by FortressTerrain's layout.
+const FORTRESS_BREAKABLE_WALL_IDS: Array[int] = [2, 3]
+
 const BoardChassisScript = preload("res://scripts/render/BoardChassis.gd")
+const FortressLayoutsScript = preload("res://scripts/FortressLayouts.gd")
 const ArtStyleScript = preload("res://scripts/render/ArtStyle.gd")
 const AudioManagerScript = preload("res://scripts/AudioManager.gd")
 const PresentationEventsScript = preload("res://scripts/presentation/PresentationEvents.gd")
@@ -623,6 +628,39 @@ func start_multi_turret_lab(grid_size: int) -> bool:
 		switcher.pressed.connect(_switch_next_turret.bind(faction_id))
 		_refresh_lab_route(faction_id)
 	_show_center_banner("双炮交火", "点顶部阵营卡，切换下一批火力的发射位置", Color(1.0, 0.94, 0.48), true)
+	return true
+
+
+# G2-C minimal fortress match. Separate layers by construction: FortressTerrain
+# owns collision/HP only, Battlefield owners and owner_counts are untouched, and
+# the win denominator stays grid_size * grid_size.
+func start_fortress_lab(grid_size: int, layout_id: String = "B1") -> bool:
+	if not OS.is_debug_build() or not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
+		return false
+	if runtime.multi_turret_lab:
+		return false
+	_start_game(grid_size, true, false, LAB_TIME_LIMIT_SECONDS)
+	if runtime.battlefield == null or not is_instance_valid(runtime.battlefield) or runtime.bullet_pool == null:
+		return false
+	var specs: Array = FortressLayoutsScript.specs(layout_id, grid_size)
+	var terrain
+	if specs.is_empty():
+		# Layout A keeps the accepted baseline geometry exactly.
+		terrain = FortressTerrain.new(grid_size, runtime.battlefield.cell_size, false, FORTRESS_BREAKABLE_WALL_IDS)
+	else:
+		terrain = FortressTerrain.new(grid_size, runtime.battlefield.cell_size, false, [], specs)
+	if not terrain.is_valid_layout():
+		return false
+	for turret in runtime.turrets.values():
+		if turret == null or not is_instance_valid(turret):
+			continue
+		var local: Vector2 = runtime.battlefield.to_local(turret.global_position)
+		if not terrain.has_turret_clearance(local, GameConfig.TURRET_RADIUS):
+			return false
+	if not runtime.battlefield.attach_fortress(terrain):
+		return false
+	runtime.fortress_lab = true
+	_show_center_banner("要塞试玩 · %s" % layout_id, "%s；本局不存档" % FortressLayoutsScript.label(layout_id), Color(1.0, 0.94, 0.48), true)
 	return true
 
 
@@ -1247,6 +1285,8 @@ func _process_pending_bullet_restore() -> void:
 func _save_game_progress() -> Dictionary:
 	if runtime.multi_turret_lab:
 		return {"ok": false, "error_message": "多炮台实验暂不支持存档"}
+	if runtime.fortress_lab:
+		return {"ok": false, "error_message": "要塞实验暂不支持存档"}
 	if _restore_barrier_active or bullet_restore_queue.pending_count() > 0:
 		# 恢复未完成时存档只会写出半个战场，不能覆盖已有的有效存档。
 		return {"ok": false, "error_message": "恢复尚未完成，暂不能保存"}

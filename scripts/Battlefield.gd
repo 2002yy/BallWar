@@ -4,11 +4,16 @@ class_name Battlefield
 signal scores_changed(counts)
 
 const BattlefieldDecorLayerScript = preload("res://scripts/BattlefieldDecorLayer.gd")
+const FortressRendererScript = preload("res://scripts/render/FortressRenderer.gd")
 
 var grid_size: int = GameConfig.GRID_SIZE
 var cell_size: int = GameConfig.CELL_SIZE
 var owners: Array = []
 var owner_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
+# Walls are a separate collision layer. They never write owners and never move
+# the score denominator; the match keeps counting the full grid.
+var fortress = null
+var fortress_renderer = null
 var redraw_pending: bool = false
 var score_emit_pending: bool = false
 var redraw_elapsed: float = 0.0
@@ -79,6 +84,35 @@ func configure(new_grid_size: int) -> void:
 func apply_quality_style() -> void:
 	_ensure_decor_layer()
 	decor_layer.apply_visual_settings()
+
+
+func attach_fortress(terrain) -> bool:
+	# Validation only; this method deliberately does not touch owners/counts.
+	if terrain == null or not terrain.has_method("is_valid_layout") or not bool(terrain.is_valid_layout()):
+		return false
+	fortress = terrain
+	_ensure_fortress_renderer()
+	if fortress_renderer != null and is_instance_valid(fortress_renderer):
+		fortress_renderer.setup(self, terrain)
+	queue_redraw()
+	return true
+
+
+func detach_fortress() -> void:
+	fortress = null
+	if fortress_renderer != null and is_instance_valid(fortress_renderer):
+		fortress_renderer.clear()
+	queue_redraw()
+
+
+func _ensure_fortress_renderer() -> void:
+	if fortress_renderer != null and is_instance_valid(fortress_renderer):
+		return
+	fortress_renderer = FortressRendererScript.new()
+	fortress_renderer.name = "FortressRenderer"
+	# Above territory/decor (1) and below turrets (15) and bullets (30).
+	fortress_renderer.z_index = 10
+	add_child(fortress_renderer)
 
 func mark_decor_dirty() -> void:
 	_ensure_decor_layer()

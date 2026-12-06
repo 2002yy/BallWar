@@ -155,6 +155,7 @@ DEFAULT_RUNNERS=(
 	FireLedgerTestRunner
 	TurretIdentityTestRunner
 	FortressTerrainTestRunner
+	FortressGameplayTestRunner
 	ResourceAccountsTestRunner
 	BulletStepOrderTestRunner
 	StartMenuSceneTestRunner
