@@ -38,6 +38,7 @@ var _samples: Array = []
 var _next_sample: float = 0.0
 
 var _wall_hits: Dictionary = {}
+var _wall_reflections: Dictionary = {}
 var _wall_destroy_time: Dictionary = {}
 var _first_wall_hit_time: float = -1.0
 
@@ -98,8 +99,10 @@ func _run() -> void:
 	if _terrain != null:
 		_terrain.wall_damaged.connect(_on_wall_damaged)
 		_terrain.wall_destroyed.connect(_on_wall_destroyed)
+		_terrain.wall_reflected.connect(_on_wall_reflected)
 		for wall_id in [1, 2, 3, 4]:
 			_wall_hits[wall_id] = 0
+			_wall_reflections[wall_id] = 0
 	_initial_counts = _bf.owner_counts.duplicate()
 	_last_counts = _initial_counts.duplicate()
 
@@ -156,6 +159,12 @@ func _on_wall_destroyed(wall_id: int) -> void:
 	if _first_wall_hit_time < 0.0:
 		_first_wall_hit_time = float(_main.game_elapsed_time)
 	_wall_destroy_time[wall_id] = float(_main.game_elapsed_time)
+
+
+func _on_wall_reflected(wall_id: int, _point: Vector2, _normal: Vector2) -> void:
+	_wall_reflections[wall_id] = int(_wall_reflections.get(wall_id, 0)) + 1
+	if _first_wall_hit_time < 0.0:
+		_first_wall_hit_time = float(_main.game_elapsed_time)
 
 
 func _sample(now: float) -> void:
@@ -231,6 +240,7 @@ func _build_result() -> Dictionary:
 		"stuck_bullets": _stuck_bullets,
 		"wall_hp": hp,
 		"wall_hits": _wall_hits,
+		"wall_reflections": _wall_reflections,
 		"wall_destroy_time": _wall_destroy_time,
 		"first_wall_hit_time": snappedf(_first_wall_hit_time, 0.01),
 		"reflections": int(_terrain.total_reflections) if _terrain != null else 0,

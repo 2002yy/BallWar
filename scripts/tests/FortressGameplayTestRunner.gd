@@ -30,16 +30,16 @@ func _initialize() -> void:
 func _run() -> void:
 	var t: TestAssert = TestAssert.new()
 	print("[FortressGameplay] G2-C ruled wall behaviour")
-	_test_layers_and_denominator(t)      # C01, C02
-	_test_permanent_reflect(t)           # C03
+	_test_layers_and_denominator(t)      # supports C01/C05/C08
+	_test_permanent_reflect(t)           # C01
 	_test_corner_and_diagonal(t)         # C02 corner / diagonal / edge
-	_test_breakable_consumes(t)          # C04
+	_test_breakable_consumes(t)          # C03
 	_test_territory_behind_wall(t)       # C05
 	_test_high_speed_sweep(t)            # C06
-	_test_same_tick_order_and_pass(t)    # C05, C06
-	_test_destruction_owner_contract(t)  # C07, C08
-	_test_classic_default(t)             # C09
-	_test_two_world_determinism(t)       # C10
+	_test_same_tick_order_and_pass(t)    # C04, C06
+	_test_destruction_owner_contract(t)  # C03, C05
+	_test_classic_default(t)             # C08
+	_test_two_world_determinism(t)       # C09
 	t.report("FortressGameplayTest")
 	quit(0 if t.failures.is_empty() else 1)
 
@@ -94,14 +94,14 @@ func _test_layers_and_denominator(t: TestAssert) -> void:
 	var terrain = world["terrain"]
 	var owners_before: Array = _owners_flat(bf)
 	var counts_before: Dictionary = bf.owner_counts.duplicate()
-	t.that(bf.fortress == terrain, "C01 wall layer is attached beside the owner grid")
-	t.eq(_owners_flat(bf), owners_before, "C01 attaching walls does not write owners")
-	t.eq(bf.owner_counts, counts_before, "C01 attaching walls does not change counts")
-	t.eq(_counts_total(bf), GRID * GRID, "C02 denominator stays grid_size * grid_size")
+	t.that(bf.fortress == terrain, "LAYER wall layer is attached beside the owner grid")
+	t.eq(_owners_flat(bf), owners_before, "LAYER attaching walls does not write owners")
+	t.eq(bf.owner_counts, counts_before, "LAYER attaching walls does not change counts")
+	t.eq(_counts_total(bf), GRID * GRID, "DENOM denominator stays grid_size * grid_size")
 	terrain.damage_wall(2, 1)
-	t.eq(_owners_flat(bf), owners_before, "C01 wall damage does not write owners")
-	t.eq(bf.owner_counts, counts_before, "C02 wall damage does not change counts")
-	t.eq(_counts_total(bf), GRID * GRID, "C02 wall damage does not move the denominator")
+	t.eq(_owners_flat(bf), owners_before, "LAYER wall damage does not write owners")
+	t.eq(bf.owner_counts, counts_before, "DENOM wall damage does not change counts")
+	t.eq(_counts_total(bf), GRID * GRID, "DENOM wall damage does not move the denominator")
 	_free_world(world)
 
 
@@ -115,12 +115,12 @@ func _test_permanent_reflect(t: TestAssert) -> void:
 	var owners_before: Array = _owners_flat(bf)
 	var bullet = _spawn(pool, bf, start, Vector2.RIGHT)
 	pool.step_controlled(STEP)
-	t.that(bool(bullet.is_active), "C03 permanent wall keeps the bullet alive")
-	t.that(float(bullet.direction.x) < 0.0, "C03 permanent wall flips the normal component")
+	t.that(bool(bullet.is_active), "C01 permanent wall keeps the bullet alive")
+	t.that(float(bullet.direction.x) < 0.0, "C01 permanent wall flips the normal component")
 	var local_after: Vector2 = bf.to_local(bullet.global_position)
-	t.that(local_after.x <= wall.position.x + 0.05, "C03 reflected bullet stays outside the face")
-	t.eq(terrain.wall_hp(1), FortressTerrain.WALL_HEALTH, "C03 permanent wall takes no damage")
-	t.eq(_owners_flat(bf), owners_before, "C03 reflection does not write the wall cell")
+	t.that(local_after.x <= wall.position.x + 0.05, "C01 reflected bullet stays outside the face")
+	t.eq(terrain.wall_hp(1), FortressTerrain.WALL_HEALTH, "C01 permanent wall takes no damage")
+	t.eq(_owners_flat(bf), owners_before, "C01 reflection does not write the wall cell")
 	_free_world(world)
 
 
@@ -134,10 +134,10 @@ func _test_breakable_consumes(t: TestAssert) -> void:
 	var owners_before: Array = _owners_flat(bf)
 	var bullet = _spawn(pool, bf, start, Vector2.RIGHT)
 	pool.step_controlled(STEP)
-	t.that(not bool(bullet.is_active), "C04 breakable wall consumes the hitting bullet")
-	t.eq(terrain.wall_hp(2), FortressTerrain.WALL_HEALTH - 1, "C04 breakable wall loses one HP")
-	t.that(terrain.is_wall_active(2), "C04 nonlethal hit keeps the wall solid")
-	t.eq(_owners_flat(bf), owners_before, "C04 hit does not capture the wall cell")
+	t.that(not bool(bullet.is_active), "C03 breakable wall consumes the hitting bullet")
+	t.eq(terrain.wall_hp(2), FortressTerrain.WALL_HEALTH - 1, "C03 breakable wall loses one HP")
+	t.that(terrain.is_wall_active(2), "C03 nonlethal hit keeps the wall solid")
+	t.eq(_owners_flat(bf), owners_before, "C03 hit does not capture the wall cell")
 	_free_world(world)
 
 
@@ -294,12 +294,12 @@ func _test_same_tick_order_and_pass(t: TestAssert) -> void:
 		var y: float = wall.position.y + 6.0 + float(index) * 12.0
 		bullets.append(_spawn(pool, bf, Vector2(wall.position.x - 1.0, y), Vector2.RIGHT))
 	pool.step_controlled(STEP)
-	t.eq(terrain.wall_hp(2), 0, "C05 three same-tick hits remove the wall in spawn order")
-	t.that(not terrain.is_wall_active(2), "C05 zero HP disables collision immediately")
+	t.eq(terrain.wall_hp(2), 0, "C04 three same-tick hits remove the wall in spawn order")
+	t.that(not terrain.is_wall_active(2), "C04 zero HP disables collision immediately")
 	for index in range(bullets.size()):
-		t.that(not bool(bullets[index].is_active), "C05 hit bullet %d is consumed" % (index + 1))
-	t.eq(_owners_flat(bf), owners_before, "C07 wall destruction alone does not change owners")
-	t.eq(_counts_total(bf), GRID * GRID, "C08 denominator unchanged after destruction")
+		t.that(not bool(bullets[index].is_active), "C04 hit bullet %d is consumed" % (index + 1))
+	t.eq(_owners_flat(bf), owners_before, "C03 wall destruction alone does not change owners")
+	t.eq(_counts_total(bf), GRID * GRID, "DENOM denominator unchanged after destruction")
 
 	# The next tick's bullet starts on the former face and must pass through the
 	# now-empty cell footprint while staying alive. Use the owner of the wall
@@ -325,11 +325,11 @@ func _test_destruction_owner_contract(t: TestAssert) -> void:
 	var wall_cell := Vector2i(int(wall.position.x / bf.cell_size), int(wall.position.y / bf.cell_size))
 	var owner_of_wall_cell: int = int(bf.owners[wall_cell.x][wall_cell.y])
 	var result: Dictionary = terrain.damage_wall(3, FortressTerrain.WALL_HEALTH)
-	t.that(bool(result.get("ok", false)) and int(result.get("hp", -1)) == 0, "C07 wall reaches zero HP")
-	t.eq(_owners_flat(bf), owners_before, "C07 destruction does not rewrite the owner grid")
-	t.eq(bf.owner_counts, counts_before, "C07 destruction does not rewrite counts")
-	t.eq(int(bf.owners[wall_cell.x][wall_cell.y]), owner_of_wall_cell, "C07 wall cell keeps its prior owner")
-	t.eq(_counts_total(bf), GRID * GRID, "C08 winning base stays the full grid")
+	t.that(bool(result.get("ok", false)) and int(result.get("hp", -1)) == 0, "C03 wall reaches zero HP")
+	t.eq(_owners_flat(bf), owners_before, "C05 destruction does not rewrite the owner grid")
+	t.eq(bf.owner_counts, counts_before, "C05 destruction does not rewrite counts")
+	t.eq(int(bf.owners[wall_cell.x][wall_cell.y]), owner_of_wall_cell, "C05 wall cell keeps its prior owner")
+	t.eq(_counts_total(bf), GRID * GRID, "DENOM winning base stays the full grid")
 	_free_world(world)
 
 
@@ -339,9 +339,9 @@ func _test_classic_default(t: TestAssert) -> void:
 	var bf := Battlefield.new()
 	bf.configure(GRID)
 	holder.add_child(bf)
-	t.that(bf.fortress == null, "C09 classic battlefield has no fortress layer")
-	t.that(not bool(bf.attach_fortress(null)), "C09 null terrain is rejected")
-	t.that(bf.fortress == null, "C09 rejected attach leaves classic untouched")
+	t.that(bf.fortress == null, "C08 classic battlefield has no fortress layer")
+	t.that(not bool(bf.attach_fortress(null)), "C08 null terrain is rejected")
+	t.that(bf.fortress == null, "C08 rejected attach leaves classic untouched")
 	holder.queue_free()
 
 
@@ -386,6 +386,6 @@ func _run_world(ticks: int) -> Dictionary:
 func _test_two_world_determinism(t: TestAssert) -> void:
 	var a: Dictionary = _run_world(600)
 	var b: Dictionary = _run_world(600)
-	t.eq(a["health"], b["health"], "C10 wall HP is identical across two worlds")
-	t.eq(a["owners"], b["owners"], "C10 owner grid is identical across two worlds")
-	t.eq(a["bullets"], b["bullets"], "C10 active bullets are bit-exact across two worlds")
+	t.eq(a["health"], b["health"], "C09 wall HP is identical across two worlds")
+	t.eq(a["owners"], b["owners"], "C09 owner grid is identical across two worlds")
+	t.eq(a["bullets"], b["bullets"], "C09 active bullets are bit-exact across two worlds")
