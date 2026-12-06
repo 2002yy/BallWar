@@ -14,6 +14,15 @@ const CONTACT_OFFSET: float = 0.01
 const MAX_REFLECTIONS: int = 4
 const NEUTRAL_OWNER: int = -1
 
+# Presentation-only events. They never carry state back into collision, HP,
+# owners, RNG or step order; a match without listeners behaves identically.
+signal wall_damaged(wall_id: int, hp: int)
+signal wall_destroyed(wall_id: int)
+signal wall_reflected(wall_id: int, point: Vector2, normal: Vector2)
+
+var total_reflections: int = 0
+var total_absorbed: int = 0
+
 var _grid_size: int
 var _cell_size: int
 var _breakable_ids: Dictionary = {}
@@ -105,9 +114,23 @@ func damage_wall(wall_id: int, damage: int) -> Dictionary:
 		return {"ok": false, "opened": []}
 	var hp: int = maxi(0, wall_hp(wall_id) - mini(damage, wall_hp(wall_id)))
 	_health[wall_id - 1] = hp
+	total_absorbed += 1
+	if hp == 0:
+		wall_destroyed.emit(wall_id)
+	else:
+		wall_damaged.emit(wall_id, hp)
 	# Caller must atomically mark these newly claimable cells neutral and
 	# refresh score counts. No owner state lives in this terrain module.
 	return {"ok": true, "hp": hp, "opened": _wall_cells(wall_id) if hp == 0 else []}
+
+
+# Called by Bullet after a permanent-wall reflection. Presentation-only: the
+# bullet already knows its final position and heading.
+func record_reflection(wall_id: int, point: Vector2, normal: Vector2) -> void:
+	if wall_hp(wall_id) <= 0:
+		return
+	total_reflections += 1
+	wall_reflected.emit(wall_id, point, normal)
 
 
 func export_wall_health() -> Array[int]:

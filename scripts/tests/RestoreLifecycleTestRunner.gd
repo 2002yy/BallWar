@@ -45,6 +45,10 @@ func _run() -> void:
 	_cleanup_all()
 	await _flush(8)
 
+	await _test_fortress_with_multi_turrets()
+	_cleanup_all()
+	await _flush(8)
+
 	await _test_fortress_lab()
 	_cleanup_all()
 	await _flush(8)
@@ -672,6 +676,55 @@ func _test_multi_turret_lab() -> void:
 
 
 # G2-C: the real Main fortress entry keeps classic saves and scoring intact.
+# G2-C C07: eight real turrets attack the fortress. Experimental config only;
+# no new production menu. The manual tick loop pins bullets spawned this frame
+# to "already spawned" so they advance in the same loop.
+func _test_fortress_with_multi_turrets() -> void:
+	var main: Node2D = _make_main()
+	get_root().add_child(main)
+	await _flush()
+	_assert.that(main.start_multi_turret_lab(40), "C07 eight-turret lab starts for fortress")
+	await _flush()
+	var bf = main.runtime.battlefield
+	var terrain := FortressTerrain.new(40, bf.cell_size, false, [2, 3])
+	var clear: bool = true
+	for turret in main.runtime.combat_turrets.values():
+		if turret == null or not is_instance_valid(turret):
+			continue
+		if not terrain.has_turret_clearance(bf.to_local(turret.global_position), GameConfig.TURRET_RADIUS):
+			clear = false
+	_assert.that(clear, "C07 every turret has wall clearance")
+	_assert.that(bf.attach_fortress(terrain), "C07 fortress attaches to eight-turret battlefield")
+	var pool = main.runtime.bullet_pool
+	var step: float = MatchClock.STEP_SECONDS
+	for tick in range(600):
+		if tick % 120 == 0:
+			for faction_id in main.runtime.chambers.keys():
+				var chamber = main.runtime.chambers[faction_id]
+				if chamber != null and is_instance_valid(chamber) and not chamber.is_locked:
+					main._on_chamber_release_requested(faction_id, 8, chamber)
+		for turret in main.runtime.combat_turrets.values():
+			if turret != null and is_instance_valid(turret) and not turret.is_destroyed:
+				turret._physics_process(step)
+		var frame: int = Engine.get_physics_frames()
+		for bullet in pool.get_active_bullets():
+			if bullet.spawn_frame == frame:
+				bullet.spawn_frame = -1
+		pool.step_controlled(step)
+	var events: int = int(terrain.total_reflections) + int(terrain.total_absorbed)
+	_assert.gt(events, 0, "C07 eight turrets actually hit the fortress")
+	_assert.eq(terrain.wall_count(), 4, "C07 four walls remain authoritative")
+	_assert.eq(main.runtime.combat_turrets.size(), 8, "C07 eight entities remain tracked")
+	var total: int = 0
+	for faction_id in [0, 1, 2, 3]:
+		total += int(bf.owner_counts[faction_id])
+	_assert.eq(total, 40 * 40, "C07 denominator stays grid²")
+	bf.detach_fortress()
+	main._finish_with_winner(0, "C07")
+	Fixtures.cleanup_node(main)
+	await _flush()
+
+
 func _test_fortress_lab() -> void:
 	var main: Node2D = _make_main()
 	await _add_and_start(main, 20)

@@ -231,6 +231,9 @@ func step_tick(delta: float) -> void:
 					var heading: Vector2 = reflected["heading"]
 					if heading != Vector2.ZERO:
 						direction = heading.normalized()
+					if terrain.has_method("record_reflection"):
+						var contact_point: Vector2 = start_local + movement * float(contact["fraction"])
+						terrain.record_reflection(wall_id, contact_point, contact["normal"])
 
 	global_position = battlefield.to_global(local_position)
 	_update_visual_trace(delta)
