@@ -28,6 +28,14 @@ var reduce_visual_effects: bool = false
 var turret_hit_check_timer: float = 0.0
 var trail_sample_timer: float = 0.0
 var last_trail_position: Vector2 = Vector2.INF
+# Planned movement for the current tick. plan_step() writes these scratch fields
+# instead of allocating a dictionary, so the classic hot path stays
+# allocation-free and the G3 two-phase path can submit exactly what it planned.
+var _plan_valid: bool = false
+var _plan_start_local: Vector2 = Vector2.ZERO
+var _plan_end_local: Vector2 = Vector2.ZERO
+var _plan_direction: Vector2 = Vector2.RIGHT
+var _plan_bounced: bool = false
 
 func get_trail_segment_count() -> int:
 	return maxi(0, trail_points.size() - 1)
@@ -168,13 +176,21 @@ func _physics_process(_delta: float) -> void:
 
 # 由 BulletPool 按稳定生成序号逐颗调用：A 移动 → A 结算 → B 移动 → B 结算。
 #
-# G3-A splits this into two public phases without changing the classic path:
-#   plan_step(delta)  - read-only movement/boundary plan for this tick
-#   apply_step(plan)  - submit that exact plan, then wall/turret/cell resolution
-# step_tick(delta) remains the classic one-call path and uses both phases.
-func plan_step(delta: float) -> Dictionary:
+# Classic play keeps its own single-function tick on purpose. Adding one call +
+# one plan object per bullet per tick measured ~18% more cost per bullet-tick on
+# the production path, for a mechanism that is still an experiment. The G3
+# planning/apply pair below is therefore used only by the G3 two-phase path;
+# G316 in BulletCollisionTestRunner asserts both paths produce identical
+# trajectories (including boundary bounces) whenever no bullet pair cancels.
+#
+# planning_age is explicit on purpose: _bounce_tangent_sign() reads age, and the
+# classic path increments age before planning. A G3 caller must pass the same
+# post-increment age, otherwise an untouched bullet could bounce in a different
+# direction just because the experiment switch is on.
+func plan_step(delta: float, planning_age: float) -> bool:
+	_plan_valid = false
 	if not is_active or battlefield == null:
-		return {}
+		return false
 	var map_size: float = _cached_map_size
 	if map_size <= 0.0:
 		map_size = float(battlefield.grid_size) * float(battlefield.cell_size)
@@ -203,23 +219,45 @@ func plan_step(delta: float) -> Dictionary:
 		bounced = true
 
 	if bounced:
-		planned_direction = _stabilize_bounce_direction(planned_direction).normalized()
+		planned_direction = _stabilize_bounce_direction(planned_direction, planning_age).normalized()
 
-	return {
-		"start_local": start_local,
-		"end_local": local_position,
-		"direction": planned_direction,
-		"bounced": bounced,
-	}
+	_plan_start_local = start_local
+	_plan_end_local = local_position
+	_plan_direction = planned_direction
+	_plan_bounced = bounced
+	_plan_valid = true
+	return true
 
 
-func apply_step(plan: Dictionary, delta: float) -> void:
-	if not is_active or battlefield == null or plan.is_empty():
+func plan_start_local() -> Vector2:
+	return _plan_start_local
+
+
+func plan_end_local() -> Vector2:
+	return _plan_end_local
+
+
+func planned_direction() -> Vector2:
+	return _plan_direction
+
+
+func plan_bounced() -> bool:
+	return _plan_bounced
+
+
+func has_plan() -> bool:
+	return _plan_valid
+
+
+func apply_planned_step(delta: float) -> void:
+	if not _plan_valid:
 		return
-	var start_local: Vector2 = plan.get("start_local", battlefield.to_local(global_position))
-	var local_position: Vector2 = plan.get("end_local", battlefield.to_local(global_position))
-	var direction_after: Vector2 = plan.get("direction", direction)
-	var bounced: bool = bool(plan.get("bounced", false))
+	if not is_active or battlefield == null:
+		return
+	var start_local: Vector2 = _plan_start_local
+	var local_position: Vector2 = _plan_end_local
+	var direction_after: Vector2 = _plan_direction
+	var bounced: bool = _plan_bounced
 
 	# Wall layer runs before turret hits and cell capture: permanent walls
 	# reflect, breakable walls take damage and consume the bullet. Walls never
@@ -267,7 +305,9 @@ func apply_step(plan: Dictionary, delta: float) -> void:
 	last_cell = cell
 	var result = battlefield.apply_bullet(cell, faction_id)
 	if result == "HIT_ENEMY_CELL":
-		if pool != null and is_instance_valid(pool) and pool.has_method("notify_bullet_reached_enemy_cell"):
+		# Lab-only metric. Gated by a plain bool so classic play does not pay a
+		# signal emit per captured cell for a mechanism that is not adopted.
+		if pool != null and is_instance_valid(pool) and bool(pool.lab_metrics_enabled):
 			pool.notify_bullet_reached_enemy_cell(faction_id)
 		_despawn()
 
@@ -286,27 +326,102 @@ func step_tick(delta: float) -> void:
 		_despawn()
 		return
 
-	var plan: Dictionary = plan_step(delta)
-	if plan.is_empty():
-		_despawn()
-		return
-	apply_step(plan, delta)
+	var map_size: float = _cached_map_size
+	if map_size <= 0.0 and battlefield != null:
+		map_size = float(battlefield.grid_size) * float(battlefield.cell_size)
+	var start_local: Vector2 = battlefield.to_local(global_position)
+	var next_position = global_position + direction * speed * delta
+	var local_position = battlefield.to_local(next_position)
+	var bounced = false
 
-func _stabilize_bounce_direction(raw_direction: Vector2) -> Vector2:
+	if local_position.x < 0.0:
+		local_position.x = 0.0
+		direction.x = abs(direction.x)
+		bounced = true
+	elif local_position.x > map_size:
+		local_position.x = map_size
+		direction.x = -abs(direction.x)
+		bounced = true
+
+	if local_position.y < 0.0:
+		local_position.y = 0.0
+		direction.y = abs(direction.y)
+		bounced = true
+	elif local_position.y > map_size:
+		local_position.y = map_size
+		direction.y = -abs(direction.y)
+		bounced = true
+
+	if bounced:
+		direction = _stabilize_bounce_direction(direction, age).normalized()
+
+	# Wall layer runs before turret hits and cell capture: permanent walls
+	# reflect, breakable walls take damage and consume the bullet. Walls never
+	# write owners, and a wall destroyed earlier in this tick is already absent
+	# from the terrain sweep, so later bullets (higher spawn_serial) pass through.
+	var terrain = battlefield.fortress
+	if not bounced and terrain != null and terrain.has_method("first_contact"):
+		var movement: Vector2 = local_position - start_local
+		if movement != Vector2.ZERO:
+			var contact: Dictionary = terrain.first_contact(start_local, movement)
+			if bool(contact.get("ok", false)) and int(contact.get("wall_id", 0)) > 0:
+				var wall_id: int = int(contact["wall_id"])
+				if bool(terrain.is_wall_breakable(wall_id)):
+					terrain.damage_wall(wall_id, GameConfig.BULLET_DAMAGE)
+					_despawn()
+					return
+				var reflected: Dictionary = terrain.reflect_motion(start_local, movement)
+				if bool(reflected.get("ok", false)):
+					local_position = reflected["position"]
+					var heading: Vector2 = reflected["heading"]
+					if heading != Vector2.ZERO:
+						direction = heading.normalized()
+					if terrain.has_method("record_reflection"):
+						var contact_point: Vector2 = start_local + movement * float(contact["fraction"])
+						terrain.record_reflection(wall_id, contact_point, contact["normal"])
+
+	global_position = battlefield.to_global(local_position)
+	_update_visual_trace(delta)
+
+	turret_hit_check_timer -= delta
+	if turret_hit_check_timer <= 0.0:
+		turret_hit_check_timer = GameConfig.TURRET_HIT_CHECK_INTERVAL
+		if _try_hit_enemy_turret():
+			_despawn()
+			return
+
+	var cell = battlefield.world_to_cell(global_position)
+	if not battlefield.is_inside(cell):
+		return
+
+	if cell == last_cell:
+		return
+
+	last_cell = cell
+	var result = battlefield.apply_bullet(cell, faction_id)
+	if result == "HIT_ENEMY_CELL":
+		# Lab-only metric. Gated by a plain bool so classic play does not pay a
+		# signal emit per captured cell for a mechanism that is not adopted.
+		if pool != null and is_instance_valid(pool) and bool(pool.lab_metrics_enabled):
+			pool.notify_bullet_reached_enemy_cell(faction_id)
+		_despawn()
+
+func _stabilize_bounce_direction(raw_direction: Vector2, planning_age: float) -> Vector2:
 	# v1.9.28：防止正上/正下/正左/正右方向在边界之间无限来回弹。
 	# 初始发射仍然严格跟随炮管方向；只有碰到战场边界后，才给近轴向弹道一点切向分量。
 	var fixed_direction: Vector2 = raw_direction
 	var tangent_min: float = 0.115
 	if absf(fixed_direction.x) < tangent_min:
-		fixed_direction.x = _bounce_tangent_sign() * tangent_min
+		fixed_direction.x = _bounce_tangent_sign(planning_age) * tangent_min
 	if absf(fixed_direction.y) < tangent_min:
-		fixed_direction.y = _bounce_tangent_sign() * tangent_min
+		fixed_direction.y = _bounce_tangent_sign(planning_age) * tangent_min
 	return fixed_direction
 
-func _bounce_tangent_sign() -> float:
+func _bounce_tangent_sign(planning_age: float) -> float:
 	# 用阵营和当前寿命做一个确定性符号，避免每次随机导致轨迹抖动。
+	# 调用方必须传入本 tick 结算后的年龄，经典与 G3 两条路径因此完全一致。
 	var board_position: Vector2 = battlefield.to_local(global_position) if is_instance_valid(battlefield) else global_position
-	var seed_value: int = int(age * 1000.0) + faction_id * 37 + int(board_position.x + board_position.y)
+	var seed_value: int = int(planning_age * 1000.0) + faction_id * 37 + int(board_position.x + board_position.y)
 	return -1.0 if seed_value % 2 == 0 else 1.0
 
 func configure_visuals(new_simple_draw: bool, new_reduce_visual_effects: bool, new_trail_max_points: int) -> void:

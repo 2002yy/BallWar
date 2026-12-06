@@ -5,6 +5,7 @@ extends SceneTree
 
 const TestAssert = preload("res://scripts/tests/TestAssert.gd")
 const MainScene = preload("res://scripts/Main.gd")
+const BulletDuelLabScript = preload("res://scripts/BulletDuelLab.gd")
 
 const GRID: int = 40
 const STEP: float = 1.0 / 60.0
@@ -34,8 +35,12 @@ func _run() -> void:
 	_test_classic_off(t)             # G311
 	_test_determinism(t)             # G312
 	_test_visual_independence(t)     # G313
+	_test_plan_age_contract(t)       # G315
+	_test_cross_mode_equivalence(t)  # G316
+	_test_recycled_node_identity(t)  # G317
 	_test_wall_fallback(t)           # G3-A scope guard
 	await _test_restore_barrier(t)   # G314
+	await _test_lab_lifecycle(t)     # G318/G319
 	t.report("BulletCollisionTest")
 	quit(0 if t.failures.is_empty() else 1)
 
@@ -197,12 +202,12 @@ func _test_boundary_clamp(t: TestAssert) -> void:
 	var bf = world["bf"]
 	var map_size: float = float(bf.grid_size * bf.cell_size)
 	var bullet = _spawn(pool, bf, Vector2(map_size - 1.0, 100), Vector2.RIGHT, 1)
-	var plan: Dictionary = bullet.plan_step(STEP)
-	t.that(bool(plan.get("bounced", false)), "G308 boundary plan reports a bounce")
-	t.that(absf(float(plan["end_local"].x) - map_size) < 0.0001, "G308 plan clamps to the boundary")
+	t.that(bullet.plan_step(STEP, float(bullet.age) + STEP), "G308 boundary plan is produced")
+	t.that(bullet.plan_bounced(), "G308 boundary plan reports a bounce")
+	t.that(absf(bullet.plan_end_local().x - map_size) < 0.0001, "G308 plan clamps to the boundary")
 	pool.step_controlled(STEP)
 	var actual: Vector2 = bf.to_local(bullet.global_position)
-	t.that(absf(actual.x - float(plan["end_local"].x)) < 0.0001, "G308 submitted position matches the plan")
+	t.that(absf(actual.x - bullet.plan_end_local().x) < 0.0001, "G308 submitted position matches the plan")
 	t.that(bullet.direction.x < 0.0, "G308 direction flips at the boundary")
 	_free(world)
 
@@ -305,6 +310,98 @@ func _test_visual_independence(t: TestAssert) -> void:
 	_free(world)
 
 
+func _tangent_parity(age_value: float, bullet, bf) -> int:
+	var board_position: Vector2 = bf.to_local(bullet.global_position)
+	var seed_value: int = int(age_value * 1000.0) + int(bullet.faction_id) * 37 + int(board_position.x + board_position.y)
+	return -1 if seed_value % 2 == 0 else 1
+
+
+func _test_plan_age_contract(t: TestAssert) -> void:
+	var world: Dictionary = _world()
+	var pool = world["pool"]
+	var bf = world["bf"]
+	var map_size: float = float(bf.grid_size * bf.cell_size)
+	# Axis-aligned upward motion hits the top boundary immediately; the
+	# stabilizer then adds a tangent component whose sign reads age.
+	var bullet = _spawn(pool, bf, Vector2(map_size * 0.5, 1.0), Vector2.UP, 1)
+	var pre_age: float = -1.0
+	var post_age: float = -1.0
+	for i in range(2000):
+		var candidate: float = 0.00005 + 0.00013 * float(i)
+		if _tangent_parity(candidate, bullet, bf) != _tangent_parity(candidate + STEP, bullet, bf):
+			pre_age = candidate
+			post_age = candidate + STEP
+			break
+	t.that(pre_age >= 0.0, "G315 fixture finds an age that straddles the millisecond boundary")
+	if pre_age < 0.0:
+		_free(world)
+		return
+	bullet.age = pre_age
+	t.that(bullet.plan_step(STEP, post_age), "G315 boundary plan succeeds")
+	t.that(bullet.plan_bounced(), "G315 fixture actually bounces")
+	t.eq(signf(bullet.planned_direction().x), float(_tangent_parity(post_age, bullet, bf)),
+		"G315 plan uses the post-increment tick age")
+	t.neq(signf(bullet.planned_direction().x), float(_tangent_parity(pre_age, bullet, bf)),
+		"G315 pre-increment age would have inverted the tangent")
+	_free(world)
+
+
+func _run_single_trace(collision: bool, start: Vector2, direction: Vector2, faction_id: int, start_age: float, ticks: int) -> Array:
+	var world: Dictionary = _world(GRID, collision)
+	var pool = world["pool"]
+	var bf = world["bf"]
+	var bullet = _spawn(pool, bf, start, direction, faction_id)
+	bullet.age = start_age
+	var trace: Array = []
+	for tick in range(ticks):
+		pool.step_controlled(STEP)
+		if not bullet.is_active:
+			trace.append(["gone"])
+			break
+		trace.append([bf.to_local(bullet.global_position), bullet.direction, bullet.age])
+	_free(world)
+	return trace
+
+
+func _test_cross_mode_equivalence(t: TestAssert) -> void:
+	# Invariant: with no bullet-vs-bullet contact, the experiment switch must not
+	# change a single position, direction or age. Boundary bounces are included
+	# because their tangent sign reads age.
+	var map_size: float = float(GRID * Battlefield.cell_size_for_grid(GRID))
+	var cases: Array = [
+		[Vector2(map_size * 0.85, map_size * 0.22), Vector2(1.0, 0.01), 0, 0.0003],
+		[Vector2(map_size * 0.15, map_size * 0.38), Vector2(-1.0, 0.02), 1, 0.0061],
+		[Vector2(map_size * 0.42, map_size * 0.82), Vector2(0.01, 1.0), 2, 0.0119],
+		[Vector2(map_size * 0.63, map_size * 0.18), Vector2(0.02, -1.0), 3, 0.0173],
+	]
+	for case in cases:
+		var off_trace: Array = _run_single_trace(false, case[0], case[1], int(case[2]), float(case[3]), 300)
+		var on_trace: Array = _run_single_trace(true, case[0], case[1], int(case[2]), float(case[3]), 300)
+		t.eq(on_trace, off_trace, "G316 no-contact trajectory is identical with the switch on and off")
+
+
+func _test_recycled_node_identity(t: TestAssert) -> void:
+	var world: Dictionary = _world(GRID, true)
+	var pool = world["pool"]
+	var bf = world["bf"]
+	var a = _spawn(pool, bf, Vector2(240, 100), Vector2.RIGHT, 0)
+	var b = _spawn(pool, bf, Vector2(280, 100), Vector2.LEFT, 1)
+	var a_id: int = int(a.get_instance_id())
+	var b_id: int = int(b.get_instance_id())
+	var b_serial: int = int(b.spawn_serial)
+	_step(pool, 12)
+	t.that(not a.is_active and not b.is_active, "G317 enemy pair is canceled")
+	t.eq(int(a.spawn_serial), 0, "G317 a recycled node drops its tick serial")
+	var c = _spawn(pool, bf, Vector2(60, 60), Vector2.RIGHT, 0)
+	t.that(int(c.get_instance_id()) == a_id or int(c.get_instance_id()) == b_id, "G317 fixture reuses a recycled node")
+	t.that(int(c.spawn_serial) > b_serial, "G317 a reused node carries a fresh serial")
+	var before: Vector2 = bf.to_local(c.global_position)
+	pool.step_controlled(STEP)
+	t.that(c.is_active, "G317 a fresh bullet on a reused node survives")
+	t.that(bf.to_local(c.global_position).distance_to(before) > 1.0, "G317 a fresh bullet moves on its reuse tick")
+	_free(world)
+
+
 func _test_wall_fallback(t: TestAssert) -> void:
 	var world: Dictionary = _world(GRID, true)
 	var pool = world["pool"]
@@ -349,5 +446,52 @@ func _test_restore_barrier(t: TestAssert) -> void:
 	await process_frame
 	t.that(not main.runtime.bullet_pool.bullet_collision_enabled if main.runtime.bullet_pool != null else true,
 		"G314 cleanup clears the experiment switch")
+	main.queue_free()
+	await process_frame
+
+
+func _test_lab_lifecycle(t: TestAssert) -> void:
+	var main: Node2D = MainScene.new()
+	main.name = "G3LifecycleMain"
+	main.selected_grid_size = 40
+	main.selected_palette_name = "经典"
+	main.selected_quality_name = GameConfig.QUALITY_MEDIUM
+	main.selected_game_mode_name = GameConfig.GAME_MODE_BASIC
+	main.selected_time_limit_minutes = 5
+	main.selected_save_slot = 5
+	get_root().add_child(main)
+	for i in range(4):
+		await process_frame
+
+	t.that(main.start_bullet_collision_lab(40, "C", true), "G318 lab starts for the lifecycle checks")
+	var lab = main.game_layer.get_node_or_null("BulletDuelLab") if main.game_layer != null else null
+	t.that(lab != null, "G318 lab node exists")
+	if lab != null:
+		lab._right_delay = 0.5
+		for i in range(60):
+			lab._fire_manual()
+		t.that(lab._pending.size() <= BulletDuelLabScript.MAX_PENDING_SHOTS,
+			"G318 delayed manual fire queue is bounded")
+		t.that(main.runtime.bullet_pool.get_active_count() <= GameConfig.get_max_active_bullets(),
+			"G318 lab active bullets stay inside the pool cap")
+		t.that(bool(main.runtime.bullet_pool.lab_metrics_enabled), "G318 lab enables breakthrough metrics")
+
+	main._cleanup_game_layer()
+	await process_frame
+	main._start_game(40, true, false, 0.0)
+	t.that(not main.runtime.bullet_collision_lab, "G319 a classic match clears the lab flag")
+	t.that(not main.runtime.bullet_pool.bullet_collision_enabled, "G319 a classic match disables bullet collision")
+	t.that(not bool(main.runtime.bullet_pool.lab_metrics_enabled), "G319 a classic match disables lab metrics")
+	t.eq(GameConfig.get_time_limit_seconds(), float(GameConfig.get_time_limit_minutes() * 60),
+		"G319 the lab time limit does not leak into a classic match")
+	t.that(bool(main.runtime.event_controller.event_roulette_enabled), "G319 random events are re-enabled")
+	var chambers_visible: bool = true
+	for chamber in main.runtime.chambers.values():
+		if chamber != null and is_instance_valid(chamber) and not chamber.visible:
+			chambers_visible = false
+	t.that(chambers_visible, "G319 control chambers are visible again")
+
+	main._cleanup_game_layer()
+	await process_frame
 	main.queue_free()
 	await process_frame

@@ -15,6 +15,9 @@ const BulletCollisionSparkScript = preload("res://scripts/render/BulletCollision
 const FIRE_INTERVAL: float = 1.0
 const MAX_VOLLEYS: int = 5
 const SPAWN_INSET: float = 70.0
+# Manual fire with a delay keeps requests in a queue. Cap it so holding/repeating
+# Space cannot grow the queue without bound while the lab is paused or busy.
+const MAX_PENDING_SHOTS: int = 16
 # Keep the duel in the top half so faction 0/1 start in their own territory;
 # the exact map centre is a faction border and would consume spawned bullets.
 const DUEL_Y_RATIO: float = 0.35
@@ -46,6 +49,9 @@ func setup(main, scenario: String, collision_enabled: bool) -> void:
 	_collision_enabled = collision_enabled
 	_create_visual_turrets()
 	_create_ui()
+	# Lab-only presentation metrics (breakthrough count). Classic matches keep
+	# this false so no extra signal work runs in the production path.
+	_pool.lab_metrics_enabled = true
 	_pool.bullets_collided.connect(_on_bullets_collided)
 	_pool.bullet_reached_enemy_cell.connect(_on_bullet_reached_enemy_cell)
 	set_process_unhandled_input(true)
@@ -215,7 +221,7 @@ func _fire_manual() -> void:
 	_fire(0, 0.0, 0.0)
 	if _right_delay <= 0.0:
 		_fire(1, 0.0, _right_angle)
-	else:
+	elif _pending.size() < MAX_PENDING_SHOTS:
 		_pending.append({
 			"time": _right_delay,
 			"faction": 1,
@@ -227,6 +233,10 @@ func _fire_manual() -> void:
 
 func _fire(faction_id: int, y_offset: float, angle: float) -> void:
 	if _pool == null or _bf == null:
+		return
+	if _pool.get_active_count() >= GameConfig.get_max_active_bullets():
+		# The pool would recycle the oldest bullet; in a controlled duel that
+		# silently changes the experiment, so refuse the shot instead.
 		return
 	var map_size: float = float(_bf.grid_size * _bf.cell_size)
 	var center: float = map_size * DUEL_Y_RATIO
@@ -253,20 +263,22 @@ func _update_label() -> void:
 		return
 	var pairs: int = int(_pool.bullet_collision_pairs_total)
 	var active: int = int(_pool.get_active_count())
-	_label.text = "场景 %s · 互撞 %s\n发射 %d · 抵消 %d 发（%d 对）· 在途 %d\n左方到达 %d · 右方到达 %d" % [
+	_label.text = "场景 %s · 互撞 %s\n发射 %d · 抵消 %d 发（%d 对）· 在途 %d\n左方突破占格 %d · 右方突破占格 %d · 炮台伤害未启用" % [
 		_scenario,
 		"开" if _collision_enabled else "关",
 		_shots, pairs * 2, pairs, active,
 		_reached_left, _reached_right,
 	]
 	if _scenario == "C":
-		_label.text += "\n右方延时 %.1fs · 角度 %d°" % [_right_delay, int(round(rad_to_deg(_right_angle)))]
+		_label.text += "\n右方延时 %.1fs · 角度 %d°（Q/E 每次 5°，Z/X 每次 0.1s）" % [_right_delay, int(round(rad_to_deg(_right_angle)))]
 		_hint.text = "空格发射；Q/E 调角度；Z/X 调延时；A/B/C 场景；T 开关；R 重开"
 	else:
 		_hint.text = "A/B 自动齐射；空格追加一轮；A/B/C 场景；T 开关；R 重开"
 
 
 func _on_bullet_reached_enemy_cell(faction_id: int) -> void:
+	# Counts bullets that broke through and captured an enemy cell. The lab
+	# disables turret hit checks, so this is NOT "hit the enemy turret".
 	if faction_id == 0:
 		_reached_left += 1
 	elif faction_id == 1:

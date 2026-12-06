@@ -24,6 +24,9 @@ var bullet_collision_pairs_total: int = 0
 var bullet_collision_pairs_last_tick: int = 0
 var bullet_collision_candidates_last_tick: int = 0
 var bullet_collision_candidates_total: int = 0
+# Debug-lab only. Classic matches never set this, so Bullet skips the
+# per-capture metric signal on the production hot path.
+var lab_metrics_enabled: bool = false
 const STEP_ORDER_COMPACT_HOLES: int = 64
 var peak_active_count: int = 0
 var visual_pressure_update_timer: float = 0.0
@@ -201,7 +204,12 @@ func step_controlled(delta: float) -> void:
 #   1. collect bullets that may advance and compute a side-effect-free plan
 #   2. resolve enemy-bullet contacts with continuous relative motion
 #   3. recycle canceled bullets, then submit survivors in spawn order
+#   4. emit presentation signals only after simulation state has settled
 # This keeps the classic path above byte-for-byte separate.
+#
+# identity = spawn_serial for this tick. Instance ids are only a node handle;
+# the pool reuses nodes and deactivate() clears the serial, so a recycled node
+# can never be mistaken for the bullet that was collected here.
 func _step_controlled_with_bullet_collisions(delta: float) -> void:
 	var frame: int = Engine.get_physics_frames()
 	var entries: Array = []
@@ -211,81 +219,103 @@ func _step_controlled_with_bullet_collisions(delta: float) -> void:
 			continue
 		if bullet.spawn_frame == frame:
 			continue
-		var will_expire: bool = float(bullet.age) + delta >= GameConfig.BULLET_MAX_LIFETIME
-		var plan: Dictionary = {}
-		if not will_expire and bullet.battlefield != null:
-			plan = bullet.plan_step(delta)
+		# Classic increments age before planning; use the same age here so an
+		# untouched bullet plans an identical bounce direction on both paths.
+		var planning_age: float = float(bullet.age) + delta
+		var will_expire: bool = planning_age >= GameConfig.BULLET_MAX_LIFETIME
+		var planned: bool = false
+		if not will_expire:
+			planned = bullet.plan_step(delta, planning_age)
 		entries.append({
 			"bullet": bullet,
-			"plan": plan,
-			"expire": will_expire,
 			"serial": int(bullet.spawn_serial),
+			"planned": planned,
+			"planning_age": planning_age,
+			"expire": will_expire,
 		})
 
-	var canceled: Dictionary = _resolve_bullet_collisions(entries)
+	var pairs: Array = _find_bullet_collision_pairs(entries)
+	var canceled: Dictionary = {}
+	for pair in pairs:
+		canceled[int(pair["first_serial"])] = true
+		canceled[int(pair["second_serial"])] = true
+
+	# Settle every cancellation before moving survivors, so no survivor can
+	# observe a half-finished pair.
 	for entry in entries:
 		var bullet = entry["bullet"]
 		if bullet == null or not is_instance_valid(bullet) or not bullet.is_active:
 			continue
-		var handle: int = bullet.get_instance_id()
-		if canceled.has(handle):
-			recycle_bullet(bullet)
+		if int(bullet.spawn_serial) != int(entry["serial"]):
 			continue
-		bullet.age += delta
-		if bullet.age >= GameConfig.BULLET_MAX_LIFETIME:
+		if canceled.has(int(entry["serial"])):
+			recycle_bullet(bullet)
+
+	for entry in entries:
+		var bullet = entry["bullet"]
+		if bullet == null or not is_instance_valid(bullet) or not bullet.is_active:
+			continue
+		# Identity must still be the bullet collected at the start of this tick.
+		if int(bullet.spawn_serial) != int(entry["serial"]):
+			continue
+		bullet.age = float(entry["planning_age"])
+		if bool(entry["expire"]):
 			notify_bullet_expired()
 			bullet._despawn()
 			continue
-		var plan: Dictionary = entry["plan"]
-		if plan.is_empty():
+		if not bool(entry["planned"]) or not bullet.has_plan():
 			bullet._despawn()
 			continue
-		bullet.apply_step(plan, delta)
+		bullet.apply_planned_step(delta)
+
+	# Presentation last: listeners may add visuals, never simulation state.
+	for pair in pairs:
+		bullets_collided.emit(
+			Vector2(pair["point"]),
+			int(pair["first_faction"]),
+			int(pair["second_faction"])
+		)
+
 	if step_holes > STEP_ORDER_COMPACT_HOLES:
 		_compact_step_order()
 
 
-func _resolve_bullet_collisions(entries: Array) -> Dictionary:
+func _find_bullet_collision_pairs(entries: Array) -> Array:
 	var candidates: Array = []
 	var radius_sum: float = GameConfig.BULLET_RADIUS * 2.0
 	for i in range(entries.size()):
 		var first: Dictionary = entries[i]
-		var first_plan: Dictionary = first["plan"]
-		if bool(first["expire"]) or first_plan.is_empty():
+		if bool(first["expire"]) or not bool(first["planned"]):
 			continue
 		var first_bullet = first["bullet"]
 		if int(first_bullet.faction_id) < 0:
 			continue
+		var first_start: Vector2 = first_bullet.plan_start_local()
+		var first_delta: Vector2 = first_bullet.plan_end_local() - first_start
 		for j in range(i + 1, entries.size()):
 			var second: Dictionary = entries[j]
-			var second_plan: Dictionary = second["plan"]
-			if bool(second["expire"]) or second_plan.is_empty():
+			if bool(second["expire"]) or not bool(second["planned"]):
 				continue
 			var second_bullet = second["bullet"]
 			if int(second_bullet.faction_id) < 0:
 				continue
 			if int(first_bullet.faction_id) == int(second_bullet.faction_id):
 				continue
+			var second_start: Vector2 = second_bullet.plan_start_local()
+			var second_delta: Vector2 = second_bullet.plan_end_local() - second_start
 			var t: float = BulletCollision.first_contact_time(
-				Vector2(first_plan["start_local"]),
-				Vector2(first_plan["end_local"]) - Vector2(first_plan["start_local"]),
-				Vector2(second_plan["start_local"]),
-				Vector2(second_plan["end_local"]) - Vector2(second_plan["start_local"]),
-				radius_sum
+				first_start, first_delta, second_start, second_delta, radius_sum
 			)
 			if t < 0.0:
 				continue
 			var first_serial: int = int(first["serial"])
 			var second_serial: int = int(second["serial"])
-			var point: Vector2 = Vector2(first_plan["start_local"]) + (Vector2(first_plan["end_local"]) - Vector2(first_plan["start_local"])) * t
 			candidates.append({
-				"first": first_bullet,
-				"second": second_bullet,
-				"first_id": int(first_bullet.get_instance_id()),
-				"second_id": int(second_bullet.get_instance_id()),
+				"first_serial": first_serial,
+				"second_serial": second_serial,
 				"first_faction": int(first_bullet.faction_id),
 				"second_faction": int(second_bullet.faction_id),
-				"point": point,
+				"point": first_start + first_delta * t,
 				"contact_key": BulletCollision.contact_key(t),
 				"min_serial": mini(first_serial, second_serial),
 				"max_serial": maxi(first_serial, second_serial),
@@ -294,20 +324,19 @@ func _resolve_bullet_collisions(entries: Array) -> Dictionary:
 	bullet_collision_candidates_total += candidates.size()
 	if candidates.is_empty():
 		bullet_collision_pairs_last_tick = 0
-		return {}
+		return []
 	candidates.sort_custom(_sort_collision_candidate)
+	var pairs: Array = []
 	var canceled: Dictionary = {}
-	var pairs: int = 0
 	for candidate in candidates:
-		if canceled.has(candidate["first_id"]) or canceled.has(candidate["second_id"]):
+		if canceled.has(int(candidate["first_serial"])) or canceled.has(int(candidate["second_serial"])):
 			continue
-		canceled[candidate["first_id"]] = true
-		canceled[candidate["second_id"]] = true
-		bullets_collided.emit(candidate["point"], int(candidate["first_faction"]), int(candidate["second_faction"]))
-		pairs += 1
-	bullet_collision_pairs_last_tick = pairs
-	bullet_collision_pairs_total += pairs
-	return canceled
+		canceled[int(candidate["first_serial"])] = true
+		canceled[int(candidate["second_serial"])] = true
+		pairs.append(candidate)
+	bullet_collision_pairs_last_tick = pairs.size()
+	bullet_collision_pairs_total += pairs.size()
+	return pairs
 
 
 func _sort_collision_candidate(first: Dictionary, second: Dictionary) -> bool:
@@ -410,6 +439,7 @@ func get_debug_metrics() -> Dictionary:
 		"step_calls": step_calls,
 		"controlled_mode": controlled_mode,
 		"bullet_collision_enabled": bullet_collision_enabled,
+		"lab_metrics_enabled": lab_metrics_enabled,
 		"bullet_collision_pairs_total": bullet_collision_pairs_total,
 		"bullet_collision_pairs_last_tick": bullet_collision_pairs_last_tick,
 		"bullet_collision_candidates_last_tick": bullet_collision_candidates_last_tick,

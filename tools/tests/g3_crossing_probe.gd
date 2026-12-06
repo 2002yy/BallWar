@@ -144,11 +144,11 @@ func _snapshot_before_tick(frame: int) -> Dictionary:
 		if float(bullet.age) + STEP >= GameConfig.BULLET_MAX_LIFETIME:
 			_expiring_skipped += 1
 			continue
-		var plan: Dictionary = bullet.plan_step(STEP)
-		if plan.is_empty():
+		# Read-only planning for the snapshot; the probe never submits it.
+		if not bullet.plan_step(STEP, float(bullet.age) + STEP):
 			continue
-		var start: Vector2 = plan["start_local"]
-		var end: Vector2 = plan["end_local"]
+		var start: Vector2 = bullet.plan_start_local()
+		var end: Vector2 = bullet.plan_end_local()
 		if start.is_equal_approx(end):
 			_static_started += 1
 		_started_ticks += 1
