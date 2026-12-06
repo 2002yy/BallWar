@@ -73,6 +73,7 @@ jobs:
               FortressGameplayTestRunner.gd
               ResourceAccountsTestRunner.gd
               BulletStepOrderTestRunner.gd
+              BulletCollisionTestRunner.gd
               StartMenuSceneTestRunner.gd
               GameHUDSceneTestRunner.gd
               EventRouletteSceneTestRunner.gd

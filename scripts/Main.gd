@@ -49,6 +49,7 @@ const FORTRESS_BREAKABLE_WALL_IDS: Array[int] = [2, 3]
 
 const BoardChassisScript = preload("res://scripts/render/BoardChassis.gd")
 const FortressLayoutsScript = preload("res://scripts/FortressLayouts.gd")
+const BulletDuelLabScript = preload("res://scripts/BulletDuelLab.gd")
 const ArtStyleScript = preload("res://scripts/render/ArtStyle.gd")
 const AudioManagerScript = preload("res://scripts/AudioManager.gd")
 const PresentationEventsScript = preload("res://scripts/presentation/PresentationEvents.gd")
@@ -359,6 +360,21 @@ func _process(delta: float) -> void:
 		ui_time
 	)
 
+func _unhandled_input(event: InputEvent) -> void:
+	if not OS.is_debug_build():
+		return
+	if not event is InputEventKey:
+		return
+	var key_event: InputEventKey = event
+	if not key_event.pressed or key_event.echo:
+		return
+	if key_event.keycode == KEY_F9 and menu_layer != null and is_instance_valid(menu_layer):
+		# Debug-only G3-A entry. The config page is already dense; a function
+		# key avoids changing the accepted menu geometry.
+		if start_bullet_collision_lab(int(selected_grid_size), "A", true):
+			get_viewport().set_input_as_handled()
+
+
 func _detect_mobile_layout() -> bool:
 	if OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios"):
 		return true
@@ -642,6 +658,42 @@ func start_fortress_lab(grid_size: int, layout_id: String = "B1") -> bool:
 		return false
 	runtime.fortress_lab = true
 	_show_center_banner("要塞试玩 · %s" % layout_id, "%s；支持多实体存档" % FortressLayoutsScript.label(layout_id), Color(1.0, 0.94, 0.48), true)
+	return true
+
+
+# G3-A debug-only bullet duel lab. No walls, no normal chamber firing, no save.
+# The collision switch lives on BulletPool and is reset with the match.
+func start_bullet_collision_lab(grid_size: int, scenario: String = "A", collision_enabled: bool = true) -> bool:
+	if not OS.is_debug_build() or not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
+		return false
+	if not scenario in ["A", "B", "C"]:
+		scenario = "A"
+	_start_game(grid_size, true, false, LAB_TIME_LIMIT_SECONDS)
+	if runtime.battlefield == null or runtime.bullet_pool == null or runtime.event_controller == null:
+		return false
+	runtime.bullet_collision_lab = true
+	runtime.bullet_pool.bullet_collision_enabled = collision_enabled
+	# The experiment is a controlled duel, not a normal four-faction match.
+	for turret in runtime.turrets.values():
+		if turret != null and is_instance_valid(turret):
+			turret.visible = false
+			turret.set_physics_process(false)
+	for chamber in runtime.chambers.values():
+		if chamber != null and is_instance_valid(chamber):
+			chamber.visible = false
+			chamber.set_physics_process(false)
+	runtime.event_controller.event_roulette_enabled = false
+	GameConfig.set_game_mode_by_name(GameConfig.GAME_MODE_BASIC)
+	var lab = BulletDuelLabScript.new()
+	lab.name = "BulletDuelLab"
+	game_layer.add_child(lab)
+	lab.setup(self, scenario, collision_enabled)
+	_show_center_banner(
+		"炮弹对决实验 · %s" % scenario,
+		"互撞%s；空格发射；A/B/C 场景；T 开关；R 重开" % ("开" if collision_enabled else "关"),
+		Color(0.62, 0.92, 1.0) if collision_enabled else Color(1.0, 0.78, 0.42),
+		true
+	)
 	return true
 
 
@@ -1313,6 +1365,10 @@ func _save_game_progress() -> Dictionary:
 	if _restore_barrier_active or bullet_restore_queue.pending_count() > 0:
 		# 恢复未完成时存档只会写出半个战场，不能覆盖已有的有效存档。
 		return {"ok": false, "error_message": "恢复尚未完成，暂不能保存"}
+	if runtime.bullet_collision_lab:
+		# The G3-A experiment does not have a save schema yet; do not pretend
+		# the collision rule is recoverable from the classic payload.
+		return {"ok": false, "error_message": "炮弹对决实验暂不支持存档"}
 	var extra_state: Dictionary = {
 		"multi_turret_lab": runtime.multi_turret_lab,
 		"fortress_lab": runtime.fortress_lab,

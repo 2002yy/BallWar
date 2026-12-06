@@ -1,6 +1,11 @@
 extends Node2D
 class_name BulletPool
 
+# Presentation-only G3 feedback. No state is written back into collision,
+# scoring, RNG or step order.
+signal bullets_collided(point: Vector2, first_faction: int, second_faction: int)
+signal bullet_reached_enemy_cell(faction_id: int)
+
 var match_random: MatchRandom
 
 var inactive_bullets: Array = []
@@ -12,6 +17,13 @@ var step_holes: int = 0
 var next_spawn_serial: int = 1
 var controlled_mode: bool = true
 var step_calls: int = 0
+# G3-A debug experiment only. Classic matches keep this false and use the
+# original one-bullet-at-a-time path unchanged.
+var bullet_collision_enabled: bool = false
+var bullet_collision_pairs_total: int = 0
+var bullet_collision_pairs_last_tick: int = 0
+var bullet_collision_candidates_last_tick: int = 0
+var bullet_collision_candidates_total: int = 0
 const STEP_ORDER_COMPACT_HOLES: int = 64
 var peak_active_count: int = 0
 var visual_pressure_update_timer: float = 0.0
@@ -160,7 +172,14 @@ func step_controlled(delta: float) -> void:
 	if active_bullets.is_empty():
 		step_order.clear()
 		step_holes = 0
+		bullet_collision_pairs_last_tick = 0
+		bullet_collision_candidates_last_tick = 0
 		return
+	if bullet_collision_enabled:
+		_step_controlled_with_bullet_collisions(delta)
+		return
+	bullet_collision_pairs_last_tick = 0
+	bullet_collision_candidates_last_tick = 0
 	var frame: int = Engine.get_physics_frames()
 	for index in range(step_order.size()):
 		var bullet = step_order[index]
@@ -171,6 +190,127 @@ func step_controlled(delta: float) -> void:
 		bullet.step_tick(delta)
 	if step_holes > STEP_ORDER_COMPACT_HOLES:
 		_compact_step_order()
+
+
+# G3-A two-phase tick:
+#   1. collect bullets that may advance and compute a side-effect-free plan
+#   2. resolve enemy-bullet contacts with continuous relative motion
+#   3. recycle canceled bullets, then submit survivors in spawn order
+# This keeps the classic path above byte-for-byte separate.
+func _step_controlled_with_bullet_collisions(delta: float) -> void:
+	var frame: int = Engine.get_physics_frames()
+	var entries: Array = []
+	for index in range(step_order.size()):
+		var bullet = step_order[index]
+		if bullet == null or not is_instance_valid(bullet) or not bullet.is_active:
+			continue
+		if bullet.spawn_frame == frame:
+			continue
+		var will_expire: bool = float(bullet.age) + delta >= GameConfig.BULLET_MAX_LIFETIME
+		var plan: Dictionary = {}
+		if not will_expire and bullet.battlefield != null:
+			plan = bullet.plan_step(delta)
+		entries.append({
+			"bullet": bullet,
+			"plan": plan,
+			"expire": will_expire,
+			"serial": int(bullet.spawn_serial),
+		})
+
+	var canceled: Dictionary = _resolve_bullet_collisions(entries)
+	for entry in entries:
+		var bullet = entry["bullet"]
+		if bullet == null or not is_instance_valid(bullet) or not bullet.is_active:
+			continue
+		var handle: int = bullet.get_instance_id()
+		if canceled.has(handle):
+			recycle_bullet(bullet)
+			continue
+		bullet.age += delta
+		if bullet.age >= GameConfig.BULLET_MAX_LIFETIME:
+			notify_bullet_expired()
+			bullet._despawn()
+			continue
+		var plan: Dictionary = entry["plan"]
+		if plan.is_empty():
+			bullet._despawn()
+			continue
+		bullet.apply_step(plan, delta)
+	if step_holes > STEP_ORDER_COMPACT_HOLES:
+		_compact_step_order()
+
+
+func _resolve_bullet_collisions(entries: Array) -> Dictionary:
+	var candidates: Array = []
+	var radius_sum: float = GameConfig.BULLET_RADIUS * 2.0
+	for i in range(entries.size()):
+		var first: Dictionary = entries[i]
+		var first_plan: Dictionary = first["plan"]
+		if bool(first["expire"]) or first_plan.is_empty():
+			continue
+		var first_bullet = first["bullet"]
+		if int(first_bullet.faction_id) < 0:
+			continue
+		for j in range(i + 1, entries.size()):
+			var second: Dictionary = entries[j]
+			var second_plan: Dictionary = second["plan"]
+			if bool(second["expire"]) or second_plan.is_empty():
+				continue
+			var second_bullet = second["bullet"]
+			if int(second_bullet.faction_id) < 0:
+				continue
+			if int(first_bullet.faction_id) == int(second_bullet.faction_id):
+				continue
+			var t: float = BulletCollision.first_contact_time(
+				Vector2(first_plan["start_local"]),
+				Vector2(first_plan["end_local"]) - Vector2(first_plan["start_local"]),
+				Vector2(second_plan["start_local"]),
+				Vector2(second_plan["end_local"]) - Vector2(second_plan["start_local"]),
+				radius_sum
+			)
+			if t < 0.0:
+				continue
+			var first_serial: int = int(first["serial"])
+			var second_serial: int = int(second["serial"])
+			var point: Vector2 = Vector2(first_plan["start_local"]) + (Vector2(first_plan["end_local"]) - Vector2(first_plan["start_local"])) * t
+			candidates.append({
+				"first": first_bullet,
+				"second": second_bullet,
+				"first_id": int(first_bullet.get_instance_id()),
+				"second_id": int(second_bullet.get_instance_id()),
+				"first_faction": int(first_bullet.faction_id),
+				"second_faction": int(second_bullet.faction_id),
+				"point": point,
+				"contact_key": BulletCollision.contact_key(t),
+				"min_serial": mini(first_serial, second_serial),
+				"max_serial": maxi(first_serial, second_serial),
+			})
+	bullet_collision_candidates_last_tick = candidates.size()
+	bullet_collision_candidates_total += candidates.size()
+	if candidates.is_empty():
+		bullet_collision_pairs_last_tick = 0
+		return {}
+	candidates.sort_custom(_sort_collision_candidate)
+	var canceled: Dictionary = {}
+	var pairs: int = 0
+	for candidate in candidates:
+		if canceled.has(candidate["first_id"]) or canceled.has(candidate["second_id"]):
+			continue
+		canceled[candidate["first_id"]] = true
+		canceled[candidate["second_id"]] = true
+		bullets_collided.emit(candidate["point"], int(candidate["first_faction"]), int(candidate["second_faction"]))
+		pairs += 1
+	bullet_collision_pairs_last_tick = pairs
+	bullet_collision_pairs_total += pairs
+	return canceled
+
+
+func _sort_collision_candidate(first: Dictionary, second: Dictionary) -> bool:
+	if int(first["contact_key"]) != int(second["contact_key"]):
+		return int(first["contact_key"]) < int(second["contact_key"])
+	if int(first["min_serial"]) != int(second["min_serial"]):
+		return int(first["min_serial"]) < int(second["min_serial"])
+	return int(first["max_serial"]) < int(second["max_serial"])
 
 
 func set_controlled_mode(value: bool) -> void:
@@ -244,6 +384,10 @@ func get_peak_active_count() -> int:
 
 func reset_stats() -> void:
 	peak_active_count = 0
+	bullet_collision_pairs_total = 0
+	bullet_collision_pairs_last_tick = 0
+	bullet_collision_candidates_last_tick = 0
+	bullet_collision_candidates_total = 0
 
 func get_tracked_queue_total() -> int:
 	return tracked_queue_total
@@ -260,6 +404,11 @@ func get_debug_metrics() -> Dictionary:
 		"step_holes": step_holes,
 		"step_calls": step_calls,
 		"controlled_mode": controlled_mode,
+		"bullet_collision_enabled": bullet_collision_enabled,
+		"bullet_collision_pairs_total": bullet_collision_pairs_total,
+		"bullet_collision_pairs_last_tick": bullet_collision_pairs_last_tick,
+		"bullet_collision_candidates_last_tick": bullet_collision_candidates_last_tick,
+		"bullet_collision_candidates_total": bullet_collision_candidates_total,
 		"next_spawn_serial": next_spawn_serial,
 		"spawned_bullets_per_second": spawned_bullets_per_second,
 		"recycled_bullets_per_second": recycled_bullets_per_second,
@@ -277,6 +426,11 @@ func get_debug_metrics() -> Dictionary:
 func notify_bullet_expired() -> void:
 	expired_bullets_this_second += 1
 	expired_bullets_total += 1
+
+
+func notify_bullet_reached_enemy_cell(faction_id: int) -> void:
+	# Presentation-only lab metric; never feeds collision, scoring or RNG.
+	bullet_reached_enemy_cell.emit(faction_id)
 
 func notify_bullet_trail_changed(bullet, new_segments: int) -> void:
 	if bullet == null or not is_instance_valid(bullet):

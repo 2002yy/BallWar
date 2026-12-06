@@ -158,6 +158,7 @@ DEFAULT_RUNNERS=(
 	FortressGameplayTestRunner
 	ResourceAccountsTestRunner
 	BulletStepOrderTestRunner
+	BulletCollisionTestRunner
 	StartMenuSceneTestRunner
 	GameHUDSceneTestRunner
 	EventRouletteSceneTestRunner

@@ -167,48 +167,59 @@ func _physics_process(_delta: float) -> void:
 
 
 # 由 BulletPool 按稳定生成序号逐颗调用：A 移动 → A 结算 → B 移动 → B 结算。
-func step_tick(delta: float) -> void:
-	if not is_active:
-		return
-	if battlefield == null:
-		_despawn()
-		return
-
-	age += delta
-	if age >= GameConfig.BULLET_MAX_LIFETIME:
-		if pool != null and is_instance_valid(pool) and pool.has_method("notify_bullet_expired"):
-			pool.notify_bullet_expired()
-		_despawn()
-		return
-
+#
+# G3-A splits this into two public phases without changing the classic path:
+#   plan_step(delta)  - read-only movement/boundary plan for this tick
+#   apply_step(plan)  - submit that exact plan, then wall/turret/cell resolution
+# step_tick(delta) remains the classic one-call path and uses both phases.
+func plan_step(delta: float) -> Dictionary:
+	if not is_active or battlefield == null:
+		return {}
 	var map_size: float = _cached_map_size
-	if map_size <= 0.0 and battlefield != null:
+	if map_size <= 0.0:
 		map_size = float(battlefield.grid_size) * float(battlefield.cell_size)
 	var start_local: Vector2 = battlefield.to_local(global_position)
-	var next_position = global_position + direction * speed * delta
-	var local_position = battlefield.to_local(next_position)
-	var bounced = false
+	var next_position: Vector2 = global_position + direction * speed * delta
+	var local_position: Vector2 = battlefield.to_local(next_position)
+	var planned_direction: Vector2 = direction
+	var bounced: bool = false
 
 	if local_position.x < 0.0:
 		local_position.x = 0.0
-		direction.x = abs(direction.x)
+		planned_direction.x = abs(planned_direction.x)
 		bounced = true
 	elif local_position.x > map_size:
 		local_position.x = map_size
-		direction.x = -abs(direction.x)
+		planned_direction.x = -abs(planned_direction.x)
 		bounced = true
 
 	if local_position.y < 0.0:
 		local_position.y = 0.0
-		direction.y = abs(direction.y)
+		planned_direction.y = abs(planned_direction.y)
 		bounced = true
 	elif local_position.y > map_size:
 		local_position.y = map_size
-		direction.y = -abs(direction.y)
+		planned_direction.y = -abs(planned_direction.y)
 		bounced = true
 
 	if bounced:
-		direction = _stabilize_bounce_direction(direction).normalized()
+		planned_direction = _stabilize_bounce_direction(planned_direction).normalized()
+
+	return {
+		"start_local": start_local,
+		"end_local": local_position,
+		"direction": planned_direction,
+		"bounced": bounced,
+	}
+
+
+func apply_step(plan: Dictionary, delta: float) -> void:
+	if not is_active or battlefield == null or plan.is_empty():
+		return
+	var start_local: Vector2 = plan.get("start_local", battlefield.to_local(global_position))
+	var local_position: Vector2 = plan.get("end_local", battlefield.to_local(global_position))
+	var direction_after: Vector2 = plan.get("direction", direction)
+	var bounced: bool = bool(plan.get("bounced", false))
 
 	# Wall layer runs before turret hits and cell capture: permanent walls
 	# reflect, breakable walls take damage and consume the bullet. Walls never
@@ -230,12 +241,13 @@ func step_tick(delta: float) -> void:
 					local_position = reflected["position"]
 					var heading: Vector2 = reflected["heading"]
 					if heading != Vector2.ZERO:
-						direction = heading.normalized()
+						direction_after = heading.normalized()
 					if terrain.has_method("record_reflection"):
 						var contact_point: Vector2 = start_local + movement * float(contact["fraction"])
 						terrain.record_reflection(wall_id, contact_point, contact["normal"])
 
 	global_position = battlefield.to_global(local_position)
+	direction = direction_after
 	_update_visual_trace(delta)
 
 	turret_hit_check_timer -= delta
@@ -255,7 +267,30 @@ func step_tick(delta: float) -> void:
 	last_cell = cell
 	var result = battlefield.apply_bullet(cell, faction_id)
 	if result == "HIT_ENEMY_CELL":
+		if pool != null and is_instance_valid(pool) and pool.has_method("notify_bullet_reached_enemy_cell"):
+			pool.notify_bullet_reached_enemy_cell(faction_id)
 		_despawn()
+
+
+func step_tick(delta: float) -> void:
+	if not is_active:
+		return
+	if battlefield == null:
+		_despawn()
+		return
+
+	age += delta
+	if age >= GameConfig.BULLET_MAX_LIFETIME:
+		if pool != null and is_instance_valid(pool) and pool.has_method("notify_bullet_expired"):
+			pool.notify_bullet_expired()
+		_despawn()
+		return
+
+	var plan: Dictionary = plan_step(delta)
+	if plan.is_empty():
+		_despawn()
+		return
+	apply_step(plan, delta)
 
 func _stabilize_bounce_direction(raw_direction: Vector2) -> Vector2:
 	# v1.9.28：防止正上/正下/正左/正右方向在边界之间无限来回弹。

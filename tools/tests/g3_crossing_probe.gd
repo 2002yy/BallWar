@@ -1,37 +1,51 @@
 extends SceneTree
 
-# G3 read-only density probe.
+# G3 read-only density probe (corrected).
 #
-# Starts one real fixed-seed match and counts how often two active bullets from
-# different factions pass within one bullet diameter of each other during the
-# same physics tick. No gameplay rule is changed and no production state is
-# written; this only answers "is there enough natural crossing to justify a
-# bullet-vs-bullet mechanic?".
+# For every tick we snapshot the bullets that were active at tick start, compute
+# their actual submitted movement plan (same plan the sim will use, including the
+# current boundary clamp), and test enemy pairs with continuous relative-motion
+# TOI. This counts:
+#   - candidate pair-ticks
+#   - unique candidate serial pairs
+#   - actual one-per-bullet pairs (pairable)
+#   - pairs where both bullets survived the tick
+#   - pairs where at least one bullet was recycled during the tick
+#
+# Identity is spawn_serial, not node instance id: the pool reuses nodes.
 #
 # Usage:
-#   G3_MODE=classic|multi G3_SECONDS=30 G3_SEED=20001 \
+#   G3_MODE=classic|multi G3_SECONDS=60 G3_SEED=20001 \
 #     godot --headless --fixed-fps 60 --path . \
 #     --script res://tools/tests/g3_crossing_probe.gd
 
 const MainScene = preload("res://scripts/Main.gd")
 const GRID_SIZE: int = 40
+const STEP: float = 1.0 / 60.0
+const RADIUS_SUM: float = 10.0
 
 var _main = null
 var _bf = null
-var _prev: Dictionary = {}
-var _pair_min: Dictionary = {}
-var _pair_near_ticks: Dictionary = {}
-var _pair_crosses: Dictionary = {}
+var _started_ticks: int = 0
+var _survived_ticks: int = 0
+var _new_skipped: int = 0
+var _expiring_skipped: int = 0
+var _new_after_tick: int = 0
+var _recycled_after_tick: int = 0
+var _static_started: int = 0
+var _candidate_pair_ticks: int = 0
+var _pairable_pair_ticks: int = 0
+var _surviving_pair_ticks: int = 0
+var _recycled_pair_ticks: int = 0
+var _unique_candidates: Dictionary = {}
+var _unique_pairable: Dictionary = {}
 var _faction_pair_counts: Dictionary = {}
-var _bullet_ticks: int = 0
-var _active_sum: int = 0
-var _frames: int = 0
-var _ticks: int = 0
+var _min_contact_time: float = 999999.0
 var _spawns_initial: int = 0
 var _spawns_final: int = 0
 var _recycled_initial: int = 0
 var _recycled_final: int = 0
-var _losers_skipped: int = 0
+var _ticks: int = 0
 
 
 func _initialize() -> void:
@@ -44,7 +58,7 @@ func _run() -> void:
 		printerr("[G3Probe] G3_MODE must be classic|multi")
 		quit(2)
 		return
-	var seconds: float = _env_float("G3_SECONDS", 30.0)
+	var seconds: float = _env_float("G3_SECONDS", 60.0)
 	if not is_finite(seconds) or seconds <= 0.0:
 		printerr("[G3Probe] G3_SECONDS must be positive")
 		quit(2)
@@ -83,150 +97,144 @@ func _run() -> void:
 		printerr("[G3Probe] no battlefield")
 		quit(3)
 		return
-
 	_spawns_initial = int(_main.runtime.bullet_pool.next_spawn_serial)
 	_recycled_initial = int(_main.runtime.bullet_pool.recycled_bullets_total)
-	_prev = _snapshot()
-	_bullet_ticks += _prev.size()
 
 	var total_ticks: int = int(round(seconds * 60.0))
 	while _ticks < total_ticks:
+		var frame: int = Engine.get_physics_frames()
+		var entries: Dictionary = _snapshot_before_tick(frame)
 		await physics_frame
-		if _main == null or not is_instance_valid(_main) or _bf == null:
+		if _main == null or not is_instance_valid(_main):
 			break
 		_ticks += 1
-		var now: Dictionary = _snapshot()
-		_compare(_prev, now)
-		_prev = now
-		_bullet_ticks += now.size()
-		_active_sum += now.size()
-		_frames += 1
+		var alive_after: Dictionary = _alive_serials()
+		_evaluate_tick(entries, alive_after)
 
 	var pool = _main.runtime.bullet_pool if _main != null and is_instance_valid(_main) else null
 	if pool != null:
 		_spawns_final = int(pool.next_spawn_serial)
 		_recycled_final = int(pool.recycled_bullets_total)
 
-	var near10: int = 0
-	var near20: int = 0
-	var crossings: int = 0
-	var min_distance: float = 999999.0
-	for key in _pair_min.keys():
-		var distance: float = float(_pair_min[key])
-		min_distance = minf(min_distance, distance)
-		if distance <= 10.0:
-			near10 += 1
-		if distance <= 20.0:
-			near20 += 1
-	for key in _pair_crosses.keys():
-		if bool(_pair_crosses[key]):
-			crossings += 1
-
-	var avg_active: float = float(_active_sum) / float(maxi(1, _frames))
-	print("[G3Probe] mode=%s seed=%d seconds=%.1f ticks=%d frames=%d" % [mode, seed_value, seconds, _ticks, _frames])
-	print("[G3Probe] bullet_ticks=%d avg_active=%.2f spawns=%d recycled=%d" % [
-		_bullet_ticks, avg_active, maxi(0, _spawns_final - _spawns_initial), maxi(0, _recycled_final - _recycled_initial)])
-	print("[G3Probe] unique_enemy_pairs=%d near10=%d near20=%d crossings=%d min_distance=%.3f" % [
-		_pair_min.size(), near10, near20, crossings, min_distance if _pair_min.size() > 0 else -1.0])
-	print("[G3Probe] pair_ticks_near10=%d faction_pairs=%s" % [
-		_count_near_ticks(), str(_faction_pair_counts)])
+	print("[G3Probe] mode=%s seed=%d seconds=%.1f ticks=%d" % [mode, seed_value, seconds, _ticks])
+	print("[G3Probe] bullet_start_ticks=%d bullet_survived_ticks=%d new_skipped=%d expiring_skipped=%d static_started=%d" % [
+		_started_ticks, _survived_ticks, _new_skipped, _expiring_skipped, _static_started])
+	print("[G3Probe] new_after_tick=%d recycled_after_tick=%d spawns=%d recycled=%d" % [
+		_new_after_tick, _recycled_after_tick,
+		maxi(0, _spawns_final - _spawns_initial), maxi(0, _recycled_final - _recycled_initial)])
+	print("[G3Probe] candidate_pair_ticks=%d unique_candidates=%d pairable=%d surviving_pairs=%d recycled_pairs=%d" % [
+		_candidate_pair_ticks, _unique_candidates.size(), _pairable_pair_ticks,
+		_surviving_pair_ticks, _recycled_pair_ticks])
+	print("[G3Probe] unique_pairable=%d min_contact_time=%.4f faction_pairs=%s" % [
+		_unique_pairable.size(), _min_contact_time if _unique_candidates.size() > 0 else -1.0, str(_faction_pair_counts)])
 	quit(0)
 
 
-func _snapshot() -> Dictionary:
-	var result: Dictionary = {}
+func _snapshot_before_tick(frame: int) -> Dictionary:
+	var entries: Dictionary = {}
 	if _main == null or not is_instance_valid(_main) or _main.runtime == null or _main.runtime.bullet_pool == null:
-		return result
+		return entries
 	var pool = _main.runtime.bullet_pool
 	for bullet in pool.get_active_bullets():
 		if bullet == null or not is_instance_valid(bullet) or not bullet.is_active:
 			continue
-		if int(bullet.spawn_frame) == Engine.get_physics_frames():
+		if int(bullet.spawn_frame) == frame:
+			_new_skipped += 1
 			continue
-		var local_position: Vector2 = _bf.to_local(bullet.global_position) if _bf != null else bullet.global_position
-		result[bullet.get_instance_id()] = {
-			"pos": local_position,
-			"faction": int(bullet.faction_id),
+		if float(bullet.age) + STEP >= GameConfig.BULLET_MAX_LIFETIME:
+			_expiring_skipped += 1
+			continue
+		var plan: Dictionary = bullet.plan_step(STEP)
+		if plan.is_empty():
+			continue
+		var start: Vector2 = plan["start_local"]
+		var end: Vector2 = plan["end_local"]
+		if start.is_equal_approx(end):
+			_static_started += 1
+		_started_ticks += 1
+		entries[int(bullet.spawn_serial)] = {
 			"serial": int(bullet.spawn_serial),
+			"faction": int(bullet.faction_id),
+			"start": start,
+			"delta": end - start,
 		}
-	return result
+	return entries
 
 
-func _compare(before: Dictionary, after: Dictionary) -> void:
-	if before.size() < 2 or after.size() < 2:
+func _alive_serials() -> Dictionary:
+	var alive: Dictionary = {}
+	if _main == null or not is_instance_valid(_main) or _main.runtime == null or _main.runtime.bullet_pool == null:
+		return alive
+	for bullet in _main.runtime.bullet_pool.get_active_bullets():
+		if bullet != null and is_instance_valid(bullet) and bullet.is_active:
+			alive[int(bullet.spawn_serial)] = true
+	_survived_ticks += alive.size()
+	return alive
+
+
+func _evaluate_tick(entries: Dictionary, alive_after: Dictionary) -> void:
+	for serial in alive_after.keys():
+		if not entries.has(serial):
+			_new_after_tick += 1
+	for serial in entries.keys():
+		if not alive_after.has(serial):
+			_recycled_after_tick += 1
+	if entries.size() < 2:
 		return
-	var ids: Array = before.keys()
-	for i in range(ids.size()):
-		var a_id = ids[i]
-		if not after.has(a_id) or not before.has(a_id):
-			continue
-		var a_before: Dictionary = before[a_id]
-		var a_after: Dictionary = after[a_id]
-		for j in range(i + 1, ids.size()):
-			var b_id = ids[j]
-			if not after.has(b_id) or not before.has(b_id):
+	var candidates: Array = []
+	var serials: Array = entries.keys()
+	for i in range(serials.size()):
+		var first: Dictionary = entries[serials[i]]
+		for j in range(i + 1, serials.size()):
+			var second: Dictionary = entries[serials[j]]
+			if int(first["faction"]) == int(second["faction"]):
 				continue
-			var b_before: Dictionary = before[b_id]
-			var b_after: Dictionary = after[b_id]
-			if int(a_before["faction"]) == int(b_before["faction"]):
+			var t: float = BulletCollision.first_contact_time(
+				Vector2(first["start"]), Vector2(first["delta"]),
+				Vector2(second["start"]), Vector2(second["delta"]),
+				RADIUS_SUM
+			)
+			if t < 0.0:
 				continue
-			var a1: Vector2 = a_before["pos"]
-			var a2: Vector2 = a_after["pos"]
-			var b1: Vector2 = b_before["pos"]
-			var b2: Vector2 = b_after["pos"]
-			if a1 == a2 or b1 == b2:
-				continue
-			var distance: float = _segment_distance(a1, a2, b1, b2)
-			var sa: int = int(a_before["serial"])
-			var sb: int = int(b_before["serial"])
-			var key: String = "%d-%d" % [mini(sa, sb), maxi(sa, sb)]
-			if not _pair_min.has(key) or distance < float(_pair_min[key]):
-				_pair_min[key] = distance
-			if distance <= 10.0:
-				_pair_near_ticks[key] = int(_pair_near_ticks.get(key, 0)) + 1
-			if distance <= 0.0001:
-				_pair_crosses[key] = true
-			var faction_key: String = "%d-%d" % [mini(int(a_before["faction"]), int(b_before["faction"])), maxi(int(a_before["faction"]), int(b_before["faction"]))]
+			var min_serial: int = mini(int(first["serial"]), int(second["serial"]))
+			var max_serial: int = maxi(int(first["serial"]), int(second["serial"]))
+			candidates.append({
+				"first": int(first["serial"]),
+				"second": int(second["serial"]),
+				"min": min_serial,
+				"max": max_serial,
+				"key": "%d-%d" % [min_serial, max_serial],
+				"contact_key": BulletCollision.contact_key(t),
+			})
+			_min_contact_time = minf(_min_contact_time, t)
+			_candidate_pair_ticks += 1
+			_unique_candidates["%d-%d" % [min_serial, max_serial]] = true
+			var faction_key: String = "%d-%d" % [mini(int(first["faction"]), int(second["faction"])), maxi(int(first["faction"]), int(second["faction"]))]
 			_faction_pair_counts[faction_key] = int(_faction_pair_counts.get(faction_key, 0)) + 1
+	if candidates.is_empty():
+		return
+	candidates.sort_custom(_sort_candidate)
+	var paired: Dictionary = {}
+	for candidate in candidates:
+		if paired.has(candidate["first"]) or paired.has(candidate["second"]):
+			continue
+		paired[candidate["first"]] = true
+		paired[candidate["second"]] = true
+		_pairable_pair_ticks += 1
+		var key: String = str(candidate["key"])
+		_unique_pairable[key] = true
+		if alive_after.has(candidate["first"]) and alive_after.has(candidate["second"]):
+			_surviving_pair_ticks += 1
+		else:
+			_recycled_pair_ticks += 1
 
 
-func _count_near_ticks() -> int:
-	var total: int = 0
-	for key in _pair_near_ticks.keys():
-		total += int(_pair_near_ticks[key])
-	return total
-
-
-func _segment_distance(a1: Vector2, a2: Vector2, b1: Vector2, b2: Vector2) -> float:
-	if _segments_intersect(a1, a2, b1, b2):
-		return 0.0
-	return minf(
-		minf(_point_segment_distance(a1, b1, b2), _point_segment_distance(a2, b1, b2)),
-		minf(_point_segment_distance(b1, a1, a2), _point_segment_distance(b2, a1, a2))
-	)
-
-
-func _point_segment_distance(point: Vector2, start: Vector2, end: Vector2) -> float:
-	var segment: Vector2 = end - start
-	var length_sq: float = segment.length_squared()
-	if length_sq <= 0.0000001:
-		return point.distance_to(start)
-	var t: float = clampf((point - start).dot(segment) / length_sq, 0.0, 1.0)
-	return point.distance_to(start + segment * t)
-
-
-func _segments_intersect(a1: Vector2, a2: Vector2, b1: Vector2, b2: Vector2) -> bool:
-	var d1: float = _cross(b2 - b1, a1 - b1)
-	var d2: float = _cross(b2 - b1, a2 - b1)
-	var d3: float = _cross(a2 - a1, b1 - a1)
-	var d4: float = _cross(a2 - a1, b2 - a1)
-	if ((d1 > 0.0 and d2 < 0.0) or (d1 < 0.0 and d2 > 0.0)) and ((d3 > 0.0 and d4 < 0.0) or (d3 < 0.0 and d4 > 0.0)):
-		return true
-	return false
-
-
-func _cross(a: Vector2, b: Vector2) -> float:
-	return a.x * b.y - a.y * b.x
+func _sort_candidate(first: Dictionary, second: Dictionary) -> bool:
+	if int(first["contact_key"]) != int(second["contact_key"]):
+		return int(first["contact_key"]) < int(second["contact_key"])
+	if int(first["min"]) != int(second["min"]):
+		return int(first["min"]) < int(second["min"])
+	return int(first["max"]) < int(second["max"])
 
 
 func _env_string(key: String, fallback: String) -> String:
