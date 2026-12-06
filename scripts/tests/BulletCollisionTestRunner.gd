@@ -319,7 +319,12 @@ func _test_restore_barrier(t: TestAssert) -> void:
 	main._restore_barrier_active = true
 	t.that(not main.start_bullet_collision_lab(40), "G314 lab start is rejected while the restore barrier is active")
 	main._restore_barrier_active = false
-	t.that(main.start_bullet_collision_lab(40), "G314 lab starts outside the barrier")
+	t.that(main.menu_layer != null and is_instance_valid(main.menu_layer), "G314 start menu is available for the F9 entry")
+	var f9_event := InputEventKey.new()
+	f9_event.keycode = KEY_F9
+	f9_event.pressed = true
+	main._unhandled_input(f9_event)
+	t.that(main.runtime.bullet_collision_lab, "G314 F9 starts the bullet duel lab")
 	t.that(main.runtime.bullet_pool.bullet_collision_enabled, "G314 lab enables the experiment switch")
 	t.eq(main.runtime.bullet_pool.bullet_collision_pairs_total, 0, "G314 lab starts with no collision history")
 	var save_attempt: Dictionary = main._save_game_progress()
