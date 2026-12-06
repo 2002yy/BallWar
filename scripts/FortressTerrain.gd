@@ -188,6 +188,21 @@ func export_wall_health() -> Array[int]:
 	return _health.duplicate()
 
 
+func export_specs() -> Array:
+	# Geometry and types are authoritative; wall IDs are the array order.
+	# A future default-layout change must not alter a restored match.
+	var result: Array = []
+	for index in range(_rects.size()):
+		var origin: Vector2i = _origins[index]
+		var size: Vector2i = _sizes[index]
+		result.append({
+			"origin": [origin.x, origin.y],
+			"size": [size.x, size.y],
+			"breakable": is_wall_breakable(index + 1),
+		})
+	return result
+
+
 func restore_wall_health(values: Array) -> bool:
 	# Runtime state transfer only; full game save schema belongs to G2/G6.
 	if not is_valid_layout() or values.size() != _health.size():

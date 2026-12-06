@@ -434,6 +434,83 @@ static func collect_bullet_states(bullet_container) -> Array:
 			result.append(entry)
 	return result
 
+static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
+	var mode: String = str(clean.get("entity_mode", "classic"))
+	if not mode in ["classic", "multi_turret", "fortress", "fortress_multi"]:
+		return {"ok": false, "error": "unknown entity mode"}
+	if mode in ["multi_turret", "fortress_multi"]:
+		var entities = clean.get("combat_entities", [])
+		if not entities is Array or entities.size() != 8:
+			return {"ok": false, "error": "combat entity list size"}
+		var seen_ids: Dictionary = {}
+		var max_id: int = 0
+		for row in entities:
+			if not row is Dictionary:
+				return {"ok": false, "error": "combat entity row"}
+			var entity_id = row.get("entity_id")
+			var faction_id = row.get("faction_id")
+			var position = row.get("position", [])
+			var max_health = row.get("max_health")
+			var health = row.get("turret_health")
+			if not entity_id is int or entity_id <= 0 or entity_id > TurretRoster.MAX_ENTITY_ID:
+				return {"ok": false, "error": "combat entity id"}
+			if seen_ids.has(entity_id):
+				return {"ok": false, "error": "duplicate combat entity id"}
+			seen_ids[entity_id] = true
+			max_id = maxi(max_id, int(entity_id))
+			if not faction_id is int or faction_id < 0 or faction_id > 3:
+				return {"ok": false, "error": "combat entity faction"}
+			if not position is Array or position.size() != 2 or not is_finite(float(position[0])) or not is_finite(float(position[1])):
+				return {"ok": false, "error": "combat entity position"}
+			if not max_health is int or max_health <= 0 or not health is int or health < 0 or health > max_health:
+				return {"ok": false, "error": "combat entity health"}
+			if not row.get("turret_destroyed") is bool:
+				return {"ok": false, "error": "combat entity destroyed flag"}
+		var next_id = clean.get("next_entity_id", max_id + 1)
+		if not next_id is int or next_id <= max_id or next_id > TurretRoster.MAX_ENTITY_ID + 1:
+			return {"ok": false, "error": "next entity id"}
+		for key in ["representative_entity_ids", "selected_next_turret", "last_dispatched_turret", "chamber_linked_turrets"]:
+			var raw = clean.get(key, {})
+			if not raw is Dictionary:
+				return {"ok": false, "error": "%s shape" % key}
+			for faction_key in raw.keys():
+				var fid: int = int(str(faction_key))
+				var turret_id: int = int(raw[faction_key])
+				if fid < 0 or fid > 3 or turret_id < 0 or turret_id > TurretRoster.MAX_ENTITY_ID:
+					return {"ok": false, "error": "%s value" % key}
+				if turret_id > 0 and not seen_ids.has(turret_id):
+					return {"ok": false, "error": "%s dangling id" % key}
+	if clean.has("fortress"):
+		var fortress = clean.get("fortress")
+		if not fortress is Dictionary:
+			return {"ok": false, "error": "fortress shape"}
+		var specs = fortress.get("specs", [])
+		var health = fortress.get("wall_health", [])
+		if not specs is Array or specs.is_empty() or not health is Array or health.size() != specs.size():
+			return {"ok": false, "error": "fortress specs/health size"}
+		for spec in specs:
+			if not spec is Dictionary:
+				return {"ok": false, "error": "fortress spec"}
+			var origin = spec.get("origin", [])
+			var size = spec.get("size", [])
+			if not origin is Array or origin.size() != 2 or not size is Array or size.size() != 2:
+				return {"ok": false, "error": "fortress origin/size"}
+			if not origin[0] is int or not origin[1] is int or not size[0] is int or not size[1] is int:
+				return {"ok": false, "error": "fortress integer cells"}
+			if int(size[0]) <= 0 or int(size[1]) <= 0:
+				return {"ok": false, "error": "fortress size"}
+			if int(origin[0]) < 0 or int(origin[1]) < 0:
+				return {"ok": false, "error": "fortress origin"}
+			if int(origin[0]) + int(size[0]) > int(clean.get("grid_size", 40)) or int(origin[1]) + int(size[1]) > int(clean.get("grid_size", 40)):
+				return {"ok": false, "error": "fortress bounds"}
+			if not spec.get("breakable") is bool:
+				return {"ok": false, "error": "fortress breakable flag"}
+		for hp in health:
+			if not hp is int or hp < 0 or hp > 3:
+				return {"ok": false, "error": "fortress wall hp"}
+	return {"ok": true}
+
+
 static func validate_save_data(data: Dictionary) -> Dictionary:
 	var clean: Dictionary = extract_core_payload(data)
 
@@ -458,6 +535,16 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 
 	if not (str(clean.get("quality_name", GameConfig.QUALITY_MEDIUM)) in GameConfig.get_quality_names()):
 		clean["quality_name"] = GameConfig.QUALITY_MEDIUM
+
+	var multi_check: Dictionary = validate_multi_entity_state(clean)
+	if not bool(multi_check.get("ok", false)):
+		clean["_invalid_reason"] = "存档多实体状态损坏：%s" % str(multi_check.get("error", "unknown"))
+		return clean
+	if clean.has("lab_time_limit_seconds"):
+		var lab_seconds = clean.get("lab_time_limit_seconds")
+		if not (lab_seconds is int or lab_seconds is float) or not is_finite(float(lab_seconds)) or float(lab_seconds) <= 0.0:
+			clean["_invalid_reason"] = "存档实验室时长损坏"
+			return clean
 
 	if not (str(clean.get("game_mode_name", GameConfig.GAME_MODE_BASIC)) in GameConfig.get_game_mode_names()):
 		clean["game_mode_name"] = GameConfig.GAME_MODE_BASIC

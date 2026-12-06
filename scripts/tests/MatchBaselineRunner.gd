@@ -16,6 +16,7 @@ extends SceneTree
 
 const MainScene = preload("res://scripts/Main.gd")
 const IsolatedUserProfile = preload("res://scripts/IsolatedUserProfile.gd")
+const FortressLayoutsScript = preload("res://scripts/FortressLayouts.gd")
 
 const GRID_SIZE: int = 40
 const TRACE_FLUSH_EVERY: int = 120
@@ -66,6 +67,12 @@ var _bullet_set_mismatches: int = 0
 var _continue_saved: bool = false
 var _cold_restore_reported: bool = false
 var _start_tick: int = 0
+var _entity_mode: String = "classic"
+var _fortress_layout: String = "B1"
+var _fixture_tick: int = 0
+var _fixture_kind: String = ""
+var _fixture_wall: int = 3
+var _fixture_target_hp: int = 0
 
 
 # Counts how many times each clock actually runs, and the real delta sums.
@@ -109,6 +116,16 @@ func _run() -> void:
 	_save_only_at = _env_float("BALLWAR_SAVE_ONLY_AT", 0.0)
 	_continue_saved = _env_int("BALLWAR_CONTINUE_SAVED", 0) == 1
 	_start_tick = maxi(0, _env_int("BALLWAR_START_TICK", 0))
+	_entity_mode = _env_string("BALLWAR_ENTITY_MODE", "classic").strip_edges().to_lower()
+	_fortress_layout = _env_string("BALLWAR_FORTRESS_LAYOUT", "B1")
+	_fixture_tick = maxi(0, _env_int("BALLWAR_FIXTURE_TICK", 0))
+	_fixture_kind = _env_string("BALLWAR_FIXTURE_KIND", "").strip_edges().to_lower()
+	_fixture_wall = clampi(_env_int("BALLWAR_FIXTURE_WALL", 3), 1, 8)
+	_fixture_target_hp = clampi(_env_int("BALLWAR_FIXTURE_HP", 0), 0, 3)
+	if not ["classic", "multi", "fortress", "fortress_multi"].has(_entity_mode):
+		printerr("[Probe] BALLWAR_ENTITY_MODE must be classic|multi|fortress|fortress_multi")
+		quit(2)
+		return
 	_ticks_per_second = MatchClock.TICKS_PER_SECOND
 
 	var profile_ok: bool = IsolatedUserProfile.is_fresh("BALLWAR_PROBE_TOKEN", ".ballwar-probe")
@@ -150,10 +167,10 @@ func _run() -> void:
 		quit(2)
 		return
 
-	_main._start_game(GRID_SIZE, true, false)
-	_hook_event_probe()
-
-	if _continue_saved:
+	if not _continue_saved:
+		_start_probe_match()
+		_hook_event_probe()
+	else:
 		_main._continue_saved_game()
 		_hook_event_probe()
 		# 冷启动时场景在物理步之后才进树，第一帧不会 tick；从 start_tick-1 起算，
@@ -282,6 +299,90 @@ func _write_audio_report() -> void:
 	print("[Probe] AUDIO_REPORT %s" % JSON.stringify(report))
 
 
+func _start_probe_match() -> void:
+	match _entity_mode:
+		"multi":
+			if not _main.start_multi_turret_lab(GRID_SIZE):
+				printerr("[Probe] multi-turret lab failed to start")
+		"fortress":
+			if not _main.start_fortress_lab(GRID_SIZE, _fortress_layout):
+				printerr("[Probe] fortress lab failed to start")
+		"fortress_multi":
+			if not _main.start_multi_turret_lab(GRID_SIZE):
+				printerr("[Probe] fortress_multi multi lab failed to start")
+			elif not _attach_probe_fortress():
+				printerr("[Probe] fortress_multi terrain failed to attach")
+		_:
+			_main._start_game(GRID_SIZE, true, false)
+
+
+func _attach_probe_fortress() -> bool:
+	var specs: Array = FortressLayoutsScript.specs(_fortress_layout, GRID_SIZE)
+	var terrain
+	if specs.is_empty():
+		terrain = FortressTerrain.new(GRID_SIZE, _main.runtime.battlefield.cell_size, false, [2, 3])
+	else:
+		terrain = FortressTerrain.new(GRID_SIZE, _main.runtime.battlefield.cell_size, false, [], specs)
+	if not terrain.is_valid_layout():
+		return false
+	for turret in _main.runtime.combat_turrets.values():
+		if turret == null or not is_instance_valid(turret):
+			continue
+		if not terrain.has_turret_clearance(_main.runtime.battlefield.to_local(turret.global_position), GameConfig.TURRET_RADIUS):
+			return false
+	if not _main.runtime.battlefield.attach_fortress(terrain):
+		return false
+	_main.runtime.fortress_lab = true
+	return true
+
+
+func _apply_fixture() -> void:
+	var terrain = _main.runtime.battlefield.fortress if _main.runtime.battlefield != null else null
+	if terrain == null or not terrain.is_valid_layout():
+		return
+	if _fixture_kind == "volley":
+		for faction_id in _main.runtime.chambers.keys():
+			var chamber = _main.runtime.chambers[faction_id]
+			if chamber != null and is_instance_valid(chamber) and not chamber.is_locked:
+				_main._on_chamber_release_requested(faction_id, 8, chamber)
+		return
+	if _fixture_kind == "route":
+		for faction_id in _main.runtime.chambers.keys():
+			_main._switch_next_turret(int(faction_id))
+		return
+	if _fixture_kind == "combo":
+		for faction_id in _main.runtime.chambers.keys():
+			var chamber = _main.runtime.chambers[faction_id]
+			if chamber != null and is_instance_valid(chamber) and not chamber.is_locked:
+				_main._on_chamber_release_requested(faction_id, 8, chamber)
+		var wall2: int = int(terrain.wall_hp(2))
+		if wall2 > 1:
+			terrain.damage_wall(2, wall2 - 1)
+		var wall3: int = int(terrain.wall_hp(3))
+		if wall3 > 0:
+			terrain.damage_wall(3, wall3)
+		_spawn_fixture_bullet(terrain.wall_rect(3), 0.5)
+		return
+	if _fixture_kind in ["damage", "destroy", "pass", "multi"]:
+		var current_hp: int = int(terrain.wall_hp(_fixture_wall))
+		var target_hp: int = 0 if _fixture_kind != "damage" else _fixture_target_hp
+		if current_hp > target_hp:
+			terrain.damage_wall(_fixture_wall, current_hp - target_hp)
+		if _fixture_kind == "pass":
+			_spawn_fixture_bullet(terrain.wall_rect(_fixture_wall), 0.5)
+		elif _fixture_kind == "multi":
+			for ratio in [0.25, 0.5, 0.75]:
+				_spawn_fixture_bullet(terrain.wall_rect(_fixture_wall), ratio)
+
+
+func _spawn_fixture_bullet(wall: Rect2, y_ratio: float) -> void:
+	var start := Vector2(wall.position.x - 0.5, wall.position.y + wall.size.y * y_ratio)
+	var cell: Vector2i = _main.runtime.battlefield.world_to_cell(_main.runtime.battlefield.to_global(start))
+	var faction_id: int = int(_main.runtime.battlefield.owners[cell.x][cell.y]) if _main.runtime.battlefield.is_inside(cell) else 0
+	var bullet = _main.runtime.bullet_pool.spawn_bullet(faction_id, _main.runtime.battlefield.to_global(start), Vector2.RIGHT, _main.runtime.battlefield, {})
+	bullet.spawn_frame = -1
+
+
 func _capture_loop(max_ticks: int) -> void:
 	var resume_tick: int = int(round(_save_resume_at * float(_ticks_per_second)))
 	while _tick < max_ticks:
@@ -302,6 +403,8 @@ func _capture_loop(max_ticks: int) -> void:
 					cold_pool.expired_bullets_total,
 				])
 		_tick += 1
+		if not _resumed and _fixture_tick > 0 and _tick == _fixture_tick:
+			_apply_fixture()
 		if not _resumed and _save_only_at > 0.0 and _tick >= int(round(_save_only_at * float(_ticks_per_second))):
 			var save_pool = _main.runtime.bullet_pool if _main.runtime != null else null
 			if save_pool != null:
@@ -512,13 +615,16 @@ func _sim_state() -> Dictionary:
 	var destroyed_count: int = 0
 	var turret_sig: Array = []
 	var turret_rules: Array = []
-	var turret_ids: Array = _main.runtime.turrets.keys()
+	var is_multi: bool = bool(_main.runtime.multi_turret_lab)
+	var turret_source: Dictionary = _main.runtime.combat_turrets if is_multi else _main.runtime.turrets
+	var turret_ids: Array = turret_source.keys()
 	turret_ids.sort()
 
-	for fid in turret_ids:
-		var turret = _main.runtime.turrets[fid]
+	for raw_id in turret_ids:
+		var entity_id: int = int(raw_id)
+		var turret = turret_source[raw_id]
 		if turret == null or not is_instance_valid(turret):
-			turret_sig.append("%d:gone" % int(fid))
+			turret_sig.append("%d:gone" % entity_id)
 			continue
 		var health: int = int(turret.health)
 		var destroyed: bool = bool(turret.is_destroyed)
@@ -528,15 +634,24 @@ func _sim_state() -> Dictionary:
 		# burst_timer / burst_index are simulation state: they decide WHEN the next
 		# shot leaves, so leaving them out of the digest delays divergence reports
 		# by a tick and hides the real cause.
-		turret_sig.append("%d:%d:%d:%d:%.4f:%d" % [
-			int(fid), health, 1 if destroyed else 0,
-			int(turret.burst_remaining),
-			float(turret.burst_timer),
-			int(turret.burst_index)
-		])
-
-		turret_rules.append([fid, turret.sweep_phase, turret.rotation, turret.burst_total,
-			turret.burst_origin_angle, turret.burst_timer, turret.burst_locked])
+		if is_multi:
+			# Entity IDs are authoritative in the multi/fortress world; include the
+			# faction and stable entity ID so a swap cannot hide behind four reps.
+			turret_sig.append("e%d:f%d:%d:%d:%d:%.4f:%d" % [
+				entity_id, int(turret.faction_id), health, 1 if destroyed else 0,
+				int(turret.burst_remaining), float(turret.burst_timer), int(turret.burst_index)
+			])
+			turret_rules.append([entity_id, int(turret.faction_id), turret.sweep_phase, turret.rotation,
+				turret.burst_total, turret.burst_origin_angle, turret.burst_timer, turret.burst_locked])
+		else:
+			turret_sig.append("%d:%d:%d:%d:%.4f:%d" % [
+				entity_id, health, 1 if destroyed else 0,
+				int(turret.burst_remaining),
+				float(turret.burst_timer),
+				int(turret.burst_index)
+			])
+			turret_rules.append([entity_id, turret.sweep_phase, turret.rotation, turret.burst_total,
+				turret.burst_origin_angle, turret.burst_timer, turret.burst_locked])
 
 	var chamber_sig: Array = []
 	var chamber_rules: Array = []
@@ -613,12 +728,22 @@ func _sim_state() -> Dictionary:
 	var chamber_h: int = hash([chamber_sig, chamber_rules])
 	var bullet_h: int = hash(bullet_rules)
 	var event_h: int = hash([event_sig, event_rules])
+	var wall_h: int = 0
+	var wall_sig: Array = []
+	if _main.runtime.battlefield != null and _main.runtime.battlefield.fortress != null:
+		wall_sig = [
+			_main.runtime.battlefield.fortress.export_specs(),
+			_main.runtime.battlefield.fortress.export_wall_health(),
+		]
+		wall_h = hash(wall_sig)
 	var payload: Array = [
 		owners_hash, turret_h, chamber_h, bullet_h, event_h,
 		_main.game_elapsed_time, _main.win_check_timer, _main.is_game_over,
 		_main.runtime.match_random.simulation_states(),
 		int(_main.runtime.bullet_pool.next_spawn_serial) if _main.runtime.bullet_pool != null and is_instance_valid(_main.runtime.bullet_pool) else -1
 	]
+	if _main.runtime.battlefield != null and _main.runtime.battlefield.fortress != null:
+		payload.append(wall_h)
 	return {
 		"sim_hash": hash(payload),
 		"owners_h": owners_hash,
@@ -626,6 +751,7 @@ func _sim_state() -> Dictionary:
 		"chamber_h": chamber_h,
 		"bullet_h": bullet_h,
 		"event_h": event_h,
+		"wall_h": wall_h,
 		"owners_hash": owners_hash,
 		"bullets": bullets.size(),
 		"health_total": health_total,
@@ -634,6 +760,7 @@ func _sim_state() -> Dictionary:
 		"turret_sig": turret_sig,
 		"chamber_sig": chamber_sig,
 		"bullet_sig": bullets,
+		"wall_sig": wall_sig,
 	}
 
 
@@ -646,8 +773,9 @@ func _owners_hash() -> int:
 
 func _health_total_now() -> int:
 	var total: int = 0
-	for fid in _main.runtime.turrets.keys():
-		var turret = _main.runtime.turrets[fid]
+	var source: Dictionary = _main.runtime.combat_turrets if _main.runtime.multi_turret_lab else _main.runtime.turrets
+	for key in source.keys():
+		var turret = source[key]
 		if turret != null and is_instance_valid(turret):
 			total += int(turret.health)
 	return total
@@ -715,6 +843,17 @@ func _assert_config() -> bool:
 		failures.append("turrets=%d want=4" % _main.runtime.turrets.size())
 	if _main.runtime.chambers.size() != 4:
 		failures.append("chambers=%d want=4" % _main.runtime.chambers.size())
+	if _entity_mode in ["multi", "fortress_multi"]:
+		if _main.runtime.combat_turrets.size() != 8:
+			failures.append("combat_turrets=%d want=8" % _main.runtime.combat_turrets.size())
+	elif not _main.runtime.combat_turrets.is_empty():
+		failures.append("classic/fortress has combat_turrets=%d" % _main.runtime.combat_turrets.size())
+	if _entity_mode in ["fortress", "fortress_multi"]:
+		if _main.runtime.battlefield == null or _main.runtime.battlefield.fortress == null:
+			failures.append("fortress terrain missing")
+	else:
+		if _main.runtime.battlefield != null and _main.runtime.battlefield.fortress != null:
+			failures.append("unexpected fortress terrain")
 	if int(_main.selected_grid_size) != GRID_SIZE:
 		failures.append("selected_grid_size=%d (menu prefs leaked?)" % int(_main.selected_grid_size))
 

@@ -568,7 +568,7 @@ func _create_turrets() -> void:
 		runtime.bullet_pool.set_tracked_turrets(runtime.turrets)
 
 # Explicit development entry; ordinary menu and continue paths never call it.
-# The lab is ephemeral until an entity-aware save schema is available.
+# The lab now has an entity-aware save schema; classic entities remain 1-4.
 func start_multi_turret_lab(grid_size: int) -> bool:
 	if not OS.is_debug_build() or not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
 		return false
@@ -582,13 +582,7 @@ func start_multi_turret_lab(grid_size: int) -> bool:
 		primary.queue_redraw()
 		var entity_id: int = runtime.turret_roster.id_of(primary)
 		runtime.combat_turrets[entity_id] = primary
-		# Only the experimental path changes the source-aware signal bindings.
-		primary.destroyed.disconnect(Callable(self, "_on_turret_destroyed"))
-		primary.destroyed.connect(Callable(self, "_on_turret_destroyed").bind(primary))
-		primary.burst_progress.disconnect(Callable(self, "_on_turret_burst_progress"))
-		primary.burst_progress.connect(Callable(self, "_on_turret_burst_progress").bind(primary))
-		primary.burst_lock_changed.disconnect(Callable(self, "_on_turret_burst_lock_changed"))
-		primary.burst_lock_changed.connect(Callable(self, "_on_turret_burst_lock_changed").bind(primary))
+		_bind_multi_turret_signals(primary, false)
 		primary.set_all_turrets(runtime.combat_turrets)
 	# Before any battle tick, install all extra nodes. This is a lab fixture,
 	# not the future material purchase or neutral capture transaction.
@@ -610,23 +604,10 @@ func start_multi_turret_lab(grid_size: int) -> bool:
 		turret.health = turret.max_health
 		runtime.combat_turrets[entity_id] = turret
 		turret.set_all_turrets(runtime.combat_turrets)
-		turret.destroyed.connect(Callable(self, "_on_turret_destroyed").bind(turret))
-		turret.destroyed.connect(Callable(self, "_on_turret_destroyed_sfx"))
-		turret.damaged.connect(Callable(self, "_on_turret_damaged_sfx"))
-		turret.burst_progress.connect(Callable(self, "_on_turret_burst_progress").bind(turret))
-		turret.burst_lock_changed.connect(Callable(self, "_on_turret_burst_lock_changed").bind(turret))
+		_bind_multi_turret_signals(turret, true)
 		board_root.add_child(turret)
 	runtime.bullet_pool.set_tracked_turrets(runtime.combat_turrets)
-	for faction_id in runtime.chambers:
-		var card: Control = _ui_runtime_ref("top_bar_segments", {})[faction_id]
-		var switcher := Button.new()
-		switcher.name = "SwitchNextTurret"
-		switcher.flat = true
-		card.add_child(switcher)
-		switcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		switcher.tooltip_text = "切换下一批火力的发射位置；当前弹幕继续发射"
-		switcher.pressed.connect(_switch_next_turret.bind(faction_id))
-		_refresh_lab_route(faction_id)
+	_install_lab_route_switchers()
 	_show_center_banner("双炮交火", "点顶部阵营卡，切换下一批火力的发射位置", Color(1.0, 0.94, 0.48), true)
 	return true
 
@@ -660,8 +641,53 @@ func start_fortress_lab(grid_size: int, layout_id: String = "B1") -> bool:
 	if not runtime.battlefield.attach_fortress(terrain):
 		return false
 	runtime.fortress_lab = true
-	_show_center_banner("要塞试玩 · %s" % layout_id, "%s；本局不存档" % FortressLayoutsScript.label(layout_id), Color(1.0, 0.94, 0.48), true)
+	_show_center_banner("要塞试玩 · %s" % layout_id, "%s；支持多实体存档" % FortressLayoutsScript.label(layout_id), Color(1.0, 0.94, 0.48), true)
 	return true
+
+
+func _bind_multi_turret_signals(turret: Turret, connect_sfx: bool) -> void:
+	var destroyed_cb: Callable = Callable(self, "_on_turret_destroyed")
+	if turret.destroyed.is_connected(destroyed_cb):
+		turret.destroyed.disconnect(destroyed_cb)
+	var destroyed_bound: Callable = destroyed_cb.bind(turret)
+	if not turret.destroyed.is_connected(destroyed_bound):
+		turret.destroyed.connect(destroyed_bound)
+	var progress_cb: Callable = Callable(self, "_on_turret_burst_progress")
+	if turret.burst_progress.is_connected(progress_cb):
+		turret.burst_progress.disconnect(progress_cb)
+	var progress_bound: Callable = progress_cb.bind(turret)
+	if not turret.burst_progress.is_connected(progress_bound):
+		turret.burst_progress.connect(progress_bound)
+	var lock_cb: Callable = Callable(self, "_on_turret_burst_lock_changed")
+	if turret.burst_lock_changed.is_connected(lock_cb):
+		turret.burst_lock_changed.disconnect(lock_cb)
+	var lock_bound: Callable = lock_cb.bind(turret)
+	if not turret.burst_lock_changed.is_connected(lock_bound):
+		turret.burst_lock_changed.connect(lock_bound)
+	if connect_sfx:
+		if not turret.destroyed.is_connected(Callable(self, "_on_turret_destroyed_sfx")):
+			turret.destroyed.connect(Callable(self, "_on_turret_destroyed_sfx"))
+		if not turret.damaged.is_connected(Callable(self, "_on_turret_damaged_sfx")):
+			turret.damaged.connect(Callable(self, "_on_turret_damaged_sfx"))
+
+
+func _install_lab_route_switchers() -> void:
+	var segments: Dictionary = _ui_runtime_ref("top_bar_segments", {})
+	for faction_id in runtime.chambers:
+		var card: Control = segments.get(faction_id)
+		if card == null or not is_instance_valid(card):
+			continue
+		if card.has_node("SwitchNextTurret"):
+			_refresh_lab_route(faction_id)
+			continue
+		var switcher := Button.new()
+		switcher.name = "SwitchNextTurret"
+		switcher.flat = true
+		card.add_child(switcher)
+		switcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		switcher.tooltip_text = "切换下一批火力的发射位置；当前弹幕继续发射"
+		switcher.pressed.connect(_switch_next_turret.bind(faction_id))
+		_refresh_lab_route(faction_id)
 
 
 func _next_lab_turret(faction_id: int) -> Turret:
@@ -1283,13 +1309,19 @@ func _process_pending_bullet_restore() -> void:
 			restore_bullets_created += 1
 
 func _save_game_progress() -> Dictionary:
-	if runtime.multi_turret_lab:
-		return {"ok": false, "error_message": "多炮台实验暂不支持存档"}
-	if runtime.fortress_lab:
-		return {"ok": false, "error_message": "要塞实验暂不支持存档"}
 	if _restore_barrier_active or bullet_restore_queue.pending_count() > 0:
 		# 恢复未完成时存档只会写出半个战场，不能覆盖已有的有效存档。
 		return {"ok": false, "error_message": "恢复尚未完成，暂不能保存"}
+	var extra_state: Dictionary = {
+		"multi_turret_lab": runtime.multi_turret_lab,
+		"fortress_lab": runtime.fortress_lab,
+		"combat_turrets": runtime.combat_turrets,
+		"turret_roster": runtime.turret_roster,
+		"representative_turrets": runtime.turrets,
+		"selected_next_turret": runtime.selected_next_turret,
+		"last_dispatched_turret": runtime.last_dispatched_turret,
+		"fortress": runtime.battlefield.fortress if runtime.battlefield != null else null,
+	}
 	var result: Dictionary = SaveFlowController.write_game_progress_result(
 		selected_save_slot,
 		SAVE_PATH_TEMPLATE,
@@ -1303,7 +1335,8 @@ func _save_game_progress() -> Dictionary:
 		is_game_over,
 		_hud_ref("winner_label"),
 		runtime.match_random,
-		win_check_timer
+		win_check_timer,
+		extra_state
 	)
 	if not bool(result.get("ok", false)):
 		pending_menu_status_message = str(result.get("error_message", "保存失败"))
@@ -1359,6 +1392,130 @@ func _continue_saved_game() -> void:
 
 	_continue_from_prepared_payload(prepared)
 
+func _restore_extra_entities(data: Dictionary) -> void:
+	var mode: String = str(data.get("entity_mode", "classic"))
+	if mode in ["multi_turret", "fortress_multi"]:
+		if not _restore_combat_entities(data):
+			push_warning("多实体存档恢复失败，按经典布局继续")
+	if data.has("fortress"):
+		if not _restore_fortress(data):
+			push_warning("要塞存档恢复失败，按无墙布局继续")
+	elif mode in ["fortress", "fortress_multi"]:
+		push_warning("存档声明了要塞但缺少墙体状态")
+
+
+func _restore_fortress(data: Dictionary) -> bool:
+	var fortress: Dictionary = data.get("fortress", {})
+	var raw_specs = fortress.get("specs", [])
+	var raw_health = fortress.get("wall_health", [])
+	if not raw_specs is Array or raw_specs.is_empty() or not raw_health is Array:
+		return false
+	var specs: Array = []
+	for raw in raw_specs:
+		if not raw is Dictionary:
+			return false
+		var origin = raw.get("origin", [])
+		var size = raw.get("size", [])
+		if not origin is Array or origin.size() != 2 or not size is Array or size.size() != 2:
+			return false
+		specs.append({
+			"origin": Vector2i(int(origin[0]), int(origin[1])),
+			"size": Vector2i(int(size[0]), int(size[1])),
+			"breakable": bool(raw.get("breakable", false)),
+		})
+	var terrain := FortressTerrain.new(runtime.battlefield.grid_size, runtime.battlefield.cell_size, false, [], specs)
+	if not terrain.is_valid_layout():
+		return false
+	if not terrain.restore_wall_health(raw_health):
+		return false
+	if not runtime.battlefield.attach_fortress(terrain):
+		return false
+	runtime.fortress_lab = true
+	return true
+
+
+func _restore_combat_entities(data: Dictionary) -> bool:
+	var rows = data.get("combat_entities", [])
+	if not rows is Array or rows.size() < 4:
+		return false
+	var base_primaries: Dictionary = runtime.turrets.duplicate()
+	var combat: Dictionary = {}
+	var bindings: Array = []
+	var max_id: int = 0
+	for row in rows:
+		if not row is Dictionary:
+			return false
+		var entity_id: int = int(row.get("entity_id", 0))
+		var faction_id: int = int(row.get("faction_id", -1))
+		var raw_position = row.get("position", [])
+		if entity_id <= 0 or faction_id < 0 or faction_id > 3 or not raw_position is Array or raw_position.size() != 2:
+			return false
+		var local_position := Vector2(float(raw_position[0]), float(raw_position[1]))
+		var turret: Turret = null
+		if entity_id <= 4:
+			var candidate = base_primaries.get(faction_id)
+			if is_instance_valid(candidate) and int(candidate.faction_id) == faction_id and int(runtime.turret_roster.id_of(candidate)) == entity_id:
+				turret = candidate
+		if turret == null:
+			turret = Turret.new()
+			turret.setup(faction_id, runtime.battlefield.to_global(local_position), runtime.battlefield, runtime.bullet_pool)
+			turret.name = "RestoredTurret_%d" % entity_id
+			turret.show_lab_aim = true
+			if runtime.match_random != null:
+				if entity_id > 4:
+					turret.sweep_random = runtime.match_random.get_extra_turret_stream(entity_id)
+				else:
+					turret.sweep_random = runtime.match_random.get_stream(MatchRandom.Stream.TURRET, faction_id)
+				turret.projectile_random = runtime.match_random.get_stream(MatchRandom.Stream.PROJECTILE, faction_id)
+			board_root.add_child(turret)
+			_bind_multi_turret_signals(turret, true)
+		else:
+			turret.global_position = runtime.battlefield.to_global(local_position)
+			turret.show_lab_aim = true
+			_bind_multi_turret_signals(turret, false)
+		turret.max_health = maxi(1, int(row.get("max_health", turret.max_health)))
+		turret.restore_from_state(row)
+		combat[entity_id] = turret
+		bindings.append({"id": entity_id, "turret": turret})
+		max_id = maxi(max_id, entity_id)
+	var next_entity_id: int = int(data.get("next_entity_id", max_id + 1))
+	if not runtime.turret_roster.restore_bindings(bindings, next_entity_id):
+		return false
+	runtime.combat_turrets = combat
+	runtime.multi_turret_lab = true
+	for faction_id in range(4):
+		var rep_ids: Dictionary = data.get("representative_entity_ids", {})
+		var rep_id: int = int(rep_ids.get(str(faction_id), 0))
+		var representative = combat.get(rep_id)
+		if representative == null:
+			representative = combat.get(faction_id + 1)
+		if representative == null:
+			var live: Array[int] = runtime.turret_roster.live_ids(faction_id)
+			if not live.is_empty():
+				representative = combat.get(live[0])
+		if representative != null:
+			runtime.turrets[faction_id] = representative
+	for turret in combat.values():
+		turret.set_all_turrets(combat)
+	runtime.bullet_pool.set_tracked_turrets(combat)
+	runtime.selected_next_turret.clear()
+	var next_map: Dictionary = data.get("selected_next_turret", {})
+	for key in next_map.keys():
+		runtime.selected_next_turret[int(key)] = int(next_map[key])
+	runtime.last_dispatched_turret.clear()
+	var last_map: Dictionary = data.get("last_dispatched_turret", {})
+	for key in last_map.keys():
+		runtime.last_dispatched_turret[int(key)] = int(last_map[key])
+	var linked: Dictionary = data.get("chamber_linked_turrets", {})
+	for key in linked.keys():
+		var faction_id: int = int(key)
+		var linked_id: int = int(linked[key])
+		if linked_id > 0 and combat.has(linked_id) and runtime.chambers.has(faction_id):
+			runtime.chambers[faction_id].set_linked_turret(combat[linked_id])
+	_install_lab_route_switchers()
+	return true
+
+
 func _apply_saved_state(restore_input) -> void:
 	if runtime.battlefield == null:
 		return
@@ -1383,7 +1540,8 @@ func _apply_saved_state(restore_input) -> void:
 	# 炮台 burst_remaining 已恢复；BulletPool 的队列总量是它的派生缓存，
 	# 必须按恢复后的值重建，否则炮台射击节奏会在续局后换档。
 	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool) and runtime.bullet_pool.has_method("set_tracked_turrets"):
-		runtime.bullet_pool.set_tracked_turrets(runtime.turrets)
+		var tracked_turrets: Dictionary = runtime.combat_turrets if runtime.multi_turret_lab else runtime.turrets
+		runtime.bullet_pool.set_tracked_turrets(tracked_turrets)
 		# 队列总量是节流后的缓存，可能落后于炮台剩余数；有存档值时用存档值。
 		if restore_data.has("bullet_pool_tracked_queue_total"):
 			runtime.bullet_pool.tracked_queue_total = maxi(0, int(restore_data.get("bullet_pool_tracked_queue_total", 0)))
@@ -1423,8 +1581,12 @@ func _apply_continue_start_plan(execution_plan: Dictionary, restore_plan: Restor
 	var saved_states = execution_data.get("match_random_states", [])
 	_continue_random_states = saved_states if saved_states is Array else []
 	_start_game(int(execution_start_values.get("grid_size", 40)), true, false)
+	var saved_lab_seconds: float = float(execution_data.get("lab_time_limit_seconds", 0.0))
+	if saved_lab_seconds > 0.0:
+		GameConfig.set_lab_time_limit_seconds(saved_lab_seconds)
 	game_elapsed_time = float(execution_start_values.get("game_elapsed_time", 0.0))
 	_sync_chamber_game_elapsed_time()
+	_restore_extra_entities(restore_plan.source_data)
 	_apply_saved_state(restore_plan)
 	if runtime.match_random != null and not _continue_random_states.is_empty():
 		if not runtime.match_random.restore_states(_continue_random_states):

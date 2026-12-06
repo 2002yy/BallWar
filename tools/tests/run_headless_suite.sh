@@ -167,6 +167,7 @@ DEFAULT_RUNNERS=(
 	SaveBitExactnessTestRunner
 	RestorePlanTestRunner
 	RestoreLifecycleTestRunner
+	MultiEntitySaveTestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner

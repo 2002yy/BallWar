@@ -401,7 +401,8 @@ static func write_game_progress_result(
 	is_game_over: bool,
 	winner_label,
 	match_random = null,
-	win_check_timer: float = 0.0
+	win_check_timer: float = 0.0,
+	extra_state: Dictionary = {}
 ) -> Dictionary:
 	if battlefield == null:
 		return {
@@ -421,7 +422,8 @@ static func write_game_progress_result(
 		selected_save_slot,
 		winner_label,
 		match_random,
-		win_check_timer
+		win_check_timer,
+		extra_state
 	)
 	return _write_json_atomically(save_path, data)
 

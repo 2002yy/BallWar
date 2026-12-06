@@ -84,6 +84,7 @@ jobs:
               SaveBitExactnessTestRunner.gd
               RestorePlanTestRunner.gd
               RestoreLifecycleTestRunner.gd
+              MultiEntitySaveTestRunner.gd
               IntegrationTestRunner.gd
               LayoutSanityTestRunner.gd
               SettingsAndResultTestRunner.gd
