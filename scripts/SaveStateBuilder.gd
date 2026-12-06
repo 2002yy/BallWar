@@ -35,7 +35,53 @@ static func build_faction_states(chambers: Dictionary, turrets: Dictionary) -> A
 		factions.append(faction_state)
 	return factions
 
-static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battlefield, bullet_container, event_roulette_controller, game_elapsed_time: float, is_game_over: bool, selected_save_slot: int, winner_label, match_random = null, win_check_timer: float = 0.0) -> Dictionary:
+static func build_entity_states(combat_turrets: Dictionary, battlefield) -> Array:
+	var result: Array = []
+	if combat_turrets == null or combat_turrets.is_empty():
+		return result
+	var ids: Array = combat_turrets.keys()
+	ids.sort()
+	for raw_id in ids:
+		var entity_id: int = int(raw_id)
+		var turret = combat_turrets.get(raw_id)
+		if turret == null or not is_instance_valid(turret):
+			continue
+		var local_position: Vector2 = battlefield.to_local(turret.global_position) if battlefield != null else turret.global_position
+		result.append({
+			"entity_id": entity_id,
+			"faction_id": int(turret.faction_id),
+			"position": [local_position.x, local_position.y],
+			"max_health": int(turret.max_health),
+			"turret_health": int(turret.health),
+			"turret_destroyed": bool(turret.is_destroyed),
+			"turret_sweep_phase": float(turret.sweep_phase),
+			"turret_rotation": float(turret.rotation),
+			"turret_burst_origin_angle": float(turret.burst_origin_angle),
+			"turret_burst_remaining": int(turret.burst_remaining),
+			"turret_burst_total": int(turret.burst_total),
+			"turret_burst_index": int(turret.burst_index),
+			"turret_burst_timer": float(turret.burst_timer),
+			"turret_burst_locked": bool(turret.burst_locked),
+			"turret_burst_progress_emit_timer": float(turret.burst_progress_emit_timer),
+			"turret_burst_last_reported_remaining": int(turret.burst_last_reported_remaining),
+		})
+	return result
+
+
+static func _id_map(raw: Dictionary, roster, representatives: Dictionary = {}) -> Dictionary:
+	var result: Dictionary = {}
+	if raw == null:
+		return result
+	for faction_id in raw.keys():
+		var turret_id: int = int(raw.get(faction_id, 0))
+		if turret_id <= 0 and roster != null:
+			turret_id = int(roster.id_of(representatives.get(int(faction_id)))) if representatives.has(int(faction_id)) else 0
+		if turret_id > 0:
+			result[str(int(faction_id))] = turret_id
+	return result
+
+
+static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battlefield, bullet_container, event_roulette_controller, game_elapsed_time: float, is_game_over: bool, selected_save_slot: int, winner_label, match_random = null, win_check_timer: float = 0.0, extra_state: Dictionary = {}) -> Dictionary:
 	var core_payload: Dictionary = {
 		"save_version": SaveGameCodec.get_current_save_version(),
 		"save_slot": selected_save_slot,
@@ -61,4 +107,42 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 	if match_random != null:
 		core_payload["match_seed"] = int(match_random.root_seed)
 		core_payload["match_random_states"] = match_random.serialize_states()
+	var effective_time_limit: float = GameConfig.get_time_limit_seconds()
+	var normal_time_limit: float = float(GameConfig.get_time_limit_minutes() * 60)
+	if not is_equal_approx(effective_time_limit, normal_time_limit):
+		core_payload["lab_time_limit_seconds"] = effective_time_limit
+	var multi: bool = bool(extra_state.get("multi_turret_lab", false))
+	var fortress = extra_state.get("fortress", null)
+	var roster = extra_state.get("turret_roster", null)
+	var representatives: Dictionary = extra_state.get("representative_turrets", turrets)
+	if multi:
+		var entities: Array = build_entity_states(extra_state.get("combat_turrets", {}), battlefield)
+		if not entities.is_empty():
+			core_payload["entity_mode"] = "fortress_multi" if fortress != null else "multi_turret"
+			core_payload["combat_entities"] = entities
+			core_payload["next_entity_id"] = int(roster.next_id()) if roster != null else entities.size() + 1
+			var rep_ids: Dictionary = {}
+			if roster != null:
+				for faction_id in representatives.keys():
+					var rep_id: int = int(roster.id_of(representatives[faction_id]))
+					if rep_id > 0:
+						rep_ids[str(int(faction_id))] = rep_id
+			core_payload["representative_entity_ids"] = rep_ids
+			core_payload["selected_next_turret"] = _id_map(extra_state.get("selected_next_turret", {}), roster)
+			core_payload["last_dispatched_turret"] = _id_map(extra_state.get("last_dispatched_turret", {}), roster)
+			var linked: Dictionary = {}
+			for faction_id in chambers.keys():
+				var chamber = chambers[faction_id]
+				var linked_id: int = 0
+				if roster != null and chamber != null and is_instance_valid(chamber) and chamber.linked_turret != null and is_instance_valid(chamber.linked_turret):
+					linked_id = int(roster.id_of(chamber.linked_turret))
+				linked[str(int(faction_id))] = linked_id
+			core_payload["chamber_linked_turrets"] = linked
+	elif fortress != null:
+		core_payload["entity_mode"] = "fortress"
+	if fortress != null:
+		core_payload["fortress"] = {
+			"specs": fortress.export_specs(),
+			"wall_health": fortress.export_wall_health(),
+		}
 	return SaveGameCodec.attach_payload_hash(core_payload)

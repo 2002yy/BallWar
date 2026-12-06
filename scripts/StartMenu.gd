@@ -683,9 +683,9 @@ func _update_mode_tip() -> void:
 func _refresh_match_summary() -> void:
 	var grid: int = int(_owner.selected_grid_size)
 	lab_button.disabled = grid < 20
-	lab_button.tooltip_text = "需要至少 20 × 20 的地图" if lab_button.disabled else "四方各有主副两座炮台，本局不保存"
+	lab_button.tooltip_text = "需要至少 20 × 20 的地图" if lab_button.disabled else "四方各有主副两座炮台，支持多实体存档"
 	fortress_lab_button.disabled = grid < 20
-	fortress_lab_button.tooltip_text = "需要至少 20 × 20 的地图" if fortress_lab_button.disabled else "中央 2 永久墙 + 2 可破坏墙，本局不保存"
+	fortress_lab_button.tooltip_text = "需要至少 20 × 20 的地图" if fortress_lab_button.disabled else "边境 2 永久墙 + 2 可破坏墙，支持多实体存档"
 	var map_name: String = str(MAP_DISPLAY_NAMES.get(MatchConfig.CLASSIC_MAP_ID, "经典"))
 	var mode_label: String = _compact_mode_name(str(_owner.selected_game_mode_name))
 	var quality_label: String = str(_owner.selected_quality_name)

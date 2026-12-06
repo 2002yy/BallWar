@@ -664,14 +664,16 @@ func _test_multi_turret_lab() -> void:
 	for turret in main.runtime.combat_turrets.values():
 		_assert.eq(int(turret.burst_remaining), 0, "terminal state clears every entity queue")
 	_assert.eq(pool.get_tracked_queue_total(), 0, "terminal state clears aggregate queue")
-	var rejected: Dictionary = main._save_game_progress()
-	_assert.that(not bool(rejected.get("ok", true)), "lab save explicitly rejected")
+	main.selected_save_slot = 5
+	var lab_save: Dictionary = main._save_game_progress()
+	_assert.that(bool(lab_save.get("ok", false)), "lab save now succeeds with the multi-entity schema")
 	main._save_and_exit_to_menu()
 	await _flush()
 	_assert.eq(_file_bytes(SAVE_PATH), bytes_before, "lab exit preserves classic slot bytes")
 	_assert.eq(_file_bytes(SAVE_PATH + ".bak"), backup_before, "lab exit preserves backup bytes")
 	_assert.that(not main.runtime.multi_turret_lab and main.runtime.combat_turrets.is_empty(), "lab state cleared on exit")
 	_assert.eq(GameConfig.get_time_limit_seconds(), 300.0, "lab time override cleared on exit")
+	main.selected_save_slot = 1
 	_continue_from_menu(main, GameConfig.QUALITY_MEDIUM)
 	await _wait_for_restore(main)
 	_assert.that(not main.runtime.multi_turret_lab and main.runtime.turret_roster.next_id() == 5, "classic continue has only four original entities")
@@ -761,13 +763,15 @@ func _test_fortress_lab() -> void:
 	_assert.eq(main.runtime.battlefield.owner_counts, counts_before, "wall damage leaves territory counts alone")
 	_assert.eq(_owners_flat(main.runtime.battlefield), flat_before, "wall damage leaves owners alone")
 	_assert.eq(terrain.wall_hp(2), FortressTerrain.WALL_HEALTH - 1, "wall HP drops by one")
-	var rejected: Dictionary = main._save_game_progress()
-	_assert.that(not bool(rejected.get("ok", true)), "fortress lab save explicitly rejected")
+	main.selected_save_slot = 5
+	var lab_save: Dictionary = main._save_game_progress()
+	_assert.that(bool(lab_save.get("ok", false)), "fortress lab save now succeeds with the multi-entity schema")
 	main._save_and_exit_to_menu()
 	await _flush()
 	_assert.eq(_file_bytes(SAVE_PATH), bytes_before, "fortress lab exit preserves classic slot bytes")
 	_assert.eq(_file_bytes(SAVE_PATH + ".bak"), backup_before, "fortress lab exit preserves backup bytes")
 	_assert.that(not main.runtime.fortress_lab, "fortress lab state cleared on exit")
+	main.selected_save_slot = 1
 	_continue_from_menu(main, GameConfig.QUALITY_MEDIUM)
 	await _wait_for_restore(main)
 	_assert.that(main.runtime.battlefield.fortress == null, "classic continue has no fortress layer")
@@ -796,7 +800,8 @@ func _test_fortress_layouts() -> void:
 				if not terrain.has_turret_clearance(main.runtime.battlefield.to_local(turret.global_position), GameConfig.TURRET_RADIUS):
 					clear = false
 			_assert.that(clear, "layout %s keeps every turret clear of walls" % layout_id)
-			_assert.that(not bool(main._save_game_progress().get("ok", true)), "layout %s rejects saving" % layout_id)
+			var saved: Dictionary = main._save_game_progress()
+			_assert.that(bool(saved.get("ok", false)), "layout %s saves with the multi-entity schema" % layout_id)
 		Fixtures.cleanup_node(main)
 		await _flush()
 

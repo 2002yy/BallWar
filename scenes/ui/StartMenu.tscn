@@ -626,12 +626,12 @@ tooltip_text = "重置为默认设置"
 [node name="MultiTurretLabButton" type="Button" parent="RootPanel/Columns/StageColumn/PageHost/MatchConfigPage/VBox/ConfigNavRow"]
 unique_name_in_owner = true
 theme_type_variation = &"GhostButton"
-text = "双炮试玩（不存档）"
+text = "双炮试玩（可存档）"
 
 [node name="FortressLabButton" type="Button" parent="RootPanel/Columns/StageColumn/PageHost/MatchConfigPage/VBox/ConfigNavRow"]
 unique_name_in_owner = true
 theme_type_variation = &"GhostButton"
-text = "要塞试玩（不存档）"
+text = "要塞试玩（可存档）"
 
 [node name="StartMatchButton" type="Button" parent="RootPanel/Columns/StageColumn/PageHost/MatchConfigPage/VBox/ConfigNavRow"]
 unique_name_in_owner = true

@@ -36,7 +36,13 @@ run() {
   local app_win
   app_win="$(dir_win "$app")"
   # ISO_APPDATA 供 run-iso.sh 之类的包装脚本注入；APPDATA 供 probe 自身校验。
-  env APPDATA="$app_win" ISO_APPDATA="$app_win" "$@" "${GO[@]}" --headless --fixed-fps 60 \
+  # Clear save/continue switches inherited from the caller; each phase sets the
+  # ones it actually needs. Otherwise an exported adaptive-save flag would make
+  # the uninterrupted baseline exit early and leave no overlap to compare.
+  env APPDATA="$app_win" ISO_APPDATA="$app_win" \
+    BALLWAR_CONTINUE_SAVED= BALLWAR_START_TICK= \
+    BALLWAR_SAVE_ONLY_AT= BALLWAR_SAVE_WHEN= BALLWAR_SAVE_MIN_AT= \
+    "$@" "${GO[@]}" --headless --fixed-fps 60 \
     --path "$PROJ" --script res://scripts/tests/MatchBaselineRunner.gd
 }
 
@@ -45,6 +51,13 @@ printf '%s' "${BASE_DIR##*/}" > "$BASE_DIR/.ballwar-probe"
 printf '%s' "${PAIR_DIR##*/}" > "$PAIR_DIR/.ballwar-probe"
 
 COMMON=(BALLWAR_MATCH_SEED="$SEED" BALLWAR_MATCH_SECONDS="$TOTAL" BALLWAR_TEST_SPEED=1)
+for key in BALLWAR_ENTITY_MODE BALLWAR_FORTRESS_LAYOUT BALLWAR_FIXTURE_KIND \
+  BALLWAR_FIXTURE_TICK BALLWAR_FIXTURE_WALL BALLWAR_FIXTURE_HP \
+  BALLWAR_TEST_PALETTE; do
+  if [[ -n "${!key:-}" ]]; then
+    COMMON+=("$key=${!key}")
+  fi
+done
 if [[ -n "${BALLWAR_DETAIL_FROM:-}" ]]; then
   COMMON+=("BALLWAR_DETAIL_FROM=$BALLWAR_DETAIL_FROM" "BALLWAR_DETAIL_TO=${BALLWAR_DETAIL_TO:-$BALLWAR_DETAIL_FROM}")
 fi
@@ -58,17 +71,56 @@ run "$BASE_DIR" BALLWAR_PROBE_TOKEN="${BASE_DIR##*/}" "${COMMON[@]}" \
 echo "[xproc] baseline rc=$?"
 
 echo "[xproc] save at ${SAVE_AT}s (process A)"
-run "$PAIR_DIR" BALLWAR_PROBE_TOKEN="${PAIR_DIR##*/}" "${COMMON[@]}" \
-  BALLWAR_SAVE_ONLY_AT="$SAVE_AT" BALLWAR_TRACE_LABEL="${PREFIX}_save" > "$PAIR_DIR/save.log" 2>&1
+SAVE_ENV=()
+if [[ -z "${BALLWAR_SAVE_WHEN:-}" ]]; then
+  SAVE_ENV+=("BALLWAR_SAVE_ONLY_AT=$SAVE_AT")
+else
+  SAVE_ENV+=("BALLWAR_SAVE_WHEN=$BALLWAR_SAVE_WHEN")
+  if [[ -n "${BALLWAR_SAVE_MIN_AT:-}" ]]; then
+    SAVE_ENV+=("BALLWAR_SAVE_MIN_AT=$BALLWAR_SAVE_MIN_AT")
+  fi
+fi
+if [[ ${#SAVE_ENV[@]} -gt 0 ]]; then
+  run "$PAIR_DIR" BALLWAR_PROBE_TOKEN="${PAIR_DIR##*/}" "${COMMON[@]}" "${SAVE_ENV[@]}" \
+    BALLWAR_TRACE_LABEL="${PREFIX}_save" > "$PAIR_DIR/save.log" 2>&1
+else
+  run "$PAIR_DIR" BALLWAR_PROBE_TOKEN="${PAIR_DIR##*/}" "${COMMON[@]}" \
+    BALLWAR_TRACE_LABEL="${PREFIX}_save" > "$PAIR_DIR/save.log" 2>&1
+fi
 echo "[xproc] save rc=$?"
 
+if [[ -n "${BALLWAR_FIXTURE_KIND:-}" ]]; then
+  if ! grep -q 'FIXTURE_APPLY' "$PAIR_DIR/save.log"; then
+    echo "[xproc] fixture requested but never applied"
+    tail -40 "$PAIR_DIR/save.log"
+    exit 6
+  fi
+  if grep -Eq 'FIXTURE_FAIL|fixture_failed|fixture .* never applied' "$PAIR_DIR/save.log"; then
+    echo "[xproc] fixture target state failed"
+    grep -E 'FIXTURE_FAIL|fixture_failed|FAIL' "$PAIR_DIR/save.log" | tail -20
+    exit 6
+  fi
+fi
+
+CUT_TICK="$(grep -o '\[T21CUT\] tick=[0-9]*' "$PAIR_DIR/save.log" | tail -1 | cut -d= -f2)"
+if [[ -z "$CUT_TICK" ]]; then
+  echo "[xproc] save process did not report a cut tick"
+  tail -40 "$PAIR_DIR/save.log"
+  exit 4
+fi
+
 printf '%s' "${PAIR_DIR##*/}" > "$PAIR_DIR/.ballwar-probe-resume"
-START_TICK="$(awk "BEGIN { printf \"%d\", $SAVE_AT * 60 }")"
-echo "[xproc] continue (process B, cold start)"
+START_TICK="$CUT_TICK"
+echo "[xproc] continue (process B, cold start at tick $START_TICK)"
 run "$PAIR_DIR" BALLWAR_PROBE_TOKEN="${PAIR_DIR##*/}" "${COMMON[@]}" \
   BALLWAR_CONTINUE_SAVED=1 BALLWAR_START_TICK="$START_TICK" \
   BALLWAR_TRACE_LABEL="${PREFIX}_resume" > "$PAIR_DIR/resume.log" 2>&1
 echo "[xproc] continue rc=$?"
+if grep -Eq '存档恢复失败|恢复失败|ABORT|ERROR: continue aborted' "$PAIR_DIR/resume.log"; then
+  echo "[xproc] restore aborted; refusing to compare"
+  tail -40 "$PAIR_DIR/resume.log"
+  exit 5
+fi
 
 BASE_TRACE="$(ls "$BASE_DIR"/Godot/app_userdata/*/trace_"${PREFIX}_base".tsv 2>/dev/null | head -1)"
 RESUME_TRACE="$(ls "$PAIR_DIR"/Godot/app_userdata/*/trace_"${PREFIX}_resume".tsv 2>/dev/null | head -1)"
