@@ -8,6 +8,7 @@ const MainScene = preload("res://scripts/Main.gd")
 const TestAssert = preload("res://scripts/tests/TestAssert.gd")
 const Fixtures = preload("res://scripts/tests/TestFixtures.gd")
 const SaveGameCodec = preload("res://scripts/SaveGameCodec.gd")
+const Layouts = preload("res://scripts/FortressLayouts.gd")
 
 const SAVE_PATH: String = "user://ballwar_save_slot_1.save"
 
@@ -694,9 +695,15 @@ func _test_fortress_with_multi_turrets() -> void:
 	get_root().add_child(main)
 	await _flush()
 	_assert.that(main.start_multi_turret_lab(40), "C07 eight-turret lab starts for fortress")
-	await _flush()
+	# Deterministic fixture: do not let engine frames advance the match between
+	# start and the manual loop. The loop below drives every turret and the pool
+	# explicitly, so the tick count is exactly 600 regardless of frame pacing.
 	var bf = main.runtime.battlefield
-	var terrain := FortressTerrain.new(40, bf.cell_size, false, [2, 3])
+	# B1 is the frozen production layout and sits on the real front line, so the
+	# eight-turret volleys reliably reach it. The legacy centre layout did not:
+	# its walls sit behind the kill line and the hit count depended on timing.
+	var specs: Array = Layouts.specs("B1", 40)
+	var terrain := FortressTerrain.new(40, bf.cell_size, false, [], specs)
 	var clear: bool = true
 	for turret in main.runtime.combat_turrets.values():
 		if turret == null or not is_instance_valid(turret):
@@ -706,6 +713,13 @@ func _test_fortress_with_multi_turrets() -> void:
 	_assert.that(clear, "C07 every turret has wall clearance")
 	_assert.that(bf.attach_fortress(terrain), "C07 fortress attaches to eight-turret battlefield")
 	var pool = main.runtime.bullet_pool
+	for chamber in main.runtime.chambers.values():
+		if chamber != null and is_instance_valid(chamber):
+			chamber.set_physics_process(false)
+	for turret in main.runtime.combat_turrets.values():
+		if turret != null and is_instance_valid(turret):
+			turret.set_physics_process(false)
+	pool.clear_active()
 	var step: float = MatchClock.STEP_SECONDS
 	for tick in range(600):
 		if tick % 120 == 0:

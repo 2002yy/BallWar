@@ -184,6 +184,10 @@ func apply_capture(new_faction_id: int, tick: int) -> void:
 func fire_burst(count: int) -> void:
 	if is_destroyed:
 		return
+	# A neutral facility is not a firing position in G4-A. Rotation never selects
+	# it, but a malformed/restored state must not be able to queue shots either.
+	if is_neutral():
+		return
 	if battlefield == null or bullet_container == null:
 		return
 	if burst_remaining > 0:

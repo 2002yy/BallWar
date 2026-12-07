@@ -490,6 +490,25 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				return {"ok": false, "error": "destroyed entity with health"}
 			if not destroyed and int(health) <= 0:
 				return {"ok": false, "error": "living entity with zero health"}
+			if facility_mode:
+				# G4-A state machine: neutral = full HP, alive, no queue;
+				# owned = may fire; destroyed = no queue.
+				var burst_remaining = row.get("turret_burst_remaining", 0)
+				var burst_total = row.get("turret_burst_total", 0)
+				var burst_locked = row.get("turret_burst_locked", false)
+				if not burst_remaining is int or int(burst_remaining) < 0 or int(burst_remaining) > GameConfig.get_max_pending_count():
+					return {"ok": false, "error": "facility burst remaining"}
+				if not burst_total is int or int(burst_total) < 0 or int(burst_total) > GameConfig.get_max_pending_count():
+					return {"ok": false, "error": "facility burst total"}
+				if not burst_locked is bool:
+					return {"ok": false, "error": "facility burst lock flag"}
+				if int(faction_id) == -1:
+					if destroyed or int(health) != int(max_health):
+						return {"ok": false, "error": "neutral facility must be alive at full health"}
+					if int(burst_remaining) != 0 or int(burst_total) != 0 or bool(burst_locked):
+						return {"ok": false, "error": "neutral facility must not have a fire queue"}
+				elif destroyed and int(burst_remaining) != 0:
+					return {"ok": false, "error": "destroyed facility must not keep a fire queue"}
 			# Fixed entity modes: IDs 1..4 are primaries and ID-faction is part of
 			# the contract, not an incidental saved value. facility_multi adds two
 			# fixed slots (5,6) whose owner may be neutral or any live faction.

@@ -690,10 +690,19 @@ func _create_facility_turret(local_position: Vector2) -> bool:
 	turret.health = turret.max_health
 	runtime.combat_turrets[entity_id] = turret
 	turret.set_all_turrets(runtime.combat_turrets)
-	turret.neutral_claim_requested.connect(_on_neutral_claim_requested)
+	_bind_facility_claim(turret)
 	_bind_multi_turret_signals(turret, true)
 	board_root.add_child(turret)
 	return true
+
+
+# Shared by new and restored facilities. Creation and restore must produce the
+# same behaviour, otherwise a restored neutral facility looks correct but can
+# never be claimed (the signal has no receiver).
+func _bind_facility_claim(turret: Turret) -> void:
+	var claim_cb: Callable = Callable(self, "_on_neutral_claim_requested")
+	if not turret.neutral_claim_requested.is_connected(claim_cb):
+		turret.neutral_claim_requested.connect(claim_cb)
 
 
 # Claim transaction: eligibility -> ownership -> aim/guard/stream -> one anchor
@@ -1611,6 +1620,15 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 		# never reuse a primary slot; facility_multi fixes them at 5 and 6.
 		if entity_id <= 4 and faction_id != entity_id - 1:
 			return false
+		if facility_mode and entity_id > 4:
+			var row_destroyed: bool = bool(row.get("turret_destroyed", false))
+			var row_health: int = int(row.get("turret_health", -1))
+			var row_max: int = int(row.get("max_health", -1))
+			var row_burst: int = int(row.get("turret_burst_remaining", 0))
+			if faction_id == -1 and (row_destroyed or row_max <= 0 or row_health != row_max or row_burst != 0):
+				return false
+			if faction_id >= 0 and row_destroyed and row_burst != 0:
+				return false
 		if facility_mode and entity_id > 6:
 			return false
 		seen_ids[entity_id] = true
@@ -1674,6 +1692,8 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 			_bind_multi_turret_signals(turret, false)
 		turret.max_health = maxi(1, int(item["row"].get("max_health", turret.max_health)))
 		turret.restore_from_state(item["row"])
+		if turret.facility:
+			_bind_facility_claim(turret)
 		combat[entity_id] = turret
 		bindings.append({"id": entity_id, "turret": turret})
 	if not runtime.turret_roster.restore_bindings(bindings, next_entity_id):
