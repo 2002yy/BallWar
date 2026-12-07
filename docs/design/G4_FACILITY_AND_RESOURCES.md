@@ -348,7 +348,8 @@ G4-A 的验收标准：一座中立设施能被至少两个阵营争夺、占领
 
 - 新建与恢复共用一个 `_bind_facility_claim()`：恢复后的中立设施仍能收到 `neutral_claim_requested`，真实炮弹可以占领。
 - `facility_multi` 状态机校验：中立 = 满血、存活、无发射队列；摧毁 = 无队列；`fire_burst` 拒绝中立。
-- 存档回归从“静态数据比较”扩展到“占领前/后两个切点的连续运行 + 新进程恢复”完整摘要对照。
+- 存档回归从“静态数据比较”扩展到“占领前/后两个切点的连续运行 + 同进程重建”的有限精度摘要对照。
+- 跨进程位精确证据使用 G2-D 的 `save_cross_process.sh`：保存 4s / 8s 两个切点，冷启动续跑，生产推进（不提前推进本 tick 新弹），`sim_hash` 覆盖实体、炮弹、仓、路由、RNG 与计时器；两个切点均 `SIMULATION HASHES MATCH`。
 - C07 改为确定性手动步进（启动后冻结仓/塔、清空在途弹、固定 600 tick），墙体改用 B1 生产布局；连续 3 次 243 checks PASS。
 
 ![G4-A facility states](g4/G4A_FACILITY_SHEET.png)
