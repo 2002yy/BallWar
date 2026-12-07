@@ -43,6 +43,10 @@ var faction_id: int = GameConfig.Faction.BLUE
 var pending_count: int = 1
 var locked_remaining: int = 0
 var chamber_state: ChamberState = ChamberState.new()
+# G4-B reserve mode. The toggle and the release transaction are owned by Main;
+# the chamber only exposes the gate geometry and calls the callback.
+var reserve_enabled: bool = false
+var reserve_release: Callable
 
 func _sync_shadow_fields() -> void:
 	pending_count = chamber_state.pending_count
@@ -464,6 +468,7 @@ func _physics_process(_delta: float) -> void:
 		"peg_collision_radii": peg_collision_radii,
 		"chamber_size": chamber_size,
 		"gate_x": x2_width,
+		"reserve_gate_x": _reserve_gate_x() if reserve_enabled else -1.0,
 		"gate_divider_width": GATE_DIVIDER_WIDTH,
 		"gate_height": gate_height,
 		"gate_divider_rise": GATE_DIVIDER_RISE,
@@ -515,6 +520,9 @@ func _physics_process(_delta: float) -> void:
 			ChamberBallPhysicsScript.GATE_RESULT_RIGHT:
 				_on_right_gate(ball)
 				break
+			ChamberBallPhysicsScript.GATE_RESULT_RESERVE:
+				_on_reserve_gate(ball)
+				break
 			_:
 				pass
 
@@ -536,6 +544,25 @@ func _on_right_gate(ball) -> void:
 	_update_label()
 	_force_visual_redraw()
 	release_requested.emit(faction_id, pending_count, self)
+
+
+# Reserve gate: the transaction is synchronous and owned by Main. The ball stays
+# in the chamber if a volley was accepted (release_ball) and is relaunched when
+# the burst ends; otherwise it is relaunched immediately. No partial commit.
+func _on_reserve_gate(ball) -> void:
+	if not reserve_enabled or is_locked or is_damaged or jammed_time_left > 0.0 or not reserve_release.is_valid():
+		_relaunch_control_ball(ball)
+		return
+	var result = reserve_release.call(pending_count)
+	if not (result is Dictionary) or not bool((result as Dictionary).get("ok", false)):
+		_relaunch_control_ball(ball)
+		return
+	if int((result as Dictionary).get("queued", 0)) > 0:
+		release_ball = ball
+		_update_label()
+		_force_visual_redraw()
+	else:
+		_relaunch_control_ball(ball)
 
 func start_locked(count: int) -> void:
 	locked_remaining = maxi(0, count)
@@ -634,6 +661,40 @@ func _current_x2_width() -> float:
 	var x2_ratio: float = 1.0 - release_ratio
 	return chamber_size.x * x2_ratio
 
+
+# Single geometry source: physics and the draw model both use this x. The fire
+# plate spans [x2_width + 2, chamber_size.x - 10]; the reserve gate splits it in
+# half, so the multiplier gate keeps its width.
+func _reserve_gate_x() -> float:
+	var x2_width: float = _current_x2_width()
+	var left_edge: float = x2_width + 2.0
+	var right_edge: float = chamber_size.x - 10.0
+	if right_edge - left_edge < 16.0:
+		return -1.0
+	return (left_edge + right_edge) * 0.5
+
+
+func set_reserve_enabled(value: bool) -> void:
+	if reserve_enabled == value:
+		return
+	reserve_enabled = value
+	_update_label()
+	_force_visual_redraw()
+
+
+func can_add_control_ball() -> bool:
+	return not is_damaged and not is_locked and balls.size() < GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER
+
+
+# The previous round's fire is settled: the next round restarts from the base
+# one, exactly like the normal unlock path. This is not a leftover queue.
+func settle_reserve_fire(next_pending: int = 1) -> void:
+	chamber_state.pending_count = maxi(1, next_pending)
+	pending_count = chamber_state.pending_count
+	_update_label()
+	_force_visual_redraw()
+
+
 func _build_draw_snapshot() -> Dictionary:
 	return ChamberDrawModelScript.build_snapshot({
 		"faction_color": GameConfig.faction_color(faction_id),
@@ -646,6 +707,8 @@ func _build_draw_snapshot() -> Dictionary:
 		"pegs": pegs,
 		"is_damaged": is_damaged,
 		"is_locked": is_locked,
+		"reserve_enabled": reserve_enabled,
+		"reserve_gate_x": _reserve_gate_x() if reserve_enabled else -1.0,
 		"jammed_time_left": jammed_time_left,
 		"status_anim_t": status_anim_t,
 		"game_elapsed_time": game_elapsed_time,

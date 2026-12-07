@@ -144,6 +144,13 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 			core_payload["chamber_linked_turrets"] = linked
 	elif fortress != null:
 		core_payload["entity_mode"] = "fortress"
+	var reserve_lab: bool = bool(extra_state.get("reserve_lab", false))
+	var economy = extra_state.get("reserve_economy", null)
+	if reserve_lab and economy != null:
+		var reserve_state: Dictionary = economy.export_state()
+		reserve_state["gates"] = (extra_state.get("reserve_gates", []) as Array).duplicate()
+		core_payload["economy_mode"] = "reserve"
+		core_payload["reserve_state"] = reserve_state
 	if fortress != null:
 		core_payload["fortress"] = {
 			"specs": fortress.export_specs(),

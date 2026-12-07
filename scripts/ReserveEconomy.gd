@@ -1,4 +1,4 @@
-extends RefCounted
+﻿extends RefCounted
 class_name ReserveEconomy
 
 # Experimental preparation only. Reserve is not the FireLedger balance.
@@ -14,12 +14,12 @@ const LUCKY_BLAST_SEED_SALT: int = 0x4c55434b59424c41
 
 var _balances: Array[int] = [0, 0, 0, 0]
 var _blast_random := RandomNumberGenerator.new()
-var _preset: PricePreset
+var _preset: int = 0
 var _busy: bool = false
 
 
 func _init(match_seed: int, preset: PricePreset = PricePreset.STANDARD) -> void:
-	_preset = preset
+	_preset = int(preset)
 	_blast_random.seed = match_seed ^ LUCKY_BLAST_SEED_SALT
 
 
@@ -46,6 +46,67 @@ func convert_pending(fire: int, faction: int) -> int:
 	var diverted: int = mini(fire / CONVERSION_DIVISOR, CAPACITY - balance(faction))
 	_balances[faction] += diverted
 	return fire - diverted
+
+
+# G4-B reserve gate transaction. Plan first, commit only after the firing route
+# accepted the remainder; the caller owns the world mutation in between.
+func plan_divert(pending: int, faction: int) -> Dictionary:
+	if _busy or not _valid_faction(faction) or pending <= 0:
+		return {"ok": false, "diverted": 0, "queued": 0}
+	@warning_ignore("integer_division")
+	var space: int = maxi(0, CAPACITY - balance(faction))
+	@warning_ignore("integer_division")
+	var diverted: int = mini(pending / CONVERSION_DIVISOR, space)
+	return {"ok": true, "diverted": diverted, "queued": pending - diverted}
+
+
+func commit_divert(faction: int, amount: int) -> bool:
+	if amount < 0 or not _valid_faction(faction):
+		return false
+	if amount > CAPACITY - balance(faction):
+		return false
+	_balances[faction] += amount
+	return true
+
+
+func preset_id() -> int:
+	return int(_preset)
+
+
+func export_state() -> Dictionary:
+	return {
+		"preset": int(_preset),
+		"balances": _balances.duplicate(),
+		"blast_state": str(_blast_random.state),
+	}
+
+
+func import_state(data: Dictionary) -> bool:
+	# Validate the whole block before assigning. No draws, no purchases, no
+	# conversion replay: restore is pure state assignment.
+	if not data is Dictionary:
+		return false
+	var preset = data.get("preset", -1)
+	var balances = data.get("balances", [])
+	var state_text = str(data.get("blast_state", ""))
+	if not preset is int or int(preset) < 0 or int(preset) > int(PricePreset.HALF_PRICE):
+		return false
+	if not balances is Array or (balances as Array).size() != 4:
+		return false
+	for value in balances:
+		if not value is int or int(value) < 0 or int(value) > CAPACITY:
+			return false
+	if not state_text.is_valid_int():
+		return false
+	var parsed_state: int = int(state_text)
+	if parsed_state < 0:
+		return false
+	_preset = int(preset)
+	for index in range(4):
+		_balances[index] = int(balances[index])
+	_blast_random.state = parsed_state
+	_busy = false
+	return true
 
 
 func _can_buy(faction: int, cost: int, allowed: bool, effect: Callable) -> bool:

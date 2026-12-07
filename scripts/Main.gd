@@ -133,6 +133,7 @@ func _apply_board_transform() -> void:
 
 
 const DevSpeedPanelScript = preload("res://scripts/DevSpeedPanel.gd")
+const ReserveLabPanelScript = preload("res://scripts/ReserveLabPanel.gd")
 const IsolatedUserProfile = preload("res://scripts/IsolatedUserProfile.gd")
 const LEGACY_SAVE_PATH: String = "user://ballwar_save.json"
 const LEGACY_SLOT_SAVE_PATH_TEMPLATE: String = "user://ballwar_save_slot_%d.json"
@@ -160,6 +161,9 @@ var selected_time_limit_minutes: int = GameConfig.DEFAULT_TIMED_MODE_MINUTES
 var selected_save_slot: int = 1
 var game_elapsed_time: float = 0.0
 var is_game_over: bool = false
+# G4-B telemetry only; never saved and never part of the simulation hash.
+var reserve_diverted_total: int = 0
+var reserve_queued_total: int = 0
 
 # Negative keeps the historical behavior (time-based randomization).
 # A non-negative value starts each new match with the same random streams.
@@ -358,6 +362,21 @@ func _process(delta: float) -> void:
 		_ui_runtime_ref("add_ball_button_base_positions", {}),
 		ui_time
 	)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not OS.is_debug_build():
+		return
+	if not event is InputEventKey:
+		return
+	var key_event: InputEventKey = event
+	if not key_event.pressed or key_event.echo:
+		return
+	if key_event.keycode == KEY_F10 and menu_layer != null and is_instance_valid(menu_layer):
+		# Debug-only G4-B entry; no new menu button, so the accepted menu
+		# geometry stays untouched.
+		if start_reserve_lab(int(selected_grid_size)):
+			get_viewport().set_input_as_handled()
+
 
 func _detect_mobile_layout() -> bool:
 	if OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios"):
@@ -770,6 +789,37 @@ func start_fortress_lab(grid_size: int, layout_id: String = "B1") -> bool:
 	return true
 
 
+# G4-B reserve economy lab. A normal classic four-turret match with the reserve
+# gate, paid add-ball and lucky blast. No facility/fortress/construction, and
+# the free add-ball entry is replaced by the paid one only in this mode.
+func start_reserve_lab(grid_size: int) -> bool:
+	if not OS.is_debug_build() or not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
+		return false
+	_start_game(grid_size, true, false, 0.0)
+	if runtime.battlefield == null or runtime.bullet_pool == null or runtime.chambers.is_empty():
+		return false
+	runtime.reserve_lab = true
+	runtime.reserve_gates = [false, false, false, false]
+	reserve_diverted_total = 0
+	reserve_queued_total = 0
+	var seed_value: int = int(runtime.match_random.root_seed) if runtime.match_random != null else match_seed
+	runtime.reserve_economy = ReserveEconomy.new(seed_value, ReserveEconomy.PricePreset.STANDARD)
+	for faction_id in runtime.chambers.keys():
+		var chamber = runtime.chambers[faction_id]
+		if chamber == null or not is_instance_valid(chamber):
+			continue
+		chamber.reserve_release = Callable(self, "_reserve_release").bind(int(faction_id))
+		chamber.set_reserve_enabled(false)
+	_create_reserve_panel()
+	_show_center_banner(
+		"储备经济实验",
+		"储备门默认关闭；面板可开关、购买加球与幸运爆炸",
+		Color(0.26, 0.72, 0.64),
+		true
+	)
+	return true
+
+
 func _bind_multi_turret_signals(turret: Turret, connect_sfx: bool) -> void:
 	var destroyed_cb: Callable = Callable(self, "_on_turret_destroyed")
 	if turret.destroyed.is_connected(destroyed_cb):
@@ -946,6 +996,11 @@ func _create_control_buttons() -> void:
 		_refresh_add_ball_button(faction_id)
 
 func _add_ball_to_chamber(faction_id: int) -> void:
+	if runtime.reserve_lab:
+		# The free entry is closed in the reserve experiment; the same button
+		# becomes the paid purchase.
+		_buy_add_ball(faction_id)
+		return
 	if not runtime.chambers.has(faction_id):
 		return
 	runtime.chambers[faction_id].add_control_ball()
@@ -956,27 +1011,52 @@ func _on_ball_count_changed(faction_id: int, _count: int) -> void:
 
 func _refresh_add_ball_button(faction_id: int) -> void:
 	GameHudView.refresh_add_ball_button(faction_id, _ui_runtime_ref("add_ball_buttons", {}), runtime.chambers)
+	if not runtime.reserve_lab or runtime.reserve_economy == null:
+		return
+	var buttons: Dictionary = _ui_runtime_ref("add_ball_buttons", {})
+	var button = buttons.get(faction_id, null)
+	if button == null or not is_instance_valid(button):
+		return
+	var chamber = runtime.chambers.get(faction_id)
+	var cost: int = runtime.reserve_economy.add_ball_cost()
+	var balance: int = runtime.reserve_economy.balance(faction_id)
+	var ball_count: int = chamber.balls.size() if chamber != null and is_instance_valid(chamber) else 0
+	var pending: int = int(chamber.pending_count) if chamber != null and is_instance_valid(chamber) else 0
+	var full: bool = ball_count >= GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER
+	var available: bool = chamber != null and is_instance_valid(chamber) and chamber.can_add_control_ball() \
+		and balance >= cost and not is_game_over and not _restore_barrier_active
+	if full:
+		button.set_button_status("full", "满球")
+	elif balance < cost:
+		button.set_button_status("locked", "%d/%d" % [balance, cost])
+	elif not available:
+		button.set_button_status("locked", "加球")
+	else:
+		button.set_button_status("normal", "加球")
+	button.tooltip_text = "储备 %d/%d · 价格 %d\n控制球 %d/%d · 待发 %d" % [
+		balance, ReserveEconomy.CAPACITY, cost, ball_count, GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER, pending
+	]
 
-func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> void:
+func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> bool:
 	if is_game_over:
 		chamber.set_locked(false)
 		_refresh_add_ball_button(faction_id)
-		return
+		return false
 
 	if runtime.turrets.has(faction_id):
 		var target: Turret = runtime.turrets[faction_id]
 		if runtime.multi_turret_lab:
 			if is_simulation_frozen() or not is_instance_valid(chamber) or chamber != runtime.chambers.get(faction_id):
-				return
+				return false
 			# One chamber owns one active burst. A second signal must not
 			# launch a concurrent batch or consume a second routing cursor.
 			if is_instance_valid(chamber.linked_turret) and chamber.linked_turret.burst_remaining > 0:
-				return
+				return false
 			target = _next_lab_turret(faction_id)
 			if not is_instance_valid(target) or target.burst_remaining > 0:
 				chamber.set_locked(false)
 				_refresh_add_ball_button(faction_id)
-				return
+				return false
 		# 火力 → 弹种分配。P0 只解锁普通弹，分配总发数等于火力值，和旧行为一致；
 		# P2 起弹种真正进入弹幕时，只需改这里的发射方式，不动分配与配置。
 		var volley: Dictionary = _build_volley(int(bullet_count))
@@ -984,7 +1064,7 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> void:
 		if shot_count <= 0:
 			chamber.set_locked(false)
 			_refresh_add_ball_button(faction_id)
-			return
+			return false
 		if runtime.multi_turret_lab:
 			chamber.set_linked_turret(target)
 			runtime.last_dispatched_turret[faction_id] = runtime.turret_roster.id_of(target)
@@ -996,11 +1076,153 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> void:
 		chamber.start_locked(shot_count)
 		_refresh_add_ball_button(faction_id)
 		target.fire_burst(shot_count)
+		return true
+	return false
 
 func _build_volley(fire: int) -> Dictionary:
 	if runtime.match_config != null and runtime.match_config.has_method("allocate_volley"):
 		return runtime.match_config.allocate_volley(fire)
 	return {WeaponRuleset.BulletType.STANDARD: maxi(0, fire)}
+
+
+# --- G4-B reserve economy -------------------------------------------------
+
+func _create_reserve_panel() -> void:
+	if game_layer == null or not is_instance_valid(game_layer):
+		return
+	var existing = game_layer.get_node_or_null("ReserveLabPanel")
+	if existing != null and is_instance_valid(existing):
+		existing.queue_free()
+	var panel = ReserveLabPanelScript.new()
+	panel.name = "ReserveLabPanel"
+	game_layer.add_child(panel)
+	panel.setup(self)
+
+
+func _toggle_reserve_gate(faction_id: int) -> void:
+	if not runtime.reserve_lab or is_game_over or _restore_barrier_active:
+		return
+	if faction_id < 0 or faction_id > 3:
+		return
+	runtime.reserve_gates[faction_id] = not bool(runtime.reserve_gates[faction_id])
+	var chamber = runtime.chambers.get(faction_id)
+	if chamber != null and is_instance_valid(chamber):
+		chamber.set_reserve_enabled(bool(runtime.reserve_gates[faction_id]))
+	_refresh_add_ball_button(faction_id)
+
+
+# Synchronous reserve transaction. Validate everything, fire the remainder, then
+# commit the reserve balance: P = D + Q, and Q is what actually entered the
+# turret queue. If the route rejects Q, nothing is committed.
+func _reserve_release(pending: int, faction_id: int) -> Dictionary:
+	if is_game_over or _restore_barrier_active or is_simulation_frozen():
+		return {"ok": false, "diverted": 0, "queued": 0}
+	if runtime.reserve_economy == null or runtime.turret_roster == null:
+		return {"ok": false, "diverted": 0, "queued": 0}
+	if not runtime.chambers.has(faction_id):
+		return {"ok": false, "diverted": 0, "queued": 0}
+	var chamber = runtime.chambers[faction_id]
+	if chamber == null or not is_instance_valid(chamber):
+		return {"ok": false, "diverted": 0, "queued": 0}
+	if chamber.is_damaged or chamber.is_locked or chamber.is_jammed():
+		return {"ok": false, "diverted": 0, "queued": 0}
+	if runtime.turret_roster.live_ids(faction_id).is_empty():
+		return {"ok": false, "diverted": 0, "queued": 0}
+	var plan: Dictionary = runtime.reserve_economy.plan_divert(pending, faction_id)
+	if not bool(plan.get("ok", false)):
+		return {"ok": false, "diverted": 0, "queued": 0}
+	var queued: int = int(plan.get("queued", 0))
+	if queued <= 0:
+		return {"ok": false, "diverted": 0, "queued": 0}
+	if not _on_chamber_release_requested(faction_id, queued, chamber):
+		return {"ok": false, "diverted": 0, "queued": 0}
+	if not runtime.reserve_economy.commit_divert(faction_id, int(plan.get("diverted", 0))):
+		# plan_divert already bounded D by the free capacity, so this cannot
+		# happen in a single-threaded tick. Keep the guard explicit.
+		return {"ok": false, "diverted": 0, "queued": 0}
+	chamber.settle_reserve_fire(1)
+	reserve_diverted_total += int(plan.get("diverted", 0))
+	reserve_queued_total += queued
+	_refresh_add_ball_button(faction_id)
+	return {"ok": true, "diverted": int(plan.get("diverted", 0)), "queued": queued}
+
+
+func _buy_add_ball(faction_id: int) -> bool:
+	if runtime.reserve_economy == null or not runtime.chambers.has(faction_id):
+		return false
+	var chamber = runtime.chambers.get(faction_id)
+	if chamber == null or not is_instance_valid(chamber):
+		return false
+	var allowed: bool = not is_game_over and not _restore_barrier_active and not is_simulation_frozen() \
+		and chamber.can_add_control_ball()
+	if not allowed:
+		return false
+	var bought: bool = runtime.reserve_economy.try_buy_control_ball(faction_id, true, Callable(chamber, "add_control_ball"))
+	if bought:
+		_refresh_add_ball_button(faction_id)
+		_show_center_banner(
+			"购买加球",
+			"储备 -%d；控制球 %d/%d" % [runtime.reserve_economy.add_ball_cost(), chamber.balls.size(), GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER],
+			GameConfig.faction_color(faction_id),
+			true
+		)
+	return bought
+
+
+func _buy_lucky_blast(faction_id: int) -> int:
+	if runtime.reserve_economy == null or runtime.turret_roster == null:
+		return 0
+	if not runtime.chambers.has(faction_id):
+		return 0
+	var chamber = runtime.chambers.get(faction_id)
+	if chamber == null or not is_instance_valid(chamber) or chamber.is_damaged:
+		return 0
+	var allowed: bool = not is_game_over and not _restore_barrier_active and not is_simulation_frozen() \
+		and not runtime.turret_roster.live_ids(faction_id).is_empty()
+	var candidates: Array = _lucky_blast_candidates(faction_id)
+	var changed: int = runtime.reserve_economy.try_buy_lucky_blast(
+		faction_id, allowed, candidates, Callable(self, "_apply_lucky_blast").bind(faction_id)
+	)
+	if changed > 0:
+		_refresh_add_ball_button(faction_id)
+		_show_center_banner(
+			"幸运爆炸",
+			"夺取 %d 格领土" % changed,
+			GameConfig.faction_color(faction_id),
+			true
+		)
+	return changed
+
+
+func _lucky_blast_candidates(faction_id: int) -> Array:
+	var out: Array = []
+	if runtime.battlefield == null:
+		return out
+	# G4-B does not combine with walls or facilities.
+	if runtime.battlefield.fortress != null or runtime.facility_lab:
+		return out
+	var field = runtime.battlefield
+	for x in range(field.grid_size):
+		for y in range(field.grid_size):
+			if int(field.owners[x][y]) != faction_id:
+				out.append(Vector2i(x, y))
+	return out
+
+
+# Territory-only effect: no turret damage, no facility claim, no wall damage.
+# Argument order matches ReserveEconomy.try_buy_lucky_blast's bind order:
+# the effect receives (center, radius) and Main's faction bind is appended.
+func _apply_lucky_blast(center: Vector2i, radius: int, faction_id: int) -> int:
+	var changed: int = 0
+	var field = runtime.battlefield
+	if field == null:
+		return 0
+	for dx in range(-radius, radius + 1):
+		for dy in range(-radius, radius + 1):
+			if dx * dx + dy * dy > radius * radius:
+				continue
+			changed += field.claim_cell(center + Vector2i(dx, dy), faction_id)
+	return changed
 
 func _on_turret_burst_progress(faction_id, remaining, source: Turret = null) -> void:
 	if runtime.chambers.has(faction_id):
@@ -1458,6 +1680,9 @@ func _save_game_progress() -> Dictionary:
 		"multi_turret_lab": runtime.multi_turret_lab,
 		"fortress_lab": runtime.fortress_lab,
 		"facility_lab": runtime.facility_lab,
+		"reserve_lab": runtime.reserve_lab,
+		"reserve_economy": runtime.reserve_economy,
+		"reserve_gates": runtime.reserve_gates,
 		"combat_turrets": runtime.combat_turrets,
 		"turret_roster": runtime.turret_roster,
 		"representative_turrets": runtime.turrets,
@@ -1548,6 +1773,33 @@ func _restore_extra_entities(data: Dictionary) -> bool:
 		# A classic/multi save with a fortress block is inconsistent: the mode
 		# and the payload disagree about which rules this match is running.
 		return false
+	if data.has("reserve_state") and str(data.get("economy_mode", "")) != "reserve":
+		return false
+	return true
+
+
+func _restore_reserve_state(data: Dictionary) -> bool:
+	var block = data.get("reserve_state", {})
+	var economy = ReserveEconomy.new(int(data.get("match_seed", -1)), ReserveEconomy.PricePreset.STANDARD)
+	if not economy.import_state(block):
+		return false
+	runtime.reserve_economy = economy
+	runtime.reserve_lab = true
+	var gates = block.get("gates", [])
+	if not gates is Array or (gates as Array).size() != 4:
+		return false
+	runtime.reserve_gates = [false, false, false, false]
+	for faction_id in range(4):
+		if not gates[faction_id] is bool:
+			return false
+		runtime.reserve_gates[faction_id] = bool(gates[faction_id])
+	for faction_id in runtime.chambers.keys():
+		var chamber = runtime.chambers[faction_id]
+		if chamber == null or not is_instance_valid(chamber):
+			continue
+		chamber.reserve_release = Callable(self, "_reserve_release").bind(int(faction_id))
+		chamber.set_reserve_enabled(bool(runtime.reserve_gates[int(faction_id)]))
+	_create_reserve_panel()
 	return true
 
 
@@ -1755,6 +2007,9 @@ func _apply_saved_state(restore_input) -> bool:
 		func(chamber): chamber.set_locked(false),
 		Callable(self, "_refresh_add_ball_button")
 	)
+	if str(restore_data.get("economy_mode", "")) == "reserve":
+		if not _restore_reserve_state(restore_data):
+			return false
 	# 炮台 burst_remaining 已恢复；BulletPool 的队列总量是它的派生缓存，
 	# 必须按恢复后的值重建，否则炮台射击节奏会在续局后换档。
 	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool) and runtime.bullet_pool.has_method("set_tracked_turrets"):

@@ -323,6 +323,13 @@ func _write_audio_report() -> void:
 
 
 func _start_probe_match() -> void:
+	if _env_int("BALLWAR_RESERVE_LAB", 0) == 1:
+		if not _main.start_reserve_lab(GRID_SIZE):
+			printerr("[Probe] reserve economy lab failed to start")
+			return
+		for faction_id in range(4):
+			_main._toggle_reserve_gate(faction_id)
+		return
 	match _entity_mode:
 		"multi":
 			if not _main.start_multi_turret_lab(GRID_SIZE):
@@ -1051,6 +1058,11 @@ func _sim_state() -> Dictionary:
 			_canonical_id_map(_main.runtime.last_dispatched_turret),
 			_canonical_id_map(linked_ids),
 		])
+	if _main.runtime.reserve_lab and _main.runtime.reserve_economy != null:
+		payload.append([
+			_main.runtime.reserve_economy.export_state(),
+			_main.runtime.reserve_gates.duplicate(),
+		])
 	var normal_time_limit: float = float(GameConfig.get_time_limit_minutes() * 60)
 	if not is_equal_approx(GameConfig.get_time_limit_seconds(), normal_time_limit):
 		payload.append(float(GameConfig.get_time_limit_seconds()))
@@ -1164,6 +1176,9 @@ func _assert_config() -> bool:
 		failures.append("turrets=%d want=4" % _main.runtime.turrets.size())
 	if _main.runtime.chambers.size() != 4:
 		failures.append("chambers=%d want=4" % _main.runtime.chambers.size())
+	if _env_int("BALLWAR_RESERVE_LAB", 0) == 1:
+		if not bool(_main.runtime.reserve_lab) or _main.runtime.reserve_economy == null:
+			failures.append("reserve economy missing")
 	if _entity_mode in ["multi", "fortress_multi"]:
 		if _main.runtime.combat_turrets.size() != 8:
 			failures.append("combat_turrets=%d want=8" % _main.runtime.combat_turrets.size())
@@ -1355,6 +1370,9 @@ func _print_summary() -> void:
 	print("  first_event_start= %s" % _tick_text(_first_event_start_tick))
 	print("  first_event_apply= %s" % _tick_text(_first_event_apply_tick))
 	print("  lead_changes     = %d" % _lead_changes)
+	if _main.runtime.reserve_lab and _main.runtime.reserve_economy != null:
+		print("  reserve          = %s" % str(_main.runtime.reserve_economy.export_state()))
+		print("  reserve_gates    = %s" % str(_main.runtime.reserve_gates))
 	if _entity_mode == "facility" and _main != null and is_instance_valid(_main) and _main.runtime != null:
 		var facility_state: Array = []
 		for entity_id in _main.runtime.combat_turrets:

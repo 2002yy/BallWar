@@ -16,6 +16,11 @@ var fortress_lab: bool = false
 # G4-A facility matches: four primaries plus claimable neutral facilities.
 # This selects the fixed six-entity save mode.
 var facility_lab: bool = false
+# G4-B reserve economy experiment. Classic four-turret match with a reserve
+# gate, paid items and a dedicated save block.
+var reserve_lab: bool = false
+var reserve_economy = null
+var reserve_gates: Array = [false, false, false, false]
 var combat_turrets: Dictionary = {}
 var last_dispatched_turret: Dictionary = {}
 var selected_next_turret: Dictionary = {}
@@ -37,6 +42,9 @@ func reset() -> void:
     multi_turret_lab = false
     fortress_lab = false
     facility_lab = false
+    reserve_lab = false
+    reserve_economy = null
+    reserve_gates = [false, false, false, false]
     combat_turrets.clear()
     last_dispatched_turret.clear()
     selected_next_turret.clear()

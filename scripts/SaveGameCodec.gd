@@ -632,6 +632,43 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 	return {"ok": true}
 
 
+static func validate_reserve_state(clean: Dictionary) -> Dictionary:
+	var mode: String = str(clean.get("economy_mode", ""))
+	var has_block: bool = clean.has("reserve_state")
+	if mode == "":
+		if has_block:
+			return {"ok": false, "error": "reserve_state without economy_mode"}
+		return {"ok": true}
+	if mode != "reserve":
+		return {"ok": false, "error": "unknown economy mode"}
+	if not has_block:
+		return {"ok": false, "error": "reserve mode without reserve_state"}
+	if str(clean.get("entity_mode", "classic")) != "classic":
+		return {"ok": false, "error": "reserve mode only supports classic entities"}
+	var block = clean.get("reserve_state")
+	if not block is Dictionary:
+		return {"ok": false, "error": "reserve_state shape"}
+	var preset = block.get("preset")
+	var balances = block.get("balances", [])
+	var gates = block.get("gates", [])
+	var blast_state = str(block.get("blast_state", ""))
+	if not preset is int or int(preset) < 0 or int(preset) > 1:
+		return {"ok": false, "error": "reserve preset"}
+	if not balances is Array or (balances as Array).size() != 4:
+		return {"ok": false, "error": "reserve balances"}
+	for value in balances:
+		if not value is int or int(value) < 0 or int(value) > 400:
+			return {"ok": false, "error": "reserve balance"}
+	if not gates is Array or (gates as Array).size() != 4:
+		return {"ok": false, "error": "reserve gates"}
+	for value in gates:
+		if not value is bool:
+			return {"ok": false, "error": "reserve gate"}
+	if not blast_state.is_valid_int() or int(blast_state) < 0:
+		return {"ok": false, "error": "reserve blast state"}
+	return {"ok": true}
+
+
 static func validate_save_data(data: Dictionary) -> Dictionary:
 	var clean: Dictionary = extract_core_payload(data)
 
@@ -660,6 +697,10 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	var multi_check: Dictionary = validate_multi_entity_state(clean)
 	if not bool(multi_check.get("ok", false)):
 		clean["_invalid_reason"] = "存档多实体状态损坏：%s" % str(multi_check.get("error", "unknown"))
+		return clean
+	var reserve_check: Dictionary = validate_reserve_state(clean)
+	if not bool(reserve_check.get("ok", false)):
+		clean["_invalid_reason"] = "存档储备经济状态损坏：%s" % str(reserve_check.get("error", "unknown"))
 		return clean
 	if clean.has("lab_time_limit_seconds"):
 		var lab_seconds = clean.get("lab_time_limit_seconds")
