@@ -170,11 +170,21 @@ func _create_pegs() -> void:
 func add_control_ball() -> bool:
 	return _add_control_ball_internal(true)
 
+
+# G4-B3: a paid purchase may happen during a locked chamber. The new ball is a
+# real control ball frozen by the existing lock (physics skips while locked) and
+# starts moving when the current burst unlocks; it never joins the dispatched
+# volley. Jam still blocks the purchase.
+func add_control_ball_for_purchase() -> bool:
+	if is_jammed():
+		return false
+	return _add_control_ball_internal(true, true)
+
 func _add_initial_control_ball_silent() -> void:
 	_add_control_ball_internal(false)
 
-func _add_control_ball_internal(should_emit_ball_count_signal: bool) -> bool:
-	if is_damaged or is_locked:
+func _add_control_ball_internal(should_emit_ball_count_signal: bool, allow_locked: bool = false) -> bool:
+	if is_damaged or (is_locked and not allow_locked):
 		return false
 	if balls.size() >= GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER:
 		return false
@@ -684,6 +694,28 @@ func set_reserve_enabled(value: bool) -> void:
 
 func can_add_control_ball() -> bool:
 	return not is_damaged and not is_locked and balls.size() < GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER
+
+
+# Paid reserve purchase eligibility: locked is allowed (the ball freezes with
+# the chamber), jam/damage/full are not. Classic free add-ball keeps the older
+# can_add_control_ball() rule above.
+func can_buy_control_ball() -> bool:
+	return not is_damaged and not is_jammed() and balls.size() < GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER
+
+
+# A release path may fail after the chamber was already marked locked (for
+# example the turret already has a burst). Roll the lock shadow back without
+# touching pending: no fire was accepted, so no fire may be consumed.
+func abort_release_lock() -> void:
+	chamber_state.is_locked = false
+	chamber_state.locked_remaining = 0
+	is_locked = false
+	locked_remaining = 0
+	if release_ball != null and is_instance_valid(release_ball):
+		_relaunch_control_ball(release_ball)
+	release_ball = null
+	_update_label()
+	_force_visual_redraw()
 
 
 # The previous round's fire is settled: the next round restarts from the base

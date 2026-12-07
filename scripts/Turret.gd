@@ -181,17 +181,16 @@ func apply_capture(new_faction_id: int, tick: int) -> void:
 	# sweep phase as-is: claiming must not reset the scan random state.
 	queue_redraw()
 
-func fire_burst(count: int) -> void:
-	if is_destroyed:
-		return
-	# A neutral facility is not a firing position in G4-A. Rotation never selects
-	# it, but a malformed/restored state must not be able to queue shots either.
-	if is_neutral():
-		return
-	if battlefield == null or bullet_container == null:
-		return
-	if burst_remaining > 0:
-		return
+func can_fire_burst() -> bool:
+	return not is_destroyed and not is_neutral() and battlefield != null \
+		and bullet_container != null and burst_remaining <= 0
+
+# Returns whether the queue actually accepted the burst. Reserve conversion
+# commits the diverted balance only after this returns true; a caller that
+# ignores the result still sees the old behavior.
+func fire_burst(count: int) -> bool:
+	if not can_fire_burst():
+		return false
 
 	burst_remaining = clampi(count, 1, GameConfig.get_max_pending_count())
 	burst_total = burst_remaining
@@ -202,6 +201,7 @@ func fire_burst(count: int) -> void:
 	burst_last_reported_remaining = burst_remaining
 	burst_progress.emit(faction_id, burst_remaining)
 	_set_burst_locked(true)
+	return true
 
 func cancel_burst() -> int:
 	var remaining: int = burst_remaining

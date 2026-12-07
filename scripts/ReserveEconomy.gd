@@ -11,6 +11,9 @@ const ADD_BALL_COST: int = 100
 const LUCKY_BLAST_COST: int = 200
 const LUCKY_BLAST_RADIUS: int = 3
 const LUCKY_BLAST_SEED_SALT: int = 0x4c55434b59424c41
+const INT64_MAX_TEXT: String = "9223372036854775807"
+const INT64_MIN_MAGNITUDE_TEXT: String = "9223372036854775808"
+const INT64_MIN_VALUE: int = -9223372036854775807 - 1
 
 var _balances: Array[int] = [0, 0, 0, 0]
 var _blast_random := RandomNumberGenerator.new()
@@ -18,7 +21,7 @@ var _preset: int = 0
 var _busy: bool = false
 
 
-func _init(match_seed: int, preset: PricePreset = PricePreset.STANDARD) -> void:
+func _init(match_seed: int, preset: int = int(PricePreset.STANDARD)) -> void:
 	_preset = int(preset)
 	_blast_random.seed = match_seed ^ LUCKY_BLAST_SEED_SALT
 
@@ -81,6 +84,37 @@ func export_state() -> Dictionary:
 	}
 
 
+# Godot exposes the RNG state as a signed 64-bit int: negative values are legal.
+# Parse the decimal text by hand so we accept the full signed range, reject
+# signs/characters that str() never emits, and detect overflow before it wraps.
+static func parse_signed_state(text: String) -> Dictionary:
+	if text.is_empty():
+		return {"ok": false, "value": 0}
+	var negative: bool = text.begins_with("-")
+	var digits: String = text.substr(1) if negative else text
+	if digits.is_empty():
+		return {"ok": false, "value": 0}
+	for index in range(digits.length()):
+		var code: int = digits.unicode_at(index)
+		if code < 48 or code > 57:
+			return {"ok": false, "value": 0}
+	var trimmed: String = digits.lstrip("0")
+	if trimmed.is_empty():
+		trimmed = "0"
+	if trimmed.length() > 19:
+		return {"ok": false, "value": 0}
+	if trimmed.length() == 19:
+		var limit_text: String = INT64_MIN_MAGNITUDE_TEXT if negative else INT64_MAX_TEXT
+		if trimmed > limit_text:
+			return {"ok": false, "value": 0}
+	if negative and trimmed == INT64_MIN_MAGNITUDE_TEXT:
+		return {"ok": true, "value": INT64_MIN_VALUE}
+	var magnitude: int = 0
+	for index in range(trimmed.length()):
+		magnitude = magnitude * 10 + int(trimmed[index])
+	return {"ok": true, "value": -magnitude if negative else magnitude}
+
+
 func import_state(data: Dictionary) -> bool:
 	# Validate the whole block before assigning. No draws, no purchases, no
 	# conversion replay: restore is pure state assignment.
@@ -96,15 +130,13 @@ func import_state(data: Dictionary) -> bool:
 	for value in balances:
 		if not value is int or int(value) < 0 or int(value) > CAPACITY:
 			return false
-	if not state_text.is_valid_int():
-		return false
-	var parsed_state: int = int(state_text)
-	if parsed_state < 0:
+	var parsed_state: Dictionary = parse_signed_state(state_text)
+	if not bool(parsed_state.get("ok", false)):
 		return false
 	_preset = int(preset)
 	for index in range(4):
 		_balances[index] = int(balances[index])
-	_blast_random.state = parsed_state
+	_blast_random.state = int(parsed_state.get("value", 0))
 	_busy = false
 	return true
 

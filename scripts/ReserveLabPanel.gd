@@ -117,15 +117,14 @@ func _refresh() -> void:
 		gate.disabled = _main.is_game_over or _main._restore_barrier_active
 
 		var ball_button: Button = _ball_buttons[faction_id]
-		var ball_ok: bool = chamber != null and is_instance_valid(chamber) and chamber.can_add_control_ball() \
-			and balance >= economy.add_ball_cost() and not _main.is_game_over
+		var ball_block: String = _main._reserve_add_ball_block(faction_id)
+		var ball_ok: bool = ball_block.is_empty() and balance >= economy.add_ball_cost()
 		ball_button.disabled = not ball_ok
 		ball_button.text = "加球 %d" % economy.add_ball_cost()
 
 		var blast_button: Button = _blast_buttons[faction_id]
-		var chamber_ok: bool = chamber != null and is_instance_valid(chamber) and not chamber.is_damaged
-		var faction_live: bool = _main.runtime.turret_roster != null and not _main.runtime.turret_roster.live_ids(faction_id).is_empty()
-		var blast_ok: bool = chamber_ok and faction_live and balance >= economy.lucky_blast_cost() and not _main.is_game_over
+		var blast_block: String = _main._reserve_blast_block(faction_id)
+		var blast_ok: bool = blast_block.is_empty() and balance >= economy.lucky_blast_cost()
 		blast_button.disabled = not blast_ok
 		blast_button.text = "爆炸 %d" % economy.lucky_blast_cost()
 

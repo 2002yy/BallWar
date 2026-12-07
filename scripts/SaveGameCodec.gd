@@ -664,7 +664,8 @@ static func validate_reserve_state(clean: Dictionary) -> Dictionary:
 	for value in gates:
 		if not value is bool:
 			return {"ok": false, "error": "reserve gate"}
-	if not blast_state.is_valid_int() or int(blast_state) < 0:
+	var parsed_blast: Dictionary = ReserveEconomy.parse_signed_state(blast_state)
+	if not bool(parsed_blast.get("ok", false)):
 		return {"ok": false, "error": "reserve blast state"}
 	return {"ok": true}
 

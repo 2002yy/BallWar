@@ -22,7 +22,9 @@ func _run() -> void:
 	_test_account(t)
 	await _test_gate_transaction(t)
 	await _test_purchases(t)
+	await _test_locked_purchase_save(t)
 	await _test_save_roundtrip(t)
+	await _test_negative_blast_state(t)
 	_test_rejections(t)
 	if _main != null and is_instance_valid(_main):
 		_main.queue_free()
@@ -50,21 +52,26 @@ func _flush(frames: int = 3) -> void:
 		await process_frame
 
 
-func _start(t: TestAssert) -> bool:
+func _flush_physics(frames: int = 3) -> void:
+	for i in range(frames):
+		await physics_frame
+
+
+func _start(t: TestAssert, preset: int = ReserveEconomy.PricePreset.STANDARD) -> bool:
 	_main = _make_main()
 	get_root().add_child(_main)
 	await _flush()
-	var ok: bool = _main.start_reserve_lab(40)
+	var ok: bool = _main.start_reserve_lab(40, preset)
 	t.that(ok, "G4B reserve lab starts")
 	await _flush(1)
 	return ok
 
 
-func _restart(t: TestAssert) -> bool:
+func _restart(t: TestAssert, preset: int = ReserveEconomy.PricePreset.STANDARD) -> bool:
 	if _main != null and is_instance_valid(_main):
 		Fixtures.cleanup_node(_main)
 		_main = null
-	return await _start(t)
+	return await _start(t, preset)
 
 
 func _test_account(t: TestAssert) -> void:
@@ -82,6 +89,22 @@ func _test_account(t: TestAssert) -> void:
 	t.eq(int(plan.get("queued", -1)), 180, "G4B capacity leaves 180 to fire")
 	t.eq(int(economy.export_state().get("blast_state", "")), 42, "G4B blast state roundtrips as a number")
 	t.eq(int(economy.plan_divert(3, 0).get("diverted", -1)), 0, "G4B fewer than four points diverts nothing")
+
+	# Signed 64-bit blast state: negatives are legal, malformed/overflow are not.
+	var negative_state: String = "-1234567890123456789"
+	t.that(economy.import_state({"preset": 0, "balances": [1, 2, 3, 4], "blast_state": negative_state}), "G4B negative blast state imports")
+	t.eq(str(economy.export_state().get("blast_state", "")), negative_state, "G4B negative blast state roundtrips")
+	var saved_state: Dictionary = economy.export_state()
+	t.that(not economy.import_state({"preset": 0, "balances": [9, 9, 9, 9], "blast_state": "9223372036854775808"}), "G4B positive overflow is rejected")
+	t.that(not economy.import_state({"preset": 0, "balances": [9, 9, 9, 9], "blast_state": "-9223372036854775809"}), "G4B negative overflow is rejected")
+	t.that(not economy.import_state({"preset": 0, "balances": [9, 9, 9, 9], "blast_state": "+1"}), "G4B plus sign is rejected")
+	t.that(not economy.import_state({"preset": 0, "balances": [9, 9, 9, 9], "blast_state": " 1"}), "G4B whitespace is rejected")
+	t.that(not economy.import_state({"preset": 0, "balances": [9, 9, 9, 9], "blast_state": "1.0"}), "G4B float text is rejected")
+	t.eq(economy.export_state(), saved_state, "G4B failed imports keep the previous state")
+	t.that(economy.import_state({"preset": 0, "balances": [0, 0, 0, 0], "blast_state": "9223372036854775807"}), "G4B int64 max imports")
+	t.eq(str(economy.export_state().get("blast_state", "")), "9223372036854775807", "G4B int64 max roundtrips")
+	t.that(economy.import_state({"preset": 0, "balances": [0, 0, 0, 0], "blast_state": "-9223372036854775808"}), "G4B int64 min imports")
+	t.eq(str(economy.export_state().get("blast_state", "")), "-9223372036854775808", "G4B int64 min roundtrips")
 
 
 func _test_gate_transaction(t: TestAssert) -> void:
@@ -138,6 +161,31 @@ func _test_gate_transaction(t: TestAssert) -> void:
 	result = chamber.reserve_release.call(100)
 	t.that(not bool((result as Dictionary).get("ok", true)), "G4B dead faction refuses the transaction")
 
+	# A turret that already owns a burst must reject the queued remainder. The
+	# contract check is the real acceptance, not just the route's return value.
+	await _restart(t)
+	economy = _main.runtime.reserve_economy
+	chamber = _main.runtime.chambers[GameConfig.Faction.BLUE]
+	economy.import_state({"preset": 0, "balances": [100, 0, 0, 0], "blast_state": "7"})
+	chamber.pending_count = 100
+	chamber.chamber_state.pending_count = 100
+	var busy_turret: Turret = _main.runtime.turrets[GameConfig.Faction.BLUE]
+	t.that(busy_turret.fire_burst(10), "G4B busy-target fixture queues a first burst")
+	# The real busy contract is "turret busy, chamber free": silence the lock
+	# shadow so the transaction reaches the acceptance check.
+	chamber.is_locked = false
+	chamber.chamber_state.is_locked = false
+	chamber.locked_remaining = 0
+	chamber.chamber_state.locked_remaining = 0
+	chamber.pending_count = 100
+	chamber.chamber_state.pending_count = 100
+	result = chamber.reserve_release.call(100)
+	t.that(not bool((result as Dictionary).get("ok", true)), "G4B busy target refuses the reserve transaction")
+	t.eq(economy.balance(0), 100, "G4B busy-target refusal keeps the balance")
+	t.eq(chamber.pending_count, 100, "G4B busy-target refusal keeps pending")
+	t.eq(int(busy_turret.burst_remaining), 10, "G4B busy-target refusal does not touch the active burst")
+	t.that(not chamber.is_locked, "G4B busy-target refusal does not lock the chamber")
+
 
 func _test_purchases(t: TestAssert) -> void:
 	await _restart(t)
@@ -164,6 +212,54 @@ func _test_purchases(t: TestAssert) -> void:
 	t.that(not _main._buy_add_ball(0), "G4B add-ball refuses a full chamber")
 	t.eq(economy.balance(0), 400, "G4B full-chamber refusal keeps the balance")
 	t.eq(chamber.pending_count, pending_before, "G4B full chamber does not convert the purchase to pending")
+
+	# Locked purchase: balance is spent, a real ball is created, the current
+	# burst and pending are untouched, and the ball stays frozen until unlock.
+	await _restart(t)
+	economy = _main.runtime.reserve_economy
+	chamber = _main.runtime.chambers[GameConfig.Faction.BLUE]
+	economy.import_state({"preset": 0, "balances": [100, 0, 0, 0], "blast_state": "9"})
+	chamber.pending_count = 50
+	chamber.chamber_state.pending_count = 50
+	var locked_balls_before: int = chamber.balls.size()
+	chamber.start_locked(50)
+	t.that(_main._buy_add_ball(0), "G4B add-ball succeeds while the chamber is locked")
+	t.eq(economy.balance(0), 0, "G4B locked add-ball deducts the cost")
+	t.eq(chamber.balls.size(), locked_balls_before + 1, "G4B locked add-ball creates one ball")
+	t.eq(chamber.pending_count, 50, "G4B locked add-ball does not change pending")
+	t.eq(chamber.locked_remaining, 50, "G4B locked add-ball does not extend the running burst")
+	var purchased_ball = chamber.balls[chamber.balls.size() - 1]
+	var frozen_position: Vector2 = purchased_ball.position
+	await _flush_physics(4)
+	t.eq(purchased_ball.position, frozen_position, "G4B purchased ball stays frozen while locked")
+	chamber.set_locked(false)
+	var unlocked_position: Vector2 = purchased_ball.position
+	await _flush_physics(6)
+	t.that(purchased_ball.position.distance_to(unlocked_position) > 0.5, "G4B purchased ball moves after unlock")
+	t.eq(chamber.pending_count, 1, "G4B unlock restarts from the base pending, not the purchase")
+
+	# Jam refuses the purchase and does not touch the balance.
+	await _restart(t)
+	economy = _main.runtime.reserve_economy
+	chamber = _main.runtime.chambers[GameConfig.Faction.BLUE]
+	economy.import_state({"preset": 0, "balances": [100, 0, 0, 0], "blast_state": "9"})
+	chamber.apply_jammed(1.0)
+	t.that(not _main._buy_add_ball(0), "G4B jammed chamber refuses the add-ball purchase")
+	t.eq(economy.balance(0), 100, "G4B jammed refusal keeps the balance")
+	chamber.chamber_state.jammed_time_left = 0.0
+	chamber.jammed_time_left = 0.0
+
+	# HALF_PRICE preset: 50 / 100.
+	await _restart(t, ReserveEconomy.PricePreset.HALF_PRICE)
+	economy = _main.runtime.reserve_economy
+	chamber = _main.runtime.chambers[GameConfig.Faction.BLUE]
+	t.eq(economy.add_ball_cost(), 50, "G4B half-price add-ball costs 50")
+	t.eq(economy.lucky_blast_cost(), 100, "G4B half-price lucky blast costs 100")
+	economy.import_state({"preset": 1, "balances": [49, 0, 0, 0], "blast_state": "9"})
+	t.that(not _main._buy_add_ball(0), "G4B half-price add-ball refuses at 49")
+	economy.import_state({"preset": 1, "balances": [50, 0, 0, 0], "blast_state": "9"})
+	t.that(_main._buy_add_ball(0), "G4B half-price add-ball succeeds at 50")
+	t.eq(economy.balance(0), 0, "G4B half-price add-ball deducts 50")
 
 	# Lucky blast: 200, territory only, no turret damage.
 	await _restart(t)
@@ -199,6 +295,120 @@ func _test_purchases(t: TestAssert) -> void:
 	t.eq(_main._buy_lucky_blast(0), 0, "G4B lucky blast with no candidates fails")
 	t.eq(economy.balance(0), 200, "G4B failed blast refunds 200")
 	t.eq(str(economy.export_state().get("blast_state", "")), state_before, "G4B failed blast restores the RNG state")
+
+
+func _test_locked_purchase_save(t: TestAssert) -> void:
+	await _restart(t)
+	var economy = _main.runtime.reserve_economy
+	var chamber: ControlChamber = _main.runtime.chambers[GameConfig.Faction.BLUE]
+	var turret: Turret = _main.runtime.turrets[GameConfig.Faction.BLUE]
+	chamber.pending_count = 40
+	chamber.chamber_state.pending_count = 40
+	t.that(_main._on_chamber_release_requested(0, 40, chamber), "G4B locked-save fixture starts a real burst")
+	t.that(chamber.is_locked, "G4B locked-save fixture locks the chamber")
+	economy.import_state({"preset": 0, "balances": [100, 0, 0, 0], "blast_state": "21"})
+	t.that(_main._buy_add_ball(0), "G4B locked-save fixture buys a ball while locked")
+	var expected_balls: int = chamber.balls.size()
+	var expected_burst: int = int(turret.burst_remaining)
+	t.eq(economy.balance(0), 0, "G4B locked-save balance is spent")
+	t.eq(expected_burst, 40, "G4B locked-save burst is still queued")
+	var save_path: String = _main._get_save_path(7)
+	var save_result: Dictionary = _main._save_game_progress()
+	t.that(bool(save_result.get("ok", false)), "G4B locked purchase saves")
+	Fixtures.cleanup_node(_main)
+	_main = null
+	await _flush()
+
+	var second: Node2D = _make_main()
+	second.selected_save_slot = 7
+	get_root().add_child(second)
+	await _flush()
+	second._continue_saved_game()
+	var guard: int = 0
+	while guard < 600:
+		guard += 1
+		if second.runtime != null and second.runtime.battlefield != null and not second.is_simulation_frozen() and second.bullet_restore_queue.pending_count() == 0:
+			break
+		await process_frame
+	await _flush(2)
+	var restored_chamber: ControlChamber = second.runtime.chambers[GameConfig.Faction.BLUE]
+	var restored_turret: Turret = second.runtime.turrets[GameConfig.Faction.BLUE]
+	t.eq(second.runtime.reserve_economy.balance(0), 0, "G4B locked purchase balance survives restore")
+	t.eq(restored_chamber.balls.size(), expected_balls, "G4B locked purchase ball survives restore")
+	t.that(restored_chamber.is_locked, "G4B locked state survives restore")
+	t.gt(int(restored_turret.burst_remaining), 0, "G4B running burst survives restore")
+	t.that(int(restored_turret.burst_remaining) <= expected_burst, "G4B restored burst did not grow")
+	var unlock_guard: int = 0
+	while unlock_guard < 2400 and restored_chamber.is_locked:
+		unlock_guard += 1
+		await physics_frame
+	t.that(not restored_chamber.is_locked, "G4B restored chamber unlocks when the burst ends")
+	var restored_ball = restored_chamber.balls[restored_chamber.balls.size() - 1]
+	var start_position: Vector2 = restored_ball.position
+	await _flush_physics(6)
+	t.that(restored_ball.position.distance_to(start_position) > 0.5, "G4B restored purchased ball resumes moving")
+	var balance_before: int = second.runtime.reserve_economy.balance(0)
+	restored_chamber.pending_count = 40
+	restored_chamber.chamber_state.pending_count = 40
+	var next_result = restored_chamber.reserve_release.call(40)
+	t.that(next_result is Dictionary and bool((next_result as Dictionary).get("ok", false)), "G4B restored chamber converts again")
+	t.eq(second.runtime.reserve_economy.balance(0), balance_before + 10, "G4B restored production credits the reserve")
+	Fixtures.cleanup_node(second)
+	await _flush()
+	SaveFlowController._remove_if_exists(save_path)
+
+
+func _test_negative_blast_state(t: TestAssert) -> void:
+	await _restart(t)
+	var economy = _main.runtime.reserve_economy
+	economy.import_state({"preset": 0, "balances": [400, 0, 0, 0], "blast_state": "1"})
+	var state_text: String = "1"
+	for _index in range(40):
+		economy._balances[0] = 400
+		if _main._buy_lucky_blast(0) <= 0:
+			break
+		state_text = str(economy.export_state().get("blast_state", ""))
+		if int(state_text) < 0:
+			break
+	t.that(int(state_text) < 0, "G4B an actual blast draw reaches a negative RNG state")
+	t.that(economy.import_state({"preset": 0, "balances": [200, 0, 0, 0], "blast_state": state_text}), "G4B save fixture uses the negative state")
+
+	var save_path: String = _main._get_save_path(7)
+	var save_result: Dictionary = _main._save_game_progress()
+	t.that(bool(save_result.get("ok", false)), "G4B negative-state save succeeds")
+	var field = _main.runtime.battlefield
+	var changed_a: int = _main._buy_lucky_blast(0)
+	var state_a: String = str(economy.export_state().get("blast_state", ""))
+	var owners_a: Array = field.owners.duplicate(true)
+	t.gt(changed_a, 0, "G4B negative-state continuation draws a blast")
+	Fixtures.cleanup_node(_main)
+	_main = null
+	await _flush()
+
+	var second: Node2D = _make_main()
+	second.selected_save_slot = 7
+	get_root().add_child(second)
+	await _flush()
+	second._continue_saved_game()
+	var guard: int = 0
+	while guard < 600:
+		guard += 1
+		if second.runtime != null and second.runtime.battlefield != null and not second.is_simulation_frozen() and second.bullet_restore_queue.pending_count() == 0:
+			break
+		await process_frame
+	await _flush(2)
+	var restored_economy = second.runtime.reserve_economy
+	t.eq(restored_economy.balance(0), 200, "G4B negative-state balance survives restore")
+	t.eq(str(restored_economy.export_state().get("blast_state", "")), state_text, "G4B negative blast state survives restore")
+	var changed_b: int = second._buy_lucky_blast(0)
+	var state_b: String = str(restored_economy.export_state().get("blast_state", ""))
+	var owners_b: Array = second.runtime.battlefield.owners.duplicate(true)
+	t.eq(changed_b, changed_a, "G4B restored negative state claims the same cell count")
+	t.eq(state_b, state_a, "G4B restored negative state advances identically")
+	t.eq(owners_b, owners_a, "G4B restored negative state claims the same cells")
+	Fixtures.cleanup_node(second)
+	await _flush()
+	SaveFlowController._remove_if_exists(save_path)
 
 
 func _test_save_roundtrip(t: TestAssert) -> void:
@@ -282,6 +492,12 @@ func _test_rejections(t: TestAssert) -> void:
 	var bad_state: Dictionary = base.duplicate(true)
 	bad_state["reserve_state"]["blast_state"] = "not-a-state"
 	t.that(SaveGameCodec.validate_reserve_state(bad_state).get("ok", true) == false, "G4B malformed blast state is rejected")
+	var negative_state: Dictionary = base.duplicate(true)
+	negative_state["reserve_state"]["blast_state"] = "-1234567890123456789"
+	t.that(bool(SaveGameCodec.validate_reserve_state(negative_state).get("ok", false)), "G4B negative blast state is accepted")
+	var overflow_state: Dictionary = base.duplicate(true)
+	overflow_state["reserve_state"]["blast_state"] = "9223372036854775808"
+	t.that(SaveGameCodec.validate_reserve_state(overflow_state).get("ok", true) == false, "G4B overflow blast state is rejected")
 	var combo: Dictionary = base.duplicate(true)
 	combo["entity_mode"] = "facility_multi"
 	t.that(SaveGameCodec.validate_reserve_state(combo).get("ok", true) == false, "G4B reserve mode rejects facility entities")

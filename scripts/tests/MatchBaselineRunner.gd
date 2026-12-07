@@ -324,7 +324,9 @@ func _write_audio_report() -> void:
 
 func _start_probe_match() -> void:
 	if _env_int("BALLWAR_RESERVE_LAB", 0) == 1:
-		if not _main.start_reserve_lab(GRID_SIZE):
+		var preset_name: String = _env_string("BALLWAR_RESERVE_PRESET", "standard").strip_edges().to_lower()
+		var preset: int = ReserveEconomy.PricePreset.HALF_PRICE if preset_name == "half" else ReserveEconomy.PricePreset.STANDARD
+		if not _main.start_reserve_lab(GRID_SIZE, preset):
 			printerr("[Probe] reserve economy lab failed to start")
 			return
 		for faction_id in range(4):
@@ -473,6 +475,53 @@ func _apply_fixture() -> void:
 		_fixture_ok = int(terrain.wall_hp(2)) == 1 and int(terrain.wall_hp(3)) == 0 and presenting
 		_fixture_detail = "wall2=%d wall3=%d event_presenting=%s" % [
 			int(terrain.wall_hp(2)), int(terrain.wall_hp(3)), str(presenting)
+		]
+		return
+
+	if _fixture_kind == "reserve_locked_buy":
+		if not _main.runtime.reserve_lab or _main.runtime.reserve_economy == null:
+			_fixture_ok = false
+			_fixture_detail = "reserve lab is not running"
+			return
+		var economy = _main.runtime.reserve_economy
+		var chamber = _main.runtime.chambers.get(GameConfig.Faction.BLUE)
+		var turret: Turret = _main.runtime.turrets.get(GameConfig.Faction.BLUE)
+		if chamber == null or not is_instance_valid(chamber) or turret == null or not is_instance_valid(turret):
+			_fixture_ok = false
+			_fixture_detail = "no blue chamber or turret"
+			return
+		var state: Dictionary = economy.export_state()
+		if not economy.import_state({
+			"preset": int(state.get("preset", 0)),
+			"balances": [150, 0, 0, 0],
+			"blast_state": str(state.get("blast_state", "1")),
+		}):
+			_fixture_ok = false
+			_fixture_detail = "cannot fund the purchase"
+			return
+		if not chamber.is_locked:
+			if not turret.can_fire_burst():
+				_fixture_ok = false
+				_fixture_detail = "turret busy before the lock fixture"
+				return
+			chamber.pending_count = 50
+			chamber.chamber_state.pending_count = 50
+			chamber.start_locked(50)
+			if not turret.fire_burst(50):
+				chamber.abort_release_lock()
+				_fixture_ok = false
+				_fixture_detail = "turret refused the lock fixture burst"
+				return
+		var balls_before: int = chamber.balls.size()
+		var pending_before: int = int(chamber.pending_count)
+		var burst_before: int = int(turret.burst_remaining)
+		var bought: bool = _main._buy_add_ball(GameConfig.Faction.BLUE)
+		_fixture_ok = bought and chamber.balls.size() == balls_before + 1 \
+			and int(chamber.pending_count) == pending_before \
+			and int(turret.burst_remaining) == burst_before and chamber.is_locked
+		_fixture_detail = "locked=%s bought=%s balls=%d->%d balance=%d burst=%d" % [
+			str(chamber.is_locked), str(bought), balls_before, chamber.balls.size(),
+			economy.balance(GameConfig.Faction.BLUE), int(turret.burst_remaining)
 		]
 		return
 

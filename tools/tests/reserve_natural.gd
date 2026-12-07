@@ -1,17 +1,20 @@
 extends SceneTree
 
-# G4-B2: reserve economy natural-match probe.
+# G4-B2/B3: reserve economy natural-match probe.
 #
 # One policy per process:
 #   A immediate attack: reserve gates closed, no purchases
 #   B production: gates open, buy add-ball whenever affordable
 #   C burst: gates open, save for lucky blast whenever affordable
 #
-# Records diverted fire, queued fire, actual shots, balances, control balls,
-# purchases, territory, turret damage and blast retention at +10 s / +30 s.
+# Price preset comes from G4B_PRESET (standard|half).
+#
+# Records per faction: first affordable time, first purchase time, block
+# reasons, purchases, ball/shot/territory curves, and whether purchased balls
+# actually moved after the chamber unlocked. Blasts keep +10 s / +30 s retention.
 #
 # Usage:
-#   G4B_POLICY=A|B|C G4B_SEED=20001 G4B_SECONDS=300 \
+#   G4B_POLICY=A|B|C G4B_PRESET=standard|half G4B_SEED=20001 G4B_SECONDS=300 \
 #   godot --headless --fixed-fps 60 --path . \
 #   --script res://tools/tests/reserve_natural.gd
 
@@ -20,13 +23,26 @@ const GRID: int = 40
 
 var _main = null
 var _policy: String = "A"
+var _preset_name: String = "standard"
 var _ticks: int = 0
 var _balance_samples: Array = []
 var _ball_samples: Array = []
+var _shot_samples: Array = []
+var _territory_samples: Array = []
 var _blasts: Array = []
-var _purchase_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
+var _add_events: Array = []
 var _add_ball_purchases: int = 0
 var _blast_purchases: int = 0
+var _first_affordable_add: Array = [-1.0, -1.0, -1.0, -1.0]
+var _first_add: Array = [-1.0, -1.0, -1.0, -1.0]
+var _first_affordable_blast: Array = [-1.0, -1.0, -1.0, -1.0]
+var _first_blast: Array = [-1.0, -1.0, -1.0, -1.0]
+var _add_block_counts: Array = [{}, {}, {}, {}]
+var _blast_block_counts: Array = [{}, {}, {}, {}]
+var _purchases_by_faction: Array = [
+	{"add": 0, "blast": 0}, {"add": 0, "blast": 0},
+	{"add": 0, "blast": 0}, {"add": 0, "blast": 0},
+]
 
 
 func _initialize() -> void:
@@ -39,6 +55,12 @@ func _run() -> void:
 		printerr("[G4B] G4B_POLICY must be A|B|C")
 		quit(2)
 		return
+	_preset_name = _env_string("G4B_PRESET", "standard").strip_edges().to_lower()
+	if not _preset_name in ["standard", "half"]:
+		printerr("[G4B] G4B_PRESET must be standard|half")
+		quit(2)
+		return
+	var preset: int = ReserveEconomy.PricePreset.HALF_PRICE if _preset_name == "half" else ReserveEconomy.PricePreset.STANDARD
 	var seed_value: int = _env_int("G4B_SEED", 20001)
 	var seconds: float = _env_float("G4B_SECONDS", 300.0)
 	GameConfig.reset_runtime_defaults()
@@ -52,13 +74,13 @@ func _run() -> void:
 	_main.selected_palette_name = "经典"
 	_main.selected_quality_name = GameConfig.QUALITY_MEDIUM
 	_main.selected_game_mode_name = GameConfig.GAME_MODE_BASIC
-	_main.selected_time_limit_minutes = 5
+	_main.selected_time_limit_minutes = maxi(5, int(ceil(seconds / 60.0)))
 	_main.selected_save_slot = 7
 	get_root().add_child(_main)
 	await process_frame
 	await process_frame
 
-	if not _main.start_reserve_lab(GRID):
+	if not _main.start_reserve_lab(GRID, preset):
 		printerr("[G4B] reserve lab failed to start")
 		quit(3)
 		return
@@ -66,6 +88,9 @@ func _run() -> void:
 		for faction_id in range(4):
 			_main._toggle_reserve_gate(faction_id)
 
+	var economy = _main.runtime.reserve_economy
+	var add_cost: int = economy.add_ball_cost()
+	var blast_cost: int = economy.lucky_blast_cost()
 	var initial_counts: Dictionary = _main.runtime.battlefield.count_cells_by_team()
 	var initial_health: Dictionary = _health_snapshot()
 	var initial_serial: int = int(_main.runtime.bullet_pool.next_spawn_serial)
@@ -76,18 +101,21 @@ func _run() -> void:
 			break
 		_ticks += 1
 		if _ticks % 6 == 0:
-			_script_purchases()
+			_script_purchases(add_cost, blast_cost)
 		if _ticks % 60 == 0:
 			_sample()
+		_track_purchased_balls()
 		_update_blast_retention()
 		if bool(_main.is_game_over):
 			break
 
 	_finalize_blast_retention()
 	var end_counts: Dictionary = _main.runtime.battlefield.count_cells_by_team()
-	var economy = _main.runtime.reserve_economy
 	var result: Dictionary = {
 		"policy": _policy,
+		"preset": _preset_name,
+		"add_cost": add_cost,
+		"blast_cost": blast_cost,
 		"seed": seed_value,
 		"requested_seconds": seconds,
 		"ticks": _ticks,
@@ -98,7 +126,7 @@ func _run() -> void:
 		"spawned": maxi(0, int(_main.runtime.bullet_pool.next_spawn_serial) - initial_serial),
 		"add_ball_purchases": _add_ball_purchases,
 		"blast_purchases": _blast_purchases,
-		"purchases_by_faction": _purchase_counts,
+		"purchases_by_faction": _purchases_by_faction,
 		"balances_end": _balance_array(economy),
 		"gate_states": _main.runtime.reserve_gates.duplicate(),
 		"territory_end": _counts_array(end_counts),
@@ -106,42 +134,76 @@ func _run() -> void:
 		"health_end": _counts_array(_health_snapshot()),
 		"health_delta": _delta_array(initial_health, _health_snapshot()),
 		"live_counts": _live_counts(),
+		"per_faction": _per_faction_report(),
+		"add_events": _add_events,
 		"balances_curve": _balance_samples,
 		"ball_curve": _ball_samples,
+		"shot_curve": _shot_samples,
+		"territory_curve": _territory_samples,
 		"blasts": _blasts,
 	}
-	var debug_end: Array = []
-	for faction_id in range(4):
-		var chamber = _main.runtime.chambers.get(faction_id)
-		debug_end.append({
-			"faction": faction_id,
-			"balance": economy.balance(faction_id) if economy != null else -1,
-			"balls": chamber.balls.size() if chamber != null and is_instance_valid(chamber) else -1,
-			"locked": bool(chamber.is_locked) if chamber != null and is_instance_valid(chamber) else false,
-			"damaged": bool(chamber.is_damaged) if chamber != null and is_instance_valid(chamber) else false,
-			"can_add": chamber.can_add_control_ball() if chamber != null and is_instance_valid(chamber) else false,
-		})
-	result["debug_end"] = debug_end
 	print("[G4B] " + JSON.stringify(result))
 	quit(0)
 
 
-func _script_purchases() -> void:
+func _script_purchases(add_cost: int, blast_cost: int) -> void:
 	if _main == null or not is_instance_valid(_main) or _main.runtime.reserve_economy == null:
 		return
+	var economy = _main.runtime.reserve_economy
+	var now: float = float(_main.game_elapsed_time)
 	if _policy == "B":
 		for faction_id in range(4):
+			var balance: int = economy.balance(faction_id)
+			if balance >= add_cost and float(_first_affordable_add[faction_id]) < 0.0:
+				_first_affordable_add[faction_id] = now
+			var block: String = _main._reserve_add_ball_block(faction_id)
+			if balance >= add_cost and block != "":
+				_add_block_counts[faction_id][block] = int(_add_block_counts[faction_id].get(block, 0)) + 1
+			var chamber = _main.runtime.chambers.get(faction_id)
+			var balls_before: int = chamber.balls.size() if chamber != null and is_instance_valid(chamber) else -1
+			var pending_before: int = int(chamber.pending_count) if chamber != null and is_instance_valid(chamber) else -1
+			var was_locked: bool = bool(chamber.is_locked) if chamber != null and is_instance_valid(chamber) else false
 			if _main._buy_add_ball(faction_id):
 				_add_ball_purchases += 1
-				_purchase_counts[faction_id] = int(_purchase_counts.get(faction_id, 0)) + 1
+				_purchases_by_faction[faction_id]["add"] = int(_purchases_by_faction[faction_id]["add"]) + 1
+				if float(_first_add[faction_id]) < 0.0:
+					_first_add[faction_id] = now
+				var event: Dictionary = {
+					"faction": faction_id,
+					"t": snappedf(now, 0.01),
+					"cost": add_cost,
+					"balance_before": balance,
+					"balls_before": balls_before,
+					"balls_after": balls_before + 1,
+					"pending_before": pending_before,
+					"locked": was_locked,
+					"ball_id": 0,
+					"start": [],
+					"moved": false,
+					"first_move_t": -1.0,
+					"unlocked_seen": not was_locked,
+				}
+				var new_ball = chamber.balls[chamber.balls.size() - 1] if chamber != null and is_instance_valid(chamber) else null
+				if new_ball != null and is_instance_valid(new_ball):
+					event["ball_id"] = int(new_ball.get_instance_id())
+					event["start"] = [snappedf(new_ball.position.x, 0.01), snappedf(new_ball.position.y, 0.01)]
+				_add_events.append(event)
 	elif _policy == "C":
 		var field = _main.runtime.battlefield
 		for faction_id in range(4):
-			var before: Array = field.owners.duplicate(true)
+			var balance: int = economy.balance(faction_id)
+			if balance >= blast_cost and float(_first_affordable_blast[faction_id]) < 0.0:
+				_first_affordable_blast[faction_id] = now
+			var block: String = _main._reserve_blast_block(faction_id)
+			if balance >= blast_cost and block != "":
+				_blast_block_counts[faction_id][block] = int(_blast_block_counts[faction_id].get(block, 0)) + 1
+			var before: Array = field.owners.duplicate(true) if balance >= blast_cost else []
 			var changed: int = _main._buy_lucky_blast(faction_id)
 			if changed > 0:
 				_blast_purchases += 1
-				_purchase_counts[faction_id] = int(_purchase_counts.get(faction_id, 0)) + 1
+				_purchases_by_faction[faction_id]["blast"] = int(_purchases_by_faction[faction_id]["blast"]) + 1
+				if float(_first_blast[faction_id]) < 0.0:
+					_first_blast[faction_id] = now
 				var cells: Array = []
 				for x in range(field.grid_size):
 					for y in range(field.grid_size):
@@ -149,12 +211,41 @@ func _script_purchases() -> void:
 							cells.append(Vector2i(x, y))
 				_blasts.append({
 					"faction": faction_id,
-					"t": snappedf(float(_main.game_elapsed_time), 0.01),
+					"t": snappedf(now, 0.01),
 					"changed": changed,
 					"cells": cells,
 					"retained_10": -1,
 					"retained_30": -1,
 				})
+
+
+func _track_purchased_balls() -> void:
+	if _main == null or not is_instance_valid(_main):
+		return
+	for event in _add_events:
+		if bool(event.get("moved", false)):
+			continue
+		var ball = instance_from_id(int(event.get("ball_id", 0)))
+		if ball == null or not is_instance_valid(ball):
+			continue
+		var start: Array = event.get("start", [])
+		if start.size() != 2:
+			continue
+		var start_pos: Vector2 = Vector2(float(start[0]), float(start[1]))
+		if ball.position.distance_to(start_pos) > 0.5:
+			event["moved"] = true
+			event["first_move_t"] = snappedf(float(_main.game_elapsed_time), 0.01)
+	for faction_id in range(4):
+		var chamber = _main.runtime.chambers.get(faction_id)
+		if chamber == null or not is_instance_valid(chamber):
+			continue
+		for event in _add_events:
+			if int(event.get("faction", -1)) != faction_id:
+				continue
+			if not bool(event.get("locked", false)):
+				continue
+			if not bool(event.get("unlocked_seen", false)) and not chamber.is_locked:
+				event["unlocked_seen"] = true
 
 
 func _update_blast_retention() -> void:
@@ -188,12 +279,66 @@ func _sample() -> void:
 	if _main == null or not is_instance_valid(_main) or _main.runtime.reserve_economy == null:
 		return
 	var economy = _main.runtime.reserve_economy
-	_balance_samples.append([snappedf(float(_main.game_elapsed_time), 0.01), _balance_array(economy)])
+	var now: float = snappedf(float(_main.game_elapsed_time), 0.01)
+	_balance_samples.append([now, _balance_array(economy)])
 	var balls: Array = []
+	var shots: Array = []
 	for faction_id in range(4):
 		var chamber = _main.runtime.chambers.get(faction_id)
 		balls.append(int(chamber.balls.size()) if chamber != null and is_instance_valid(chamber) else 0)
-	_ball_samples.append([snappedf(float(_main.game_elapsed_time), 0.01), balls])
+		var turret = _main.runtime.turrets.get(faction_id)
+		shots.append(int(turret.shots_fired_total) if turret != null and is_instance_valid(turret) else 0)
+	_ball_samples.append([now, balls])
+	_shot_samples.append([now, shots])
+	var counts: Dictionary = _main.runtime.battlefield.count_cells_by_team()
+	_territory_samples.append([now, _counts_array(counts)])
+
+
+func _per_faction_report() -> Array:
+	var out: Array = []
+	if _main == null or not is_instance_valid(_main) or _main.runtime.reserve_economy == null:
+		return out
+	var economy = _main.runtime.reserve_economy
+	for faction_id in range(4):
+		var chamber = _main.runtime.chambers.get(faction_id)
+		var turret = _main.runtime.turrets.get(faction_id)
+		var purchased: Array = []
+		var moved: int = 0
+		var unlocked: int = 0
+		for event in _add_events:
+			if int(event.get("faction", -1)) != faction_id:
+				continue
+			purchased.append({
+				"t": event.get("t", -1.0),
+				"locked": event.get("locked", false),
+				"moved": event.get("moved", false),
+				"first_move_t": event.get("first_move_t", -1.0),
+				"unlocked_seen": event.get("unlocked_seen", false),
+			})
+			if bool(event.get("moved", false)):
+				moved += 1
+			if bool(event.get("unlocked_seen", false)):
+				unlocked += 1
+		out.append({
+			"faction": faction_id,
+			"first_affordable_add_t": _first_affordable_add[faction_id],
+			"first_add_t": _first_add[faction_id],
+			"add_purchases": int(_purchases_by_faction[faction_id]["add"]),
+			"add_block_counts": _add_block_counts[faction_id].duplicate(),
+			"first_affordable_blast_t": _first_affordable_blast[faction_id],
+			"first_blast_t": _first_blast[faction_id],
+			"blast_purchases": int(_purchases_by_faction[faction_id]["blast"]),
+			"blast_block_counts": _blast_block_counts[faction_id].duplicate(),
+			"balance_end": economy.balance(faction_id),
+			"balls_end": chamber.balls.size() if chamber != null and is_instance_valid(chamber) else -1,
+			"locked_end": bool(chamber.is_locked) if chamber != null and is_instance_valid(chamber) else false,
+			"damaged_end": bool(chamber.is_damaged) if chamber != null and is_instance_valid(chamber) else false,
+			"shots_total": int(turret.shots_fired_total) if turret != null and is_instance_valid(turret) else -1,
+			"purchased_balls": purchased,
+			"purchased_balls_moved": moved,
+			"purchased_balls_unlocked_seen": unlocked,
+		})
+	return out
 
 
 func _balance_array(economy) -> Array:
