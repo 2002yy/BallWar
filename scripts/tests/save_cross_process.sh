@@ -90,12 +90,14 @@ fi
 echo "[xproc] save rc=$?"
 
 if [[ -n "${BALLWAR_FIXTURE_KIND:-}" ]]; then
-  if ! grep -q 'FIXTURE_APPLY' "$PAIR_DIR/save.log"; then
-    echo "[xproc] fixture requested but never applied"
+  FIX_TICK="${BALLWAR_FIXTURE_TICK:-0}"
+  SAVE_TICK=$(( ${SAVE_AT%.*} * 60 ))
+  if [[ "$FIX_TICK" -le "$SAVE_TICK" ]] && ! grep -q 'FIXTURE_APPLY' "$PAIR_DIR/save.log"; then
+    echo "[xproc] fixture requested before the save but never applied"
     tail -40 "$PAIR_DIR/save.log"
     exit 6
   fi
-  if grep -Eq 'FIXTURE_FAIL|fixture_failed|fixture .* never applied' "$PAIR_DIR/save.log"; then
+  if grep -Eq 'FIXTURE_FAIL|fixture_failed' "$PAIR_DIR/save.log"; then
     echo "[xproc] fixture target state failed"
     grep -E 'FIXTURE_FAIL|fixture_failed|FAIL' "$PAIR_DIR/save.log" | tail -20
     exit 6

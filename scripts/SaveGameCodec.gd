@@ -436,9 +436,10 @@ static func collect_bullet_states(bullet_container) -> Array:
 
 static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 	var mode: String = str(clean.get("entity_mode", "classic"))
-	if not mode in ["classic", "multi_turret", "fortress", "fortress_multi"]:
+	if not mode in ["classic", "multi_turret", "fortress", "fortress_multi", "facility_multi"]:
 		return {"ok": false, "error": "unknown entity mode"}
-	var wants_multi: bool = mode in ["multi_turret", "fortress_multi"]
+	var facility_mode: bool = mode == "facility_multi"
+	var wants_multi: bool = mode in ["multi_turret", "fortress_multi", "facility_multi"]
 	var wants_fortress: bool = mode in ["fortress", "fortress_multi"]
 	var has_fortress: bool = clean.has("fortress")
 	if wants_fortress != has_fortress:
@@ -449,13 +450,16 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 	var board_size: float = float(grid_size * cell_size)
 	var seen_ids: Dictionary = {}
 	var entity_faction: Dictionary = {}
+	var entity_destroyed: Dictionary = {}
 	var entity_positions: Array = []
 	if wants_multi:
+		var expected_entities: int = 6 if facility_mode else 8
 		var entities = clean.get("combat_entities", [])
-		if not entities is Array or entities.size() != 8:
+		if not entities is Array or entities.size() != expected_entities:
 			return {"ok": false, "error": "combat entity list size"}
 		var max_id: int = 0
 		var faction_counts: Array[int] = [0, 0, 0, 0]
+		var faction_has_live: Array[bool] = [false, false, false, false]
 		for row in entities:
 			if not row is Dictionary:
 				return {"ok": false, "error": "combat entity row"}
@@ -470,7 +474,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				return {"ok": false, "error": "duplicate combat entity id"}
 			seen_ids[entity_id] = true
 			max_id = maxi(max_id, int(entity_id))
-			if not faction_id is int or faction_id < 0 or faction_id > 3:
+			if not faction_id is int or faction_id < (-1 if facility_mode else 0) or faction_id > 3:
 				return {"ok": false, "error": "combat entity faction"}
 			if not position is Array or position.size() != 2 or not is_finite(float(position[0])) or not is_finite(float(position[1])):
 				return {"ok": false, "error": "combat entity position"}
@@ -486,19 +490,58 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				return {"ok": false, "error": "destroyed entity with health"}
 			if not destroyed and int(health) <= 0:
 				return {"ok": false, "error": "living entity with zero health"}
-			# Fixed eight-entity mode: IDs 1..4 are primaries and ID-faction is
-			# part of the contract, not an incidental saved value.
+			if facility_mode:
+				# G4-A state machine: neutral = full HP, alive, no queue;
+				# owned = may fire; destroyed = no queue.
+				var burst_remaining = row.get("turret_burst_remaining", 0)
+				var burst_total = row.get("turret_burst_total", 0)
+				var burst_locked = row.get("turret_burst_locked", false)
+				if not burst_remaining is int or int(burst_remaining) < 0 or int(burst_remaining) > GameConfig.get_max_pending_count():
+					return {"ok": false, "error": "facility burst remaining"}
+				if not burst_total is int or int(burst_total) < 0 or int(burst_total) > GameConfig.get_max_pending_count():
+					return {"ok": false, "error": "facility burst total"}
+				if not burst_locked is bool:
+					return {"ok": false, "error": "facility burst lock flag"}
+				if int(faction_id) == -1:
+					if destroyed or int(health) != int(max_health):
+						return {"ok": false, "error": "neutral facility must be alive at full health"}
+					if int(burst_remaining) != 0 or int(burst_total) != 0 or bool(burst_locked):
+						return {"ok": false, "error": "neutral facility must not have a fire queue"}
+				elif destroyed and int(burst_remaining) != 0:
+					return {"ok": false, "error": "destroyed facility must not keep a fire queue"}
+			# Fixed entity modes: IDs 1..4 are primaries and ID-faction is part of
+			# the contract, not an incidental saved value. facility_multi adds two
+			# fixed slots (5,6) whose owner may be neutral or any live faction.
 			if int(entity_id) <= 4 and int(faction_id) != int(entity_id) - 1:
 				return {"ok": false, "error": "primary entity faction mapping"}
+			if facility_mode and int(entity_id) > 6:
+				return {"ok": false, "error": "facility entity id"}
 			entity_faction[int(entity_id)] = int(faction_id)
-			faction_counts[int(faction_id)] += 1
+			entity_destroyed[int(entity_id)] = destroyed
+			if int(faction_id) < 0:
+				pass
+			else:
+				faction_counts[int(faction_id)] += 1
+				if not destroyed:
+					faction_has_live[int(faction_id)] = true
 			entity_positions.append([Vector2(float(position[0]), float(position[1])), int(faction_id), int(entity_id)])
-		for faction_id in range(4):
-			if faction_counts[faction_id] != 2:
-				return {"ok": false, "error": "faction entity count"}
-		for primary_id in range(1, 5):
-			if not seen_ids.has(primary_id):
-				return {"ok": false, "error": "missing primary entity"}
+		if facility_mode:
+			for faction_id in range(4):
+				if faction_counts[faction_id] < 1 or faction_counts[faction_id] > 3:
+					return {"ok": false, "error": "faction entity count"}
+			for primary_id in range(1, 5):
+				if not seen_ids.has(primary_id):
+					return {"ok": false, "error": "missing primary entity"}
+			for facility_id in range(5, 7):
+				if not seen_ids.has(facility_id):
+					return {"ok": false, "error": "missing facility entity"}
+		else:
+			for faction_id in range(4):
+				if faction_counts[faction_id] != 2:
+					return {"ok": false, "error": "faction entity count"}
+			for primary_id in range(1, 5):
+				if not seen_ids.has(primary_id):
+					return {"ok": false, "error": "missing primary entity"}
 		var next_id = clean.get("next_entity_id", max_id + 1)
 		if not next_id is int or next_id <= max_id or next_id > TurretRoster.MAX_ENTITY_ID + 1:
 			return {"ok": false, "error": "next entity id"}
@@ -509,6 +552,10 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 			var rep_id = reps.get(str(faction_id), null)
 			if not rep_id is int or not entity_faction.has(rep_id) or int(entity_faction[rep_id]) != faction_id:
 				return {"ok": false, "error": "representative faction mismatch"}
+			# facility_multi: a living faction must point at a living turret.
+			# A fully destroyed faction may keep its last (destroyed) representative.
+			if facility_mode and faction_has_live[faction_id] and bool(entity_destroyed.get(rep_id, true)):
+				return {"ok": false, "error": "representative must be live"}
 		for key in ["selected_next_turret", "last_dispatched_turret", "chamber_linked_turrets"]:
 			var raw = clean.get(key, {})
 			if not raw is Dictionary:

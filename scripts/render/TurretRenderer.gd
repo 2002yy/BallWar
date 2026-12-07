@@ -28,6 +28,7 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 static func _draw_mechanic(c: CanvasItem, s: Dictionary, r: float) -> void:
 	var color: Color = s.get("color", Color.WHITE)
 	var low: bool = ArtStyle.low_effect()
+	var neutral: bool = bool(s.get("neutral", false))
 
 	c.draw_circle(Vector2(2.8, 3.4), r * 1.05, Color(0.0, 0.0, 0.0, 0.34))
 	_draw_hit_flash(c, s, r)
@@ -39,7 +40,10 @@ static func _draw_mechanic(c: CanvasItem, s: Dictionary, r: float) -> void:
 	c.draw_polyline(_closed(outer), Color(0.0, 0.0, 0.0, 0.9), 1.6, true)
 
 	var inner: PackedVector2Array = _hexagon(r * 0.86, r * 0.16)
-	c.draw_colored_polygon(inner, ArtStyle.metal_mid().lerp(color, 0.22))
+	var inner_fill: Color = ArtStyle.metal_mid().lerp(color, 0.22)
+	if neutral:
+		inner_fill = Color(0.35, 0.40, 0.46).lerp(color, 0.30)
+	c.draw_colored_polygon(inner, inner_fill)
 	c.draw_polyline(_closed(inner), Color(ArtStyle.metal_light(), 0.55), 1.2, true)
 
 	# Plate seams: short radial cuts from the inner hexagon edge inward.
@@ -56,10 +60,15 @@ static func _draw_mechanic(c: CanvasItem, s: Dictionary, r: float) -> void:
 		c.draw_circle(p, 1.9, ArtStyle.metal_light())
 		c.draw_circle(p + Vector2(0.5, 0.6), 1.0, Color(0.0, 0.0, 0.0, 0.65))
 
-	# Faction energy clamps: two arcs, not a full ring, so it reads as hardware.
-	if not low:
-		c.draw_arc(Vector2.ZERO, r * 1.02, -0.55, 0.55, 12, Color(color, 0.85), 2.2, true)
-		c.draw_arc(Vector2.ZERO, r * 1.02, PI - 0.55, PI + 0.55, 12, Color(color, 0.55), 2.0, true)
+	if neutral:
+		# Dashed outer ring reads as "unclaimed" at a glance and stays visible in
+		# the low-effects profile (no gradients, no faction clamp arcs).
+		_draw_neutral_ring(c, r * 1.16)
+	else:
+		# Faction energy clamps: two arcs, not a full ring, so it reads as hardware.
+		if not low:
+			c.draw_arc(Vector2.ZERO, r * 1.02, -0.55, 0.55, 12, Color(color, 0.85), 2.2, true)
+			c.draw_arc(Vector2.ZERO, r * 1.02, PI - 0.55, PI + 0.55, 12, Color(color, 0.55), 2.0, true)
 
 	# Core housing and lens.
 	var charge: float = clampf(float(s.get("burst_ratio", 0.0)), 0.0, 1.0)
@@ -130,6 +139,14 @@ static func _draw_muzzle_flash(c: CanvasItem, color: Color, r: float, low: bool,
 	c.draw_line(muzzle, muzzle + Vector2(r * (0.34 + 0.3 * f), r * 0.22), Color(1.0, 0.92, 0.70, 0.7 * f), 2.0, true)
 
 
+static func _draw_neutral_ring(c: CanvasItem, radius: float) -> void:
+	# Dashed ring: a shape no faction turret uses, visible in both effect profiles.
+	var segments: int = 8
+	for i in segments:
+		var a0: float = TAU * float(i) / float(segments)
+		c.draw_arc(Vector2.ZERO, radius, a0, a0 + 0.26, 8, Color(0.90, 0.95, 1.0, 0.88), 2.4, true)
+
+
 static func _hexagon(radius: float, rotation_offset: float) -> PackedVector2Array:
 	var pts: PackedVector2Array = PackedVector2Array()
 	for i in 6:
@@ -149,6 +166,7 @@ static func _closed(points: PackedVector2Array) -> PackedVector2Array:
 static func _draw_pinball(c: CanvasItem, s: Dictionary, r: float) -> void:
 	var color: Color = s.get("color", Color.WHITE)
 	var low: bool = ArtStyle.low_effect()
+	var neutral: bool = bool(s.get("neutral", false))
 
 	c.draw_circle(Vector2(3.0, 3.6), r * 1.04, Color(0.0, 0.0, 0.0, 0.26))
 	_draw_hit_flash(c, s, r)
@@ -170,6 +188,9 @@ static func _draw_pinball(c: CanvasItem, s: Dictionary, r: float) -> void:
 	if not low:
 		c.draw_circle(Vector2(-r * 0.34, -r * 0.40), r * 0.22, Color(1.0, 1.0, 1.0, 0.92))
 		c.draw_circle(Vector2(-r * 0.28, -r * 0.33), r * 0.10, Color(1.0, 1.0, 1.0, 1.0))
+
+	if neutral:
+		_draw_neutral_ring(c, r * 1.16)
 
 	_draw_pinball_barrel(c, color, r, low)
 

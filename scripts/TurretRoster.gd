@@ -88,6 +88,16 @@ func can_claim_neutral(turret_id: int, faction_id: int) -> bool:
 	return faction_id >= 0 and faction_id <= 3 and _valid_entity(turret) and not turret.get("is_destroyed") and turret.get("faction_id") == NEUTRAL_FACTION and not live_ids(faction_id).is_empty()
 
 
+# Ownership change transaction. Membership is derived from turret.faction_id, so
+# this is the only mutation needed: no faction index to keep in sync.
+func claim_neutral(turret_id: int, faction_id: int) -> bool:
+	if not can_claim_neutral(turret_id, faction_id):
+		return false
+	var turret: Node = entity(turret_id)
+	turret.faction_id = faction_id
+	return true
+
+
 func restore_bindings(bindings: Array, restored_next_id: int) -> bool:
 	# Runtime binding API, NOT a serialized save format. Caller reconstructs nodes
 	# first and supplies validated entity IDs; all rows checked before replacement.

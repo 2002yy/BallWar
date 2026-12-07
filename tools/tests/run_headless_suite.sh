@@ -168,6 +168,7 @@ DEFAULT_RUNNERS=(
 	RestorePlanTestRunner
 	RestoreLifecycleTestRunner
 	MultiEntitySaveTestRunner
+	FacilityTurretTestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner

@@ -133,8 +133,8 @@ func _run() -> void:
 	_fixture_target_hp = clampi(_env_int("BALLWAR_FIXTURE_HP", 0), 0, 3)
 	_save_when = _env_string("BALLWAR_SAVE_WHEN", "").strip_edges().to_lower()
 	_save_min_at = _env_float("BALLWAR_SAVE_MIN_AT", 0.0)
-	if not ["classic", "multi", "fortress", "fortress_multi"].has(_entity_mode):
-		printerr("[Probe] BALLWAR_ENTITY_MODE must be classic|multi|fortress|fortress_multi")
+	if not ["classic", "multi", "fortress", "fortress_multi", "facility"].has(_entity_mode):
+		printerr("[Probe] BALLWAR_ENTITY_MODE must be classic|multi|fortress|fortress_multi|facility")
 		quit(2)
 		return
 	if not ["", "natural"].has(_save_when):
@@ -335,6 +335,9 @@ func _start_probe_match() -> void:
 				printerr("[Probe] fortress_multi multi lab failed to start")
 			elif not _attach_probe_fortress():
 				printerr("[Probe] fortress_multi terrain failed to attach")
+		"facility":
+			if not _main.start_facility_lab(GRID_SIZE, "lr"):
+				printerr("[Probe] facility lab failed to start")
 		_:
 			_main._start_game(GRID_SIZE, true, false)
 
@@ -377,6 +380,33 @@ func _apply_fixture() -> void:
 				pending += int(chamber.pending_count)
 		_fixture_ok = queued > 0 or pending > 0 or _active_bullet_count() > 0
 		_fixture_detail = "queued=%d pending=%d bullets=%d" % [queued, pending, _active_bullet_count()]
+		return
+
+	if _fixture_kind == "facility_claim":
+		# Production spawn path: the bullet is created after this tick's pool
+		# step, so it starts moving on the next tick (spawn_frame skip), exactly
+		# like a real shot. No test-only spawn_frame rewrite.
+		var target = null
+		var target_id: int = 0
+		for entity_id in _main.runtime.combat_turrets:
+			var turret = _main.runtime.combat_turrets[entity_id]
+			if turret != null and is_instance_valid(turret) and turret.facility and turret.is_neutral():
+				target = turret
+				target_id = int(entity_id)
+				break
+		if target == null:
+			_fixture_ok = false
+			_fixture_detail = "no neutral facility"
+			return
+		var pool = _main.runtime.bullet_pool
+		var bullet = pool.spawn_bullet(GameConfig.Faction.BLUE, target.global_position, Vector2.RIGHT,
+			_main.runtime.battlefield, _main.runtime.combat_turrets)
+		# Force the first hit check; otherwise the bullet may capture the anchor
+		# cell and despawn before the randomized 0-55 ms check expires. Movement
+		# still follows the production spawn_frame skip (no early advance).
+		bullet.turret_hit_check_timer = 0.0
+		_fixture_ok = true
+		_fixture_detail = "facility=%d" % target_id
 		return
 
 	if _fixture_kind == "route":
@@ -500,6 +530,15 @@ func _verify_fixture_target() -> bool:
 	if not _fixture_ok:
 		print("[Probe] FIXTURE_FAIL kind=%s detail=%s" % [_fixture_kind, _fixture_detail])
 		return false
+	if _fixture_kind == "facility_claim" and _fixture_applied:
+		var claimed: bool = false
+		for entity_id in _main.runtime.combat_turrets:
+			var facility_turret = _main.runtime.combat_turrets[entity_id]
+			if facility_turret != null and is_instance_valid(facility_turret) and facility_turret.facility and not facility_turret.is_neutral():
+				claimed = true
+		if not claimed:
+			print("[Probe] FIXTURE_FAIL facility_claim did not claim")
+			return false
 	var terrain = _main.runtime.battlefield.fortress if _main.runtime.battlefield != null else null
 	if _fixture_kind == "multi":
 		if terrain == null or int(terrain.wall_hp(_fixture_wall)) != 0:
@@ -612,7 +651,7 @@ func _capture_loop(max_ticks: int) -> void:
 					cold_pool.expired_bullets_total,
 				])
 		_tick += 1
-		if not _resumed and _fixture_tick > 0 and _tick == _fixture_tick:
+		if _fixture_tick > 0 and _tick == _fixture_tick and (not _resumed or _fixture_kind == "facility_claim"):
 			_apply_fixture()
 			_fixture_applied = true
 			print("[Probe] FIXTURE_APPLY kind=%s tick=%d ok=%s detail=%s" % [
@@ -1128,6 +1167,9 @@ func _assert_config() -> bool:
 	if _entity_mode in ["multi", "fortress_multi"]:
 		if _main.runtime.combat_turrets.size() != 8:
 			failures.append("combat_turrets=%d want=8" % _main.runtime.combat_turrets.size())
+	elif _entity_mode == "facility":
+		if _main.runtime.combat_turrets.size() != 6:
+			failures.append("facility combat_turrets=%d want=6" % _main.runtime.combat_turrets.size())
 	elif not _main.runtime.combat_turrets.is_empty():
 		failures.append("classic/fortress has combat_turrets=%d" % _main.runtime.combat_turrets.size())
 	if _entity_mode in ["fortress", "fortress_multi"]:
@@ -1313,6 +1355,15 @@ func _print_summary() -> void:
 	print("  first_event_start= %s" % _tick_text(_first_event_start_tick))
 	print("  first_event_apply= %s" % _tick_text(_first_event_apply_tick))
 	print("  lead_changes     = %d" % _lead_changes)
+	if _entity_mode == "facility" and _main != null and is_instance_valid(_main) and _main.runtime != null:
+		var facility_state: Array = []
+		for entity_id in _main.runtime.combat_turrets:
+			var facility_turret = _main.runtime.combat_turrets[entity_id]
+			if facility_turret != null and is_instance_valid(facility_turret) and facility_turret.facility:
+				facility_state.append("%d:faction=%d:hp=%d" % [
+					int(entity_id), int(facility_turret.faction_id), int(facility_turret.health)
+				])
+		print("  facilities       = %s" % str(facility_state))
 	# Perf is reported separately and never feeds the simulation digest.
 	print("[Probe] ---- clocks (perf, not state) ----")
 	print("  process_calls    = %d" % _probe.process_calls)

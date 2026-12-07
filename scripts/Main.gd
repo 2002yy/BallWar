@@ -612,6 +612,131 @@ func start_multi_turret_lab(grid_size: int) -> bool:
 	return true
 
 
+# G4-A: four primaries plus two claimable neutral facilities (six entities).
+# The facility is a normal turret with faction -1: full HP, no firing, no ammo.
+# It reuses the entity view, volley routing and save path of the eight-turret lab.
+const FACILITY_LAYOUT_IDS: Array = ["lr", "tb"]
+
+func start_facility_lab(grid_size: int, layout: String = "lr") -> bool:
+	if not OS.is_debug_build() or not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
+		return false
+	if not layout in FACILITY_LAYOUT_IDS:
+		layout = "lr"
+	_start_game(grid_size, true, false, LAB_TIME_LIMIT_SECONDS)
+	if runtime.battlefield == null or runtime.bullet_pool == null or runtime.turret_roster == null:
+		return false
+	runtime.multi_turret_lab = true
+	runtime.facility_lab = true
+	for faction_id in range(4):
+		var primary: Turret = runtime.turrets[faction_id]
+		primary.show_lab_aim = true
+		primary.queue_redraw()
+		var entity_id: int = runtime.turret_roster.id_of(primary)
+		runtime.combat_turrets[entity_id] = primary
+		_bind_multi_turret_signals(primary, false)
+	var cell_size: float = float(runtime.battlefield.cell_size)
+	for point in _facility_points(grid_size, layout):
+		if not _create_facility_turret(point * cell_size):
+			return false
+	for turret in runtime.combat_turrets.values():
+		turret.set_all_turrets(runtime.combat_turrets)
+	runtime.bullet_pool.set_tracked_turrets(runtime.combat_turrets)
+	_install_lab_route_switchers()
+	_show_center_banner(
+		"中立炮塔 · %s" % layout,
+		"首发命中占领；设施加入阵营轮转，火力总量不变",
+		Color(0.62, 0.70, 0.78),
+		true
+	)
+	return true
+
+
+# Facilities sit exactly on the front line, not inside a faction's quadrant and
+# not on the outer rim. A cell-centre facility gives its host faction a home
+# advantage (A3 measured a 3/3 first-claim bias); the border position is
+# equidistant from both adjacent factions. "lr" and "tb" are 180-degree
+# symmetric, so the two pairs of adjacent factions each get one facility.
+func _facility_points(grid_size: int, layout: String) -> Array:
+	var g: float = float(grid_size)
+	var q: float = g * 0.25 + 0.5
+	var r: float = g - q
+	var h: float = g * 0.5
+	var h2: float = g - h
+	if layout == "tb":
+		return [Vector2(h, q), Vector2(h2, r)]
+	return [Vector2(q, h), Vector2(r, h2)]
+
+
+func _create_facility_turret(local_position: Vector2) -> bool:
+	var field = runtime.battlefield
+	if field == null or not is_instance_valid(field):
+		return false
+	var map_size: float = float(field.grid_size * field.cell_size)
+	if local_position.x < 0.0 or local_position.y < 0.0 or local_position.x > map_size or local_position.y > map_size:
+		return false
+	var turret := Turret.new()
+	turret.facility = true
+	turret.setup(Turret.NEUTRAL_FACTION, field.to_global(local_position), field, runtime.bullet_pool)
+	var entity_id: int = runtime.turret_roster.register(turret)
+	if entity_id <= 0:
+		turret.free()
+		return false
+	# Bind the deterministic sweep stream BEFORE add_child: _ready() draws
+	# sweep_phase from it. A facility keeps this stream across capture.
+	turret.sweep_random = runtime.match_random.get_extra_turret_stream(entity_id)
+	turret.name = "FacilityTurret_%d" % entity_id
+	turret.show_lab_aim = true
+	turret.max_health = GameConfig.get_turret_max_health(field.grid_size)
+	turret.health = turret.max_health
+	runtime.combat_turrets[entity_id] = turret
+	turret.set_all_turrets(runtime.combat_turrets)
+	_bind_facility_claim(turret)
+	_bind_multi_turret_signals(turret, true)
+	board_root.add_child(turret)
+	return true
+
+
+# Shared by new and restored facilities. Creation and restore must produce the
+# same behaviour, otherwise a restored neutral facility looks correct but can
+# never be claimed (the signal has no receiver).
+func _bind_facility_claim(turret: Turret) -> void:
+	var claim_cb: Callable = Callable(self, "_on_neutral_claim_requested")
+	if not turret.neutral_claim_requested.is_connected(claim_cb):
+		turret.neutral_claim_requested.connect(claim_cb)
+
+
+# Claim transaction: eligibility -> ownership -> aim/guard/stream -> one anchor
+# cell -> UI. The bullet that asked for the claim is not consumed; the cell it
+# settles into afterwards is still resolved by the normal bullet path.
+func _on_neutral_claim_requested(turret, faction_id: int) -> void:
+	if is_game_over or _restore_barrier_active:
+		return
+	if turret == null or not is_instance_valid(turret):
+		return
+	var roster: TurretRoster = runtime.turret_roster
+	if roster == null:
+		return
+	var entity_id: int = roster.id_of(turret)
+	if entity_id <= 0 or not roster.claim_neutral(entity_id, faction_id):
+		return
+	turret.apply_capture(faction_id, int(runtime.bullet_pool.sim_tick()))
+	# The facility keeps its own scan stream; only the firing stream follows the
+	# new owner. get_stream() does not draw, so the claim consumes no RNG.
+	turret.projectile_random = runtime.match_random.get_stream(MatchRandom.Stream.PROJECTILE, faction_id)
+	var field = runtime.battlefield
+	var cell: Vector2i = field.world_to_cell(turret.global_position)
+	if field.is_inside(cell) and int(field.owners[cell.x][cell.y]) != faction_id:
+		field.apply_bullet(cell, faction_id)
+	_refresh_lab_route(faction_id)
+	_refresh_add_ball_button(faction_id)
+	_show_center_banner(
+		"%s夺取中立炮塔" % GameConfig.faction_name(faction_id),
+		"设施加入本阵营轮转；本批火力不变",
+		GameConfig.faction_color(faction_id),
+		true
+	)
+
+
 # G2-C minimal fortress match. Separate layers by construction: FortressTerrain
 # owns collision/HP only, Battlefield owners and owner_counts are untouched, and
 # the win denominator stays grid_size * grid_size.
@@ -701,11 +826,23 @@ func _switch_next_turret(faction_id: int) -> void:
 	if not runtime.multi_turret_lab or is_game_over or is_simulation_frozen():
 		return
 	var targets: Array[int] = runtime.turret_roster.live_ids(faction_id)
-	if targets.size() != 2:
+	if targets.size() < 2:
 		return
 	var current: int = runtime.turret_roster.id_of(_next_lab_turret(faction_id))
-	runtime.selected_next_turret[faction_id] = targets[1] if current == targets[0] else targets[0]
+	var index: int = targets.find(current)
+	if index < 0:
+		index = 0
+	runtime.selected_next_turret[faction_id] = targets[(index + 1) % targets.size()]
 	_refresh_lab_route(faction_id)
+
+
+func _lab_turret_role(turret: Turret, faction_id: int) -> String:
+	if turret == null or not is_instance_valid(turret):
+		return "无"
+	if turret.facility:
+		return "设施"
+	var primary: Turret = runtime.turret_roster.entity(faction_id + 1)
+	return "主炮" if turret == primary else "副炮"
 
 
 func _refresh_lab_route(faction_id: int) -> void:
@@ -722,9 +859,8 @@ func _refresh_lab_route(faction_id: int) -> void:
 	if count == 0:
 		label.text = "已淘汰"
 		return
-	var primary: Turret = runtime.turret_roster.entity(faction_id + 1)
-	var role := "主炮" if next == primary else "副炮"
-	label.text = ("下批：%s · 点此切换" if count == 2 else "%s独守") % role
+	var role: String = _lab_turret_role(next, faction_id)
+	label.text = ("下批：%s · 点此切换" if count > 1 else "%s独守") % role
 
 
 func _create_control_chambers() -> void:
@@ -881,6 +1017,11 @@ func _on_turret_burst_lock_changed(faction_id, locked, source: Turret = null) ->
 	_refresh_add_ball_button(faction_id)
 
 func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
+	# A neutral facility can be destroyed only through a state that should not
+	# occur in v1 (no re-claim, no neutral damage). Keep the handler safe anyway:
+	# there is no chamber or representative to update for faction -1.
+	if faction_id < 0:
+		return
 	var eliminated: bool = runtime.turret_roster == null or runtime.turret_roster.live_ids(faction_id).is_empty()
 	if runtime.chambers.has(faction_id):
 		var chamber: ControlChamber = runtime.chambers[faction_id]
@@ -1316,6 +1457,7 @@ func _save_game_progress() -> Dictionary:
 	var extra_state: Dictionary = {
 		"multi_turret_lab": runtime.multi_turret_lab,
 		"fortress_lab": runtime.fortress_lab,
+		"facility_lab": runtime.facility_lab,
 		"combat_turrets": runtime.combat_turrets,
 		"turret_roster": runtime.turret_roster,
 		"representative_turrets": runtime.turrets,
@@ -1395,7 +1537,7 @@ func _continue_saved_game() -> void:
 
 func _restore_extra_entities(data: Dictionary) -> bool:
 	var mode: String = str(data.get("entity_mode", "classic"))
-	var wants_multi: bool = mode in ["multi_turret", "fortress_multi"]
+	var wants_multi: bool = mode in ["multi_turret", "fortress_multi", "facility_multi"]
 	var wants_fortress: bool = mode in ["fortress", "fortress_multi"]
 	if wants_multi and not _restore_combat_entities(data):
 		return false
@@ -1448,11 +1590,13 @@ func _restore_fortress(data: Dictionary) -> bool:
 
 
 func _restore_combat_entities(data: Dictionary) -> bool:
+	var facility_mode: bool = str(data.get("entity_mode", "")) == "facility_multi"
 	var rows = data.get("combat_entities", [])
-	if not rows is Array or rows.size() != 8:
+	var expected_rows: int = 6 if facility_mode else 8
+	if not rows is Array or rows.size() != expected_rows:
 		return false
 	# Validate the whole row set before touching the freshly built match. A
-	# partial restore must never leave eight-entity state half applied.
+	# partial restore must never leave entity state half applied.
 	var normalized: Array = []
 	var seen_ids: Dictionary = {}
 	var faction_counts: Array[int] = [0, 0, 0, 0]
@@ -1465,19 +1609,31 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 		var raw_position = row.get("position", [])
 		if entity_id <= 0 or entity_id > TurretRoster.MAX_ENTITY_ID or seen_ids.has(entity_id):
 			return false
-		if faction_id < 0 or faction_id > 3:
+		if faction_id < (-1 if facility_mode else 0) or faction_id > 3:
 			return false
 		if not raw_position is Array or raw_position.size() != 2:
 			return false
 		var local_position := Vector2(float(raw_position[0]), float(raw_position[1]))
 		if not local_position.is_finite():
 			return false
-		# Fixed eight-entity contract: IDs 1..4 are the classic primaries and
-		# keep their faction. Extras are IDs >4 and never reuse a primary slot.
+		# IDs 1..4 are the classic primaries and keep their faction. Extra slots
+		# never reuse a primary slot; facility_multi fixes them at 5 and 6.
 		if entity_id <= 4 and faction_id != entity_id - 1:
 			return false
+		if facility_mode and entity_id > 4:
+			var row_destroyed: bool = bool(row.get("turret_destroyed", false))
+			var row_health: int = int(row.get("turret_health", -1))
+			var row_max: int = int(row.get("max_health", -1))
+			var row_burst: int = int(row.get("turret_burst_remaining", 0))
+			if faction_id == -1 and (row_destroyed or row_max <= 0 or row_health != row_max or row_burst != 0):
+				return false
+			if faction_id >= 0 and row_destroyed and row_burst != 0:
+				return false
+		if facility_mode and entity_id > 6:
+			return false
 		seen_ids[entity_id] = true
-		faction_counts[faction_id] += 1
+		if faction_id >= 0:
+			faction_counts[faction_id] += 1
 		max_id = maxi(max_id, entity_id)
 		normalized.append({
 			"row": row,
@@ -1485,9 +1641,17 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 			"faction": faction_id,
 			"position": local_position,
 		})
-	for count in faction_counts:
-		if count != 2:
-			return false
+	if facility_mode:
+		for count in faction_counts:
+			if count < 1 or count > 3:
+				return false
+		for facility_id in range(5, 7):
+			if not seen_ids.has(facility_id):
+				return false
+	else:
+		for count in faction_counts:
+			if count != 2:
+				return false
 	for primary_id in range(1, 5):
 		if not seen_ids.has(primary_id):
 			return false
@@ -1509,6 +1673,7 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 				turret = candidate
 		if turret == null:
 			turret = Turret.new()
+			turret.facility = facility_mode and entity_id > 4
 			turret.setup(faction_id, runtime.battlefield.to_global(local_position), runtime.battlefield, runtime.bullet_pool)
 			turret.name = "RestoredTurret_%d" % entity_id
 			turret.show_lab_aim = true
@@ -1517,7 +1682,8 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 					turret.sweep_random = runtime.match_random.get_extra_turret_stream(entity_id)
 				else:
 					turret.sweep_random = runtime.match_random.get_stream(MatchRandom.Stream.TURRET, faction_id)
-				turret.projectile_random = runtime.match_random.get_stream(MatchRandom.Stream.PROJECTILE, faction_id)
+				if faction_id >= 0:
+					turret.projectile_random = runtime.match_random.get_stream(MatchRandom.Stream.PROJECTILE, faction_id)
 			board_root.add_child(turret)
 			_bind_multi_turret_signals(turret, true)
 		else:
@@ -1526,17 +1692,25 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 			_bind_multi_turret_signals(turret, false)
 		turret.max_health = maxi(1, int(item["row"].get("max_health", turret.max_health)))
 		turret.restore_from_state(item["row"])
+		if turret.facility:
+			_bind_facility_claim(turret)
 		combat[entity_id] = turret
 		bindings.append({"id": entity_id, "turret": turret})
 	if not runtime.turret_roster.restore_bindings(bindings, next_entity_id):
 		return false
 	runtime.combat_turrets = combat
 	runtime.multi_turret_lab = true
+	runtime.facility_lab = facility_mode
 	var reps: Dictionary = data.get("representative_entity_ids", {})
 	for faction_id in range(4):
 		var rep_id: int = int(reps.get(str(faction_id), 0))
 		var representative = combat.get(rep_id)
 		if representative == null or int(representative.faction_id) != faction_id:
+			return false
+		# A living faction must point at a living turret; a fully destroyed
+		# faction keeps its last (destroyed) representative record.
+		var live_ids: Array[int] = runtime.turret_roster.live_ids(faction_id)
+		if facility_mode and not live_ids.is_empty() and bool(representative.is_destroyed):
 			return false
 		runtime.turrets[faction_id] = representative
 	for turret in combat.values():

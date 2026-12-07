@@ -85,6 +85,7 @@ jobs:
               RestorePlanTestRunner.gd
               RestoreLifecycleTestRunner.gd
               MultiEntitySaveTestRunner.gd
+              FacilityTurretTestRunner.gd
               IntegrationTestRunner.gd
               LayoutSanityTestRunner.gd
               SettingsAndResultTestRunner.gd
