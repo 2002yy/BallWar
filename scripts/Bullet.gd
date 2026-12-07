@@ -348,15 +348,22 @@ func _update_visual_trace(delta: float) -> void:
 func _try_hit_enemy_turret() -> bool:
 	# The dictionary key identifies a target slot, not its allegiance.
 	# Keep caller insertion order (classic targeting precedence is unchanged).
+	var tick: int = -1
+	if pool != null and is_instance_valid(pool) and pool.has_method("sim_tick"):
+		tick = int(pool.sim_tick())
 	for target_id in target_turrets:
 		var turret = target_turrets[target_id]
 		if not is_instance_valid(turret) or turret.is_destroyed:
 			continue
-		# Neutral structures are not combat targets until capture is implemented.
-		if turret.faction_id == faction_id or turret.faction_id < 0:
+		if turret.faction_id == faction_id:
 			continue
 		var hit_radius_sq: float = GameConfig.TURRET_HIT_RADIUS * GameConfig.TURRET_HIT_RADIUS
 		if global_position.distance_squared_to(turret.global_position) <= hit_radius_sq:
+			# Neutral facilities ask the owner to claim; the bullet is not consumed
+			# by that request. Owned turrets consume the hit (with tick-local claim
+			# protection) and take damage normally.
+			if turret.has_method("receive_projectile_hit"):
+				return bool(turret.receive_projectile_hit(faction_id, GameConfig.BULLET_DAMAGE, tick))
 			turret.take_damage(GameConfig.BULLET_DAMAGE)
 			return true
 	return false

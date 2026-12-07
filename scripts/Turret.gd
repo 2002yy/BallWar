@@ -10,8 +10,23 @@ signal destroyed(faction_id)
 signal damaged(faction_id, amount)
 signal burst_lock_changed(faction_id, locked)
 signal burst_progress(faction_id, remaining)
+# G4-A: a neutral facility asks the owner (Main) to run the claim transaction.
+# Turret never changes ownership on its own; Bullet never mutates the world.
+signal neutral_claim_requested(turret, attacker)
+
+# Must match TurretRoster.NEUTRAL_FACTION. Kept here so Turret does not have to
+# depend on the roster class just to compare a faction id.
+const NEUTRAL_FACTION: int = -1
 
 var faction_id: int = GameConfig.Faction.BLUE
+# A facility is a neutral/claimable combat entity. It uses the normal turret
+# model and HP; the flag only drives aim, presentation and save-mode checks.
+var facility: bool = false
+# Tick-local claim protection. A facility claimed at tick T ignores damage at T
+# and takes damage normally from T+1. Transient: never saved.
+var claim_guard_tick: int = -1
+# Telemetry only (not saved, not in the simulation hash).
+var shots_fired_total: int = 0
 var battlefield
 var bullet_container
 var all_turrets = {}
@@ -59,7 +74,7 @@ func set_all_turrets(turret_map: Dictionary) -> void:
 	all_turrets = turret_map
 
 func _ready() -> void:
-	center_angle = _inward_center_angle()
+	center_angle = _facility_aim_angle() if facility else _inward_center_angle()
 	sweep_phase = sweep_random.randf_range(0.0, TAU)
 	rotation = center_angle
 	z_index = 15
@@ -120,6 +135,51 @@ func _inward_center_angle() -> float:
 			return PI * 1.25
 		_:
 			return 0.0
+
+
+# Facilities are placed on the front line, not at the geometric centre, so the
+# faction-corner angle would point off the board. Aim at the map centre instead;
+# the result depends only on position, so it is deterministic across restore.
+func _facility_aim_angle() -> float:
+	if battlefield == null:
+		return center_angle
+	var map_size: float = float(battlefield.grid_size * battlefield.cell_size)
+	var center_world: Vector2 = battlefield.to_global(Vector2.ONE * map_size * 0.5)
+	var offset: Vector2 = center_world - global_position
+	if offset.length_squared() <= 0.0001:
+		return center_angle
+	return offset.angle()
+
+
+func is_neutral() -> bool:
+	return faction_id == NEUTRAL_FACTION
+
+
+# Single hit entry point for projectiles. Returns true when the bullet is
+# consumed by the hit.
+#   neutral facility -> ask for a claim, do NOT consume the bullet
+#   claimed this tick -> consume the bullet, skip HP loss (claim protection)
+#   owned turret      -> consume the bullet, apply damage
+func receive_projectile_hit(attacker: int, damage: int, tick: int) -> bool:
+	if is_neutral():
+		neutral_claim_requested.emit(self, attacker)
+		return false
+	if tick >= 0 and claim_guard_tick == tick:
+		return true
+	take_damage(damage)
+	return true
+
+
+# Runs only after the roster accepted the claim. Ownership, aim and the tick
+# guard change here; the caller owns the anchor cell, UI and randomness bindings.
+func apply_capture(new_faction_id: int, tick: int) -> void:
+	faction_id = new_faction_id
+	center_angle = _facility_aim_angle()
+	rotation = center_angle
+	claim_guard_tick = tick
+	# A neutral facility never fired, so there is no queue to cancel. Keep the
+	# sweep phase as-is: claiming must not reset the scan random state.
+	queue_redraw()
 
 func fire_burst(count: int) -> void:
 	if is_destroyed:
@@ -263,6 +323,7 @@ func _spawn_bullet() -> void:
 		var bullet = Bullet.new()
 		bullet.setup(faction_id, spawn_position, shot_direction, battlefield, all_turrets, projectile_random)
 		bullet_container.add_child(bullet)
+	shots_fired_total += 1
 
 func _current_burst_shot_angle() -> float:
 	# v1.9.6 修正：
@@ -310,7 +371,8 @@ func _destroy() -> void:
 	queue_redraw()
 
 func _draw() -> void:
-	var color: Color = GameConfig.faction_color(faction_id)
+	var neutral: bool = is_neutral()
+	var color: Color = Color(0.62, 0.70, 0.78) if neutral else GameConfig.faction_color(faction_id)
 	if is_destroyed:
 		color = Color(0.28, 0.28, 0.28)
 	TurretRendererScript.draw(self, {
@@ -318,6 +380,7 @@ func _draw() -> void:
 		"radius": GameConfig.TURRET_RADIUS,
 		"health_ratio": float(health) / float(maxi(1, max_health)),
 		"destroyed": is_destroyed,
+		"neutral": neutral,
 		"damage_flash": damage_flash,
 		"destroy_time": destroy_anim_time,
 		"muzzle_flash": muzzle_flash,

@@ -239,6 +239,13 @@ func prune_invalid_bullets() -> void:
 func get_active_count() -> int:
 	return active_bullets.size()
 
+
+# Monotonic tick id used by tick-local rules (facility claim protection).
+# Controlled matches advance by step_calls; self-stepping bullets fall back to
+# the engine physics frame. Tests that step manually still get distinct ticks.
+func sim_tick() -> int:
+	return int(step_calls) if controlled_mode else Engine.get_physics_frames()
+
 func get_peak_active_count() -> int:
 	return peak_active_count
 
