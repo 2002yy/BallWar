@@ -23,8 +23,11 @@ func _run() -> void:
 	print("[MultiEntitySaveTest] entity IDs, wall HP, routing and classic payloads")
 	await _test_roundtrip(t)
 	await _test_lifecycle_roundtrip(t)
+	await _test_facility_roundtrip(t)
 	await _test_restore_abort(t)
 	_test_payload_shape(t)
+	_test_facility_payload(t)
+	_test_facility_rejections(t)
 	_test_classic_payload(t)
 	_test_rejections(t)
 	t.report("MultiEntitySaveTest")
@@ -216,6 +219,187 @@ func _test_lifecycle_roundtrip(t: TestAssert) -> void:
 	Fixtures.cleanup_node(second)
 	await _flush()
 	SaveFlowController._remove_if_exists(save_path)
+
+
+var _facility_payload: Dictionary = {}
+
+
+func _claim_with_bullet(main: Node2D, turret: Turret, faction_id: int) -> bool:
+	var bullet := Bullet.new()
+	bullet.pool = main.runtime.bullet_pool
+	bullet.setup(faction_id, turret.global_position, Vector2.RIGHT, main.runtime.battlefield, main.runtime.combat_turrets)
+	var consumed: bool = bullet._try_hit_enemy_turret()
+	bullet.free()
+	return consumed
+
+
+func _facility_state(main: Node2D) -> Dictionary:
+	var state: Dictionary = _state(main)
+	var facilities: Array = []
+	var anchors: Array = []
+	for entity_id in main.runtime.combat_turrets:
+		var turret = main.runtime.combat_turrets[entity_id]
+		if turret == null or not is_instance_valid(turret) or not turret.facility:
+			continue
+		facilities.append([int(entity_id), bool(turret.is_neutral())])
+		var field = main.runtime.battlefield
+		var cell: Vector2i = field.world_to_cell(turret.global_position)
+		anchors.append(int(field.owners[cell.x][cell.y]))
+	state["facilities"] = facilities
+	state["anchors"] = anchors
+	state["facility_lab"] = bool(main.runtime.facility_lab)
+	return state
+
+
+func _test_facility_roundtrip(t: TestAssert) -> void:
+	var first: Node2D = _make_main()
+	first.selected_save_slot = 4
+	get_root().add_child(first)
+	await _flush()
+	t.that(first.start_facility_lab(40, "lr"), "facility lab starts for the save roundtrip")
+	await _flush()
+	var roster: TurretRoster = first.runtime.turret_roster
+	var facilities: Array = []
+	for entity_id in first.runtime.combat_turrets:
+		var turret = first.runtime.combat_turrets[entity_id]
+		if turret != null and turret.facility:
+			facilities.append(turret)
+	facilities.sort_custom(func(a, b): return int(roster.id_of(a)) < int(roster.id_of(b)))
+	t.eq(facilities.size(), 2, "facility roundtrip fixture has two facilities")
+
+	# State coverage: claimed+alive, claimed+destroyed, primary destroyed.
+	t.that(not _claim_with_bullet(first, facilities[0], GameConfig.Faction.BLUE), "roundtrip claim is not consumed")
+	first.runtime.turrets[GameConfig.Faction.BLUE].take_damage(first.runtime.turrets[GameConfig.Faction.BLUE].health)
+	t.that(not _claim_with_bullet(first, facilities[1], GameConfig.Faction.GREEN), "second facility claimed by green")
+	facilities[1].take_damage(facilities[1].health)
+	await _flush(2)
+
+	var before: Dictionary = _facility_state(first)
+	var save_path: String = first._get_save_path(4)
+	var save_result: Dictionary = first._save_game_progress()
+	t.that(bool(save_result.get("ok", false)), "facility save succeeds")
+	var read_result: Dictionary = SaveFlowController._read_save_dictionary(save_path)
+	_facility_payload = read_result.get("data", {}) if read_result is Dictionary else {}
+	Fixtures.cleanup_node(first)
+	await _flush()
+
+	var second: Node2D = _make_main()
+	second.selected_save_slot = 4
+	get_root().add_child(second)
+	await _flush()
+	second._continue_saved_game()
+	var guard: int = 0
+	while guard < 600:
+		guard += 1
+		if second.runtime != null and second.runtime.battlefield != null and not second.is_simulation_frozen() and second.bullet_restore_queue.pending_count() == 0:
+			break
+		await process_frame
+	await _flush(2)
+	var after: Dictionary = _facility_state(second)
+	t.eq(str(_facility_payload.get("entity_mode", "")), "facility_multi", "facility mode is written to the payload")
+	t.eq(after["entities"], before["entities"], "facility entities, owners, HP and destruction survive restore")
+	t.eq(after["representatives"], before["representatives"], "facility representatives survive restore")
+	t.eq(after["linked"], before["linked"], "facility chamber links survive restore")
+	t.eq(after["roster_next"], before["roster_next"], "facility entity ids are stable across restore")
+	t.eq(after["facilities"], before["facilities"], "facility flags, neutrality and transient guard survive as designed")
+	t.eq(after["anchors"], before["anchors"], "facility anchor cells survive restore")
+	t.that(bool(after["facility_lab"]), "facility mode flag is restored")
+	t.eq(second.runtime.combat_turrets.size(), 6, "six entities restored")
+	var restored: Array = []
+	for entity_id in second.runtime.combat_turrets:
+		var turret = second.runtime.combat_turrets[entity_id]
+		if turret != null and turret.facility:
+			restored.append(turret)
+	restored.sort_custom(func(a, b): return int(second.runtime.turret_roster.id_of(a)) < int(second.runtime.turret_roster.id_of(b)))
+	for turret in restored:
+		t.eq(int(turret.claim_guard_tick), -1, "claim protection is not restored as a shield")
+	t.that(bool(second.runtime.turrets[GameConfig.Faction.BLUE].facility), "blue representative is the captured facility")
+	t.that(not bool(second.runtime.turrets[GameConfig.Faction.GREEN].facility), "green representative is still its primary")
+
+	# Restoring the board must not re-run a claim transaction.
+	var green_rep = second.runtime.turrets[GameConfig.Faction.GREEN]
+	var health_before: int = int(green_rep.health)
+	var faction_before: int = int(green_rep.faction_id)
+	second.runtime.bullet_pool.step_controlled(1.0 / 60.0)
+	second.runtime.bullet_pool.step_controlled(1.0 / 60.0)
+	t.eq(int(green_rep.health), health_before, "restore does not replay damage or claims")
+	t.eq(int(green_rep.faction_id), faction_before, "restore does not reassign ownership")
+
+	Fixtures.cleanup_node(second)
+	await _flush()
+	SaveFlowController._remove_if_exists(save_path)
+
+
+func _test_facility_payload(t: TestAssert) -> void:
+	t.that(not _facility_payload.is_empty(), "facility payload readable")
+	var entities: Array = _facility_payload.get("combat_entities", [])
+	t.eq(entities.size(), 6, "facility payload has six fixed entities")
+	var ids: Array = []
+	var factions: Dictionary = {}
+	for row in entities:
+		if not row is Dictionary:
+			continue
+		var entity_id: int = int(row.get("entity_id", 0))
+		ids.append(entity_id)
+		factions[entity_id] = int(row.get("faction_id", -2))
+	ids.sort()
+	t.eq(ids, [1, 2, 3, 4, 5, 6], "facility payload uses ids 1..6")
+	t.eq(int(factions.get(5, -9)), GameConfig.Faction.BLUE, "facility 5 keeps the claiming faction")
+	t.eq(int(factions.get(6, -9)), GameConfig.Faction.GREEN, "facility 6 keeps the claiming faction")
+	t.eq(int(_facility_payload.get("next_entity_id", 0)), 7, "claim does not advance next_entity_id")
+	t.that(not _facility_payload.has("fortress"), "facility payload has no fortress block")
+	t.eq(int(_facility_payload.get("representative_entity_ids", {}).get("0", 0)), 5,
+		"blue representative is the facility after the primary died")
+
+	# Neutral rows are valid in this mode. The blue primary is destroyed in this
+	# fixture, so a neutral facility plus the (destroyed) primary representative
+	# must still validate: a fully destroyed faction may keep a dead rep.
+	var neutral: Dictionary = _facility_payload.duplicate(true)
+	for row in neutral["combat_entities"]:
+		if int(row.get("entity_id", 0)) == 5:
+			row["faction_id"] = -1
+			row["turret_destroyed"] = false
+			row["turret_health"] = int(row.get("max_health", 120))
+	neutral["representative_entity_ids"]["0"] = 1
+	for key in ["selected_next_turret", "last_dispatched_turret", "chamber_linked_turrets"]:
+		var raw = neutral.get(key, {})
+		if raw is Dictionary:
+			raw["0"] = 1
+	var clean_neutral: Dictionary = SaveGameCodec.validate_save_data(neutral)
+	t.that(not clean_neutral.has("_invalid_reason"), "neutral facility with a destroyed-faction representative validates")
+
+
+func _test_facility_rejections(t: TestAssert) -> void:
+	var base: Dictionary = _facility_payload.duplicate(true)
+	var missing: Dictionary = base.duplicate(true)
+	missing["combat_entities"] = (base["combat_entities"] as Array).slice(0, 5)
+	t.that(SaveGameCodec.validate_save_data(missing).has("_invalid_reason"), "five-entity facility save rejected")
+
+	var extra: Dictionary = base.duplicate(true)
+	var rows: Array = (base["combat_entities"] as Array).duplicate(true)
+	rows.append(rows[0].duplicate(true))
+	extra["combat_entities"] = rows
+	t.that(SaveGameCodec.validate_save_data(extra).has("_invalid_reason"), "duplicate facility entity rejected")
+
+	var neutral_faction: Dictionary = base.duplicate(true)
+	for row in neutral_faction["combat_entities"]:
+		if int(row.get("entity_id", 0)) == 5:
+			row["faction_id"] = -2
+	t.that(SaveGameCodec.validate_save_data(neutral_faction).has("_invalid_reason"), "out-of-range facility faction rejected")
+
+	var bad_next: Dictionary = base.duplicate(true)
+	bad_next["next_entity_id"] = 6
+	t.that(SaveGameCodec.validate_save_data(bad_next).has("_invalid_reason"), "next_entity_id must exceed the facility ids")
+
+	# Green is alive (primary 3) but points at its destroyed facility 6.
+	var dead_rep: Dictionary = base.duplicate(true)
+	dead_rep["representative_entity_ids"]["2"] = 6
+	t.that(SaveGameCodec.validate_save_data(dead_rep).has("_invalid_reason"),
+		"living faction cannot point at a destroyed facility")
+
+	var bad_fortress: Dictionary = base.duplicate(true)
+	bad_fortress["fortress"] = {"specs": [], "wall_health": []}
+	t.that(SaveGameCodec.validate_save_data(bad_fortress).has("_invalid_reason"), "facility mode rejects a fortress block")
 
 
 func _test_restore_abort(t: TestAssert) -> void:

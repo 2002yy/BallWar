@@ -112,13 +112,17 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 	if not is_equal_approx(effective_time_limit, normal_time_limit):
 		core_payload["lab_time_limit_seconds"] = effective_time_limit
 	var multi: bool = bool(extra_state.get("multi_turret_lab", false))
+	var facility: bool = bool(extra_state.get("facility_lab", false))
 	var fortress = extra_state.get("fortress", null)
 	var roster = extra_state.get("turret_roster", null)
 	var representatives: Dictionary = extra_state.get("representative_turrets", turrets)
 	if multi:
 		var entities: Array = build_entity_states(extra_state.get("combat_turrets", {}), battlefield)
 		if not entities.is_empty():
-			core_payload["entity_mode"] = "fortress_multi" if fortress != null else "multi_turret"
+			if facility:
+				core_payload["entity_mode"] = "facility_multi"
+			else:
+				core_payload["entity_mode"] = "fortress_multi" if fortress != null else "multi_turret"
 			core_payload["combat_entities"] = entities
 			core_payload["next_entity_id"] = int(roster.next_id()) if roster != null else entities.size() + 1
 			var rep_ids: Dictionary = {}
