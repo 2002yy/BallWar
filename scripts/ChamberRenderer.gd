@@ -44,6 +44,7 @@ const PLATE_BROKEN := Color(0.098, 0.082, 0.082)
 
 const STRIP_MULT := Color(0.74, 0.92, 0.22)
 const STRIP_LAUNCH := Color(1.0, 0.64, 0.16)
+const STRIP_RESERVE := Color(0.26, 0.72, 0.64)
 const AMBER := Color(1.0, 0.42, 0.16)
 
 const COUNTER_BG := Color(0.024, 0.030, 0.040, 0.98)
@@ -189,7 +190,7 @@ static func _draw_v033(c: CanvasItem, s: Dictionary) -> void:
 
 	var left_rect: Rect2 = s.get("left_rect", Rect2())
 	var right_rect: Rect2 = s.get("right_rect", Rect2())
-	var strip_l: Color = STRIP_MULT
+	var strip_l: Color = s.get("left_strip_color", STRIP_MULT)
 	var strip_r: Color = STRIP_LAUNCH
 	if damaged:
 		strip_l = Color(0.26, 0.20, 0.20)
@@ -198,11 +199,14 @@ static func _draw_v033(c: CanvasItem, s: Dictionary) -> void:
 		strip_l = Color(0.46, 0.38, 0.30)
 		strip_r = Color(0.46, 0.38, 0.30)
 	elif locked:
-		strip_l = STRIP_MULT.lerp(Color.WHITE, 0.35)
+		strip_l = strip_l.lerp(Color.WHITE, 0.35)
 		strip_r = STRIP_LAUNCH.lerp(Color.WHITE, 0.35)
 
 	_draw_plate(c, left_rect, PLATE_BROKEN if damaged else PLATE_L, strip_l, true, low)
 	_draw_plate(c, right_rect, PLATE_BROKEN if damaged else PLATE_R, strip_r, false, low)
+	var reserve_rect: Rect2 = s.get("reserve_rect", Rect2())
+	if reserve_rect.size.x > 0.0 and reserve_rect.size.y > 0.0:
+		_draw_plate(c, reserve_rect, PLATE_BROKEN if damaged else PLATE_R, STRIP_RESERVE, false, low)
 
 	_draw_seam(c, float(s.get("x2_width", 0.0)), band_y, band_h, seam_width, seam_dashed, blink, low)
 
@@ -227,6 +231,9 @@ static func _draw_v033(c: CanvasItem, s: Dictionary) -> void:
 		int(s.get("gate_left_size", 15)), text_color, HORIZONTAL_ALIGNMENT_LEFT)
 	_draw_slot_text(c, font, str(s.get("right_gate_text", "")), s.get("gate_right_slot", Rect2()),
 		int(s.get("gate_right_size", 21)), text_color, HORIZONTAL_ALIGNMENT_RIGHT)
+	var reserve_slot: Rect2 = s.get("reserve_slot", Rect2())
+	if reserve_slot.size.x > 0.0:
+		_draw_slot_text(c, font, "储备", reserve_slot, 13, text_color, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 static func _draw_plate(c: CanvasItem, r: Rect2, body: Color, strip: Color, is_left: bool, low: bool) -> void:
@@ -496,6 +503,14 @@ static func draw_legacy(canvas_item: CanvasItem, snapshot: Dictionary) -> void:
 	canvas_item.draw_rect(gate_frame, Color(0.0, 0.0, 0.0, 0.76), false, 2.0)
 	canvas_item.draw_rect(left_rect, left_color, true)
 	canvas_item.draw_rect(right_rect, right_color, true)
+	var reserve_rect: Rect2 = snapshot.get("reserve_rect", Rect2())
+	if reserve_rect.has_area():
+		canvas_item.draw_rect(reserve_rect, Color(0.26, 0.72, 0.64, 0.98), true)
+		canvas_item.draw_rect(
+			Rect2(reserve_rect.position, Vector2(reserve_rect.size.x, maxf(4.0, reserve_rect.size.y * 0.38))),
+			Color(1.0, 1.0, 1.0, 0.12), true
+		)
+		canvas_item.draw_rect(reserve_rect, Color(0.0, 0.0, 0.0, 0.55), false, 1.2)
 	canvas_item.draw_rect(Rect2(left_rect.position, Vector2(left_rect.size.x, maxf(4.0, left_rect.size.y * 0.38))), Color(1.0, 1.0, 1.0, 0.12), true)
 	canvas_item.draw_rect(Rect2(right_rect.position, Vector2(right_rect.size.x, maxf(4.0, right_rect.size.y * 0.38))), Color(1.0, 1.0, 1.0, 0.12), true)
 	canvas_item.draw_rect(left_rect, Color(0.0, 0.0, 0.0, 0.55), false, 1.2)
@@ -504,6 +519,11 @@ static func draw_legacy(canvas_item: CanvasItem, snapshot: Dictionary) -> void:
 	var gate_font = ThemeDB.fallback_font
 	_draw_gate_text_legacy(canvas_item, gate_font, left_rect, left_gate_text, left_gate_font_size, gate_outline_size)
 	_draw_gate_text_legacy(canvas_item, gate_font, right_rect, right_gate_text, right_gate_font_size, gate_outline_size)
+	if reserve_rect.has_area():
+		_draw_gate_text_legacy(
+			canvas_item, gate_font, reserve_rect, str(snapshot.get("reserve_gate_text", "储备")),
+			maxi(10, right_gate_font_size - 4), gate_outline_size
+		)
 
 	if jammed:
 		for i in range(8):

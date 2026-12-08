@@ -8,6 +8,9 @@ static func build_snapshot(input: Dictionary) -> Dictionary:
 	var faction_color: Color = input.get("faction_color", Color.WHITE)
 	var is_damaged: bool = bool(input.get("is_damaged", false))
 	var is_locked: bool = bool(input.get("is_locked", false))
+	var reserve_enabled: bool = bool(input.get("reserve_enabled", false))
+	var reserve_income_mode: int = int(input.get("reserve_income_mode", 0))
+	var reserve_gate_x: float = float(input.get("reserve_gate_x", -1.0))
 	var jammed_time_left: float = maxf(0.0, float(input.get("jammed_time_left", 0.0)))
 	var blink: float = 0.5 + 0.5 * sin(float(input.get("status_anim_t", 0.0)) * 6.0)
 	# 低特效是纯呈现开关：去掉装饰高光与额外发光，不删任何物理信息。
@@ -71,8 +74,19 @@ static func build_snapshot(input: Dictionary) -> Dictionary:
 		Vector2(x2_width + 2.0, chamber_size.y - gate_height - 6.0),
 		Vector2(maxf(0.0, chamber_size.x - x2_width - 12.0), gate_height - 4.0)
 	)
+	var reserve_rect: Rect2 = Rect2()
+	if reserve_enabled and reserve_income_mode == 0:
+		var fire_left: float = right_rect.position.x
+		var fire_right: float = right_rect.position.x + right_rect.size.x
+		if reserve_gate_x > fire_left + 8.0 and reserve_gate_x < fire_right - 8.0:
+			reserve_rect = Rect2(
+				Vector2(reserve_gate_x, right_rect.position.y),
+				Vector2(maxf(0.0, fire_right - reserve_gate_x), right_rect.size.y)
+			)
+			right_rect.size.x = maxf(0.0, reserve_gate_x - 2.0 - fire_left)
 
-	var left_color: Color = Color(0.74, 0.92, 0.22)
+	var reserve_on_left: bool = reserve_enabled and reserve_income_mode == 1 and not jammed and not is_damaged
+	var left_color: Color = Color(0.26, 0.72, 0.64) if reserve_on_left else Color(0.74, 0.92, 0.22)
 	var right_color: Color = Color(1.0, 0.64, 0.16)
 	if jammed:
 		left_color = Color(0.42, 0.42, 0.42)
@@ -84,8 +98,8 @@ static func build_snapshot(input: Dictionary) -> Dictionary:
 		left_color = Color(0.32, 0.18, 0.18)
 		right_color = Color(0.32, 0.18, 0.18)
 
-	var left_gate_text: String = "短路" if jammed else ("X" if is_damaged else ("x3" if gate_multiplier == 3 else "x2"))
-	var right_gate_text: String = "短路" if jammed else ("X" if is_damaged else "发射")
+	var left_gate_text: String = "短路" if jammed else ("X" if is_damaged else ("储备" if reserve_on_left else ("x3" if gate_multiplier == 3 else "x2")))
+	var right_gate_text: String = "短路" if jammed else ("X" if is_damaged else ("发" if reserve_rect.has_area() else "发射"))
 
 	# Gate font sizes adapt to available rect width so text is never clipped.
 	var base_font_size: int = maxi(16, int(round(17.0 / maxf(0.5, float(input.get("scale_x", 1.0))))))
@@ -131,6 +145,11 @@ static func build_snapshot(input: Dictionary) -> Dictionary:
 	var gate_band_h: float = gate_height - 4.0
 	var gate_left_slot: Rect2 = Rect2(10.5, gate_band_y, 33.0, gate_band_h)
 	var gate_right_slot: Rect2 = Rect2(chamber_size.x - 61.0, gate_band_y, 50.5, gate_band_h)
+	var reserve_slot: Rect2 = Rect2()
+	if reserve_rect.has_area():
+		# The launch label and the reserve label each own their plate.
+		gate_right_slot = Rect2(right_rect.position.x, gate_band_y, right_rect.size.x, gate_band_h)
+		reserve_slot = Rect2(reserve_rect.position.x, gate_band_y, reserve_rect.size.x, gate_band_h)
 	# 字号固定（槽宽是硬约束，与 scale_x 无关）：15 / 21。
 	var gate_left_size: int = 15
 	var gate_right_size: int = 21
@@ -157,6 +176,8 @@ static func build_snapshot(input: Dictionary) -> Dictionary:
 		"gate_frame": gate_frame,
 		"left_rect": left_rect,
 		"right_rect": right_rect,
+		"reserve_rect": reserve_rect,
+		"reserve_gate_text": "储备",
 		"shell_color": shell_color,
 		"border_color": border_color,
 		"inner_color": inner_color,
@@ -164,6 +185,7 @@ static func build_snapshot(input: Dictionary) -> Dictionary:
 		"light_b": light_b,
 		"left_color": left_color,
 		"right_color": right_color,
+		"left_strip_color": left_color,
 		"left_gate_text": left_gate_text,
 		"right_gate_text": right_gate_text,
 		"left_gate_font_size": left_gate_font_size,
@@ -183,6 +205,7 @@ static func build_snapshot(input: Dictionary) -> Dictionary:
 		"pending_ratio": pending_ratio,
 		"gate_left_slot": gate_left_slot,
 		"gate_right_slot": gate_right_slot,
+		"reserve_slot": reserve_slot,
 		"gate_left_size": gate_left_size,
 		"gate_right_size": gate_right_size,
 		"state_cues": state_cues,

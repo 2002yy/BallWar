@@ -1,25 +1,32 @@
-extends RefCounted
+﻿extends RefCounted
 class_name ReserveEconomy
 
 # Experimental preparation only. Reserve is not the FireLedger balance.
-# One quarter of pending fire is diverted, one fire unit per reserve unit,
-# preserving the original prototype's conversion semantics.
+# G4-B4 adds a second income model: the left multiplier gate can be switched to
+# a fixed reserve reward, replacing the pending-diversion model for new saves.
 enum PricePreset { STANDARD, HALF_PRICE }
+enum IncomeModel { PENDING_DIVERT, MULTIPLIER }
 const CAPACITY: int = 400
 const CONVERSION_DIVISOR: int = 4
+const MULTIPLIER_REWARD: int = 10
 const ADD_BALL_COST: int = 100
 const LUCKY_BLAST_COST: int = 200
 const LUCKY_BLAST_RADIUS: int = 3
 const LUCKY_BLAST_SEED_SALT: int = 0x4c55434b59424c41
+const INT64_MAX_TEXT: String = "9223372036854775807"
+const INT64_MIN_MAGNITUDE_TEXT: String = "9223372036854775808"
+const INT64_MIN_VALUE: int = -9223372036854775807 - 1
 
 var _balances: Array[int] = [0, 0, 0, 0]
 var _blast_random := RandomNumberGenerator.new()
-var _preset: PricePreset
+var _preset: int = 0
+var _income_model: int = int(IncomeModel.PENDING_DIVERT)
 var _busy: bool = false
 
 
-func _init(match_seed: int, preset: PricePreset = PricePreset.STANDARD) -> void:
-	_preset = preset
+func _init(match_seed: int, preset: int = int(PricePreset.STANDARD), income_model: int = int(IncomeModel.PENDING_DIVERT)) -> void:
+	_preset = int(preset)
+	_income_model = int(income_model)
 	_blast_random.seed = match_seed ^ LUCKY_BLAST_SEED_SALT
 
 
@@ -39,6 +46,24 @@ func lucky_blast_cost() -> int:
 	return 100 if _preset == PricePreset.HALF_PRICE else LUCKY_BLAST_COST
 
 
+func income_model() -> int:
+	return _income_model
+
+
+# G4-B4: a left-gate hit in MULTIPLIER mode replaces the multiplier reward.
+# Returns the amount actually credited (0 when full or invalid); the caller
+# must then fall back to the normal multiplier settlement.
+func claim_multiplier_reserve(faction: int) -> int:
+	if _busy or not _valid_faction(faction):
+		return 0
+	var space: int = CAPACITY - balance(faction)
+	if space <= 0:
+		return 0
+	var award: int = mini(MULTIPLIER_REWARD, space)
+	_balances[faction] += award
+	return award
+
+
 func convert_pending(fire: int, faction: int) -> int:
 	if _busy or not _valid_faction(faction) or fire <= 0:
 		return fire
@@ -46,6 +71,106 @@ func convert_pending(fire: int, faction: int) -> int:
 	var diverted: int = mini(fire / CONVERSION_DIVISOR, CAPACITY - balance(faction))
 	_balances[faction] += diverted
 	return fire - diverted
+
+
+# G4-B reserve gate transaction. Plan first, commit only after the firing route
+# accepted the remainder; the caller owns the world mutation in between.
+func plan_divert(pending: int, faction: int) -> Dictionary:
+	if _busy or not _valid_faction(faction) or pending <= 0:
+		return {"ok": false, "diverted": 0, "queued": 0}
+	@warning_ignore("integer_division")
+	var space: int = maxi(0, CAPACITY - balance(faction))
+	@warning_ignore("integer_division")
+	var diverted: int = mini(pending / CONVERSION_DIVISOR, space)
+	return {"ok": true, "diverted": diverted, "queued": pending - diverted}
+
+
+func commit_divert(faction: int, amount: int) -> bool:
+	if amount < 0 or not _valid_faction(faction):
+		return false
+	if amount > CAPACITY - balance(faction):
+		return false
+	_balances[faction] += amount
+	return true
+
+
+func preset_id() -> int:
+	return int(_preset)
+
+
+func export_state() -> Dictionary:
+	return {
+		"preset": int(_preset),
+		"income_model": int(_income_model),
+		"balances": _balances.duplicate(),
+		"blast_state": str(_blast_random.state),
+	}
+
+
+# Godot exposes the RNG state as a signed 64-bit int: negative values are legal.
+# Parse the decimal text by hand so we accept the full signed range, reject
+# signs/characters that str() never emits, and detect overflow before it wraps.
+static func parse_signed_state(text: String) -> Dictionary:
+	if text.is_empty():
+		return {"ok": false, "value": 0}
+	var negative: bool = text.begins_with("-")
+	var digits: String = text.substr(1) if negative else text
+	if digits.is_empty():
+		return {"ok": false, "value": 0}
+	for index in range(digits.length()):
+		var code: int = digits.unicode_at(index)
+		if code < 48 or code > 57:
+			return {"ok": false, "value": 0}
+	var trimmed: String = digits.lstrip("0")
+	if trimmed.is_empty():
+		trimmed = "0"
+	if trimmed.length() > 19:
+		return {"ok": false, "value": 0}
+	if trimmed.length() == 19:
+		var limit_text: String = INT64_MIN_MAGNITUDE_TEXT if negative else INT64_MAX_TEXT
+		if trimmed > limit_text:
+			return {"ok": false, "value": 0}
+	if negative and trimmed == INT64_MIN_MAGNITUDE_TEXT:
+		return {"ok": true, "value": INT64_MIN_VALUE}
+	var magnitude: int = 0
+	for index in range(trimmed.length()):
+		magnitude = magnitude * 10 + int(trimmed[index])
+	return {"ok": true, "value": -magnitude if negative else magnitude}
+
+
+func import_state(data: Dictionary) -> bool:
+	# Validate the whole block before assigning. No draws, no purchases, no
+	# conversion replay: restore is pure state assignment.
+	if not data is Dictionary:
+		return false
+	var preset = data.get("preset", -1)
+	var income_model = data.get("income_model", int(IncomeModel.PENDING_DIVERT))
+	var balances = data.get("balances", [])
+	var raw_state = data.get("blast_state", "")
+	if not preset is int or int(preset) < 0 or int(preset) > int(PricePreset.HALF_PRICE):
+		return false
+	if not income_model is int or int(income_model) < 0 or int(income_model) > int(IncomeModel.MULTIPLIER):
+		return false
+	# Do not str() a JSON number: int/float has already lost precision by the
+	# time it reaches GDScript. The state must arrive as decimal text.
+	if not raw_state is String:
+		return false
+	var state_text: String = raw_state
+	if not balances is Array or (balances as Array).size() != 4:
+		return false
+	for value in balances:
+		if not value is int or int(value) < 0 or int(value) > CAPACITY:
+			return false
+	var parsed_state: Dictionary = parse_signed_state(state_text)
+	if not bool(parsed_state.get("ok", false)):
+		return false
+	_preset = int(preset)
+	_income_model = int(income_model)
+	for index in range(4):
+		_balances[index] = int(balances[index])
+	_blast_random.state = int(parsed_state.get("value", 0))
+	_busy = false
+	return true
 
 
 func _can_buy(faction: int, cost: int, allowed: bool, effect: Callable) -> bool:
@@ -98,4 +223,9 @@ func _purchase(faction: int, cost: int, effect: Callable) -> int:
 
 func snapshot() -> Dictionary:
 	# Diagnostic state, not a production save schema.
-	return {"balances": _balances.duplicate(), "preset": int(_preset), "blast_state": str(_blast_random.state)}
+	return {
+		"balances": _balances.duplicate(),
+		"preset": int(_preset),
+		"income_model": int(_income_model),
+		"blast_state": str(_blast_random.state),
+	}

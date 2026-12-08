@@ -180,6 +180,24 @@ func apply_bullet(cell: Vector2i, faction_id: int) -> String:
 	_request_score_emit()
 	return "HIT_ENEMY_CELL"
 
+
+# Territory-only ownership change for the reserve economy. It never damages a
+# turret, never claims a facility and never touches walls; returns 1 if the
+# cell actually changed owner.
+func claim_cell(cell: Vector2i, faction_id: int) -> int:
+	if not is_inside(cell) or faction_id < 0 or faction_id > 3:
+		return 0
+	var old: int = owners[cell.x][cell.y]
+	if old == faction_id:
+		return 0
+	owners[cell.x][cell.y] = faction_id
+	owner_counts[old] -= 1
+	owner_counts[faction_id] += 1
+	_paint_cached_cell(cell, faction_id)
+	_request_visual_update()
+	_request_score_emit()
+	return 1
+
 func count_cells_by_team() -> Dictionary:
 	return owner_counts.duplicate()
 

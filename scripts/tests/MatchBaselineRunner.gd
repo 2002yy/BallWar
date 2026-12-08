@@ -323,6 +323,17 @@ func _write_audio_report() -> void:
 
 
 func _start_probe_match() -> void:
+	if _env_int("BALLWAR_RESERVE_LAB", 0) == 1:
+		var preset_name: String = _env_string("BALLWAR_RESERVE_PRESET", "half").strip_edges().to_lower()
+		var preset: int = ReserveEconomy.PricePreset.HALF_PRICE if preset_name == "half" else ReserveEconomy.PricePreset.STANDARD
+		var income_name: String = _env_string("BALLWAR_RESERVE_INCOME", "multiplier").strip_edges().to_lower()
+		var income_model: int = int(ReserveEconomy.IncomeModel.PENDING_DIVERT if income_name == "pending" else ReserveEconomy.IncomeModel.MULTIPLIER)
+		if not _main.start_reserve_lab(GRID_SIZE, preset, income_model):
+			printerr("[Probe] reserve economy lab failed to start")
+			return
+		for faction_id in range(4):
+			_main._toggle_reserve_gate(faction_id)
+		return
 	match _entity_mode:
 		"multi":
 			if not _main.start_multi_turret_lab(GRID_SIZE):
@@ -466,6 +477,54 @@ func _apply_fixture() -> void:
 		_fixture_ok = int(terrain.wall_hp(2)) == 1 and int(terrain.wall_hp(3)) == 0 and presenting
 		_fixture_detail = "wall2=%d wall3=%d event_presenting=%s" % [
 			int(terrain.wall_hp(2)), int(terrain.wall_hp(3)), str(presenting)
+		]
+		return
+
+	if _fixture_kind == "reserve_locked_buy":
+		if not _main.runtime.reserve_lab or _main.runtime.reserve_economy == null:
+			_fixture_ok = false
+			_fixture_detail = "reserve lab is not running"
+			return
+		var economy = _main.runtime.reserve_economy
+		var chamber = _main.runtime.chambers.get(GameConfig.Faction.BLUE)
+		var turret: Turret = _main.runtime.turrets.get(GameConfig.Faction.BLUE)
+		if chamber == null or not is_instance_valid(chamber) or turret == null or not is_instance_valid(turret):
+			_fixture_ok = false
+			_fixture_detail = "no blue chamber or turret"
+			return
+		var state: Dictionary = economy.export_state()
+		if not economy.import_state({
+			"preset": int(state.get("preset", 0)),
+			"income_model": int(state.get("income_model", economy.income_model())),
+			"balances": [150, 0, 0, 0],
+			"blast_state": str(state.get("blast_state", "1")),
+		}):
+			_fixture_ok = false
+			_fixture_detail = "cannot fund the purchase"
+			return
+		if not chamber.is_locked:
+			if not turret.can_fire_burst():
+				_fixture_ok = false
+				_fixture_detail = "turret busy before the lock fixture"
+				return
+			chamber.pending_count = 50
+			chamber.chamber_state.pending_count = 50
+			chamber.start_locked(50)
+			if not turret.fire_burst(50):
+				chamber.abort_release_lock()
+				_fixture_ok = false
+				_fixture_detail = "turret refused the lock fixture burst"
+				return
+		var balls_before: int = chamber.balls.size()
+		var pending_before: int = int(chamber.pending_count)
+		var burst_before: int = int(turret.burst_remaining)
+		var bought: bool = _main._buy_add_ball(GameConfig.Faction.BLUE)
+		_fixture_ok = bought and chamber.balls.size() == balls_before + 1 \
+			and int(chamber.pending_count) == pending_before \
+			and int(turret.burst_remaining) == burst_before and chamber.is_locked
+		_fixture_detail = "locked=%s bought=%s balls=%d->%d balance=%d burst=%d" % [
+			str(chamber.is_locked), str(bought), balls_before, chamber.balls.size(),
+			economy.balance(GameConfig.Faction.BLUE), int(turret.burst_remaining)
 		]
 		return
 
@@ -1051,6 +1110,11 @@ func _sim_state() -> Dictionary:
 			_canonical_id_map(_main.runtime.last_dispatched_turret),
 			_canonical_id_map(linked_ids),
 		])
+	if _main.runtime.reserve_lab and _main.runtime.reserve_economy != null:
+		payload.append([
+			_main.runtime.reserve_economy.export_state(),
+			_main.runtime.reserve_gates.duplicate(),
+		])
 	var normal_time_limit: float = float(GameConfig.get_time_limit_minutes() * 60)
 	if not is_equal_approx(GameConfig.get_time_limit_seconds(), normal_time_limit):
 		payload.append(float(GameConfig.get_time_limit_seconds()))
@@ -1164,6 +1228,9 @@ func _assert_config() -> bool:
 		failures.append("turrets=%d want=4" % _main.runtime.turrets.size())
 	if _main.runtime.chambers.size() != 4:
 		failures.append("chambers=%d want=4" % _main.runtime.chambers.size())
+	if _env_int("BALLWAR_RESERVE_LAB", 0) == 1:
+		if not bool(_main.runtime.reserve_lab) or _main.runtime.reserve_economy == null:
+			failures.append("reserve economy missing")
 	if _entity_mode in ["multi", "fortress_multi"]:
 		if _main.runtime.combat_turrets.size() != 8:
 			failures.append("combat_turrets=%d want=8" % _main.runtime.combat_turrets.size())
@@ -1355,6 +1422,9 @@ func _print_summary() -> void:
 	print("  first_event_start= %s" % _tick_text(_first_event_start_tick))
 	print("  first_event_apply= %s" % _tick_text(_first_event_apply_tick))
 	print("  lead_changes     = %d" % _lead_changes)
+	if _main.runtime.reserve_lab and _main.runtime.reserve_economy != null:
+		print("  reserve          = %s" % str(_main.runtime.reserve_economy.export_state()))
+		print("  reserve_gates    = %s" % str(_main.runtime.reserve_gates))
 	if _entity_mode == "facility" and _main != null and is_instance_valid(_main) and _main.runtime != null:
 		var facility_state: Array = []
 		for entity_id in _main.runtime.combat_turrets:
