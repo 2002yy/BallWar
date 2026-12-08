@@ -1,11 +1,11 @@
 # G4-C0：炮台建设系统设计调查
 
-状态：设计调查，未写生产代码
+状态：设计通过；G4-C1/C2/C3 已实现并验证（见 `G4C_CONSTRUCTION_RESULTS.md`）
 基线：`main@af90c20`（G4-B 合并后）
 分支：`feat/g4c0-construction-design`
 上游：G4-C 总控指令、G4-A 动态实体、G4-B 经济事务经验
 
-本阶段只回答“怎么接、复用什么、边界在哪、最小实现多大”。不实现正式入口、不接储备经济、不接设施/要塞、不做阵营 AI。
+本文件保留设计调查与裁定；实现细节、存档契约和九局结果见 `G4C_CONSTRUCTION_RESULTS.md`。
 
 ---
 
@@ -80,6 +80,8 @@
 
 若总控希望建设模式始终采集，可以去掉开关，但会失去攻防切换，且玩家无法在需要火力时暂停积累。**这是待裁定产品规则，不在本阶段实现。**
 
+**最终裁定：成功建设后自动关闭建材模式，禁用该阵营的建材开关和建设按钮。** 剩余建材保留但本局无消费途径；失败建设不改变开关、余额或资格。
+
 ### 2.3 合法性
 
 - 储备关闭/建材模式关闭：左门正常倍率。
@@ -119,10 +121,9 @@
 
 - 主炮固定 1–4。
 - 辅助塔按建造顺序取 5、6、7、8；**不复用已毁 ID**。
-- `next_entity_id` 必须大于当前最大 ID，且 ≤ 9。
-- 建议给 `TurretRoster` 增加最小 API：
-  - `allocate_id()`（只递增并返回，不绑定）或 `register_with_id(id, turret)`；
-  - 失败时 `release_id(id)` 或 `unbind(id)`。
+- 最终契约：实体 ID 连续为 1..N（4 ≤ N ≤ 8），`next_entity_id = N + 1`。
+- 建造前读取 `TurretRoster.next_id()` 作为候选 ID；所有前置校验通过后再 `register()`。
+- **不新增 `release_id()`**：失败的建造计划不产生实体身份；已正式建成的实体即使摧毁也永不释放历史 ID。
 - 不新建第二套实体索引；所有身份仍以 `TurretRoster` 为权威。
 
 ### 3.4 不打断当前弹幕
@@ -157,7 +158,9 @@
 - 格子在战场内。
 - 锚点格 `owners[cell] == faction`。
 - 炮塔中心距所有现有炮塔（含已毁残骸）≥ `2 * TURRET_RADIUS + 2`。
-- 炮塔中心距战场边缘 ≥ `TURRET_RADIUS + 2`，避免炮口/塔体探出。主炮历史位置距边约 16px（略小于半径 18px），建设采用更严格的边界；若实际地图上过于受限，可退回“仅塔体不越界”的 `TURRET_RADIUS` 规则。
+- 炮体不越界：中心到四边距离 ≥ `TURRET_RADIUS`。
+- 炮口不越界：按默认“指向地图中心”的朝向和 ±50° 扫射范围，检查 `TURRET_RADIUS + 17` 处的两个极端出生点仍在战场内。
+- 不机械要求距边界 35px；以炮体净空与实际扫射出生点为准。
 - 不与要塞墙、设施锚点、建设预览重叠（G4-C0 无这些对象，但接口保留拒绝）。
 - 只要求锚点格归属，不要求塔体覆盖的所有格都归属：格宽 13px、塔半径 18px，若要求 3×3 全归属会过度限制前期选址。**这是待裁定的边界。**
 
@@ -191,12 +194,12 @@
 |---|---|
 | `entity_mode` | `"construction"` |
 | `combat_entities` | 4–8 行；包含已毁辅助塔 |
-| `next_entity_id` | 5–9，且大于当前最大 ID |
+| `next_entity_id` | 连续契约：`N + 1`（4 ≤ N ≤ 8） |
 | `representative_entity_ids` | 每阵营代表；有存活塔时必须指向存活塔 |
 | `selected_next_turret` | 可选；必须引用同阵营实体 |
 | `last_dispatched_turret` | 可选；必须引用同阵营实体 |
 | `chamber_linked_turrets` | 0 或同阵营实体 |
-| `construction_state` | `balances[4]`、`auxiliary_ids[4]`、可选的 `gate_enabled[4]` |
+| `construction_state` | `balances[4]`、`auxiliary_ids[4]`、`gate_enabled[4]`（必填） |
 
 `construction_state.auxiliary_ids[faction]`：
 
@@ -214,10 +217,11 @@
 - 辅助塔 ID 只能 5–8；每阵营最多一个；总行数 4–8。
 - 已毁辅助塔：`turret_destroyed=true`、`health=0`、burst 队列为 0。
 - 存活辅助塔：`health>0`、`destroyed=false`。
-- `next_entity_id > max_id` 且 ≤ 9。
+- `next_entity_id == N + 1`（N 为实体数，4–8）；拒绝跳号、计数器回退。
 - 有存活塔的阵营，代表必须是存活塔；全灭阵营可保留最后一座已毁代表。
 - `chamber_linked_turrets` 必须引用同阵营实体；若引用已毁塔，控制仓不得处于锁定/非零弹幕。
 - `construction_state` 与 `combat_entities` 必须互相一致；缺一拒绝。
+- 已建阵营的 `gate_enabled` 必须为 false；不能恢复出仍在采集建材的非法状态。
 - `construction` 模式不得带 `reserve_state`、`fortress`、facility 标记。
 - 旧模式（classic 4、multi 8、facility 6、fortress 8）不放宽；`construction` 不能写入旧模式存档。
 
@@ -295,3 +299,26 @@
 - 不新增正式菜单入口、不新增阵营 AI、不启动 G4-D。
 - 不重写旧 `TurretRoster`/`ControlChamber`/存档；只扩展 `construction` 模式。
 - 不在本阶段实现生产代码；完成本文档后等待审查。
+
+---
+
+## 10. 裁定落地与实现状态
+
+七项产品规则（D1–D7）已按总控裁定落地：
+
+| 编号 | 裁定 | 实现 |
+|---|---|---|
+| D1 | 建材开关每阵营独立、默认关闭 | `ConstructionState.gate_enabled` + debug 面板 |
+| D2 | 玩家主动选址 | `ConstructionPreview` + 鼠标/触屏输入 |
+| D3 | 只要求锚点格属于己方 | `_construction_site_issue` |
+| D4 | 锁仓期间可建造 | 建造不改 linked/pending/locked_remaining |
+| D5 | 辅助炮台半血 | `ceil(main_max_health / 2)` |
+| D6 | 独立 debug 面板 | `ConstructionLabPanel`，不占用加球按钮 |
+| D7 | 每阵营一次，已毁保留记录 | `auxiliary_ids` + 实体记录保留 |
+
+实现与设计的两处差异：
+
+- **不新增 `allocate_id()` / `release_id()`**：读取 `next_id()` 作候选，校验后 `register()`；ID 连续 1..N，`next_entity_id = N+1`。
+- **不重建 BulletPool 追踪**：新塔使用 `track_turret()`；只有初始化和恢复边界使用 `set_tracked_turrets()`。
+
+实现结果、存档契约、跨进程证据和九局 C3 数据见 `G4C_CONSTRUCTION_RESULTS.md`。

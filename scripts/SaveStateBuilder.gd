@@ -113,13 +113,17 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 		core_payload["lab_time_limit_seconds"] = effective_time_limit
 	var multi: bool = bool(extra_state.get("multi_turret_lab", false))
 	var facility: bool = bool(extra_state.get("facility_lab", false))
+	var construction_lab: bool = bool(extra_state.get("construction_lab", false))
+	var construction = extra_state.get("construction", null)
 	var fortress = extra_state.get("fortress", null)
 	var roster = extra_state.get("turret_roster", null)
 	var representatives: Dictionary = extra_state.get("representative_turrets", turrets)
 	if multi:
 		var entities: Array = build_entity_states(extra_state.get("combat_turrets", {}), battlefield)
 		if not entities.is_empty():
-			if facility:
+			if construction_lab:
+				core_payload["entity_mode"] = "construction"
+			elif facility:
 				core_payload["entity_mode"] = "facility_multi"
 			else:
 				core_payload["entity_mode"] = "fortress_multi" if fortress != null else "multi_turret"
@@ -144,6 +148,8 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 			core_payload["chamber_linked_turrets"] = linked
 	elif fortress != null:
 		core_payload["entity_mode"] = "fortress"
+	if construction_lab and construction != null:
+		core_payload["construction_state"] = construction.export_state()
 	var reserve_lab: bool = bool(extra_state.get("reserve_lab", false))
 	var economy = extra_state.get("reserve_economy", null)
 	if reserve_lab and economy != null:
