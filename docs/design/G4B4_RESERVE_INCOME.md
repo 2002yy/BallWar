@@ -33,6 +33,8 @@
 
 ### 1.3 参数
 
+![G4-B4 reserve income](g4/G4B4_RESERVE_SHEET.png)
+
 | 参数 | G4-B4 实验值 |
 |---|---:|
 | 加球价格 | 50 |
