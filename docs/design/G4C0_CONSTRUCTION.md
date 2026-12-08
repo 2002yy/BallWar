@@ -206,6 +206,8 @@
 - 必须与 `combat_entities` 中同阵营的辅助塔一致；
 - 不允许重复 ID。
 
+已毁辅助塔**不得 `queue_free()`**：只标记 `is_destroyed=true`、`health=0`，保留节点与 `combat_turrets` 记录，否则存档无法保留“已建设”事实。现有 `Turret._destroy()` 已经只标记不释放，直接沿用。
+
 ### 5.3 校验规则
 
 - 主炮 1–4 必须存在且阵营匹配。
