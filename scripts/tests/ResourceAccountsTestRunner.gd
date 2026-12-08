@@ -79,28 +79,23 @@ func _test_blast() -> void:
 func _test_construction() -> void:
 	var c := ConstructionState.new()
 	var r := ReserveEconomy.new(123)
-	_check(c.convert_pending(1600, 0) == 1200 and c.balance(0) == 400 and r.balance(0) == 0, "building account separate from reserve")
-	_check(c.convert_pending(200, 1) == 150 and c.balance(1) == 50, "other faction has separate materials")
-	_check(c.convert_pending(4, 0) == 4 and c.balance(0) == 400, "full construction balance retains fire")
-	var before: Dictionary = c.snapshot()
-	var calls: Array = []
-	var factory := func():
-		calls.append("created")
-		return 5
-	_check(not c.try_build(2, true, true, factory), "cannot build without materials")
-	_check(not c.try_build(0, false, true, factory), "frozen or eliminated faction cannot build")
-	_check(not c.try_build(0, true, false, factory), "invalid site rejected before creation")
-	_check(calls.is_empty() and c.snapshot() == before, "denied construction does not mutate")
-	_check(not c.try_build(0, true, true, func(): return 0), "creation failure refunded")
-	_check(c.snapshot() == before, "failed creation leaves materials and identity")
-	var observations: Array = []
-	_check(c.try_build(0, true, true, func():
-		observations.append(c.balance(0))
-		observations.append(c.try_build(1, true, true, factory))
-		return 5), "successful build")
-	_check(observations == [350, false] and c.balance(0) == 350 and c.auxiliary_id(0) == 5, "debit and identity committed once")
-	_check(not c.try_build(0, true, true, factory), "one auxiliary per match even after destruction")
-	_check(not c.try_build(1, true, true, factory) and c.balance(1) == 50 and c.auxiliary_id(1) == 0, "duplicate auxiliary ID rejected and refunded")
-	_check(c.try_build(1, true, true, func(): return 6) and c.balance(1) == 0, "other faction can build fresh ID")
+	for i in range(40):
+		c.claim_multiplier_materials(0)
+	_check(c.balance(0) == 400 and r.balance(0) == 0, "building account separate from reserve")
+	for i in range(5):
+		c.claim_multiplier_materials(1)
+	_check(c.balance(1) == 50, "other faction has separate materials")
+	_check(c.claim_multiplier_materials(0) == 0 and c.balance(0) == 400, "full construction balance grants nothing")
+	_check(c.set_gate_enabled(0, true) and c.gate_enabled(0), "unbuilt faction can open materials gate")
+	_check(not bool(c.plan_build(2, true).get("ok", true)), "cannot build without materials")
+	_check(not bool(c.plan_build(0, false).get("ok", true)), "frozen or eliminated faction cannot build")
+	var plan: Dictionary = c.plan_build(0, true)
+	_check(bool(plan.get("ok", false)) and int(plan.get("cost", 0)) == 50, "plan accepts a funded build")
+	_check(c.commit_build(0, 5), "successful build commits")
+	_check(c.balance(0) == 350 and c.auxiliary_id(0) == 5, "debit and identity committed once")
+	_check(not c.gate_enabled(0), "successful build closes materials gate")
+	_check(not bool(c.plan_build(0, true).get("ok", true)), "one auxiliary per match")
+	_check(not c.commit_build(1, 5) and c.balance(1) == 50 and c.auxiliary_id(1) == 0, "duplicate auxiliary ID rejected")
+	_check(c.commit_build(1, 6) and c.balance(1) == 0, "other faction can build fresh ID")
 	_check(c.auxiliary_cell(0, 10) == Vector2i(4, 4) and c.auxiliary_cell(3, 40) == Vector2i(34, 34), "prototype auxiliary positions")
 	_check(c.auxiliary_cell(4, 40) == Vector2i(-1, -1) and c.auxiliary_cell(0, 4) == Vector2i(-1, -1), "invalid layout rejected")

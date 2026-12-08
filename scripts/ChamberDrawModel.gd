@@ -10,6 +10,7 @@ static func build_snapshot(input: Dictionary) -> Dictionary:
 	var is_locked: bool = bool(input.get("is_locked", false))
 	var reserve_enabled: bool = bool(input.get("reserve_enabled", false))
 	var reserve_income_mode: int = int(input.get("reserve_income_mode", 0))
+	var construction_materials_enabled: bool = bool(input.get("construction_materials_enabled", false))
 	var reserve_gate_x: float = float(input.get("reserve_gate_x", -1.0))
 	var jammed_time_left: float = maxf(0.0, float(input.get("jammed_time_left", 0.0)))
 	var blink: float = 0.5 + 0.5 * sin(float(input.get("status_anim_t", 0.0)) * 6.0)
@@ -86,7 +87,10 @@ static func build_snapshot(input: Dictionary) -> Dictionary:
 			right_rect.size.x = maxf(0.0, reserve_gate_x - 2.0 - fire_left)
 
 	var reserve_on_left: bool = reserve_enabled and reserve_income_mode == 1 and not jammed and not is_damaged
+	var materials_on_left: bool = construction_materials_enabled and not jammed and not is_damaged
 	var left_color: Color = Color(0.26, 0.72, 0.64) if reserve_on_left else Color(0.74, 0.92, 0.22)
+	if materials_on_left:
+		left_color = Color(0.94, 0.72, 0.24)
 	var right_color: Color = Color(1.0, 0.64, 0.16)
 	if jammed:
 		left_color = Color(0.42, 0.42, 0.42)
@@ -98,7 +102,7 @@ static func build_snapshot(input: Dictionary) -> Dictionary:
 		left_color = Color(0.32, 0.18, 0.18)
 		right_color = Color(0.32, 0.18, 0.18)
 
-	var left_gate_text: String = "短路" if jammed else ("X" if is_damaged else ("储备" if reserve_on_left else ("x3" if gate_multiplier == 3 else "x2")))
+	var left_gate_text: String = "短路" if jammed else ("X" if is_damaged else ("建材" if materials_on_left else ("储备" if reserve_on_left else ("x3" if gate_multiplier == 3 else "x2"))))
 	var right_gate_text: String = "短路" if jammed else ("X" if is_damaged else ("发" if reserve_rect.has_area() else "发射"))
 
 	# Gate font sizes adapt to available rect width so text is never clipped.

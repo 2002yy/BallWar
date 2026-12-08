@@ -134,6 +134,8 @@ func _apply_board_transform() -> void:
 
 const DevSpeedPanelScript = preload("res://scripts/DevSpeedPanel.gd")
 const ReserveLabPanelScript = preload("res://scripts/ReserveLabPanel.gd")
+const ConstructionLabPanelScript = preload("res://scripts/ConstructionLabPanel.gd")
+const ConstructionPreviewScript = preload("res://scripts/ConstructionPreview.gd")
 const IsolatedUserProfile = preload("res://scripts/IsolatedUserProfile.gd")
 const LEGACY_SAVE_PATH: String = "user://ballwar_save.json"
 const LEGACY_SLOT_SAVE_PATH_TEMPLATE: String = "user://ballwar_save_slot_%d.json"
@@ -164,6 +166,10 @@ var is_game_over: bool = false
 # G4-B telemetry only; never saved and never part of the simulation hash.
 var reserve_diverted_total: int = 0
 var reserve_queued_total: int = 0
+# G4-C construction placement state (debug lab only).
+var _construction_faction: int = -1
+var _construction_preview: ConstructionPreview = null
+var _construction_touch_cell: Vector2i = Vector2i(-1, -1)
 
 # Negative keeps the historical behavior (time-based randomization).
 # A non-negative value starts each new match with the same random streams.
@@ -366,6 +372,32 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not OS.is_debug_build():
 		return
+	if _construction_faction >= 0 and not get_tree().paused and not is_game_over:
+		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+			_cancel_construction_placement()
+			get_viewport().set_input_as_handled()
+			return
+		if event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION:
+			_update_construction_preview(_construction_cell_at(event.position))
+			return
+		if event is InputEventMouseButton and event.pressed and event.device != InputEvent.DEVICE_ID_EMULATION:
+			if event.button_index == MOUSE_BUTTON_RIGHT:
+				_cancel_construction_placement()
+			elif event.button_index == MOUSE_BUTTON_LEFT:
+				_confirm_construction_placement(_construction_cell_at(event.position))
+			else:
+				return
+			get_viewport().set_input_as_handled()
+			return
+		if event is InputEventScreenTouch and event.pressed and event.device != InputEvent.DEVICE_ID_EMULATION:
+			var cell := _construction_cell_at(event.position)
+			if cell == _construction_touch_cell:
+				_confirm_construction_placement(cell)
+			else:
+				_construction_touch_cell = cell
+				_update_construction_preview(cell)
+			get_viewport().set_input_as_handled()
+			return
 	if not event is InputEventKey:
 		return
 	var key_event: InputEventKey = event
@@ -375,6 +407,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		# Debug-only G4-B entry; no new menu button, so the accepted menu
 		# geometry stays untouched.
 		if start_reserve_lab(int(selected_grid_size)):
+			get_viewport().set_input_as_handled()
+	elif key_event.keycode == KEY_F11 and menu_layer != null and is_instance_valid(menu_layer):
+		# Debug-only G4-C entry.
+		if start_construction_lab(int(selected_grid_size)):
 			get_viewport().set_input_as_handled()
 
 
@@ -830,6 +866,57 @@ func start_reserve_lab(
 	return true
 
 
+# G4-C debug lab: four primaries plus up to four dynamically built auxiliaries.
+# No reserve, facility or fortress system is enabled in this lab.
+func start_construction_lab(grid_size: int) -> bool:
+	if not OS.is_debug_build() or not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
+		return false
+	_start_game(grid_size, true, false, 0.0)
+	if runtime.battlefield == null or runtime.bullet_pool == null or runtime.turret_roster == null or runtime.chambers.is_empty():
+		return false
+	runtime.construction_lab = true
+	runtime.multi_turret_lab = true
+	runtime.construction = ConstructionState.new()
+	for faction_id in runtime.turrets.keys():
+		var primary: Turret = runtime.turrets[faction_id]
+		if primary == null or not is_instance_valid(primary):
+			return false
+		primary.show_lab_aim = true
+		primary.queue_redraw()
+		var entity_id: int = runtime.turret_roster.id_of(primary)
+		if entity_id <= 0:
+			return false
+		runtime.combat_turrets[entity_id] = primary
+		_bind_multi_turret_signals(primary, false)
+		primary.set_all_turrets(runtime.combat_turrets)
+	for faction_id in runtime.chambers.keys():
+		var chamber: ControlChamber = runtime.chambers[faction_id]
+		if chamber == null or not is_instance_valid(chamber):
+			continue
+		chamber.set_reserve_enabled(false)
+		chamber.set_construction_materials_enabled(false)
+		chamber.construction_reward = Callable(self, "_construction_materials_reward").bind(int(faction_id))
+	runtime.bullet_pool.set_tracked_turrets(runtime.combat_turrets)
+	_install_lab_route_switchers()
+	_create_construction_panel()
+	for faction_id in runtime.chambers.keys():
+		_refresh_add_ball_button(int(faction_id))
+	_show_center_banner("建设实验", "左侧门可积累建材；50 建材后选择己方地块建塔", Color(0.94, 0.72, 0.24), true)
+	return true
+
+
+func _create_construction_panel() -> void:
+	if game_layer == null or not is_instance_valid(game_layer):
+		return
+	var existing = game_layer.get_node_or_null("ConstructionLabPanel")
+	if existing != null and is_instance_valid(existing):
+		existing.queue_free()
+	var panel = ConstructionLabPanelScript.new()
+	panel.name = "ConstructionLabPanel"
+	game_layer.add_child(panel)
+	panel.setup(self)
+
+
 func _bind_multi_turret_signals(turret: Turret, connect_sfx: bool) -> void:
 	var destroyed_cb: Callable = Callable(self, "_on_turret_destroyed")
 	if turret.destroyed.is_connected(destroyed_cb):
@@ -1006,6 +1093,10 @@ func _create_control_buttons() -> void:
 		_refresh_add_ball_button(faction_id)
 
 func _add_ball_to_chamber(faction_id: int) -> void:
+	if runtime.construction_lab:
+		# Construction uses its own debug panel; never reuse the free add-ball
+		# entry or the reserve paid entry.
+		return
 	if runtime.reserve_lab:
 		# The free entry is closed in the reserve experiment; the same button
 		# becomes the paid purchase.
@@ -1020,6 +1111,12 @@ func _on_ball_count_changed(faction_id: int, _count: int) -> void:
 	_refresh_add_ball_button(faction_id)
 
 func _refresh_add_ball_button(faction_id: int) -> void:
+	if runtime.construction_lab:
+		var construction_button = _ui_runtime_ref("add_ball_buttons", {}).get(faction_id, null)
+		if construction_button != null and is_instance_valid(construction_button):
+			construction_button.set_button_status("locked", "建设")
+			construction_button.tooltip_text = "使用建设实验面板建造辅助炮台"
+		return
 	GameHudView.refresh_add_ball_button(faction_id, _ui_runtime_ref("add_ball_buttons", {}), runtime.chambers)
 	if not runtime.reserve_lab or runtime.reserve_economy == null:
 		return
@@ -1242,6 +1339,252 @@ func _reserve_release(pending: int, faction_id: int) -> Dictionary:
 	return {"ok": true, "diverted": int(plan.get("diverted", 0)), "queued": queued}
 
 
+# --- G4-C construction ----------------------------------------------------
+
+func _construction_materials_reward(faction_id: int) -> int:
+	if runtime.construction == null or not runtime.construction_lab:
+		return 0
+	if is_game_over or _restore_barrier_active or is_simulation_frozen():
+		return 0
+	if not runtime.chambers.has(faction_id):
+		return 0
+	var chamber = runtime.chambers[faction_id]
+	if chamber == null or not is_instance_valid(chamber):
+		return 0
+	if chamber.is_damaged or chamber.is_jammed():
+		return 0
+	if runtime.turret_roster == null or runtime.turret_roster.live_ids(faction_id).is_empty():
+		return 0
+	if runtime.construction.auxiliary_id(faction_id) != 0:
+		return 0
+	return runtime.construction.claim_multiplier_materials(faction_id)
+
+
+func _toggle_construction_gate(faction_id: int) -> void:
+	if runtime.construction == null or not runtime.construction_lab:
+		return
+	if is_game_over or _restore_barrier_active or is_simulation_frozen():
+		return
+	if runtime.construction.auxiliary_id(faction_id) != 0:
+		return
+	var next_value: bool = not runtime.construction.gate_enabled(faction_id)
+	if not runtime.construction.set_gate_enabled(faction_id, next_value):
+		return
+	var chamber = runtime.chambers.get(faction_id)
+	if chamber != null and is_instance_valid(chamber):
+		chamber.set_construction_materials_enabled(next_value)
+
+
+func _construction_build_block(faction_id: int) -> String:
+	if runtime.construction == null or not runtime.construction_lab:
+		return "not_active"
+	if is_game_over:
+		return "game_over"
+	if _restore_barrier_active:
+		return "restore_barrier"
+	if is_simulation_frozen():
+		return "frozen"
+	if faction_id < 0 or faction_id > 3:
+		return "invalid_faction"
+	if runtime.construction.auxiliary_id(faction_id) != 0:
+		return "already_built"
+	if runtime.construction.balance(faction_id) < ConstructionState.COST:
+		return "materials"
+	if runtime.turret_roster == null or runtime.turret_roster.live_ids(faction_id).is_empty():
+		return "eliminated"
+	if runtime.combat_turrets.size() >= ConstructionState.MAX_AUXILIARY_ID:
+		return "entity_cap"
+	if runtime.turret_roster.next_id() > ConstructionState.MAX_AUXILIARY_ID:
+		return "entity_cap"
+	return ""
+
+
+func _can_build_auxiliary(faction_id: int) -> bool:
+	return _construction_build_block(faction_id).is_empty()
+
+
+func _construction_position(cell: Vector2i) -> Vector2:
+	var field: Battlefield = runtime.battlefield
+	return field.to_global((Vector2(cell) + Vector2(0.5, 0.5)) * float(field.cell_size))
+
+
+func _construction_local_position(cell: Vector2i) -> Vector2:
+	return (Vector2(cell) + Vector2(0.5, 0.5)) * float(runtime.battlefield.cell_size)
+
+
+func _construction_muzzle_outside(local_position: Vector2) -> bool:
+	var field: Battlefield = runtime.battlefield
+	var map_size: float = float(field.grid_size * field.cell_size)
+	var map_center := Vector2.ONE * map_size * 0.5
+	var aim: float = (map_center - local_position).angle()
+	var muzzle_distance: float = GameConfig.TURRET_RADIUS + 17.0
+	for angle in [aim - deg_to_rad(50.0), aim + deg_to_rad(50.0)]:
+		var spawn: Vector2 = local_position + Vector2.RIGHT.rotated(angle) * muzzle_distance
+		if spawn.x < 0.0 or spawn.y < 0.0 or spawn.x > map_size or spawn.y > map_size:
+			return true
+	return false
+
+
+func _construction_site_issue(faction_id: int, cell: Vector2i) -> String:
+	if runtime.construction == null or not runtime.construction_lab:
+		return "未启用"
+	var field: Battlefield = runtime.battlefield
+	if not field.is_inside(cell):
+		return "战场外"
+	if int(field.owners[cell.x][cell.y]) != faction_id:
+		return "非己方领土"
+	if field.fortress != null or runtime.facility_lab:
+		return "模式冲突"
+	var local_position := _construction_local_position(cell)
+	var map_size: float = float(field.grid_size * field.cell_size)
+	var radius: float = GameConfig.TURRET_RADIUS
+	if local_position.x - radius < 0.0 or local_position.y - radius < 0.0 \
+		or local_position.x + radius > map_size or local_position.y + radius > map_size:
+		return "炮体越界"
+	if _construction_muzzle_outside(local_position):
+		return "炮口越界"
+	var world_position: Vector2 = field.to_global(local_position)
+	for turret in runtime.combat_turrets.values():
+		if turret == null or not is_instance_valid(turret):
+			continue
+		if world_position.distance_to(turret.global_position) < 2.0 * radius + 2.0:
+			return "太靠近炮塔"
+	return ""
+
+
+func _find_default_construction_cell(faction_id: int) -> Vector2i:
+	var field: Battlefield = runtime.battlefield
+	var primary: Turret = runtime.turrets.get(faction_id)
+	var anchor := Vector2i(field.grid_size / 2, field.grid_size / 2)
+	if primary != null and is_instance_valid(primary):
+		anchor = field.world_to_cell(primary.global_position)
+	var best := Vector2i(-1, -1)
+	var best_distance: float = INF
+	for x in range(field.grid_size):
+		for y in range(field.grid_size):
+			var candidate := Vector2i(x, y)
+			if not _construction_site_issue(faction_id, candidate).is_empty():
+				continue
+			var distance: float = Vector2(candidate - anchor).length_squared()
+			if distance < best_distance:
+				best_distance = distance
+				best = candidate
+	return best
+
+
+func _begin_construction_placement(faction_id: int) -> void:
+	if _construction_faction == faction_id:
+		_cancel_construction_placement()
+		return
+	if not _can_build_auxiliary(faction_id):
+		return
+	_cancel_construction_placement()
+	_construction_faction = faction_id
+	_construction_preview = ConstructionPreviewScript.new()
+	_construction_preview.name = "ConstructionPreview"
+	_construction_preview.cell_size = runtime.battlefield.cell_size
+	_construction_preview.z_index = 20
+	runtime.battlefield.add_child(_construction_preview)
+	var start_cell := _find_default_construction_cell(faction_id)
+	if start_cell.x < 0:
+		start_cell = runtime.construction.auxiliary_cell(faction_id, runtime.battlefield.grid_size)
+	_update_construction_preview(start_cell)
+
+
+func _cancel_construction_placement() -> void:
+	_construction_faction = -1
+	_construction_touch_cell = Vector2i(-1, -1)
+	if _construction_preview != null and is_instance_valid(_construction_preview):
+		_construction_preview.hide()
+		_construction_preview.queue_free()
+	_construction_preview = null
+
+
+func _update_construction_preview(cell: Vector2i) -> void:
+	if _construction_preview == null or not is_instance_valid(_construction_preview):
+		return
+	if not runtime.battlefield.is_inside(cell):
+		_construction_preview.hide()
+		return
+	_construction_preview.show_cell(cell, _construction_site_issue(_construction_faction, cell))
+
+
+func _construction_cell_at(viewport_position: Vector2) -> Vector2i:
+	var field: Battlefield = runtime.battlefield
+	var local_position := field.get_global_transform_with_canvas().affine_inverse() * viewport_position
+	return Vector2i((local_position / float(field.cell_size)).floor())
+
+
+func _confirm_construction_placement(cell: Vector2i) -> void:
+	_update_construction_preview(cell)
+	if _try_build_auxiliary(_construction_faction, cell):
+		_cancel_construction_placement()
+
+
+func _try_build_auxiliary(faction_id: int, cell: Vector2i) -> bool:
+	if not _can_build_auxiliary(faction_id):
+		return false
+	if not _construction_site_issue(faction_id, cell).is_empty():
+		return false
+	if not bool(runtime.construction.plan_build(faction_id, true).get("ok", false)):
+		return false
+	if runtime.match_random == null:
+		return false
+	var candidate_id: int = runtime.turret_roster.next_id()
+	if candidate_id <= 4 or candidate_id > ConstructionState.MAX_AUXILIARY_ID:
+		return false
+	var turret := Turret.new()
+	turret.aim_at_center = true
+	turret.sweep_random = runtime.match_random.get_extra_turret_stream(candidate_id)
+	turret.projectile_random = runtime.match_random.get_stream(MatchRandom.Stream.PROJECTILE, faction_id)
+	if turret.sweep_random == null:
+		turret.free()
+		return false
+	turret.setup(faction_id, _construction_position(cell), runtime.battlefield, runtime.bullet_pool)
+	turret.max_health = ceili(float(turret.max_health) / 2.0)
+	turret.health = turret.max_health
+	turret.name = "AuxiliaryTurret_%d" % candidate_id
+	turret.show_lab_aim = true
+	turret.set_all_turrets(runtime.combat_turrets)
+	# Last recoverable check before the node enters the tree and consumes its
+	# sweep RNG in _ready(). A duplicate tracking slot is an internal contract
+	# violation, not a user error; fail before any world/account mutation.
+	if not runtime.bullet_pool.can_track_turret(candidate_id, turret):
+		turret.free()
+		return false
+	board_root.add_child(turret)
+	var entity_id: int = runtime.turret_roster.register(turret)
+	if entity_id != candidate_id:
+		_abort_construction_internal_error("construction: entity id drifted (%d != %d)" % [entity_id, candidate_id])
+		return false
+	runtime.combat_turrets[entity_id] = turret
+	turret.set_all_turrets(runtime.combat_turrets)
+	_bind_multi_turret_signals(turret, true)
+	if not runtime.bullet_pool.track_turret(entity_id, turret):
+		_abort_construction_internal_error("construction: failed to track new turret %d" % entity_id)
+		return false
+	if not runtime.construction.commit_build(faction_id, entity_id):
+		_abort_construction_internal_error("construction: failed to commit build for faction %d" % faction_id)
+		return false
+	var chamber = runtime.chambers.get(faction_id)
+	if chamber != null and is_instance_valid(chamber):
+		chamber.set_construction_materials_enabled(false)
+	_refresh_add_ball_button(faction_id)
+	return true
+
+
+func _abort_construction_internal_error(message: String) -> void:
+	# A registered/tracked entity cannot be safely un-registered without a
+	# historical-ID release API. Stop the abnormal match instead of continuing
+	# with a partially committed construction transaction.
+	push_error(message)
+	_show_center_banner("建设异常", message, Color(1.0, 0.36, 0.36), false)
+	if is_game_over:
+		return
+	is_game_over = true
+	_stop_all_actions_for_game_over()
+
+
 func _buy_add_ball(faction_id: int) -> bool:
 	if runtime.reserve_economy == null or not runtime.chambers.has(faction_id):
 		return false
@@ -1456,6 +1799,7 @@ func _toggle_pause() -> void:
 		dev_speed.clock.cancel_step()
 	if GameStateCoordinator.should_ignore_pause(is_game_over, game_layer):
 		return
+	_cancel_construction_placement()
 	GameStateCoordinator.apply_pause_toggle(
 		get_tree(),
 		_hud_ref("pause_overlay"),
@@ -1612,6 +1956,7 @@ func _cleanup_menu() -> void:
 	menu_status_label = null
 
 func _cleanup_game_layer() -> void:
+	_cancel_construction_placement()
 	if dev_speed != null:
 		dev_speed.reset_match()
 	# 屏障状态不能跨局继承，否则新一局会带着上一局的冻结/队列。
@@ -1778,6 +2123,8 @@ func _save_game_progress() -> Dictionary:
 		"reserve_lab": runtime.reserve_lab,
 		"reserve_economy": runtime.reserve_economy,
 		"reserve_gates": runtime.reserve_gates,
+		"construction_lab": runtime.construction_lab,
+		"construction": runtime.construction,
 		"combat_turrets": runtime.combat_turrets,
 		"turret_roster": runtime.turret_roster,
 		"representative_turrets": runtime.turrets,
@@ -1857,10 +2204,14 @@ func _continue_saved_game() -> void:
 
 func _restore_extra_entities(data: Dictionary) -> bool:
 	var mode: String = str(data.get("entity_mode", "classic"))
-	var wants_multi: bool = mode in ["multi_turret", "fortress_multi", "facility_multi"]
+	var construction_mode: bool = mode == "construction"
+	var wants_multi: bool = mode in ["multi_turret", "fortress_multi", "facility_multi", "construction"]
 	var wants_fortress: bool = mode in ["fortress", "fortress_multi"]
 	if wants_multi and not _restore_combat_entities(data):
 		return false
+	if construction_mode:
+		if not _restore_construction_state(data):
+			return false
 	if wants_fortress:
 		if not data.has("fortress") or not _restore_fortress(data):
 			return false
@@ -1897,6 +2248,40 @@ func _restore_reserve_state(data: Dictionary) -> bool:
 		chamber.reserve_reward = Callable(self, "_reserve_reward").bind(int(faction_id))
 		chamber.set_reserve_enabled(bool(runtime.reserve_gates[int(faction_id)]))
 	_create_reserve_panel()
+	return true
+
+
+func _restore_construction_state(data: Dictionary) -> bool:
+	var block = data.get("construction_state", {})
+	var state := ConstructionState.new()
+	if not state.import_state(block):
+		return false
+	runtime.construction = state
+	runtime.construction_lab = true
+	for turret_id in runtime.combat_turrets.keys():
+		var turret = runtime.combat_turrets[turret_id]
+		if turret == null or not is_instance_valid(turret):
+			return false
+		if int(turret_id) <= 4:
+			continue
+		var faction_id: int = int(turret.faction_id)
+		if state.auxiliary_id(faction_id) != int(turret_id):
+			return false
+	for faction_id in range(4):
+		var aux_id: int = state.auxiliary_id(faction_id)
+		if aux_id > 0:
+			if aux_id <= 4:
+				return false
+			var aux = runtime.combat_turrets.get(aux_id)
+			if aux == null or not is_instance_valid(aux) or int(aux.faction_id) != faction_id:
+				return false
+			if state.gate_enabled(faction_id):
+				return false
+		var chamber = runtime.chambers.get(faction_id)
+		if chamber != null and is_instance_valid(chamber):
+			chamber.construction_reward = Callable(self, "_construction_materials_reward").bind(faction_id)
+			chamber.set_construction_materials_enabled(state.gate_enabled(faction_id))
+	_create_construction_panel()
 	return true
 
 
@@ -1939,17 +2324,25 @@ func _restore_fortress(data: Dictionary) -> bool:
 
 
 func _restore_combat_entities(data: Dictionary) -> bool:
-	var facility_mode: bool = str(data.get("entity_mode", "")) == "facility_multi"
+	var mode: String = str(data.get("entity_mode", ""))
+	var facility_mode: bool = mode == "facility_multi"
+	var construction_mode: bool = mode == "construction"
 	var rows = data.get("combat_entities", [])
-	var expected_rows: int = 6 if facility_mode else 8
-	if not rows is Array or rows.size() != expected_rows:
-		return false
+	if construction_mode:
+		if not rows is Array or rows.size() < 4 or rows.size() > 8:
+			return false
+	else:
+		var expected_rows: int = 6 if facility_mode else 8
+		if not rows is Array or rows.size() != expected_rows:
+			return false
 	# Validate the whole row set before touching the freshly built match. A
 	# partial restore must never leave entity state half applied.
 	var normalized: Array = []
 	var seen_ids: Dictionary = {}
 	var faction_counts: Array[int] = [0, 0, 0, 0]
+	var auxiliary_counts: Array[int] = [0, 0, 0, 0]
 	var max_id: int = 0
+	var construction_aux_max: int = ceili(float(GameConfig.get_turret_max_health(runtime.battlefield.grid_size)) / 2.0)
 	for row in rows:
 		if not row is Dictionary:
 			return false
@@ -1980,6 +2373,20 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 				return false
 		if facility_mode and entity_id > 6:
 			return false
+		if construction_mode and entity_id > 4:
+			if entity_id > ConstructionState.MAX_AUXILIARY_ID or faction_id < 0:
+				return false
+			auxiliary_counts[faction_id] += 1
+			if auxiliary_counts[faction_id] > 1:
+				return false
+			var row_destroyed: bool = bool(row.get("turret_destroyed", false))
+			var row_health: int = int(row.get("turret_health", -1))
+			var row_max: int = int(row.get("max_health", -1))
+			var row_burst: int = int(row.get("turret_burst_remaining", 0))
+			if row_max != construction_aux_max:
+				return false
+			if row_destroyed and (row_burst != 0 or int(row.get("turret_burst_total", 0)) != 0 or bool(row.get("turret_burst_locked", false))):
+				return false
 		seen_ids[entity_id] = true
 		if faction_id >= 0:
 			faction_counts[faction_id] += 1
@@ -1990,7 +2397,16 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 			"faction": faction_id,
 			"position": local_position,
 		})
-	if facility_mode:
+	if construction_mode:
+		for count in faction_counts:
+			if count < 1 or count > 2:
+				return false
+		if max_id != rows.size():
+			return false
+		for entity_id in range(1, max_id + 1):
+			if not seen_ids.has(entity_id):
+				return false
+	elif facility_mode:
 		for count in faction_counts:
 			if count < 1 or count > 3:
 				return false
@@ -2005,7 +2421,10 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 		if not seen_ids.has(primary_id):
 			return false
 	var next_entity_id: int = int(data.get("next_entity_id", max_id + 1))
-	if next_entity_id <= max_id or next_entity_id > TurretRoster.MAX_ENTITY_ID + 1:
+	if construction_mode:
+		if next_entity_id != max_id + 1 or next_entity_id > ConstructionState.MAX_AUXILIARY_ID + 1:
+			return false
+	elif next_entity_id <= max_id or next_entity_id > TurretRoster.MAX_ENTITY_ID + 1:
 		return false
 
 	var base_primaries: Dictionary = runtime.turrets.duplicate()
@@ -2023,6 +2442,7 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 		if turret == null:
 			turret = Turret.new()
 			turret.facility = facility_mode and entity_id > 4
+			turret.aim_at_center = construction_mode and entity_id > 4
 			turret.setup(faction_id, runtime.battlefield.to_global(local_position), runtime.battlefield, runtime.bullet_pool)
 			turret.name = "RestoredTurret_%d" % entity_id
 			turret.show_lab_aim = true
@@ -2059,7 +2479,7 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 		# A living faction must point at a living turret; a fully destroyed
 		# faction keeps its last (destroyed) representative record.
 		var live_ids: Array[int] = runtime.turret_roster.live_ids(faction_id)
-		if facility_mode and not live_ids.is_empty() and bool(representative.is_destroyed):
+		if (facility_mode or construction_mode) and not live_ids.is_empty() and bool(representative.is_destroyed):
 			return false
 		runtime.turrets[faction_id] = representative
 	for turret in combat.values():
@@ -2078,7 +2498,12 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 		var faction_id: int = int(key)
 		var linked_id: int = int(linked[key])
 		if linked_id > 0 and combat.has(linked_id) and runtime.chambers.has(faction_id):
-			runtime.chambers[faction_id].set_linked_turret(combat[linked_id])
+			var linked_turret = combat[linked_id]
+			var linked_chamber = runtime.chambers[faction_id]
+			if construction_mode and linked_turret.is_destroyed \
+				and (linked_chamber.is_locked or int(linked_chamber.locked_remaining) > 0):
+				return false
+			linked_chamber.set_linked_turret(linked_turret)
 	_install_lab_route_switchers()
 	return true
 

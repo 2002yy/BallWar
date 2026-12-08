@@ -323,6 +323,11 @@ func _write_audio_report() -> void:
 
 
 func _start_probe_match() -> void:
+	if _env_int("BALLWAR_CONSTRUCTION_LAB", 0) == 1:
+		if not _main.start_construction_lab(GRID_SIZE):
+			printerr("[Probe] construction lab failed to start")
+			return
+		return
 	if _env_int("BALLWAR_RESERVE_LAB", 0) == 1:
 		var preset_name: String = _env_string("BALLWAR_RESERVE_PRESET", "half").strip_edges().to_lower()
 		var preset: int = ReserveEconomy.PricePreset.HALF_PRICE if preset_name == "half" else ReserveEconomy.PricePreset.STANDARD
@@ -528,6 +533,42 @@ func _apply_fixture() -> void:
 		]
 		return
 
+	if _fixture_kind in ["construction_build", "construction_destroy_aux"]:
+		if not _main.runtime.construction_lab or _main.runtime.construction == null:
+			_fixture_ok = false
+			_fixture_detail = "construction lab is not running"
+			return
+		var state: ConstructionState = _main.runtime.construction
+		var snapshot: Dictionary = state.export_state()
+		var balances: Array = (snapshot.get("balances", [0, 0, 0, 0]) as Array).duplicate()
+		balances[0] = ConstructionState.COST
+		if not state.import_state({
+			"balances": balances,
+			"auxiliary_ids": snapshot.get("auxiliary_ids", [0, 0, 0, 0]),
+			"gate_enabled": snapshot.get("gate_enabled", [false, false, false, false]),
+		}):
+			_fixture_ok = false
+			_fixture_detail = "cannot fund construction"
+			return
+		var cell: Vector2i = _main._find_default_construction_cell(0)
+		if cell.x < 0:
+			_fixture_ok = false
+			_fixture_detail = "no legal construction site"
+			return
+		var built: bool = _main._try_build_auxiliary(0, cell)
+		var aux: Turret = _main.runtime.combat_turrets.get(5)
+		if built and _fixture_kind == "construction_destroy_aux" and aux != null and is_instance_valid(aux):
+			aux.take_damage(aux.health)
+		_fixture_ok = built and aux != null and is_instance_valid(aux) \
+			and state.auxiliary_id(0) == 5 and not state.gate_enabled(0)
+		if _fixture_kind == "construction_destroy_aux":
+			_fixture_ok = _fixture_ok and bool(aux.is_destroyed)
+		_fixture_detail = "built=%s cell=%s aux=%s destroyed=%s balance=%d" % [
+			str(built), str(cell), str(state.auxiliary_id(0)),
+			str(aux != null and is_instance_valid(aux) and aux.is_destroyed), state.balance(0)
+		]
+		return
+
 	if _fixture_kind in ["damage", "destroy", "pass", "multi"]:
 		if not _require_wall_terrain(terrain, _fixture_kind):
 			return
@@ -589,6 +630,18 @@ func _verify_fixture_target() -> bool:
 	if not _fixture_ok:
 		print("[Probe] FIXTURE_FAIL kind=%s detail=%s" % [_fixture_kind, _fixture_detail])
 		return false
+	if _fixture_kind in ["construction_build", "construction_destroy_aux"]:
+		var aux = _main.runtime.combat_turrets.get(5)
+		var state = _main.runtime.construction
+		if aux == null or not is_instance_valid(aux) or state == null or state.auxiliary_id(0) != 5:
+			print("[Probe] FIXTURE_FAIL construction auxiliary missing")
+			return false
+		if _fixture_kind == "construction_destroy_aux" and not bool(aux.is_destroyed):
+			print("[Probe] FIXTURE_FAIL construction auxiliary not destroyed")
+			return false
+		if _fixture_kind == "construction_build" and bool(aux.is_destroyed):
+			print("[Probe] FIXTURE_FAIL construction auxiliary unexpectedly destroyed")
+			return false
 	if _fixture_kind == "facility_claim" and _fixture_applied:
 		var claimed: bool = false
 		for entity_id in _main.runtime.combat_turrets:
@@ -710,18 +763,19 @@ func _capture_loop(max_ticks: int) -> void:
 					cold_pool.expired_bullets_total,
 				])
 		_tick += 1
-		if _fixture_tick > 0 and _tick == _fixture_tick and (not _resumed or _fixture_kind == "facility_claim"):
+		if _fixture_tick > 0 and _tick == _fixture_tick and (not _resumed or _fixture_kind in ["facility_claim", "construction_build", "construction_destroy_aux"]):
 			_apply_fixture()
 			_fixture_applied = true
 			print("[Probe] FIXTURE_APPLY kind=%s tick=%d ok=%s detail=%s" % [
 				_fixture_kind, _tick, str(_fixture_ok), _fixture_detail
 			])
 		if not _resumed and _save_only_at > 0.0 and _tick >= int(round(_save_only_at * float(_ticks_per_second))):
-			if not _verify_fixture_target():
-				_fixture_failed = true
-				_end_reason = "fixture_failed"
-				break
-			_print_fixture_cut()
+			if _fixture_kind == "" or _fixture_applied:
+				if not _verify_fixture_target():
+					_fixture_failed = true
+					_end_reason = "fixture_failed"
+					break
+				_print_fixture_cut()
 			var save_pool = _main.runtime.bullet_pool if _main.runtime != null else null
 			if save_pool != null:
 				print("[T21CUT] tick=%d bullets=%d next=%d recycled=%d expired=%d" % [
@@ -745,11 +799,12 @@ func _capture_loop(max_ticks: int) -> void:
 		if not _resumed and _save_when == "natural" and not _adaptive_saved:
 			var min_tick: int = int(ceil(_save_min_at * float(_ticks_per_second)))
 			if _tick >= min_tick and _natural_cut_ready(min_tick):
-				if not _verify_fixture_target():
-					_fixture_failed = true
-					_end_reason = "fixture_failed"
-					break
-				_print_fixture_cut()
+				if _fixture_kind == "" or _fixture_applied:
+					if not _verify_fixture_target():
+						_fixture_failed = true
+						_end_reason = "fixture_failed"
+						break
+					_print_fixture_cut()
 				var adaptive_pool = _main.runtime.bullet_pool if _main.runtime != null else null
 				if adaptive_pool != null:
 					print("[T21CUT] tick=%d bullets=%d next=%d recycled=%d expired=%d natural=1" % [
@@ -1231,7 +1286,13 @@ func _assert_config() -> bool:
 	if _env_int("BALLWAR_RESERVE_LAB", 0) == 1:
 		if not bool(_main.runtime.reserve_lab) or _main.runtime.reserve_economy == null:
 			failures.append("reserve economy missing")
-	if _entity_mode in ["multi", "fortress_multi"]:
+	var construction_lab: bool = _env_int("BALLWAR_CONSTRUCTION_LAB", 0) == 1
+	if construction_lab:
+		if not bool(_main.runtime.construction_lab) or _main.runtime.construction == null:
+			failures.append("construction account missing")
+		if _main.runtime.combat_turrets.size() < 4 or _main.runtime.combat_turrets.size() > 8:
+			failures.append("construction combat_turrets=%d want 4..8" % _main.runtime.combat_turrets.size())
+	elif _entity_mode in ["multi", "fortress_multi"]:
 		if _main.runtime.combat_turrets.size() != 8:
 			failures.append("combat_turrets=%d want=8" % _main.runtime.combat_turrets.size())
 	elif _entity_mode == "facility":

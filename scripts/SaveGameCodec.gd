@@ -436,10 +436,11 @@ static func collect_bullet_states(bullet_container) -> Array:
 
 static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 	var mode: String = str(clean.get("entity_mode", "classic"))
-	if not mode in ["classic", "multi_turret", "fortress", "fortress_multi", "facility_multi"]:
+	if not mode in ["classic", "multi_turret", "fortress", "fortress_multi", "facility_multi", "construction"]:
 		return {"ok": false, "error": "unknown entity mode"}
 	var facility_mode: bool = mode == "facility_multi"
-	var wants_multi: bool = mode in ["multi_turret", "fortress_multi", "facility_multi"]
+	var construction_mode: bool = mode == "construction"
+	var wants_multi: bool = mode in ["multi_turret", "fortress_multi", "facility_multi", "construction"]
 	var wants_fortress: bool = mode in ["fortress", "fortress_multi"]
 	var has_fortress: bool = clean.has("fortress")
 	if wants_fortress != has_fortress:
@@ -448,6 +449,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 	var grid_size: int = int(clean.get("grid_size", 40))
 	var cell_size: int = Battlefield.cell_size_for_grid(grid_size)
 	var board_size: float = float(grid_size * cell_size)
+	var construction_aux_max: int = ceili(float(GameConfig.get_turret_max_health(grid_size)) / 2.0)
 	var seen_ids: Dictionary = {}
 	var entity_faction: Dictionary = {}
 	var entity_destroyed: Dictionary = {}
@@ -455,11 +457,15 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 	if wants_multi:
 		var expected_entities: int = 6 if facility_mode else 8
 		var entities = clean.get("combat_entities", [])
-		if not entities is Array or entities.size() != expected_entities:
+		if construction_mode:
+			if not entities is Array or entities.size() < 4 or entities.size() > 8:
+				return {"ok": false, "error": "construction entity list size"}
+		elif not entities is Array or entities.size() != expected_entities:
 			return {"ok": false, "error": "combat entity list size"}
 		var max_id: int = 0
 		var faction_counts: Array[int] = [0, 0, 0, 0]
 		var faction_has_live: Array[bool] = [false, false, false, false]
+		var auxiliary_counts: Array[int] = [0, 0, 0, 0]
 		for row in entities:
 			if not row is Dictionary:
 				return {"ok": false, "error": "combat entity row"}
@@ -516,6 +522,23 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				return {"ok": false, "error": "primary entity faction mapping"}
 			if facility_mode and int(entity_id) > 6:
 				return {"ok": false, "error": "facility entity id"}
+			if construction_mode and int(entity_id) > 4:
+				if int(entity_id) > ConstructionState.MAX_AUXILIARY_ID or int(faction_id) < 0:
+					return {"ok": false, "error": "construction auxiliary id"}
+				auxiliary_counts[int(faction_id)] += 1
+				if auxiliary_counts[int(faction_id)] > 1:
+					return {"ok": false, "error": "construction auxiliary count"}
+				if int(max_health) != construction_aux_max:
+					return {"ok": false, "error": "construction auxiliary max health"}
+				var aux_burst_remaining = row.get("turret_burst_remaining", 0)
+				var aux_burst_total = row.get("turret_burst_total", 0)
+				var aux_burst_locked = row.get("turret_burst_locked", false)
+				if not aux_burst_remaining is int or int(aux_burst_remaining) < 0 \
+					or not aux_burst_total is int or int(aux_burst_total) < 0 \
+					or not aux_burst_locked is bool:
+					return {"ok": false, "error": "construction auxiliary queue shape"}
+				if destroyed and (int(aux_burst_remaining) != 0 or int(aux_burst_total) != 0 or bool(aux_burst_locked)):
+					return {"ok": false, "error": "destroyed construction auxiliary queue"}
 			entity_faction[int(entity_id)] = int(faction_id)
 			entity_destroyed[int(entity_id)] = destroyed
 			if int(faction_id) < 0:
@@ -525,7 +548,19 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				if not destroyed:
 					faction_has_live[int(faction_id)] = true
 			entity_positions.append([Vector2(float(position[0]), float(position[1])), int(faction_id), int(entity_id)])
-		if facility_mode:
+		if construction_mode:
+			for faction_id in range(4):
+				if faction_counts[faction_id] < 1 or faction_counts[faction_id] > 2:
+					return {"ok": false, "error": "construction faction entity count"}
+			if int(max_id) != entities.size():
+				return {"ok": false, "error": "construction entity ids not contiguous"}
+			for entity_id in range(1, int(max_id) + 1):
+				if not seen_ids.has(entity_id):
+					return {"ok": false, "error": "construction entity id gap"}
+			for primary_id in range(1, 5):
+				if not seen_ids.has(primary_id):
+					return {"ok": false, "error": "missing primary entity"}
+		elif facility_mode:
 			for faction_id in range(4):
 				if faction_counts[faction_id] < 1 or faction_counts[faction_id] > 3:
 					return {"ok": false, "error": "faction entity count"}
@@ -543,7 +578,10 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				if not seen_ids.has(primary_id):
 					return {"ok": false, "error": "missing primary entity"}
 		var next_id = clean.get("next_entity_id", max_id + 1)
-		if not next_id is int or next_id <= max_id or next_id > TurretRoster.MAX_ENTITY_ID + 1:
+		if construction_mode:
+			if not next_id is int or int(next_id) != int(max_id) + 1 or int(next_id) > ConstructionState.MAX_AUXILIARY_ID + 1:
+				return {"ok": false, "error": "construction next entity id"}
+		elif not next_id is int or next_id <= max_id or next_id > TurretRoster.MAX_ENTITY_ID + 1:
 			return {"ok": false, "error": "next entity id"}
 		var reps = clean.get("representative_entity_ids", {})
 		if not reps is Dictionary:
@@ -554,7 +592,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				return {"ok": false, "error": "representative faction mismatch"}
 			# facility_multi: a living faction must point at a living turret.
 			# A fully destroyed faction may keep its last (destroyed) representative.
-			if facility_mode and faction_has_live[faction_id] and bool(entity_destroyed.get(rep_id, true)):
+			if (facility_mode or construction_mode) and faction_has_live[faction_id] and bool(entity_destroyed.get(rep_id, true)):
 				return {"ok": false, "error": "representative must be live"}
 		for key in ["selected_next_turret", "last_dispatched_turret", "chamber_linked_turrets"]:
 			var raw = clean.get(key, {})
@@ -570,9 +608,72 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 						return {"ok": false, "error": "%s dangling id" % key}
 					if int(entity_faction[turret_id]) != fid:
 						return {"ok": false, "error": "%s faction mismatch" % key}
+		if construction_mode:
+			var state_block = clean.get("construction_state", null)
+			if not state_block is Dictionary:
+				return {"ok": false, "error": "construction_state missing"}
+			var balances = state_block.get("balances", [])
+			var auxiliary_ids = state_block.get("auxiliary_ids", [])
+			var gate_enabled = state_block.get("gate_enabled", [])
+			if not balances is Array or (balances as Array).size() != 4:
+				return {"ok": false, "error": "construction balances"}
+			if not auxiliary_ids is Array or (auxiliary_ids as Array).size() != 4:
+				return {"ok": false, "error": "construction auxiliary_ids"}
+			if not gate_enabled is Array or (gate_enabled as Array).size() != 4:
+				return {"ok": false, "error": "construction gate_enabled"}
+			for value in balances:
+				if not value is int or int(value) < 0 or int(value) > ConstructionState.CAPACITY:
+					return {"ok": false, "error": "construction balance"}
+			for value in gate_enabled:
+				if not value is bool:
+					return {"ok": false, "error": "construction gate"}
+			var referenced: Dictionary = {}
+			for faction_id in range(4):
+				var aux_id = auxiliary_ids[faction_id]
+				if not aux_id is int or int(aux_id) < 0 or int(aux_id) > ConstructionState.MAX_AUXILIARY_ID:
+					return {"ok": false, "error": "construction auxiliary id"}
+				if int(aux_id) == 0:
+					continue
+				if not entity_faction.has(int(aux_id)) or int(entity_faction[int(aux_id)]) != faction_id:
+					return {"ok": false, "error": "construction auxiliary faction"}
+				if int(aux_id) <= 4:
+					return {"ok": false, "error": "construction auxiliary is primary"}
+				if referenced.has(int(aux_id)):
+					return {"ok": false, "error": "construction duplicate auxiliary"}
+				referenced[int(aux_id)] = true
+				if bool(gate_enabled[faction_id]):
+					return {"ok": false, "error": "built faction still gathering"}
+			for entity_id in entity_faction.keys():
+				if int(entity_id) > 4 and not referenced.has(int(entity_id)):
+					return {"ok": false, "error": "construction orphan auxiliary"}
+			var factions = clean.get("factions", [])
+			if not factions is Array:
+				return {"ok": false, "error": "construction factions"}
+			var faction_rows: Dictionary = {}
+			for faction_row in factions:
+				if faction_row is Dictionary:
+					faction_rows[int(faction_row.get("faction_id", -1))] = faction_row
+			var linked_map = clean.get("chamber_linked_turrets", {})
+			if linked_map is Dictionary:
+				for key in linked_map.keys():
+					var linked_fid: int = int(key)
+					var linked_tid: int = int(linked_map[key])
+					if linked_tid <= 0 or not bool(entity_destroyed.get(linked_tid, false)):
+						continue
+					var faction_row = faction_rows.get(linked_fid, {})
+					if bool(faction_row.get("chamber_is_locked", false)) \
+						or int(faction_row.get("chamber_locked_remaining", 0)) > 0 \
+						or int(faction_row.get("chamber_state_locked_remaining", 0)) > 0:
+						return {"ok": false, "error": "destroyed linked turret with locked chamber"}
+		elif clean.has("construction_state"):
+			return {"ok": false, "error": "construction_state without construction mode"}
+		if construction_mode and clean.has("reserve_state"):
+			return {"ok": false, "error": "construction cannot combine reserve"}
 	else:
 		if clean.has("combat_entities"):
 			return {"ok": false, "error": "classic save has combat entities"}
+		if clean.has("construction_state"):
+			return {"ok": false, "error": "classic save has construction state"}
 		for key in ["next_entity_id", "representative_entity_ids", "selected_next_turret", "last_dispatched_turret", "chamber_linked_turrets"]:
 			if clean.has(key):
 				return {"ok": false, "error": "classic save has %s" % key}
