@@ -530,8 +530,15 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 					return {"ok": false, "error": "construction auxiliary count"}
 				if int(max_health) != construction_aux_max:
 					return {"ok": false, "error": "construction auxiliary max health"}
-				if destroyed and int(row.get("turret_burst_remaining", 0)) != 0:
-					return {"ok": false, "error": "destroyed construction auxiliary burst"}
+				var aux_burst_remaining = row.get("turret_burst_remaining", 0)
+				var aux_burst_total = row.get("turret_burst_total", 0)
+				var aux_burst_locked = row.get("turret_burst_locked", false)
+				if not aux_burst_remaining is int or int(aux_burst_remaining) < 0 \
+					or not aux_burst_total is int or int(aux_burst_total) < 0 \
+					or not aux_burst_locked is bool:
+					return {"ok": false, "error": "construction auxiliary queue shape"}
+				if destroyed and (int(aux_burst_remaining) != 0 or int(aux_burst_total) != 0 or bool(aux_burst_locked)):
+					return {"ok": false, "error": "destroyed construction auxiliary queue"}
 			entity_faction[int(entity_id)] = int(faction_id)
 			entity_destroyed[int(entity_id)] = destroyed
 			if int(faction_id) < 0:
@@ -639,6 +646,25 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 			for entity_id in entity_faction.keys():
 				if int(entity_id) > 4 and not referenced.has(int(entity_id)):
 					return {"ok": false, "error": "construction orphan auxiliary"}
+			var factions = clean.get("factions", [])
+			if not factions is Array:
+				return {"ok": false, "error": "construction factions"}
+			var faction_rows: Dictionary = {}
+			for faction_row in factions:
+				if faction_row is Dictionary:
+					faction_rows[int(faction_row.get("faction_id", -1))] = faction_row
+			var linked_map = clean.get("chamber_linked_turrets", {})
+			if linked_map is Dictionary:
+				for key in linked_map.keys():
+					var linked_fid: int = int(key)
+					var linked_tid: int = int(linked_map[key])
+					if linked_tid <= 0 or not bool(entity_destroyed.get(linked_tid, false)):
+						continue
+					var faction_row = faction_rows.get(linked_fid, {})
+					if bool(faction_row.get("chamber_is_locked", false)) \
+						or int(faction_row.get("chamber_locked_remaining", 0)) > 0 \
+						or int(faction_row.get("chamber_state_locked_remaining", 0)) > 0:
+						return {"ok": false, "error": "destroyed linked turret with locked chamber"}
 		elif clean.has("construction_state"):
 			return {"ok": false, "error": "construction_state without construction mode"}
 		if construction_mode and clean.has("reserve_state"):

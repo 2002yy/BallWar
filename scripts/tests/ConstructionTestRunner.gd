@@ -173,6 +173,24 @@ func _test_build(t: TestAssert) -> void:
 	t.that(not _main._try_build_auxiliary(0, primary_cell), "G4C site on a turret is refused")
 	t.eq(state.balance(0), 50, "G4C too-close site keeps the balance")
 
+	# Tracking preflight failure must not add a node, debit materials, consume
+	# the candidate ID or advance the extra-turret RNG stream.
+	await _restart(t)
+	state = _main.runtime.construction
+	state.import_state({"balances": [50, 0, 0, 0], "auxiliary_ids": [0, 0, 0, 0], "gate_enabled": [false, false, false, false]})
+	var stream = _main.runtime.match_random.get_extra_turret_stream(5)
+	var stream_before: int = int(stream.state)
+	var dummy := Turret.new()
+	t.that(_main.runtime.bullet_pool.track_turret(5, dummy), "G4C tracking-preflight fixture occupies candidate ID")
+	var block_cell: Vector2i = _main._find_default_construction_cell(0)
+	t.that(not _main._try_build_auxiliary(0, block_cell), "G4C tracking preflight failure refuses the build")
+	t.eq(state.balance(0), 50, "G4C tracking failure keeps materials")
+	t.eq(state.auxiliary_id(0), 0, "G4C tracking failure keeps build eligibility")
+	t.eq(_main.runtime.combat_turrets.size(), 4, "G4C tracking failure leaves no new node")
+	t.eq(_main.runtime.turret_roster.next_id(), 5, "G4C tracking failure does not consume the candidate ID")
+	t.eq(int(stream.state), stream_before, "G4C tracking failure does not advance the extra stream")
+	dummy.free()
+
 
 func _test_existing_bullet_and_shared_volley(t: TestAssert) -> void:
 	await _restart(t)
@@ -229,6 +247,25 @@ func _test_save_restore(t: TestAssert) -> void:
 	var clean: Dictionary = SaveGameCodec.validate_save_data(payload)
 	t.that(not clean.has("_invalid_reason"), "G4C construction payload validates")
 
+	var bad_burst: Dictionary = payload.duplicate(true)
+	for row in bad_burst.get("combat_entities", []):
+		if int(row.get("entity_id", 0)) == 5:
+			row["turret_burst_total"] = 1
+	t.that(SaveGameCodec.validate_save_data(bad_burst).has("_invalid_reason"), "G4C destroyed auxiliary queue is rejected")
+	var bad_gate: Dictionary = payload.duplicate(true)
+	bad_gate["construction_state"]["gate_enabled"][0] = true
+	t.that(SaveGameCodec.validate_save_data(bad_gate).has("_invalid_reason"), "G4C built faction gathering is rejected")
+	var bad_aux: Dictionary = payload.duplicate(true)
+	bad_aux["construction_state"]["auxiliary_ids"][0] = 6
+	t.that(SaveGameCodec.validate_save_data(bad_aux).has("_invalid_reason"), "G4C auxiliary/faction mismatch is rejected")
+	var bad_link: Dictionary = payload.duplicate(true)
+	bad_link["chamber_linked_turrets"]["0"] = 5
+	if not bad_link.get("factions", []).is_empty():
+		bad_link["factions"][0]["chamber_is_locked"] = true
+		bad_link["factions"][0]["chamber_locked_remaining"] = 10
+		bad_link["factions"][0]["chamber_state_locked_remaining"] = 10
+	t.that(SaveGameCodec.validate_save_data(bad_link).has("_invalid_reason"), "G4C destroyed linked turret with locked chamber is rejected")
+
 	Fixtures.cleanup_node(_main)
 	_main = null
 	await _flush()
@@ -265,7 +302,7 @@ func _test_save_restore(t: TestAssert) -> void:
 func _test_entity_counts(t: TestAssert) -> void:
 	await _restart(t)
 	var state: ConstructionState = _main.runtime.construction
-	var save_path: String = _main._get_save_path(7)
+	var save_paths: Dictionary = {}
 	for entity_count in range(4, 9):
 		if entity_count > 4:
 			var faction_id: int = entity_count - 5
@@ -273,6 +310,9 @@ func _test_entity_counts(t: TestAssert) -> void:
 				state.claim_multiplier_materials(faction_id)
 			var cell: Vector2i = _main._find_default_construction_cell(faction_id)
 			t.that(_main._try_build_auxiliary(faction_id, cell), "G4C entity-count fixture builds %d" % entity_count)
+		var slot: int = entity_count - 3
+		_main.selected_save_slot = slot
+		var save_path: String = _main._get_save_path(slot)
 		var saved: Dictionary = _main._save_game_progress()
 		t.that(bool(saved.get("ok", false)), "G4C entity-count save %d" % entity_count)
 		var read_result: Dictionary = SaveFlowController._read_save_dictionary(save_path)
@@ -282,27 +322,31 @@ func _test_entity_counts(t: TestAssert) -> void:
 		t.eq(int(payload.get("next_entity_id", -1)), entity_count + 1, "G4C entity-count next id %d" % entity_count)
 		var clean: Dictionary = SaveGameCodec.validate_save_data(payload)
 		t.that(not clean.has("_invalid_reason"), "G4C entity-count payload %d validates" % entity_count)
+		save_paths[entity_count] = save_path
 	t.eq(state.auxiliary_id(0), 5, "G4C entity-count aux 0")
 	t.eq(state.auxiliary_id(3), 8, "G4C entity-count aux 3")
 	Fixtures.cleanup_node(_main)
 	_main = null
 	await _flush()
-	var second: Node2D = _make_main()
-	second.selected_save_slot = 7
-	get_root().add_child(second)
-	await _flush()
-	second._continue_saved_game()
-	var guard: int = 0
-	while guard < 600:
-		guard += 1
-		if second.runtime != null and second.runtime.battlefield != null and not second.is_simulation_frozen() and second.bullet_restore_queue.pending_count() == 0:
-			break
-		await process_frame
-	await _flush(2)
-	t.that(bool(second.runtime.construction_lab), "G4C eight-entity save restores construction")
-	t.eq(second.runtime.combat_turrets.size(), 8, "G4C eight-entity save restores all entities")
-	t.eq(second.runtime.turret_roster.next_id(), 9, "G4C eight-entity save restores next id 9")
-	t.eq(second.runtime.construction.auxiliary_id(3), 8, "G4C eight-entity save restores auxiliary 8")
-	Fixtures.cleanup_node(second)
-	await _flush()
-	SaveFlowController._remove_if_exists(save_path)
+	for entity_count in range(4, 9):
+		var slot: int = entity_count - 3
+		var second: Node2D = _make_main()
+		second.selected_save_slot = slot
+		get_root().add_child(second)
+		await _flush()
+		second._continue_saved_game()
+		var guard: int = 0
+		while guard < 600:
+			guard += 1
+			if second.runtime != null and second.runtime.battlefield != null and not second.is_simulation_frozen() and second.bullet_restore_queue.pending_count() == 0:
+				break
+			await process_frame
+		await _flush(2)
+		t.that(bool(second.runtime.construction_lab), "G4C %d-entity save restores construction" % entity_count)
+		t.eq(second.runtime.combat_turrets.size(), entity_count, "G4C %d-entity save restores all entities" % entity_count)
+		t.eq(second.runtime.turret_roster.next_id(), entity_count + 1, "G4C %d-entity save restores next id" % entity_count)
+		if entity_count > 4:
+			t.eq(second.runtime.construction.auxiliary_id(entity_count - 5), entity_count, "G4C %d-entity save restores newest auxiliary" % entity_count)
+		Fixtures.cleanup_node(second)
+		await _flush()
+		SaveFlowController._remove_if_exists(save_paths[entity_count])

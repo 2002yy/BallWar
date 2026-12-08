@@ -83,11 +83,16 @@ func set_tracked_turrets(turret_map: Dictionary) -> void:
 		track_turret(entity_id, bindings[entity_id])
 
 
+func can_track_turret(entity_id: int, turret) -> bool:
+	return entity_id >= 0 and is_instance_valid(turret) \
+		and not tracked_turrets.has(entity_id) and not tracked_turrets.values().has(turret)
+
+
 func track_turret(entity_id: int, turret) -> bool:
 	# Adding a new combat entity must not refresh other turrets' throttled
 	# progress caches, which are simulation state in the classic save format.
 	# Classic callers still use faction keys 0..3; entity maps use stable IDs.
-	if entity_id < 0 or not is_instance_valid(turret) or tracked_turrets.has(entity_id) or tracked_turrets.values().has(turret):
+	if not can_track_turret(entity_id, turret):
 		return false
 	tracked_turrets[entity_id] = turret
 	var remaining: int = int(turret.get("burst_remaining"))

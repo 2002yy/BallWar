@@ -1546,27 +1546,43 @@ func _try_build_auxiliary(faction_id: int, cell: Vector2i) -> bool:
 	turret.name = "AuxiliaryTurret_%d" % candidate_id
 	turret.show_lab_aim = true
 	turret.set_all_turrets(runtime.combat_turrets)
+	# Last recoverable check before the node enters the tree and consumes its
+	# sweep RNG in _ready(). A duplicate tracking slot is an internal contract
+	# violation, not a user error; fail before any world/account mutation.
+	if not runtime.bullet_pool.can_track_turret(candidate_id, turret):
+		turret.free()
+		return false
 	board_root.add_child(turret)
 	var entity_id: int = runtime.turret_roster.register(turret)
 	if entity_id != candidate_id:
-		turret.queue_free()
+		_abort_construction_internal_error("construction: entity id drifted (%d != %d)" % [entity_id, candidate_id])
 		return false
 	runtime.combat_turrets[entity_id] = turret
 	turret.set_all_turrets(runtime.combat_turrets)
 	_bind_multi_turret_signals(turret, true)
 	if not runtime.bullet_pool.track_turret(entity_id, turret):
-		# The candidate was unique, so this is a contract violation rather than
-		# a recoverable user error. Keep the entity out of the tracked map.
-		push_error("construction: failed to track new turret %d" % entity_id)
+		_abort_construction_internal_error("construction: failed to track new turret %d" % entity_id)
 		return false
 	if not runtime.construction.commit_build(faction_id, entity_id):
-		push_error("construction: failed to commit build for faction %d" % faction_id)
+		_abort_construction_internal_error("construction: failed to commit build for faction %d" % faction_id)
 		return false
 	var chamber = runtime.chambers.get(faction_id)
 	if chamber != null and is_instance_valid(chamber):
 		chamber.set_construction_materials_enabled(false)
 	_refresh_add_ball_button(faction_id)
 	return true
+
+
+func _abort_construction_internal_error(message: String) -> void:
+	# A registered/tracked entity cannot be safely un-registered without a
+	# historical-ID release API. Stop the abnormal match instead of continuing
+	# with a partially committed construction transaction.
+	push_error(message)
+	_show_center_banner("建设异常", message, Color(1.0, 0.36, 0.36), false)
+	if is_game_over:
+		return
+	is_game_over = true
+	_stop_all_actions_for_game_over()
 
 
 func _buy_add_ball(faction_id: int) -> bool:
@@ -2369,7 +2385,7 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 			var row_burst: int = int(row.get("turret_burst_remaining", 0))
 			if row_max != construction_aux_max:
 				return false
-			if row_destroyed and row_burst != 0:
+			if row_destroyed and (row_burst != 0 or int(row.get("turret_burst_total", 0)) != 0 or bool(row.get("turret_burst_locked", false))):
 				return false
 		seen_ids[entity_id] = true
 		if faction_id >= 0:
@@ -2482,7 +2498,12 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 		var faction_id: int = int(key)
 		var linked_id: int = int(linked[key])
 		if linked_id > 0 and combat.has(linked_id) and runtime.chambers.has(faction_id):
-			runtime.chambers[faction_id].set_linked_turret(combat[linked_id])
+			var linked_turret = combat[linked_id]
+			var linked_chamber = runtime.chambers[faction_id]
+			if construction_mode and linked_turret.is_destroyed \
+				and (linked_chamber.is_locked or int(linked_chamber.locked_remaining) > 0):
+				return false
+			linked_chamber.set_linked_turret(linked_turret)
 	_install_lab_route_switchers()
 	return true
 

@@ -6,7 +6,8 @@ extends SceneTree
 # B: materials mode, build at the own cell farthest from the map centre, then
 #    close materials mode.
 # C: materials mode, build at the own cell closest to the map centre, then
-#    close materials mode.
+#    close materials mode. This is a "centre-near" deployment, not an actual
+#    front-line detection algorithm.
 #
 # The site rule is fixed before the run and depends only on current ownership,
 # turret clearance and map geometry; it never looks at the outcome.
@@ -208,12 +209,12 @@ func _track_destroyed() -> void:
 	if _main == null or not is_instance_valid(_main):
 		return
 	for faction_id in range(4):
-		var primary: Turret = _main.runtime.turrets.get(faction_id)
+		var primary: Turret = _main.runtime.turret_roster.entity(faction_id + 1)
 		if primary != null and is_instance_valid(primary) and primary.is_destroyed and float(_primary_destroyed_t[faction_id]) < 0.0:
 			_primary_destroyed_t[faction_id] = _elapsed
 		var aux_id: int = int(_aux_ids[faction_id])
 		if aux_id > 0:
-			var aux = _main.runtime.combat_turrets.get(aux_id)
+			var aux = _main.runtime.turret_roster.entity(aux_id)
 			if aux != null and is_instance_valid(aux) and aux.is_destroyed and float(_aux_destroyed_t[faction_id]) < 0.0:
 				_aux_destroyed_t[faction_id] = _elapsed
 		var chamber = _main.runtime.chambers.get(faction_id)
@@ -227,9 +228,9 @@ func _sample() -> void:
 	var now: float = snappedf(_elapsed, 0.01)
 	var shots: Array = []
 	for faction_id in range(4):
-		var primary: Turret = _main.runtime.turrets.get(faction_id)
+		var primary: Turret = _main.runtime.turret_roster.entity(faction_id + 1)
 		var aux_id: int = int(_aux_ids[faction_id])
-		var aux = _main.runtime.combat_turrets.get(aux_id) if aux_id > 0 else null
+		var aux = _main.runtime.turret_roster.entity(aux_id) if aux_id > 0 else null
 		shots.append([
 			int(primary.shots_fired_total) if primary != null and is_instance_valid(primary) else 0,
 			int(aux.shots_fired_total) if aux != null and is_instance_valid(aux) else 0,
@@ -245,9 +246,9 @@ func _per_faction_report() -> Array:
 		return out
 	var state: ConstructionState = _main.runtime.construction
 	for faction_id in range(4):
-		var primary: Turret = _main.runtime.turrets.get(faction_id)
+		var primary: Turret = _main.runtime.turret_roster.entity(faction_id + 1)
 		var aux_id: int = state.auxiliary_id(faction_id)
-		var aux = _main.runtime.combat_turrets.get(aux_id) if aux_id > 0 else null
+		var aux = _main.runtime.turret_roster.entity(aux_id) if aux_id > 0 else null
 		var primary_destroyed: float = float(_primary_destroyed_t[faction_id])
 		var eliminated: float = float(_eliminated_t[faction_id])
 		var survival_after_primary: float = -1.0
@@ -276,6 +277,7 @@ func _per_faction_report() -> Array:
 			"primary_health": int(primary.health) if primary != null and is_instance_valid(primary) else -1,
 			"aux_health": int(aux.health) if aux != null and is_instance_valid(aux) else -1,
 			"aux_max_health": int(aux.max_health) if aux != null and is_instance_valid(aux) else -1,
+			"faction_health_total": _faction_health_total(faction_id),
 			"primary_destroyed_t": primary_destroyed,
 			"aux_destroyed_t": float(_aux_destroyed_t[faction_id]),
 			"eliminated_t": eliminated,
@@ -296,12 +298,21 @@ func _health_snapshot() -> Dictionary:
 	var out: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
 	if _main == null or not is_instance_valid(_main) or _main.runtime == null:
 		return out
-	for faction_id in _main.runtime.turrets.keys():
-		var turret = _main.runtime.turrets[faction_id]
+	for faction_id in range(4):
+		out[faction_id] = _faction_health_total(faction_id)
+	return out
+
+
+func _faction_health_total(faction_id: int) -> int:
+	var total: int = 0
+	if _main == null or not is_instance_valid(_main) or _main.runtime == null:
+		return 0
+	for turret in _main.runtime.combat_turrets.values():
 		if turret == null or not is_instance_valid(turret):
 			continue
-		out[int(faction_id)] = int(out.get(int(faction_id), 0)) + maxi(0, int(turret.health))
-	return out
+		if int(turret.faction_id) == faction_id:
+			total += maxi(0, int(turret.health))
+	return total
 
 
 func _live_counts() -> Array:
