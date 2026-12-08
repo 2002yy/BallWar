@@ -649,11 +649,18 @@ static func validate_reserve_state(clean: Dictionary) -> Dictionary:
 	if not block is Dictionary:
 		return {"ok": false, "error": "reserve_state shape"}
 	var preset = block.get("preset")
+	var income_model = block.get("income_model", int(ReserveEconomy.IncomeModel.PENDING_DIVERT))
 	var balances = block.get("balances", [])
 	var gates = block.get("gates", [])
-	var blast_state = str(block.get("blast_state", ""))
+	var raw_blast = block.get("blast_state", null)
 	if not preset is int or int(preset) < 0 or int(preset) > 1:
 		return {"ok": false, "error": "reserve preset"}
+	if not income_model is int or int(income_model) < 0 or int(income_model) > int(ReserveEconomy.IncomeModel.MULTIPLIER):
+		return {"ok": false, "error": "reserve income model"}
+	# A JSON number has already lost 64-bit precision; require decimal text.
+	if not raw_blast is String:
+		return {"ok": false, "error": "reserve blast state type"}
+	var blast_state: String = raw_blast
 	if not balances is Array or (balances as Array).size() != 4:
 		return {"ok": false, "error": "reserve balances"}
 	for value in balances:

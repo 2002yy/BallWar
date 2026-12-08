@@ -190,7 +190,7 @@ static func _draw_v033(c: CanvasItem, s: Dictionary) -> void:
 
 	var left_rect: Rect2 = s.get("left_rect", Rect2())
 	var right_rect: Rect2 = s.get("right_rect", Rect2())
-	var strip_l: Color = STRIP_MULT
+	var strip_l: Color = s.get("left_strip_color", STRIP_MULT)
 	var strip_r: Color = STRIP_LAUNCH
 	if damaged:
 		strip_l = Color(0.26, 0.20, 0.20)
@@ -199,7 +199,7 @@ static func _draw_v033(c: CanvasItem, s: Dictionary) -> void:
 		strip_l = Color(0.46, 0.38, 0.30)
 		strip_r = Color(0.46, 0.38, 0.30)
 	elif locked:
-		strip_l = STRIP_MULT.lerp(Color.WHITE, 0.35)
+		strip_l = strip_l.lerp(Color.WHITE, 0.35)
 		strip_r = STRIP_LAUNCH.lerp(Color.WHITE, 0.35)
 
 	_draw_plate(c, left_rect, PLATE_BROKEN if damaged else PLATE_L, strip_l, true, low)

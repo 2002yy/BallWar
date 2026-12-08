@@ -9,6 +9,7 @@ var _info_labels: Array = []
 var _gate_buttons: Array = []
 var _ball_buttons: Array = []
 var _blast_buttons: Array = []
+var _model_label: Label = null
 var _refresh_timer: float = 0.0
 
 
@@ -43,6 +44,12 @@ func _build() -> void:
 	title.add_theme_font_size_override("font_size", 16)
 	title.add_theme_color_override("font_color", Color(0.78, 0.94, 0.90))
 	box.add_child(title)
+
+	_model_label = Label.new()
+	_model_label.text = "收入：左侧倍率门 → 固定储备"
+	_model_label.add_theme_font_size_override("font_size", 12)
+	_model_label.add_theme_color_override("font_color", Color(0.56, 0.86, 0.78))
+	box.add_child(_model_label)
 
 	for faction_id in range(4):
 		var row := HBoxContainer.new()
@@ -101,6 +108,8 @@ func _refresh() -> void:
 	var economy = _main.runtime.reserve_economy
 	if economy == null:
 		return
+	if _model_label != null:
+		_model_label.text = "收入：左侧倍率门 → 固定储备" if economy.income_model() == int(ReserveEconomy.IncomeModel.MULTIPLIER) else "收入：pending 转存（历史对照）"
 	for faction_id in range(4):
 		var chamber = _main.runtime.chambers.get(faction_id)
 		var ball_count: int = chamber.balls.size() if chamber != null and is_instance_valid(chamber) else 0

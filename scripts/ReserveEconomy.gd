@@ -2,11 +2,13 @@
 class_name ReserveEconomy
 
 # Experimental preparation only. Reserve is not the FireLedger balance.
-# One quarter of pending fire is diverted, one fire unit per reserve unit,
-# preserving the original prototype's conversion semantics.
+# G4-B4 adds a second income model: the left multiplier gate can be switched to
+# a fixed reserve reward, replacing the pending-diversion model for new saves.
 enum PricePreset { STANDARD, HALF_PRICE }
+enum IncomeModel { PENDING_DIVERT, MULTIPLIER }
 const CAPACITY: int = 400
 const CONVERSION_DIVISOR: int = 4
+const MULTIPLIER_REWARD: int = 10
 const ADD_BALL_COST: int = 100
 const LUCKY_BLAST_COST: int = 200
 const LUCKY_BLAST_RADIUS: int = 3
@@ -18,11 +20,13 @@ const INT64_MIN_VALUE: int = -9223372036854775807 - 1
 var _balances: Array[int] = [0, 0, 0, 0]
 var _blast_random := RandomNumberGenerator.new()
 var _preset: int = 0
+var _income_model: int = int(IncomeModel.PENDING_DIVERT)
 var _busy: bool = false
 
 
-func _init(match_seed: int, preset: int = int(PricePreset.STANDARD)) -> void:
+func _init(match_seed: int, preset: int = int(PricePreset.STANDARD), income_model: int = int(IncomeModel.PENDING_DIVERT)) -> void:
 	_preset = int(preset)
+	_income_model = int(income_model)
 	_blast_random.seed = match_seed ^ LUCKY_BLAST_SEED_SALT
 
 
@@ -40,6 +44,24 @@ func add_ball_cost() -> int:
 
 func lucky_blast_cost() -> int:
 	return 100 if _preset == PricePreset.HALF_PRICE else LUCKY_BLAST_COST
+
+
+func income_model() -> int:
+	return _income_model
+
+
+# G4-B4: a left-gate hit in MULTIPLIER mode replaces the multiplier reward.
+# Returns the amount actually credited (0 when full or invalid); the caller
+# must then fall back to the normal multiplier settlement.
+func claim_multiplier_reserve(faction: int) -> int:
+	if _busy or not _valid_faction(faction):
+		return 0
+	var space: int = CAPACITY - balance(faction)
+	if space <= 0:
+		return 0
+	var award: int = mini(MULTIPLIER_REWARD, space)
+	_balances[faction] += award
+	return award
 
 
 func convert_pending(fire: int, faction: int) -> int:
@@ -79,6 +101,7 @@ func preset_id() -> int:
 func export_state() -> Dictionary:
 	return {
 		"preset": int(_preset),
+		"income_model": int(_income_model),
 		"balances": _balances.duplicate(),
 		"blast_state": str(_blast_random.state),
 	}
@@ -121,10 +144,18 @@ func import_state(data: Dictionary) -> bool:
 	if not data is Dictionary:
 		return false
 	var preset = data.get("preset", -1)
+	var income_model = data.get("income_model", int(IncomeModel.PENDING_DIVERT))
 	var balances = data.get("balances", [])
-	var state_text = str(data.get("blast_state", ""))
+	var raw_state = data.get("blast_state", "")
 	if not preset is int or int(preset) < 0 or int(preset) > int(PricePreset.HALF_PRICE):
 		return false
+	if not income_model is int or int(income_model) < 0 or int(income_model) > int(IncomeModel.MULTIPLIER):
+		return false
+	# Do not str() a JSON number: int/float has already lost precision by the
+	# time it reaches GDScript. The state must arrive as decimal text.
+	if not raw_state is String:
+		return false
+	var state_text: String = raw_state
 	if not balances is Array or (balances as Array).size() != 4:
 		return false
 	for value in balances:
@@ -134,6 +165,7 @@ func import_state(data: Dictionary) -> bool:
 	if not bool(parsed_state.get("ok", false)):
 		return false
 	_preset = int(preset)
+	_income_model = int(income_model)
 	for index in range(4):
 		_balances[index] = int(balances[index])
 	_blast_random.state = int(parsed_state.get("value", 0))
@@ -191,4 +223,9 @@ func _purchase(faction: int, cost: int, effect: Callable) -> int:
 
 func snapshot() -> Dictionary:
 	# Diagnostic state, not a production save schema.
-	return {"balances": _balances.duplicate(), "preset": int(_preset), "blast_state": str(_blast_random.state)}
+	return {
+		"balances": _balances.duplicate(),
+		"preset": int(_preset),
+		"income_model": int(_income_model),
+		"blast_state": str(_blast_random.state),
+	}

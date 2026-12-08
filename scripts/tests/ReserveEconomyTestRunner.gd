@@ -23,6 +23,7 @@ func _run() -> void:
 	await _test_gate_transaction(t)
 	await _test_purchases(t)
 	await _test_locked_purchase_save(t)
+	await _test_multiplier_model(t)
 	await _test_save_roundtrip(t)
 	await _test_negative_blast_state(t)
 	_test_rejections(t)
@@ -57,21 +58,23 @@ func _flush_physics(frames: int = 3) -> void:
 		await physics_frame
 
 
-func _start(t: TestAssert, preset: int = ReserveEconomy.PricePreset.STANDARD) -> bool:
+func _start(t: TestAssert, preset: int = ReserveEconomy.PricePreset.STANDARD,
+		income_model: int = ReserveEconomy.IncomeModel.PENDING_DIVERT) -> bool:
 	_main = _make_main()
 	get_root().add_child(_main)
 	await _flush()
-	var ok: bool = _main.start_reserve_lab(40, preset)
+	var ok: bool = _main.start_reserve_lab(40, preset, income_model)
 	t.that(ok, "G4B reserve lab starts")
 	await _flush(1)
 	return ok
 
 
-func _restart(t: TestAssert, preset: int = ReserveEconomy.PricePreset.STANDARD) -> bool:
+func _restart(t: TestAssert, preset: int = ReserveEconomy.PricePreset.STANDARD,
+		income_model: int = ReserveEconomy.IncomeModel.PENDING_DIVERT) -> bool:
 	if _main != null and is_instance_valid(_main):
 		Fixtures.cleanup_node(_main)
 		_main = null
-	return await _start(t, preset)
+	return await _start(t, preset, income_model)
 
 
 func _test_account(t: TestAssert) -> void:
@@ -100,6 +103,8 @@ func _test_account(t: TestAssert) -> void:
 	t.that(not economy.import_state({"preset": 0, "balances": [9, 9, 9, 9], "blast_state": "+1"}), "G4B plus sign is rejected")
 	t.that(not economy.import_state({"preset": 0, "balances": [9, 9, 9, 9], "blast_state": " 1"}), "G4B whitespace is rejected")
 	t.that(not economy.import_state({"preset": 0, "balances": [9, 9, 9, 9], "blast_state": "1.0"}), "G4B float text is rejected")
+	t.that(not economy.import_state({"preset": 0, "balances": [9, 9, 9, 9], "blast_state": 123}), "G4B numeric JSON blast state is rejected")
+	t.that(not economy.import_state({"preset": 0, "balances": [9, 9, 9, 9], "blast_state": 1.5}), "G4B float JSON blast state is rejected")
 	t.eq(economy.export_state(), saved_state, "G4B failed imports keep the previous state")
 	t.that(economy.import_state({"preset": 0, "balances": [0, 0, 0, 0], "blast_state": "9223372036854775807"}), "G4B int64 max imports")
 	t.eq(str(economy.export_state().get("blast_state", "")), "9223372036854775807", "G4B int64 max roundtrips")
@@ -411,6 +416,105 @@ func _test_negative_blast_state(t: TestAssert) -> void:
 	SaveFlowController._remove_if_exists(save_path)
 
 
+func _test_multiplier_model(t: TestAssert) -> void:
+	await _restart(t, ReserveEconomy.PricePreset.HALF_PRICE, ReserveEconomy.IncomeModel.MULTIPLIER)
+	var economy = _main.runtime.reserve_economy
+	t.eq(economy.income_model(), int(ReserveEconomy.IncomeModel.MULTIPLIER), "G4B4 multiplier income model starts")
+	t.eq(economy.add_ball_cost(), 50, "G4B4 half-price add-ball is 50")
+	var chamber: ControlChamber = _main.runtime.chambers[GameConfig.Faction.BLUE]
+	var ball = chamber.balls[0]
+	var kinds: Array = []
+	chamber.gate_hit.connect(func(_faction, kind, _pending, _award, _ball_id): kinds.append(kind))
+
+	# Reserve off: normal multiplier.
+	chamber.set_reserve_enabled(false)
+	chamber.pending_count = 8
+	chamber.chamber_state.pending_count = 8
+	chamber._on_left_gate(ball)
+	t.eq(chamber.pending_count, 16, "G4B4 reserve off doubles pending")
+	t.eq(economy.balance(0), 0, "G4B4 reserve off earns no reserve")
+	t.eq(str(kinds.back()), "multiplier", "G4B4 reserve off reports a multiplier hit")
+
+	# Reserve on: fixed reward replaces the multiplier, pending untouched.
+	chamber.set_reserve_enabled(true)
+	chamber.pending_count = 8
+	chamber.chamber_state.pending_count = 8
+	chamber._on_left_gate(ball)
+	t.eq(chamber.pending_count, 8, "G4B4 reserve hit keeps pending")
+	t.eq(economy.balance(0), 10, "G4B4 reserve hit awards 10")
+	t.eq(str(kinds.back()), "reserve", "G4B4 reserve hit reports exactly one reserve result")
+	t.that(not chamber.is_locked, "G4B4 reserve hit does not lock the chamber")
+	t.eq(economy.balance(0), 10, "G4B4 reserve hit does not also apply a multiplier reward")
+
+	# Capacity edge: 390 -> 400, then full falls back to the multiplier.
+	economy.import_state({"preset": 1, "income_model": 1, "balances": [390, 0, 0, 0], "blast_state": "1"})
+	chamber.pending_count = 8
+	chamber.chamber_state.pending_count = 8
+	chamber._on_left_gate(ball)
+	t.eq(economy.balance(0), 400, "G4B4 reserve fills to capacity")
+	t.eq(chamber.pending_count, 8, "G4B4 capacity-filling hit keeps pending")
+	chamber.pending_count = 8
+	chamber.chamber_state.pending_count = 8
+	chamber._on_left_gate(ball)
+	t.eq(economy.balance(0), 400, "G4B4 full reserve keeps the balance")
+	t.eq(chamber.pending_count, 16, "G4B4 full reserve falls back to the multiplier")
+	t.eq(str(kinds.back()), "multiplier_fallback", "G4B4 full reserve reports a fallback")
+
+	# Jam and barrier must not create reserve income.
+	economy.import_state({"preset": 1, "income_model": 1, "balances": [0, 0, 0, 0], "blast_state": "1"})
+	chamber.apply_jammed(1.0)
+	chamber.pending_count = 8
+	chamber.chamber_state.pending_count = 8
+	chamber._on_left_gate(ball)
+	t.eq(economy.balance(0), 0, "G4B4 jammed chamber earns no reserve")
+	t.eq(chamber.pending_count, 16, "G4B4 jammed chamber still uses the normal multiplier")
+	chamber.chamber_state.jammed_time_left = 0.0
+	chamber.jammed_time_left = 0.0
+	_main._restore_barrier_active = true
+	chamber.pending_count = 8
+	chamber.chamber_state.pending_count = 8
+	chamber._on_left_gate(ball)
+	t.eq(economy.balance(0), 0, "G4B4 restore barrier earns no reserve")
+	_main._restore_barrier_active = false
+
+	# New-model save/restore keeps the income model and the left-gate rule.
+	economy.import_state({"preset": 1, "income_model": 1, "balances": [120, 0, 0, 0], "blast_state": "5"})
+	_main.runtime.reserve_gates[0] = true
+	chamber.set_reserve_enabled(true)
+	var save_path: String = _main._get_save_path(7)
+	var save_result: Dictionary = _main._save_game_progress()
+	t.that(bool(save_result.get("ok", false)), "G4B4 multiplier-model save succeeds")
+	Fixtures.cleanup_node(_main)
+	_main = null
+	await _flush()
+	var second: Node2D = _make_main()
+	second.selected_save_slot = 7
+	get_root().add_child(second)
+	await _flush()
+	second._continue_saved_game()
+	var guard: int = 0
+	while guard < 600:
+		guard += 1
+		if second.runtime != null and second.runtime.battlefield != null and not second.is_simulation_frozen() and second.bullet_restore_queue.pending_count() == 0:
+			break
+		await process_frame
+	await _flush(2)
+	var restored_economy = second.runtime.reserve_economy
+	var restored_chamber: ControlChamber = second.runtime.chambers[GameConfig.Faction.BLUE]
+	t.eq(restored_economy.income_model(), int(ReserveEconomy.IncomeModel.MULTIPLIER), "G4B4 income model survives restore")
+	t.eq(restored_economy.balance(0), 120, "G4B4 balance survives restore")
+	t.that(restored_chamber.reserve_enabled, "G4B4 gate state survives restore")
+	t.eq(restored_chamber.reserve_income_mode, int(ReserveEconomy.IncomeModel.MULTIPLIER), "G4B4 chamber model survives restore")
+	restored_chamber.pending_count = 8
+	restored_chamber.chamber_state.pending_count = 8
+	restored_chamber._on_left_gate(restored_chamber.balls[0])
+	t.eq(restored_economy.balance(0), 130, "G4B4 restored left gate still earns reserve")
+	t.eq(restored_chamber.pending_count, 8, "G4B4 restored reserve hit still keeps pending")
+	Fixtures.cleanup_node(second)
+	await _flush()
+	SaveFlowController._remove_if_exists(save_path)
+
+
 func _test_save_roundtrip(t: TestAssert) -> void:
 	await _restart(t)
 	var economy = _main.runtime.reserve_economy
@@ -498,6 +602,12 @@ func _test_rejections(t: TestAssert) -> void:
 	var overflow_state: Dictionary = base.duplicate(true)
 	overflow_state["reserve_state"]["blast_state"] = "9223372036854775808"
 	t.that(SaveGameCodec.validate_reserve_state(overflow_state).get("ok", true) == false, "G4B overflow blast state is rejected")
+	var bad_income: Dictionary = base.duplicate(true)
+	bad_income["reserve_state"]["income_model"] = 2
+	t.that(SaveGameCodec.validate_reserve_state(bad_income).get("ok", true) == false, "G4B unknown income model is rejected")
+	var numeric_state: Dictionary = base.duplicate(true)
+	numeric_state["reserve_state"]["blast_state"] = 123
+	t.that(SaveGameCodec.validate_reserve_state(numeric_state).get("ok", true) == false, "G4B numeric blast state is rejected")
 	var combo: Dictionary = base.duplicate(true)
 	combo["entity_mode"] = "facility_multi"
 	t.that(SaveGameCodec.validate_reserve_state(combo).get("ok", true) == false, "G4B reserve mode rejects facility entities")

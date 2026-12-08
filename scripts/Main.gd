@@ -792,10 +792,16 @@ func start_fortress_lab(grid_size: int, layout_id: String = "B1") -> bool:
 # G4-B reserve economy lab. A normal classic four-turret match with the reserve
 # gate, paid add-ball and lucky blast. No facility/fortress/construction, and
 # the free add-ball entry is replaced by the paid one only in this mode.
-func start_reserve_lab(grid_size: int, preset: int = ReserveEconomy.PricePreset.STANDARD) -> bool:
+func start_reserve_lab(
+	grid_size: int,
+	preset: int = ReserveEconomy.PricePreset.HALF_PRICE,
+	income_model: int = ReserveEconomy.IncomeModel.MULTIPLIER
+) -> bool:
 	if not OS.is_debug_build() or not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
 		return false
 	if preset < int(ReserveEconomy.PricePreset.STANDARD) or preset > int(ReserveEconomy.PricePreset.HALF_PRICE):
+		return false
+	if income_model < int(ReserveEconomy.IncomeModel.PENDING_DIVERT) or income_model > int(ReserveEconomy.IncomeModel.MULTIPLIER):
 		return false
 	_start_game(grid_size, true, false, 0.0)
 	if runtime.battlefield == null or runtime.bullet_pool == null or runtime.chambers.is_empty():
@@ -805,17 +811,19 @@ func start_reserve_lab(grid_size: int, preset: int = ReserveEconomy.PricePreset.
 	reserve_diverted_total = 0
 	reserve_queued_total = 0
 	var seed_value: int = int(runtime.match_random.root_seed) if runtime.match_random != null else match_seed
-	runtime.reserve_economy = ReserveEconomy.new(seed_value, preset)
+	runtime.reserve_economy = ReserveEconomy.new(seed_value, preset, income_model)
 	for faction_id in runtime.chambers.keys():
 		var chamber = runtime.chambers[faction_id]
 		if chamber == null or not is_instance_valid(chamber):
 			continue
+		chamber.reserve_income_mode = income_model
 		chamber.reserve_release = Callable(self, "_reserve_release").bind(int(faction_id))
+		chamber.reserve_reward = Callable(self, "_reserve_reward").bind(int(faction_id))
 		chamber.set_reserve_enabled(false)
 	_create_reserve_panel()
 	_show_center_banner(
 		"储备经济实验",
-		"储备门默认关闭；面板可开关、购买加球与幸运爆炸",
+		"储备门默认关闭；开关后左侧门改为固定储备收益",
 		Color(0.26, 0.72, 0.64),
 		true
 	)
@@ -1173,10 +1181,35 @@ func _toggle_reserve_gate(faction_id: int) -> void:
 	_refresh_add_ball_button(faction_id)
 
 
+# G4-B4: left-gate reserve reward. Main owns the legality checks; the chamber
+# only calls this after a real left-gate landing. Returning 0 makes the chamber
+# fall back to the normal multiplier settlement.
+func _reserve_reward(faction_id: int) -> int:
+	if runtime.reserve_economy == null:
+		return 0
+	if runtime.reserve_economy.income_model() != int(ReserveEconomy.IncomeModel.MULTIPLIER):
+		return 0
+	if is_game_over or _restore_barrier_active or is_simulation_frozen():
+		return 0
+	if not runtime.chambers.has(faction_id):
+		return 0
+	var chamber = runtime.chambers[faction_id]
+	if chamber == null or not is_instance_valid(chamber):
+		return 0
+	if chamber.is_damaged or chamber.is_jammed():
+		return 0
+	if runtime.turret_roster == null or runtime.turret_roster.live_ids(faction_id).is_empty():
+		return 0
+	return runtime.reserve_economy.claim_multiplier_reserve(faction_id)
+
+
 # Synchronous reserve transaction. Validate everything, fire the remainder, then
 # commit the reserve balance: P = D + Q, and Q is what actually entered the
 # turret queue. If the route rejects Q, nothing is committed.
 func _reserve_release(pending: int, faction_id: int) -> Dictionary:
+	if runtime.reserve_economy == null \
+		or runtime.reserve_economy.income_model() != int(ReserveEconomy.IncomeModel.PENDING_DIVERT):
+		return {"ok": false, "diverted": 0, "queued": 0}
 	if is_game_over or _restore_barrier_active or is_simulation_frozen():
 		return {"ok": false, "diverted": 0, "queued": 0}
 	if runtime.reserve_economy == null or runtime.turret_roster == null:
@@ -1859,7 +1892,9 @@ func _restore_reserve_state(data: Dictionary) -> bool:
 		var chamber = runtime.chambers[faction_id]
 		if chamber == null or not is_instance_valid(chamber):
 			continue
+		chamber.reserve_income_mode = economy.income_model()
 		chamber.reserve_release = Callable(self, "_reserve_release").bind(int(faction_id))
+		chamber.reserve_reward = Callable(self, "_reserve_reward").bind(int(faction_id))
 		chamber.set_reserve_enabled(bool(runtime.reserve_gates[int(faction_id)]))
 	_create_reserve_panel()
 	return true

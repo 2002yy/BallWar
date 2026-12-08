@@ -324,9 +324,11 @@ func _write_audio_report() -> void:
 
 func _start_probe_match() -> void:
 	if _env_int("BALLWAR_RESERVE_LAB", 0) == 1:
-		var preset_name: String = _env_string("BALLWAR_RESERVE_PRESET", "standard").strip_edges().to_lower()
+		var preset_name: String = _env_string("BALLWAR_RESERVE_PRESET", "half").strip_edges().to_lower()
 		var preset: int = ReserveEconomy.PricePreset.HALF_PRICE if preset_name == "half" else ReserveEconomy.PricePreset.STANDARD
-		if not _main.start_reserve_lab(GRID_SIZE, preset):
+		var income_name: String = _env_string("BALLWAR_RESERVE_INCOME", "multiplier").strip_edges().to_lower()
+		var income_model: int = int(ReserveEconomy.IncomeModel.PENDING_DIVERT if income_name == "pending" else ReserveEconomy.IncomeModel.MULTIPLIER)
+		if not _main.start_reserve_lab(GRID_SIZE, preset, income_model):
 			printerr("[Probe] reserve economy lab failed to start")
 			return
 		for faction_id in range(4):
@@ -493,6 +495,7 @@ func _apply_fixture() -> void:
 		var state: Dictionary = economy.export_state()
 		if not economy.import_state({
 			"preset": int(state.get("preset", 0)),
+			"income_model": int(state.get("income_model", economy.income_model())),
 			"balances": [150, 0, 0, 0],
 			"blast_state": str(state.get("blast_state", "1")),
 		}):

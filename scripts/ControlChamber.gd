@@ -13,6 +13,9 @@ signal ball_count_changed(faction_id, count)
 # change, carrying no handle the simulation could read back.
 signal ball_landed(faction_id, ball_count)
 signal gate_multiplier_applied(faction_id, multiplier, pending)
+# Probe/diagnostic event: exactly one gate result per landed ball. The reserve
+# model emits "reserve"; a full reserve falls back as "multiplier_fallback".
+signal gate_hit(faction_id, gate_kind, pending_before, award, ball_id)
 
 const CONTROL_BALL_RADIUS: float = 5.4
 const PEG_RADIUS: float = 7.0
@@ -47,6 +50,10 @@ var chamber_state: ChamberState = ChamberState.new()
 # the chamber only exposes the gate geometry and calls the callback.
 var reserve_enabled: bool = false
 var reserve_release: Callable
+# G4-B4: 0 = legacy pending diversion (third gate), 1 = left gate replaces the
+# multiplier with a fixed reserve reward.
+var reserve_income_mode: int = int(ReserveEconomy.IncomeModel.PENDING_DIVERT)
+var reserve_reward: Callable
 
 func _sync_shadow_fields() -> void:
 	pending_count = chamber_state.pending_count
@@ -478,7 +485,7 @@ func _physics_process(_delta: float) -> void:
 		"peg_collision_radii": peg_collision_radii,
 		"chamber_size": chamber_size,
 		"gate_x": x2_width,
-		"reserve_gate_x": _reserve_gate_x() if reserve_enabled else -1.0,
+		"reserve_gate_x": _reserve_gate_x() if reserve_enabled and reserve_income_mode == int(ReserveEconomy.IncomeModel.PENDING_DIVERT) else -1.0,
 		"gate_divider_width": GATE_DIVIDER_WIDTH,
 		"gate_height": gate_height,
 		"gate_divider_rise": GATE_DIVIDER_RISE,
@@ -537,6 +544,20 @@ func _physics_process(_delta: float) -> void:
 				pass
 
 func _on_left_gate(ball) -> void:
+	var ball_id: int = ball.get_instance_id() if ball != null else 0
+	if reserve_enabled and reserve_income_mode == int(ReserveEconomy.IncomeModel.MULTIPLIER):
+		var award: int = 0
+		if reserve_reward.is_valid():
+			award = int(reserve_reward.call())
+		if award > 0:
+			# The fixed reward replaces this hit's multiplier; pending is untouched.
+			gate_hit.emit(faction_id, "reserve", pending_count, award, ball_id)
+			_relaunch_control_ball(ball)
+			return
+		# Full or blocked: do not swallow the multiplier opportunity.
+		gate_hit.emit(faction_id, "multiplier_fallback", pending_count, 0, ball_id)
+	else:
+		gate_hit.emit(faction_id, "multiplier", pending_count, 0, ball_id)
 	var gate_multiplier: int = GameConfig.get_gate_multiplier()
 	chamber_state.apply_pending_multiplier(gate_multiplier, GameConfig.get_max_pending_count())
 	pending_count = chamber_state.pending_count
@@ -548,6 +569,7 @@ func _on_right_gate(ball) -> void:
 	if is_locked or jammed_time_left > 0.0:
 		return
 
+	gate_hit.emit(faction_id, "launch", pending_count, 0, ball.get_instance_id())
 	release_ball = ball
 	locked_remaining = pending_count
 	is_locked = true
@@ -567,6 +589,8 @@ func _on_reserve_gate(ball) -> void:
 	if not (result is Dictionary) or not bool((result as Dictionary).get("ok", false)):
 		_relaunch_control_ball(ball)
 		return
+	var diverted: int = int((result as Dictionary).get("diverted", 0))
+	gate_hit.emit(faction_id, "reserve_legacy", pending_count, diverted, ball.get_instance_id())
 	if int((result as Dictionary).get("queued", 0)) > 0:
 		release_ball = ball
 		_update_label()
@@ -676,6 +700,9 @@ func _current_x2_width() -> float:
 # plate spans [x2_width + 2, chamber_size.x - 10]; the reserve gate splits it in
 # half, so the multiplier gate keeps its width.
 func _reserve_gate_x() -> float:
+	# G4-B4 MULTIPLIER mode reuses the left gate; no third divider exists.
+	if reserve_income_mode != int(ReserveEconomy.IncomeModel.PENDING_DIVERT):
+		return -1.0
 	var x2_width: float = _current_x2_width()
 	var left_edge: float = x2_width + 2.0
 	var right_edge: float = chamber_size.x - 10.0
@@ -740,6 +767,7 @@ func _build_draw_snapshot() -> Dictionary:
 		"is_damaged": is_damaged,
 		"is_locked": is_locked,
 		"reserve_enabled": reserve_enabled,
+		"reserve_income_mode": reserve_income_mode,
 		"reserve_gate_x": _reserve_gate_x() if reserve_enabled else -1.0,
 		"jammed_time_left": jammed_time_left,
 		"status_anim_t": status_anim_t,

@@ -1,8 +1,8 @@
 extends SceneTree
 
-# G4-B visuals: reserve gates off/on, the third gate plate and the debug panel
-# with balances and paid-item states. The tree is paused so no volley changes
-# the state between mutation and screenshot.
+# G4-B4 visuals: reserve gates off/on, the left gate switching to fixed reserve
+# income and the debug panel with balances and paid-item states. The tree is
+# paused so no volley changes the state between mutation and screenshot.
 
 const MAIN_SCENE = preload("res://scenes/Main.tscn")
 
@@ -32,7 +32,7 @@ func _run() -> void:
 	_main.selected_save_slot = 7
 	_main.match_seed = 20001
 
-	if not _main.start_reserve_lab(40):
+	if not _main.start_reserve_lab(40, ReserveEconomy.PricePreset.HALF_PRICE, ReserveEconomy.IncomeModel.MULTIPLIER):
 		print("[G4BCapture] ERROR: reserve lab failed")
 		quit(4)
 		return
@@ -48,10 +48,12 @@ func _run() -> void:
 		if chamber != null and is_instance_valid(chamber):
 			chamber.queue_redraw()
 	var debug_chamber: ControlChamber = _main.runtime.chambers[0]
-	print("[G4BCapture] reserve enabled=%s gate_x=%.2f rect=%s size=%s" % [
+	print("[G4BCapture] reserve enabled=%s model=%d gate_x=%.2f rect=%s left=%s size=%s" % [
 		str(debug_chamber.reserve_enabled),
+		debug_chamber.reserve_income_mode,
 		debug_chamber._reserve_gate_x(),
 		str(debug_chamber._build_draw_snapshot().get("reserve_rect", Rect2())),
+		str(debug_chamber._build_draw_snapshot().get("left_gate_text", "")),
 		str(debug_chamber.chamber_size),
 	])
 	_refresh_panel()
@@ -60,12 +62,14 @@ func _run() -> void:
 	await _shot("02_gates_on")
 
 	var economy = _main.runtime.reserve_economy
-	economy.commit_divert(0, 300)
-	economy.commit_divert(1, 160)
+	for i in range(30):
+		economy.claim_multiplier_reserve(0)
+	for i in range(16):
+		economy.claim_multiplier_reserve(1)
 	var chamber: ControlChamber = _main.runtime.chambers[GameConfig.Faction.BLUE]
 	chamber.pending_count = 200
 	chamber.chamber_state.pending_count = 200
-	chamber.reserve_release.call(200)
+	chamber._on_left_gate(chamber.balls[0])
 	_refresh_panel()
 	for i in range(3):
 		await process_frame
