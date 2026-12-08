@@ -43,6 +43,10 @@ var health: int = GameConfig.TURRET_MAX_HEALTH
 var is_destroyed: bool = false
 var show_lab_aim: bool = false
 var shows_next_volley: bool = false
+# G4-C: construction turrets are not facilities, but their default aim must
+# follow the chosen position toward the map centre rather than the faction
+# corner. Persisted implicitly by construction mode; never saved as a flag.
+var aim_at_center: bool = false
 var damage_flash: float = 0.0
 var destroy_anim_time: float = -1.0
 # Visual only: drives the muzzle flash in TurretRenderer. Never read by any
@@ -74,7 +78,7 @@ func set_all_turrets(turret_map: Dictionary) -> void:
 	all_turrets = turret_map
 
 func _ready() -> void:
-	center_angle = _facility_aim_angle() if facility else _inward_center_angle()
+	center_angle = _facility_aim_angle() if (facility or aim_at_center) else _inward_center_angle()
 	sweep_phase = sweep_random.randf_range(0.0, TAU)
 	rotation = center_angle
 	z_index = 15

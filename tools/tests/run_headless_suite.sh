@@ -170,6 +170,7 @@ DEFAULT_RUNNERS=(
 	MultiEntitySaveTestRunner
 	FacilityTurretTestRunner
 	ReserveEconomyTestRunner
+	ConstructionTestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner

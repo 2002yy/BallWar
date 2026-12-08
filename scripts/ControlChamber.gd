@@ -54,6 +54,10 @@ var reserve_release: Callable
 # multiplier with a fixed reserve reward.
 var reserve_income_mode: int = int(ReserveEconomy.IncomeModel.PENDING_DIVERT)
 var reserve_reward: Callable
+# G4-C: independent materials mode. Main keeps it mutually exclusive with the
+# reserve model; the chamber only executes the left-gate branch it is given.
+var construction_materials_enabled: bool = false
+var construction_reward: Callable
 
 func _sync_shadow_fields() -> void:
 	pending_count = chamber_state.pending_count
@@ -545,7 +549,16 @@ func _physics_process(_delta: float) -> void:
 
 func _on_left_gate(ball) -> void:
 	var ball_id: int = ball.get_instance_id() if ball != null else 0
-	if reserve_enabled and reserve_income_mode == int(ReserveEconomy.IncomeModel.MULTIPLIER):
+	if construction_materials_enabled:
+		var material_award: int = 0
+		if construction_reward.is_valid():
+			material_award = int(construction_reward.call())
+		if material_award > 0:
+			gate_hit.emit(faction_id, "materials", pending_count, material_award, ball_id)
+			_relaunch_control_ball(ball)
+			return
+		gate_hit.emit(faction_id, "multiplier_fallback", pending_count, 0, ball_id)
+	elif reserve_enabled and reserve_income_mode == int(ReserveEconomy.IncomeModel.MULTIPLIER):
 		var award: int = 0
 		if reserve_reward.is_valid():
 			award = int(reserve_reward.call())
@@ -719,6 +732,14 @@ func set_reserve_enabled(value: bool) -> void:
 	_force_visual_redraw()
 
 
+func set_construction_materials_enabled(value: bool) -> void:
+	if construction_materials_enabled == value:
+		return
+	construction_materials_enabled = value
+	_update_label()
+	_force_visual_redraw()
+
+
 func can_add_control_ball() -> bool:
 	return not is_damaged and not is_locked and balls.size() < GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER
 
@@ -768,6 +789,7 @@ func _build_draw_snapshot() -> Dictionary:
 		"is_locked": is_locked,
 		"reserve_enabled": reserve_enabled,
 		"reserve_income_mode": reserve_income_mode,
+		"construction_materials_enabled": construction_materials_enabled,
 		"reserve_gate_x": _reserve_gate_x() if reserve_enabled else -1.0,
 		"jammed_time_left": jammed_time_left,
 		"status_anim_t": status_anim_t,

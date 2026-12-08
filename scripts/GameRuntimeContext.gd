@@ -21,6 +21,9 @@ var facility_lab: bool = false
 var reserve_lab: bool = false
 var reserve_economy = null
 var reserve_gates: Array = [false, false, false, false]
+# G4-C construction lab: four primaries plus 0-4 dynamically built auxiliaries.
+var construction_lab: bool = false
+var construction = null
 var combat_turrets: Dictionary = {}
 var last_dispatched_turret: Dictionary = {}
 var selected_next_turret: Dictionary = {}
@@ -45,6 +48,8 @@ func reset() -> void:
     reserve_lab = false
     reserve_economy = null
     reserve_gates = [false, false, false, false]
+    construction_lab = false
+    construction = null
     combat_turrets.clear()
     last_dispatched_turret.clear()
     selected_next_turret.clear()

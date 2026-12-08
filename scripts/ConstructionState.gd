@@ -1,14 +1,17 @@
 extends RefCounted
 class_name ConstructionState
 
-# Independent construction account, not reserve currency. As in #68,
-# one auxiliary per faction per match, even if it was subsequently destroyed.
+# G4-C independent construction account. Materials are not reserve currency and
+# cannot be converted into reserve, bullets or items. One auxiliary per faction
+# per match, even if it is destroyed.
 const COST: int = 50
 const CAPACITY: int = 400
-const CONVERSION_DIVISOR: int = 4
+const MATERIAL_REWARD: int = 10
+const MAX_AUXILIARY_ID: int = 8
+
 var _balances: Array[int] = [0, 0, 0, 0]
 var _auxiliary_ids: Array[int] = [0, 0, 0, 0]
-var _busy: bool = false
+var _gate_enabled: Array[bool] = [false, false, false, false]
 
 
 func _valid_faction(faction: int) -> bool:
@@ -23,16 +26,34 @@ func auxiliary_id(faction: int) -> int:
 	return _auxiliary_ids[faction] if _valid_faction(faction) else 0
 
 
-func convert_pending(pending: int, faction: int) -> int:
-	if _busy or not _valid_faction(faction) or pending <= 0:
-		return pending
-	@warning_ignore("integer_division")
-	var diverted: int = mini(pending / CONVERSION_DIVISOR, CAPACITY - balance(faction))
-	_balances[faction] += diverted
-	return pending - diverted
+func gate_enabled(faction: int) -> bool:
+	return bool(_gate_enabled[faction]) if _valid_faction(faction) else false
+
+
+# G4-C: a left-gate hit in materials mode replaces the multiplier reward.
+# Returns the amount actually credited (0 when full/invalid); the caller then
+# falls back to the normal multiplier settlement.
+func claim_multiplier_materials(faction: int) -> int:
+	if not _valid_faction(faction):
+		return 0
+	var space: int = CAPACITY - balance(faction)
+	if space <= 0:
+		return 0
+	var award: int = mini(MATERIAL_REWARD, space)
+	_balances[faction] += award
+	return award
+
+
+func set_gate_enabled(faction: int, value: bool) -> bool:
+	if not _valid_faction(faction) or auxiliary_id(faction) != 0:
+		return false
+	_gate_enabled[faction] = value
+	return true
 
 
 func auxiliary_cell(faction: int, grid_size: int) -> Vector2i:
+	# Fixed corner used only by tests/scripts; player construction uses active
+	# placement. Kept so deterministic fixtures do not need a second helper.
 	if not _valid_faction(faction) or not grid_size in [10, 20, 30, 40, 50, 60]:
 		return Vector2i(-1, -1)
 	var inset: int = mini(5, (grid_size >> 1) - 1)
@@ -40,27 +61,71 @@ func auxiliary_cell(faction: int, grid_size: int) -> Vector2i:
 	return Vector2i(far if faction in [1, 3] else inset, far if faction in [2, 3] else inset)
 
 
-func can_build(faction: int, allowed: bool) -> bool:
-	return not _busy and allowed and _valid_faction(faction) and auxiliary_id(faction) == 0 and balance(faction) >= COST
+func plan_build(faction: int, allowed: bool) -> Dictionary:
+	if not allowed or not _valid_faction(faction) or auxiliary_id(faction) != 0:
+		return {"ok": false, "cost": COST}
+	if balance(faction) < COST:
+		return {"ok": false, "cost": COST}
+	return {"ok": true, "cost": COST}
 
 
-func try_build(faction: int, allowed: bool, site_valid: bool, create_turret: Callable) -> bool:
-	if not can_build(faction, allowed) or not site_valid or not create_turret.is_valid():
+# Commit only after the world entity was created successfully. The caller has
+# already validated the candidate ID and the account plan; this cannot fail in
+# a single-threaded tick, but keeps the guard explicit.
+func commit_build(faction: int, entity_id: int) -> bool:
+	if not _valid_faction(faction) or auxiliary_id(faction) != 0:
 		return false
-	_busy = true
+	if entity_id <= 4 or entity_id > MAX_AUXILIARY_ID or _auxiliary_ids.has(entity_id):
+		return false
+	if balance(faction) < COST:
+		return false
 	_balances[faction] -= COST
-	# Factory must recheck live placement conditions and return a fresh valid
-	# roster ID, or zero with no world mutation. Account rollback cannot undo
-	# arbitrary factory side effects.
-	var id = create_turret.call()
-	var accepted: bool = id is int and id > 0 and id <= TurretRoster.MAX_ENTITY_ID and not _auxiliary_ids.has(id)
-	if accepted:
-		_auxiliary_ids[faction] = id
-	else:
-		_balances[faction] += COST
-	_busy = false
-	return accepted
+	_auxiliary_ids[faction] = entity_id
+	_gate_enabled[faction] = false
+	return true
+
+
+func export_state() -> Dictionary:
+	return {
+		"balances": _balances.duplicate(),
+		"auxiliary_ids": _auxiliary_ids.duplicate(),
+		"gate_enabled": _gate_enabled.duplicate(),
+	}
+
+
+func import_state(data: Dictionary) -> bool:
+	if not data is Dictionary:
+		return false
+	var balances = data.get("balances", [])
+	var auxiliary_ids = data.get("auxiliary_ids", [])
+	var gate_enabled = data.get("gate_enabled", [])
+	if not balances is Array or (balances as Array).size() != 4:
+		return false
+	if not auxiliary_ids is Array or (auxiliary_ids as Array).size() != 4:
+		return false
+	if not gate_enabled is Array or (gate_enabled as Array).size() != 4:
+		return false
+	for value in balances:
+		if not value is int or int(value) < 0 or int(value) > CAPACITY:
+			return false
+	for value in auxiliary_ids:
+		if not value is int or int(value) < 0 or int(value) > MAX_AUXILIARY_ID:
+			return false
+	for value in gate_enabled:
+		if not value is bool:
+			return false
+	for index in range(4):
+		if int(auxiliary_ids[index]) > 0 and bool(gate_enabled[index]):
+			return false
+	_balances.clear()
+	_auxiliary_ids.clear()
+	_gate_enabled.clear()
+	for index in range(4):
+		_balances.append(int(balances[index]))
+		_auxiliary_ids.append(int(auxiliary_ids[index]))
+		_gate_enabled.append(bool(gate_enabled[index]))
+	return true
 
 
 func snapshot() -> Dictionary:
-	return {"balances": _balances.duplicate(), "auxiliary_ids": _auxiliary_ids.duplicate()}
+	return export_state()
