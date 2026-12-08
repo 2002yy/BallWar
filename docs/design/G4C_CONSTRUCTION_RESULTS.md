@@ -3,7 +3,6 @@
 状态：C1/C2/C3 已实现并验证；PR #86 Draft
 基线：`main@af90c20`
 分支：`feat/g4c0-construction-design`
-head：`ae0ba60`；CI `48119275343` 三项绿
 设计：`G4C0_CONSTRUCTION.md`
 
 ---
