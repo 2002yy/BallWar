@@ -33,6 +33,19 @@ static func is_valid_add_ball_price(value) -> bool:
 	return value is int and (int(value) == ADD_BALL_PRICE_DEFAULT or int(value) == ADD_BALL_PRICE_CANDIDATE)
 
 
+# Historical compatibility: G4-D combined saves were written before the price
+# field existed. They are the only case where the field may be absent; a present
+# but null/invalid field is still rejected. Both the codec and the account import
+# call this one resolver so they cannot drift.
+static func parse_add_ball_price(data: Dictionary) -> Dictionary:
+	if not data.has("add_ball_price"):
+		return {"ok": true, "value": ADD_BALL_PRICE_DEFAULT}
+	var raw = data.get("add_ball_price")
+	if not is_valid_add_ball_price(raw):
+		return {"ok": false, "value": ADD_BALL_PRICE_DEFAULT}
+	return {"ok": true, "value": int(raw)}
+
+
 func _init(match_seed: int = -1, initial_add_ball_price: int = ADD_BALL_PRICE_DEFAULT) -> void:
 	# G4-D always runs the frozen combined economy: half-price reserve and the
 	# multiplier-replacement income model. Historical pending-diversion is not
@@ -121,10 +134,8 @@ func import_state(data: Dictionary) -> bool:
 	var material_balances = data.get("material_balances", [])
 	var auxiliary_ids = data.get("auxiliary_ids", [])
 	var raw_blast = data.get("blast_state", "")
-	var raw_price = data.get("add_ball_price", null)
-	if not is_valid_add_ball_price(raw_price):
-		# Explicit field required: a development save created before G4-E1 must
-		# be rejected instead of silently inheriting the candidate price.
+	var parsed_price: Dictionary = parse_add_ball_price(data)
+	if not bool(parsed_price.get("ok", false)):
 		return false
 	if not modes is Array or (modes as Array).size() != FACTION_COUNT:
 		return false
@@ -173,7 +184,7 @@ func import_state(data: Dictionary) -> bool:
 		"blast_state": raw_blast,
 	}):
 		return false
-	add_ball_price = int(raw_price)
+	add_ball_price = int(parsed_price.get("value", ADD_BALL_PRICE_DEFAULT))
 	reserve.set_add_ball_cost_override(add_ball_price)
 	for faction in range(FACTION_COUNT):
 		_modes[faction] = int(modes[faction])

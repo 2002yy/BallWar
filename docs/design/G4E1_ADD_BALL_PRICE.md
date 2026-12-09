@@ -33,7 +33,8 @@ add_ball_price: 50 | 80
 
 - 新对局由 `start_development_lab(grid, add_ball_price)` 指定，默认 50。
 - 导出时写入 `development_state.add_ball_price`；导入时必须是 50 或 80。
-- 缺少该字段的组合存档直接拒绝，避免旧实验档静默采用新价格。
+- 缺少该字段的 G4-D 组合存档恢复为历史 50；字段存在但为 `null` 或非法值则拒绝。
+- 只有加球价格的 E1 实验档在 E2 合并后恢复为 `价格 / 100`。
 - `ReserveEconomy` 内的覆盖值只是运行时派生：由 `DevelopmentState` 在构造/导入时设置，
   不单独导出，也不影响独立储备档。
 

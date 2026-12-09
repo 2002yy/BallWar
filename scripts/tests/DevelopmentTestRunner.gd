@@ -480,13 +480,23 @@ func _test_add_ball_price(t: TestAssert) -> void:
 	t.eq(development.add_ball_price, 80, "G4D E1 price is stored")
 	t.eq(development.reserve.add_ball_cost(), 80, "G4D E1 reserve cost is 80")
 	t.that(not _main.start_development_lab(40, 70), "G4D invalid price is rejected")
+	t.that(development.import_state({
+		"modes": [1, 0, 0, 0],
+		"reserve_balances": [50, 0, 0, 0],
+		"material_balances": [0, 0, 0, 0],
+		"auxiliary_ids": [0, 0, 0, 0],
+		"blast_state": "1",
+	}), "G4D historical save without a price field imports")
+	t.eq(development.add_ball_price, 50, "G4D missing price restores the historical 50")
+	t.eq(development.reserve.add_ball_cost(), 50, "G4D missing price restores the 50 cost")
 	t.that(not development.import_state({
 		"modes": [1, 0, 0, 0],
 		"reserve_balances": [80, 0, 0, 0],
 		"material_balances": [0, 0, 0, 0],
 		"auxiliary_ids": [0, 0, 0, 0],
 		"blast_state": "1",
-	}), "G4D development import without a price is rejected")
+		"add_ball_price": null,
+	}), "G4D null price is rejected")
 	t.that(development.import_state({
 		"modes": [1, 0, 0, 0],
 		"reserve_balances": [80, 0, 0, 0],
@@ -515,7 +525,10 @@ func _test_add_ball_price(t: TestAssert) -> void:
 	t.that(SaveGameCodec.validate_save_data(bad_price).has("_invalid_reason"), "G4D invalid price is rejected by the codec")
 	var missing_price: Dictionary = payload.duplicate(true)
 	missing_price["development_state"].erase("add_ball_price")
-	t.that(SaveGameCodec.validate_save_data(missing_price).has("_invalid_reason"), "G4D missing price is rejected by the codec")
+	t.that(not SaveGameCodec.validate_save_data(missing_price).has("_invalid_reason"), "G4D missing price is accepted as historical 50")
+	var null_price: Dictionary = payload.duplicate(true)
+	null_price["development_state"]["add_ball_price"] = null
+	t.that(SaveGameCodec.validate_save_data(null_price).has("_invalid_reason"), "G4D null price is rejected by the codec")
 
 	await _dispose_async(_main)
 	_main = null
