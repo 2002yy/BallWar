@@ -3,6 +3,7 @@
 Design, asset, UI, and audio planning materials that should not clutter the repository root.  
 设计、素材、UI 和音效规划文档，不堆在仓库根目录。
 
+- `GAMEPLAY_INTEGRATION_PLAN.md` — **G5 总控依据**：用 G4 实验结果修订旧路线，产品三入口、优先级 P0–P3、AI/交互/地图/战报边界（设计提案，未实施）
 - `GAMEPLAY_MASTER_PLAN.md` — v2.2—v3.0 玩法总路线：四类控制仓（含道具经济与多炮塔建设）、模式三层结构、架构与性能路线、四个并行窗口
 - `BULLET_AND_MAP_SYSTEMS.md` — 弹种、地图与地形系统：八弹种参数与火力转换、九张地图、十种地形组件、三层数据模型、P0–P8 实现顺序与平衡实验协议（取代总路线 §4、§6 的简表；数值待实测）
 - `GAMEPLAY_EXPANSION_RESEARCH.md` — 玩法扩展研究：九大方向、八种模式与 E01–E06 实验清单（设计判断，非实现承诺；方向一与实验序列已由总路线修订）
