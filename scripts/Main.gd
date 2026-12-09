@@ -1222,8 +1222,11 @@ func _create_control_buttons() -> void:
 
 func _add_ball_to_chamber(faction_id: int) -> void:
 	if _development_active():
-		# G4-D ruling D3: active free add-ball is closed in every development
-		# direction, so switching to PRODUCTION cannot bypass the reserve price.
+		# G4-D ruling D3: no free add-ball in any development direction. In
+		# RESERVE the same HUD button is the paid purchase and must go through the
+		# shared eligibility + debit path; production/construction reject it.
+		if runtime.development.mode(faction_id) == int(DevelopmentState.Mode.RESERVE):
+			_buy_add_ball(faction_id)
 		return
 	if runtime.construction_lab:
 		# Construction uses its own debug panel; never reuse the free add-ball
@@ -2306,16 +2309,21 @@ func _process_pending_bullet_restore() -> void:
 	var batch: Array = bullet_restore_queue.take_batch(GameConfig.get_restore_per_frame())
 	if not batch.is_empty():
 		restore_batches_completed += 1
+	# Restored bullets must collide with the same target set production bullets
+	# use. runtime.turrets only holds the four faction representatives; in
+	# multi-entity modes (fortress/facility/construction/development) the extra
+	# entities would become invisible to a restored bullet.
+	var targets: Dictionary = runtime.combat_turrets if runtime.multi_turret_lab else runtime.turrets
 	for state in batch:
 		if not (state is Dictionary):
 			continue
 
 		var bullet
 		if runtime.bullet_pool.has_method("spawn_bullet_from_state"):
-			bullet = runtime.bullet_pool.spawn_bullet_from_state(state, runtime.battlefield, runtime.turrets)
+			bullet = runtime.bullet_pool.spawn_bullet_from_state(state, runtime.battlefield, targets)
 		else:
 			bullet = Bullet.new()
-			bullet.restore_from_state(state, runtime.battlefield, runtime.turrets)
+			bullet.restore_from_state(state, runtime.battlefield, targets)
 			bullet.activate()
 			runtime.bullet_pool.add_child(bullet)
 		if bullet != null:

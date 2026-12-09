@@ -377,12 +377,12 @@ func _apply_development_probe_fixture() -> void:
 	var ok: bool = development.import_state({
 		"modes": [
 			int(DevelopmentState.Mode.RESERVE),
-			int(DevelopmentState.Mode.PRODUCTION),
+			int(DevelopmentState.Mode.CONSTRUCTION),
 			int(DevelopmentState.Mode.CONSTRUCTION),
 			int(DevelopmentState.Mode.RESERVE),
 		],
 		"reserve_balances": [150, 0, 0, 200],
-		"material_balances": [0, 0, 50, 0],
+		"material_balances": [0, 60, 50, 0],
 		"auxiliary_ids": [0, 0, 0, 0],
 		"blast_state": "12345",
 	})
@@ -417,10 +417,24 @@ func _apply_development_post_action() -> void:
 	var blasted: int = _main._buy_lucky_blast(3)
 	var balls_after: int = chamber.balls.size() if chamber != null and is_instance_valid(chamber) else -1
 	var cells: int = _main.runtime.battlefield.count_cells_by_team().get(3, 0) if _main.runtime.battlefield != null else -1
-	print("[Probe] DEV_POST tick=%d bought=%s blast=%d reserve=%s balls=%d->%d territory3=%d" % [
+	# Red is still in CONSTRUCTION at the save cut with unspent materials. Build
+	# after restore: the account must keep its balance and the transaction must
+	# return the faction to production.
+	var red_mode_before: int = development.mode(1)
+	var red_materials_before: int = development.material_balance(1)
+	var red_cell: Vector2i = _main._find_default_construction_cell(1)
+	var red_built: bool = _main._try_build_auxiliary(1, red_cell)
+	var red_mode_after: int = development.mode(1)
+	var red_materials_after: int = development.material_balance(1)
+	var aux = _main.runtime.combat_turrets.get(5)
+	var aux_health: int = int(aux.health) if aux != null and is_instance_valid(aux) else -1
+	var aux_max: int = int(aux.max_health) if aux != null and is_instance_valid(aux) else -1
+	print("[Probe] DEV_POST tick=%d bought=%s blast=%d reserve=%s balls=%d->%d territory3=%d red_mode=%d->%d red_materials=%d->%d red_built=%s red_aux=%d aux5_health=%d/%d" % [
 		_tick, str(bought), blasted,
 		str(development.export_state().get("reserve_balances", [])),
 		balls_before, balls_after, cells,
+		red_mode_before, red_mode_after, red_materials_before, red_materials_after,
+		str(red_built), development.auxiliary_id(1), aux_health, aux_max,
 	])
 
 

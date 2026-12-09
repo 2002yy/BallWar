@@ -135,7 +135,7 @@ development_state = {
 | `scripts/DevelopmentState.gd` | 新增：唯一方向 + 两账户 + 组合导出/导入 |
 | `scripts/GameRuntimeContext.gd` | `development_lab` / `development`，reset 清理 |
 | `scripts/ControlChamber.gd` | `set_development_mode_flags()` 原子派生 |
-| `scripts/Main.gd` | 启动入口 F12、方向切换、左门/购买/建设分派、组合存档与恢复 |
+| `scripts/Main.gd` | 启动入口 F12、方向切换、左门/购买/建设分派、组合存档与恢复、恢复炮弹使用 `combat_turrets` 目标集 |
 | `scripts/DevelopmentLabPanel.gd` | 新增 debug 面板：方向、两余额、购买、建设 |
 | `scripts/SaveStateBuilder.gd` | 输出 `economy_mode=development` + `development_state` |
 | `scripts/SaveGameCodec.gd` | 组合经济块校验；旧契约保持 |
@@ -144,11 +144,12 @@ development_state = {
 
 ---
 
-## 6. 测试覆盖（DevelopmentTestRunner，165 checks）
+## 6. 测试覆盖（DevelopmentTestRunner，181 checks）
 
 - 默认生产；三方向互斥；左门一次只结算一种收益。
 - RESERVE/CONSTRUCTION 满仓回退倍率；jam 不产出。
-- 免费加球在三种方向都关闭；付费加球/爆炸仅 RESERVE。
+- 免费加球在三种方向都关闭；HUD 在 RESERVE 走付费购买，PRODUCTION/CONSTRUCTION 拒绝。
+- 付费加球/爆炸仅 RESERVE。
 - 锁仓期间切换不改变 pending/弹幕/球数；余额跨方向保留。
 - 暂停、恢复屏障、终局、淘汰拒绝切换；离开建设取消预览。
 - 建设扣 50、辅助塔稳定 ID 5、半血、成功建设自动回生产。
@@ -158,8 +159,12 @@ development_state = {
 - 非法 mode / 余额溢出 / 非文本 blast / 重复块 / 已建仍在建设 / 孤儿 aux /
   缺失块 / classic 实体形状全部拒绝。
 - 恢复后真实落门仍只结算一个方向；锁仓与在途弹幕继续。
-- 跨进程：`save_cross_process.sh` 在组合模式下 `SIMULATION HASHES MATCH`，且续跑后第二次
-  加球/爆炸的余额、控制球、爆炸中心与领土完全一致。
+- 在途敌弹保存后冷恢复，必须命中非代表辅助塔：扣血 1、炮弹回收，旧目标集实现会失败。
+- 跨进程：`save_cross_process.sh` 在组合模式下 `SIMULATION HASHES MATCH`；存档切点保留
+  红方 CONSTRUCTION（建材 60），续跑后合法建设（aux 6）、建材 60→10、自动回生产，
+  两进程完全一致。
+- 专用跨进程炮弹回归：`development_bullet_cross_process.gd` 保存 16px 外的敌弹，
+  冷启动后续跑命中辅助塔 5、扣血、回收，两进程均 exit 0。
 - 经典 10800 tick 哈希一致。
 
 ---

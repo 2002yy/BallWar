@@ -25,6 +25,7 @@ func _run() -> void:
 	await _test_free_and_paid(t)
 	await _test_switch_boundaries(t)
 	await _test_build(t)
+	await _test_bullet_restore_targets(t)
 	await _test_no_reward_duplication(t)
 	await _test_save_restore(t)
 	await _dispose_async(_main)
@@ -202,11 +203,25 @@ func _test_free_and_paid(t: TestAssert) -> void:
 	chamber.is_locked = false
 	var balls_before: int = chamber.balls.size()
 
-	# D3: active free add-ball is closed in every direction.
-	for mode_value in range(3):
+	# No free add-ball in production / construction.
+	for mode_value in [int(DevelopmentState.Mode.PRODUCTION), int(DevelopmentState.Mode.CONSTRUCTION)]:
 		t.that(_main.set_development_mode(0, mode_value), "G4D free-add fixture switches %d" % mode_value)
 		_main._add_ball_to_chamber(0)
-		t.eq(chamber.balls.size(), balls_before, "G4D free add-ball is closed in mode %d" % mode_value)
+		t.eq(chamber.balls.size(), balls_before, "G4D HUD add-ball is not free in mode %d" % mode_value)
+		t.eq(development.reserve_balance(0), 0, "G4D HUD add-ball charges nothing in mode %d" % mode_value)
+
+	# RESERVE: the HUD button is the paid purchase, not a free add.
+	t.that(_main.set_development_mode(0, int(DevelopmentState.Mode.RESERVE)), "G4D free-add fixture reserve")
+	development.reserve.import_state({
+		"preset": int(ReserveEconomy.PricePreset.HALF_PRICE),
+		"income_model": int(ReserveEconomy.IncomeModel.MULTIPLIER),
+		"balances": [50, 0, 0, 0],
+		"blast_state": "777",
+	})
+	_main._add_ball_to_chamber(0)
+	t.eq(chamber.balls.size(), balls_before + 1, "G4D HUD add-ball buys in reserve")
+	t.eq(development.reserve_balance(0), 0, "G4D HUD add-ball charges 50 in reserve")
+	balls_before = chamber.balls.size()
 
 	# Paid add-ball only in RESERVE.
 	t.that(_main.set_development_mode(0, int(DevelopmentState.Mode.PRODUCTION)), "G4D paid fixture production")
@@ -357,6 +372,95 @@ func _test_build(t: TestAssert) -> void:
 		enemy_cell = Vector2i(0, 0)
 	t.that(not _main._try_build_auxiliary(1, enemy_cell), "G4D enemy territory is refused")
 	t.eq(development.material_balance(1), 50, "G4D failed site keeps the balance")
+
+
+# Pick a launch point inside the hit radius so the restored bullet resolves its
+# hit before the cell-capture step (a bullet entering an enemy cell despawns
+# without damaging a turret). The segment must also not cross another turret.
+func _clear_launch_point(aux: Turret, turrets: Array) -> Dictionary:
+	var field: Battlefield = _main.runtime.battlefield
+	var map_size: float = float(field.grid_size * field.cell_size)
+	for offset in [Vector2(16.0, 0.0), Vector2(-16.0, 0.0), Vector2(0.0, 16.0), Vector2(0.0, -16.0)]:
+		var start: Vector2 = aux.global_position + offset
+		var local: Vector2 = field.to_local(start)
+		if local.x < 8.0 or local.y < 8.0 or local.x > map_size - 8.0 or local.y > map_size - 8.0:
+			continue
+		var clear: bool = true
+		for turret in turrets:
+			if turret == aux or turret == null or not is_instance_valid(turret):
+				continue
+			var closest: Vector2 = Geometry2D.get_closest_point_to_segment(turret.global_position, start, aux.global_position)
+			if closest.distance_to(turret.global_position) <= GameConfig.TURRET_HIT_RADIUS:
+				clear = false
+				break
+		if clear:
+			return {"start": start, "dir": (aux.global_position - start).normalized()}
+	return {}
+
+
+func _test_bullet_restore_targets(t: TestAssert) -> void:
+	await _start(t)
+	var development: DevelopmentState = _main.runtime.development
+	t.that(_import(
+		[0, 0, int(DevelopmentState.Mode.CONSTRUCTION), 0],
+		[0, 0, 0, 0], [0, 0, 50, 0]
+	), "G4D bullet-restore fixture imports")
+	_sync_all_modes()
+	var cell: Vector2i = _main._find_default_construction_cell(2)
+	t.that(_main._try_build_auxiliary(2, cell), "G4D bullet-restore fixture builds the auxiliary")
+	var aux: Turret = _main.runtime.combat_turrets.get(5)
+	t.that(aux != null and is_instance_valid(aux), "G4D bullet-restore fixture has auxiliary 5")
+	if aux == null:
+		return
+	var field: Battlefield = _main.runtime.battlefield
+	var launch: Dictionary = _clear_launch_point(aux, _main.runtime.combat_turrets.values())
+	t.that(not launch.is_empty(), "G4D bullet-restore fixture finds a clear launch point")
+	if launch.is_empty():
+		return
+	var bullet = _main.runtime.bullet_pool.spawn_bullet(0, launch["start"], launch["dir"], field, _main.runtime.combat_turrets)
+	t.that(bullet != null, "G4D bullet-restore fixture spawns an enemy bullet")
+	if bullet != null:
+		bullet.turret_hit_check_timer = 0.0
+	var save_path: String = _main._get_save_path(7)
+	t.that(bool(_main._save_game_progress().get("ok", false)), "G4D bullet-restore fixture saves")
+	var read_result: Dictionary = SaveFlowController._read_save_dictionary(save_path)
+	var payload: Dictionary = read_result.get("data", {}) if read_result is Dictionary else {}
+	t.gte((payload.get("bullets", []) as Array).size(), 1, "G4D save payload carries the in-flight bullet")
+
+	await _dispose_async(_main)
+	_main = null
+	await _flush()
+	var second: Node2D = _make_main()
+	second.selected_save_slot = 7
+	get_root().add_child(second)
+	await _flush()
+	second._continue_saved_game()
+	var guard: int = 0
+	while guard < 600:
+		guard += 1
+		if second.runtime != null and second.runtime.battlefield != null and not second.is_simulation_frozen() and second.bullet_restore_queue.pending_count() == 0:
+			break
+		await process_frame
+	await _flush(2)
+
+	var restored_aux: Turret = second.runtime.combat_turrets.get(5)
+	t.that(restored_aux != null and is_instance_valid(restored_aux), "G4D restored auxiliary 5 exists")
+	if restored_aux != null:
+		t.eq(int(second.restore_bullets_created), 1, "G4D restore created the in-flight bullet")
+		# The bullet may already have hit during the post-barrier catch-up. Either
+		# way the only enemy bullet in this match must land on the auxiliary, and
+		# a restored bullet carrying the wrong target set would pass through it.
+		var ticks: int = 0
+		while ticks < 120 and int(restored_aux.health) >= int(restored_aux.max_health):
+			await physics_frame
+			ticks += 1
+		t.eq(int(restored_aux.health), int(restored_aux.max_health) - GameConfig.BULLET_DAMAGE, "G4D restored bullet damages the non-representative auxiliary")
+		t.eq(int(second.runtime.bullet_pool.recycled_bullets_total), 1, "G4D restored bullet is recycled by the hit")
+		t.eq(int(second.runtime.bullet_pool.get_active_count()), 0, "G4D restored bullet leaves no active copy")
+
+	await _dispose_async(second)
+	await _flush()
+	SaveFlowController._remove_if_exists(save_path)
 
 
 func _test_no_reward_duplication(t: TestAssert) -> void:
