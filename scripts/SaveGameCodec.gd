@@ -803,6 +803,11 @@ static func _validate_development_state_block(clean: Dictionary, entity_faction:
 			return {"ok": false, "error": "development material balance"}
 	if not bool(ReserveEconomy.parse_signed_state(raw_blast).get("ok", false)):
 		return {"ok": false, "error": "development blast state"}
+	var raw_price = block.get("add_ball_price", null)
+	if not DevelopmentState.is_valid_add_ball_price(raw_price):
+		# Explicit identity: do not let an older development save adopt a new
+		# experimental price silently.
+		return {"ok": false, "error": "development add-ball price"}
 	var referenced: Dictionary = {}
 	for faction_id in range(4):
 		var aux_id = auxiliary_ids[faction_id]

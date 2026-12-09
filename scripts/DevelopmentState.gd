@@ -17,14 +17,23 @@ const FACTION_COUNT: int = 4
 const BALANCE_CAPACITY: int = 400
 const MODE_MIN: int = 0
 const MODE_MAX: int = 2
+const ADD_BALL_PRICE_DEFAULT: int = 50
+const ADD_BALL_PRICE_CANDIDATE: int = 80
 
 var reserve: ReserveEconomy = null
 var construction: ConstructionState = null
+# G4-E1 experiment price. Persisted explicitly so an old save cannot silently
+# adopt a different economy price.
+var add_ball_price: int = ADD_BALL_PRICE_DEFAULT
 
 var _modes: Array[int] = [0, 0, 0, 0]
 
 
-func _init(match_seed: int = -1) -> void:
+static func is_valid_add_ball_price(value) -> bool:
+	return value is int and (int(value) == ADD_BALL_PRICE_DEFAULT or int(value) == ADD_BALL_PRICE_CANDIDATE)
+
+
+func _init(match_seed: int = -1, initial_add_ball_price: int = ADD_BALL_PRICE_DEFAULT) -> void:
 	# G4-D always runs the frozen combined economy: half-price reserve and the
 	# multiplier-replacement income model. Historical pending-diversion is not
 	# selectable in this mode.
@@ -34,6 +43,8 @@ func _init(match_seed: int = -1) -> void:
 		ReserveEconomy.IncomeModel.MULTIPLIER
 	)
 	construction = ConstructionState.new()
+	add_ball_price = int(initial_add_ball_price) if is_valid_add_ball_price(initial_add_ball_price) else ADD_BALL_PRICE_DEFAULT
+	reserve.set_add_ball_cost_override(add_ball_price)
 
 
 func _valid_faction(faction: int) -> bool:
@@ -97,6 +108,7 @@ func export_state() -> Dictionary:
 		"material_balances": material_balances,
 		"auxiliary_ids": auxiliary_ids,
 		"blast_state": blast_state_text(),
+		"add_ball_price": add_ball_price,
 	}
 
 
@@ -109,6 +121,11 @@ func import_state(data: Dictionary) -> bool:
 	var material_balances = data.get("material_balances", [])
 	var auxiliary_ids = data.get("auxiliary_ids", [])
 	var raw_blast = data.get("blast_state", "")
+	var raw_price = data.get("add_ball_price", null)
+	if not is_valid_add_ball_price(raw_price):
+		# Explicit field required: a development save created before G4-E1 must
+		# be rejected instead of silently inheriting the candidate price.
+		return false
 	if not modes is Array or (modes as Array).size() != FACTION_COUNT:
 		return false
 	if not reserve_balances is Array or (reserve_balances as Array).size() != FACTION_COUNT:
@@ -156,6 +173,8 @@ func import_state(data: Dictionary) -> bool:
 		"blast_state": raw_blast,
 	}):
 		return false
+	add_ball_price = int(raw_price)
+	reserve.set_add_ball_cost_override(add_ball_price)
 	for faction in range(FACTION_COUNT):
 		_modes[faction] = int(modes[faction])
 	return true

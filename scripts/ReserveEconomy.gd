@@ -22,6 +22,10 @@ var _blast_random := RandomNumberGenerator.new()
 var _preset: int = 0
 var _income_model: int = int(IncomeModel.PENDING_DIVERT)
 var _busy: bool = false
+# G4-E1 experiment price. Transient: the combined-development save stores the
+# price in development_state and re-applies it on restore. Standalone reserve
+# saves never write or read this override.
+var _add_ball_cost_override: int = 0
 
 
 func _init(match_seed: int, preset: int = int(PricePreset.STANDARD), income_model: int = int(IncomeModel.PENDING_DIVERT)) -> void:
@@ -39,7 +43,17 @@ func balance(faction: int) -> int:
 
 
 func add_ball_cost() -> int:
+	if _add_ball_cost_override > 0:
+		return _add_ball_cost_override
 	return 50 if _preset == PricePreset.HALF_PRICE else ADD_BALL_COST
+
+
+func set_add_ball_cost_override(value: int) -> void:
+	_add_ball_cost_override = value if value > 0 else 0
+
+
+func add_ball_cost_override() -> int:
+	return _add_ball_cost_override
 
 
 func lucky_blast_cost() -> int:

@@ -385,6 +385,7 @@ func _apply_development_probe_fixture() -> void:
 		"material_balances": [0, 60, 50, 0],
 		"auxiliary_ids": [0, 0, 0, 0],
 		"blast_state": "12345",
+		"add_ball_price": 50,
 	})
 	if not ok:
 		printerr("[Probe] development fixture import failed")
