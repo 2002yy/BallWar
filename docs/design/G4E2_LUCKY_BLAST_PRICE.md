@@ -30,8 +30,13 @@ add_ball_price: 50 | 80
 lucky_blast_price: 100 | 70
 ```
 
-- 新对局由 `start_development_lab(grid, add_ball_price, lucky_blast_price)` 指定。
-- 缺少任一字段的组合存档直接拒绝；旧 E1 实验档不会静默采用 70。
+- 新对局由 `start_development_lab(grid, add_ball_price, lucky_blast_price)` 指定，默认 **80/70**。
+- 历史结构统一解析：
+  - G4-D 无价格字段 → 50/100。
+  - E1 只有加球价格 → 加球价 / 100。
+  - E2 两字段齐全 → 显式合法组合。
+- 允许的组合只有 50/100、80/100、80/70；50/70、非法数值、`null`、只有爆炸价格的结构全部拒绝。
+- 缺少字段与字段为 `null` 不同；后者拒绝。
 - `ReserveEconomy` 的两个价格 override 都是瞬态派生，不单独导出，不影响独立储备档。
 - 经典与独立储备模式的价格语义不变。
 
