@@ -61,6 +61,7 @@ func _run_save() -> void:
 		"material_balances": [0, 0, 50, 0],
 		"auxiliary_ids": [0, 0, 0, 0],
 		"blast_state": "12345",
+		"add_ball_price": 50,
 	}):
 		printerr("[G4DBullet] fixture import failed")
 		quit(4)

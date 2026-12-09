@@ -947,8 +947,10 @@ func _active_reserve_economy() -> ReserveEconomy:
 # G4-D debug lab: one authoritative direction per faction (production / reserve /
 # construction), the frozen half-price reserve account and the frozen materials
 # account. Same dynamic 4-8 entity shape as construction.
-func start_development_lab(grid_size: int) -> bool:
+func start_development_lab(grid_size: int, add_ball_price: int = DevelopmentState.ADD_BALL_PRICE_DEFAULT) -> bool:
 	if not OS.is_debug_build() or not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
+		return false
+	if not DevelopmentState.is_valid_add_ball_price(add_ball_price):
 		return false
 	_start_game(grid_size, true, false, 0.0)
 	if runtime.battlefield == null or runtime.bullet_pool == null or runtime.turret_roster == null or runtime.chambers.is_empty():
@@ -956,7 +958,7 @@ func start_development_lab(grid_size: int) -> bool:
 	runtime.development_lab = true
 	runtime.multi_turret_lab = true
 	var seed_value: int = int(runtime.match_random.root_seed) if runtime.match_random != null else match_seed
-	runtime.development = DevelopmentState.new(seed_value)
+	runtime.development = DevelopmentState.new(seed_value, add_ball_price)
 	for faction_id in runtime.turrets.keys():
 		var primary: Turret = runtime.turrets[faction_id]
 		if primary == null or not is_instance_valid(primary):

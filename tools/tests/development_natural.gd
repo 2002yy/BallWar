@@ -29,6 +29,7 @@ var _main = null
 var _seed: int = 20001
 var _rotation: int = 0
 var _seconds: float = 300.0
+var _add_ball_price: int = 50
 var _ticks: int = 0
 var _elapsed: float = 0.0
 
@@ -68,6 +69,11 @@ func _run() -> void:
 	_seed = _env_int("G4D_SEED", 20001)
 	_rotation = clampi(_env_int("G4D_ROTATION", 0), 0, 3)
 	_seconds = _env_float("G4D_SECONDS", 300.0)
+	_add_ball_price = _env_int("G4D_ADD_BALL_PRICE", 50)
+	if not DevelopmentState.is_valid_add_ball_price(_add_ball_price):
+		printerr("[G4D] G4D_ADD_BALL_PRICE must be 50 or 80")
+		quit(2)
+		return
 	GameConfig.reset_runtime_defaults()
 	GameConfig.set_quality_by_name(GameConfig.QUALITY_MEDIUM)
 	GameConfig.set_game_mode_by_name(GameConfig.GAME_MODE_BASIC)
@@ -90,7 +96,7 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 
-	if not _main.start_development_lab(GRID):
+	if not _main.start_development_lab(GRID, _add_ball_price):
 		printerr("[G4D] development lab failed to start")
 		quit(3)
 		return
@@ -142,6 +148,7 @@ func _run() -> void:
 		"seed": _seed,
 		"rotation": _rotation,
 		"layout": _layout,
+		"add_ball_price": _add_ball_price,
 		"requested_seconds": _seconds,
 		"ticks": _ticks,
 		"elapsed_seconds": snappedf(_elapsed, 0.01),

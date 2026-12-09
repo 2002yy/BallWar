@@ -26,6 +26,7 @@ func _run() -> void:
 	await _test_switch_boundaries(t)
 	await _test_build(t)
 	await _test_bullet_restore_targets(t)
+	await _test_add_ball_price(t)
 	await _test_no_reward_duplication(t)
 	await _test_save_restore(t)
 	await _dispose_async(_main)
@@ -102,6 +103,7 @@ func _import(modes: Array, reserves: Array, materials: Array, aux: Array = [0, 0
 		"material_balances": materials,
 		"auxiliary_ids": aux,
 		"blast_state": "12345",
+		"add_ball_price": 50,
 	})
 
 
@@ -457,6 +459,105 @@ func _test_bullet_restore_targets(t: TestAssert) -> void:
 		t.eq(int(restored_aux.health), int(restored_aux.max_health) - GameConfig.BULLET_DAMAGE, "G4D restored bullet damages the non-representative auxiliary")
 		t.eq(int(second.runtime.bullet_pool.recycled_bullets_total), 1, "G4D restored bullet is recycled by the hit")
 		t.eq(int(second.runtime.bullet_pool.get_active_count()), 0, "G4D restored bullet leaves no active copy")
+
+	await _dispose_async(second)
+	await _flush()
+	SaveFlowController._remove_if_exists(save_path)
+
+
+func _test_add_ball_price(t: TestAssert) -> void:
+	await _start(t)
+	t.eq(_main.runtime.development.add_ball_price, 50, "G4D default add-ball price is 50")
+	t.eq(_main.runtime.development.reserve.add_ball_cost(), 50, "G4D default reserve cost is 50")
+	await _dispose_async(_main)
+	_main = null
+	await _flush(1)
+	_main = _make_main()
+	get_root().add_child(_main)
+	await _flush()
+	t.that(_main.start_development_lab(40, 80), "G4D E1 price-80 lab starts")
+	var development: DevelopmentState = _main.runtime.development
+	t.eq(development.add_ball_price, 80, "G4D E1 price is stored")
+	t.eq(development.reserve.add_ball_cost(), 80, "G4D E1 reserve cost is 80")
+	t.that(not _main.start_development_lab(40, 70), "G4D invalid price is rejected")
+	t.that(development.import_state({
+		"modes": [1, 0, 0, 0],
+		"reserve_balances": [50, 0, 0, 0],
+		"material_balances": [0, 0, 0, 0],
+		"auxiliary_ids": [0, 0, 0, 0],
+		"blast_state": "1",
+	}), "G4D historical save without a price field imports")
+	t.eq(development.add_ball_price, 50, "G4D missing price restores the historical 50")
+	t.eq(development.reserve.add_ball_cost(), 50, "G4D missing price restores the 50 cost")
+	t.that(not development.import_state({
+		"modes": [1, 0, 0, 0],
+		"reserve_balances": [80, 0, 0, 0],
+		"material_balances": [0, 0, 0, 0],
+		"auxiliary_ids": [0, 0, 0, 0],
+		"blast_state": "1",
+		"add_ball_price": null,
+	}), "G4D null price is rejected")
+	t.that(development.import_state({
+		"modes": [1, 0, 0, 0],
+		"reserve_balances": [80, 0, 0, 0],
+		"material_balances": [0, 0, 0, 0],
+		"auxiliary_ids": [0, 0, 0, 0],
+		"blast_state": "1",
+		"add_ball_price": 80,
+	}), "G4D price-80 state imports")
+	_sync_all_modes()
+	var chamber: ControlChamber = _main.runtime.chambers[0]
+	var balls_before: int = chamber.balls.size()
+	t.that(_main._buy_add_ball(0), "G4D price-80 add-ball succeeds with 80 reserve")
+	t.eq(development.reserve_balance(0), 0, "G4D price-80 add-ball charges 80")
+	t.eq(chamber.balls.size(), balls_before + 1, "G4D price-80 add-ball adds one ball")
+	t.that(not _main._buy_add_ball(0), "G4D price-80 add-ball refuses an empty account")
+
+	var save_path: String = _main._get_save_path(7)
+	t.that(bool(_main._save_game_progress().get("ok", false)), "G4D price-80 save succeeds")
+	var read_result: Dictionary = SaveFlowController._read_save_dictionary(save_path)
+	var payload: Dictionary = read_result.get("data", {}) if read_result is Dictionary else {}
+	t.eq(int(payload.get("development_state", {}).get("add_ball_price", -1)), 80, "G4D payload keeps the price identity")
+	var clean: Dictionary = SaveGameCodec.validate_save_data(payload)
+	t.that(not clean.has("_invalid_reason"), "G4D price-80 payload validates")
+	var bad_price: Dictionary = payload.duplicate(true)
+	bad_price["development_state"]["add_ball_price"] = 70
+	t.that(SaveGameCodec.validate_save_data(bad_price).has("_invalid_reason"), "G4D invalid price is rejected by the codec")
+	var missing_price: Dictionary = payload.duplicate(true)
+	missing_price["development_state"].erase("add_ball_price")
+	t.that(not SaveGameCodec.validate_save_data(missing_price).has("_invalid_reason"), "G4D missing price is accepted as historical 50")
+	var null_price: Dictionary = payload.duplicate(true)
+	null_price["development_state"]["add_ball_price"] = null
+	t.that(SaveGameCodec.validate_save_data(null_price).has("_invalid_reason"), "G4D null price is rejected by the codec")
+
+	await _dispose_async(_main)
+	_main = null
+	await _flush()
+	var second: Node2D = _make_main()
+	second.selected_save_slot = 7
+	get_root().add_child(second)
+	await _flush()
+	second._continue_saved_game()
+	var guard: int = 0
+	while guard < 600:
+		guard += 1
+		if second.runtime != null and second.runtime.battlefield != null and not second.is_simulation_frozen() and second.bullet_restore_queue.pending_count() == 0:
+			break
+		await process_frame
+	await _flush(2)
+	var restored: DevelopmentState = second.runtime.development
+	t.that(restored != null, "G4D price-80 restore has development state")
+	t.eq(restored.add_ball_price, 80, "G4D restore keeps the price identity")
+	t.eq(restored.reserve.add_ball_cost(), 80, "G4D restore keeps the 80 cost")
+	restored.reserve.import_state({
+		"preset": int(ReserveEconomy.PricePreset.HALF_PRICE),
+		"income_model": int(ReserveEconomy.IncomeModel.MULTIPLIER),
+		"balances": [80, 0, 0, 0],
+		"blast_state": "1",
+	})
+	restored.reserve.set_add_ball_cost_override(restored.add_ball_price)
+	t.that(second._buy_add_ball(0), "G4D restored 80 price charges 80")
+	t.eq(restored.reserve_balance(0), 0, "G4D restored 80 price leaves zero")
 
 	await _dispose_async(second)
 	await _flush()
