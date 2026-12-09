@@ -19,12 +19,19 @@ const MODE_MIN: int = 0
 const MODE_MAX: int = 2
 const ADD_BALL_PRICE_DEFAULT: int = 50
 const ADD_BALL_PRICE_CANDIDATE: int = 80
+const LUCKY_BLAST_PRICE_DEFAULT: int = 100
+const LUCKY_BLAST_PRICE_CANDIDATE: int = 70
+# New combined matches start from the first-playtest baseline. Historical saves
+# still resolve to the values they were written with.
+const COMBINED_DEFAULT_ADD_BALL_PRICE: int = ADD_BALL_PRICE_CANDIDATE
+const COMBINED_DEFAULT_LUCKY_BLAST_PRICE: int = LUCKY_BLAST_PRICE_CANDIDATE
 
 var reserve: ReserveEconomy = null
 var construction: ConstructionState = null
-# G4-E1 experiment price. Persisted explicitly so an old save cannot silently
+# G4-E1/E2 experiment prices. Persisted explicitly so an old save cannot silently
 # adopt a different economy price.
-var add_ball_price: int = ADD_BALL_PRICE_DEFAULT
+var add_ball_price: int = COMBINED_DEFAULT_ADD_BALL_PRICE
+var lucky_blast_price: int = COMBINED_DEFAULT_LUCKY_BLAST_PRICE
 
 var _modes: Array[int] = [0, 0, 0, 0]
 
@@ -33,20 +40,59 @@ static func is_valid_add_ball_price(value) -> bool:
 	return value is int and (int(value) == ADD_BALL_PRICE_DEFAULT or int(value) == ADD_BALL_PRICE_CANDIDATE)
 
 
-# Historical compatibility: G4-D combined saves were written before the price
-# field existed. They are the only case where the field may be absent; a present
-# but null/invalid field is still rejected. Both the codec and the account import
-# call this one resolver so they cannot drift.
-static func parse_add_ball_price(data: Dictionary) -> Dictionary:
-	if not data.has("add_ball_price"):
-		return {"ok": true, "value": ADD_BALL_PRICE_DEFAULT}
-	var raw = data.get("add_ball_price")
-	if not is_valid_add_ball_price(raw):
-		return {"ok": false, "value": ADD_BALL_PRICE_DEFAULT}
-	return {"ok": true, "value": int(raw)}
+static func is_valid_lucky_blast_price(value) -> bool:
+	return value is int and (int(value) == LUCKY_BLAST_PRICE_DEFAULT or int(value) == LUCKY_BLAST_PRICE_CANDIDATE)
 
 
-func _init(match_seed: int = -1, initial_add_ball_price: int = ADD_BALL_PRICE_DEFAULT) -> void:
+# Only the three combinations that were actually approved. Two individually
+# valid prices are not automatically a valid pair.
+static func is_valid_price_combo(add_ball, lucky_blast) -> bool:
+	if not is_valid_add_ball_price(add_ball) or not is_valid_lucky_blast_price(lucky_blast):
+		return false
+	var add: int = int(add_ball)
+	var blast: int = int(lucky_blast)
+	return (add == ADD_BALL_PRICE_DEFAULT and blast == LUCKY_BLAST_PRICE_DEFAULT) \
+		or (add == ADD_BALL_PRICE_CANDIDATE and blast == LUCKY_BLAST_PRICE_DEFAULT) \
+		or (add == ADD_BALL_PRICE_CANDIDATE and blast == LUCKY_BLAST_PRICE_CANDIDATE)
+
+
+# Unified price resolver used by the codec, the account import and the new-match
+# entry. Historical structures:
+#   no price fields          -> 50 / 100   (G4-D)
+#   add-ball only            -> add / 100  (E1)
+#   both fields              -> explicit approved pair (E2)
+# A present but null/invalid field, a blast-only block and an unapproved pair are
+# all rejected.
+static func parse_prices(data: Dictionary) -> Dictionary:
+	var has_add: bool = data.has("add_ball_price")
+	var has_blast: bool = data.has("lucky_blast_price")
+	if not has_add and not has_blast:
+		return {
+			"ok": true,
+			"add_ball_price": ADD_BALL_PRICE_DEFAULT,
+			"lucky_blast_price": LUCKY_BLAST_PRICE_DEFAULT,
+		}
+	if not has_add:
+		return {"ok": false, "add_ball_price": ADD_BALL_PRICE_DEFAULT, "lucky_blast_price": LUCKY_BLAST_PRICE_DEFAULT}
+	var raw_add = data.get("add_ball_price")
+	if not is_valid_add_ball_price(raw_add):
+		return {"ok": false, "add_ball_price": ADD_BALL_PRICE_DEFAULT, "lucky_blast_price": LUCKY_BLAST_PRICE_DEFAULT}
+	var blast: int = LUCKY_BLAST_PRICE_DEFAULT
+	if has_blast:
+		var raw_blast = data.get("lucky_blast_price")
+		if not is_valid_lucky_blast_price(raw_blast):
+			return {"ok": false, "add_ball_price": ADD_BALL_PRICE_DEFAULT, "lucky_blast_price": LUCKY_BLAST_PRICE_DEFAULT}
+		blast = int(raw_blast)
+	if not is_valid_price_combo(int(raw_add), blast):
+		return {"ok": false, "add_ball_price": ADD_BALL_PRICE_DEFAULT, "lucky_blast_price": LUCKY_BLAST_PRICE_DEFAULT}
+	return {"ok": true, "add_ball_price": int(raw_add), "lucky_blast_price": blast}
+
+
+func _init(
+	match_seed: int = -1,
+	initial_add_ball_price: int = COMBINED_DEFAULT_ADD_BALL_PRICE,
+	initial_lucky_blast_price: int = COMBINED_DEFAULT_LUCKY_BLAST_PRICE
+) -> void:
 	# G4-D always runs the frozen combined economy: half-price reserve and the
 	# multiplier-replacement income model. Historical pending-diversion is not
 	# selectable in this mode.
@@ -56,8 +102,13 @@ func _init(match_seed: int = -1, initial_add_ball_price: int = ADD_BALL_PRICE_DE
 		ReserveEconomy.IncomeModel.MULTIPLIER
 	)
 	construction = ConstructionState.new()
-	add_ball_price = int(initial_add_ball_price) if is_valid_add_ball_price(initial_add_ball_price) else ADD_BALL_PRICE_DEFAULT
+	add_ball_price = int(initial_add_ball_price) if is_valid_add_ball_price(initial_add_ball_price) else COMBINED_DEFAULT_ADD_BALL_PRICE
+	lucky_blast_price = int(initial_lucky_blast_price) if is_valid_lucky_blast_price(initial_lucky_blast_price) else COMBINED_DEFAULT_LUCKY_BLAST_PRICE
+	if not is_valid_price_combo(add_ball_price, lucky_blast_price):
+		add_ball_price = COMBINED_DEFAULT_ADD_BALL_PRICE
+		lucky_blast_price = COMBINED_DEFAULT_LUCKY_BLAST_PRICE
 	reserve.set_add_ball_cost_override(add_ball_price)
+	reserve.set_lucky_blast_cost_override(lucky_blast_price)
 
 
 func _valid_faction(faction: int) -> bool:
@@ -122,6 +173,7 @@ func export_state() -> Dictionary:
 		"auxiliary_ids": auxiliary_ids,
 		"blast_state": blast_state_text(),
 		"add_ball_price": add_ball_price,
+		"lucky_blast_price": lucky_blast_price,
 	}
 
 
@@ -134,8 +186,8 @@ func import_state(data: Dictionary) -> bool:
 	var material_balances = data.get("material_balances", [])
 	var auxiliary_ids = data.get("auxiliary_ids", [])
 	var raw_blast = data.get("blast_state", "")
-	var parsed_price: Dictionary = parse_add_ball_price(data)
-	if not bool(parsed_price.get("ok", false)):
+	var parsed_prices: Dictionary = parse_prices(data)
+	if not bool(parsed_prices.get("ok", false)):
 		return false
 	if not modes is Array or (modes as Array).size() != FACTION_COUNT:
 		return false
@@ -184,8 +236,10 @@ func import_state(data: Dictionary) -> bool:
 		"blast_state": raw_blast,
 	}):
 		return false
-	add_ball_price = int(parsed_price.get("value", ADD_BALL_PRICE_DEFAULT))
+	add_ball_price = int(parsed_prices.get("add_ball_price", ADD_BALL_PRICE_DEFAULT))
+	lucky_blast_price = int(parsed_prices.get("lucky_blast_price", LUCKY_BLAST_PRICE_DEFAULT))
 	reserve.set_add_ball_cost_override(add_ball_price)
+	reserve.set_lucky_blast_cost_override(lucky_blast_price)
 	for faction in range(FACTION_COUNT):
 		_modes[faction] = int(modes[faction])
 	return true

@@ -45,10 +45,12 @@ func _run() -> void:
 			int(DevelopmentState.Mode.PRODUCTION),
 			int(DevelopmentState.Mode.RESERVE),
 		],
-		"reserve_balances": [50, 0, 0, 30],
+		"reserve_balances": [80, 0, 0, 70],
 		"material_balances": [0, 50, 0, 0],
 		"auxiliary_ids": [0, 0, 0, 0],
 		"blast_state": "12345",
+		"add_ball_price": 80,
+		"lucky_blast_price": 70,
 	})
 	for faction_id in range(4):
 		_main._apply_development_derived(faction_id)

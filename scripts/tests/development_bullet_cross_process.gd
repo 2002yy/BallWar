@@ -50,7 +50,7 @@ func _run() -> void:
 
 
 func _run_save() -> void:
-	if not _main.start_development_lab(GRID):
+	if not _main.start_development_lab(GRID, 50, 100):
 		printerr("[G4DBullet] development lab failed")
 		quit(4)
 		return
@@ -62,6 +62,7 @@ func _run_save() -> void:
 		"auxiliary_ids": [0, 0, 0, 0],
 		"blast_state": "12345",
 		"add_ball_price": 50,
+		"lucky_blast_price": 100,
 	}):
 		printerr("[G4DBullet] fixture import failed")
 		quit(4)

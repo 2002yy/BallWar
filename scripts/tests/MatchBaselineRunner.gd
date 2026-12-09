@@ -326,7 +326,10 @@ func _write_audio_report() -> void:
 
 func _start_probe_match() -> void:
 	if _env_int("BALLWAR_DEVELOPMENT_LAB", 0) == 1:
-		if not _main.start_development_lab(GRID_SIZE):
+		var price_mode: String = _env_string("BALLWAR_DEV_PRICE_MODE", "default").strip_edges().to_lower()
+		var add_price: int = 80 if price_mode == "e2" else 50
+		var blast_price: int = 70 if price_mode == "e2" else 100
+		if not _main.start_development_lab(GRID_SIZE, add_price, blast_price):
 			printerr("[Probe] development lab failed to start")
 			return
 		_apply_development_probe_fixture()
@@ -374,6 +377,19 @@ func _apply_development_probe_fixture() -> void:
 	if development == null:
 		printerr("[Probe] development fixture without development state")
 		return
+	var price_mode: String = _env_string("BALLWAR_DEV_PRICE_MODE", "default").strip_edges().to_lower()
+	var add_price: int = 50
+	var blast_price: int = 100
+	var reserve_balances: Array = [150, 0, 0, 200]
+	if price_mode == "e2":
+		# G4-E2 first-playtest pair. Balances leave enough for the post-cut
+		# purchase so the resume run must charge 80/70 without a manual reset.
+		add_price = 80
+		blast_price = 70
+		reserve_balances = [160, 0, 0, 140]
+	elif price_mode != "default":
+		printerr("[Probe] BALLWAR_DEV_PRICE_MODE must be default|e2")
+		return
 	var ok: bool = development.import_state({
 		"modes": [
 			int(DevelopmentState.Mode.RESERVE),
@@ -381,11 +397,12 @@ func _apply_development_probe_fixture() -> void:
 			int(DevelopmentState.Mode.CONSTRUCTION),
 			int(DevelopmentState.Mode.RESERVE),
 		],
-		"reserve_balances": [150, 0, 0, 200],
+		"reserve_balances": reserve_balances,
 		"material_balances": [0, 60, 50, 0],
 		"auxiliary_ids": [0, 0, 0, 0],
 		"blast_state": "12345",
-		"add_ball_price": 50,
+		"add_ball_price": add_price,
+		"lucky_blast_price": blast_price,
 	})
 	if not ok:
 		printerr("[Probe] development fixture import failed")
@@ -398,11 +415,12 @@ func _apply_development_probe_fixture() -> void:
 	var built: bool = _main._try_build_auxiliary(2, cell)
 	for faction_id in range(4):
 		_main._apply_development_derived(faction_id)
-	print("[Probe] DEV_FIXTURE bought=%s blast=%d built=%s aux=%d modes=%s reserve=%s materials=%s" % [
+	print("[Probe] DEV_FIXTURE bought=%s blast=%d built=%s aux=%d modes=%s reserve=%s materials=%s prices=%d/%d" % [
 		str(bought), blasted, str(built), development.auxiliary_id(2),
 		str(development.export_state().get("modes", [])),
 		str(development.export_state().get("reserve_balances", [])),
 		str(development.export_state().get("material_balances", [])),
+		int(development.add_ball_price), int(development.lucky_blast_price),
 	])
 
 
@@ -430,12 +448,13 @@ func _apply_development_post_action() -> void:
 	var aux = _main.runtime.combat_turrets.get(5)
 	var aux_health: int = int(aux.health) if aux != null and is_instance_valid(aux) else -1
 	var aux_max: int = int(aux.max_health) if aux != null and is_instance_valid(aux) else -1
-	print("[Probe] DEV_POST tick=%d bought=%s blast=%d reserve=%s balls=%d->%d territory3=%d red_mode=%d->%d red_materials=%d->%d red_built=%s red_aux=%d aux5_health=%d/%d" % [
+	print("[Probe] DEV_POST tick=%d bought=%s blast=%d reserve=%s balls=%d->%d territory3=%d red_mode=%d->%d red_materials=%d->%d red_built=%s red_aux=%d aux5_health=%d/%d prices=%d/%d" % [
 		_tick, str(bought), blasted,
 		str(development.export_state().get("reserve_balances", [])),
 		balls_before, balls_after, cells,
 		red_mode_before, red_mode_after, red_materials_before, red_materials_after,
 		str(red_built), development.auxiliary_id(1), aux_health, aux_max,
+		int(development.add_ball_price), int(development.lucky_blast_price),
 	])
 
 
