@@ -740,6 +740,23 @@ func set_construction_materials_enabled(value: bool) -> void:
 	_force_visual_redraw()
 
 
+# G4-D: reserve_enabled and construction_materials_enabled are derived views of
+# the faction's single DevelopmentMode. Set them together so no intermediate
+# frame can show two economies at once, and never let them diverge from Main's
+# authoritative mode.
+func set_development_mode_flags(reserve_on: bool, construction_on: bool) -> void:
+	var changed: bool = false
+	if reserve_enabled != reserve_on:
+		reserve_enabled = reserve_on
+		changed = true
+	if construction_materials_enabled != construction_on:
+		construction_materials_enabled = construction_on
+		changed = true
+	if changed:
+		_update_label()
+		_force_visual_redraw()
+
+
 func can_add_control_ball() -> bool:
 	return not is_damaged and not is_locked and balls.size() < GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER
 

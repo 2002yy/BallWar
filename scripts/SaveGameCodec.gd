@@ -440,6 +440,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 		return {"ok": false, "error": "unknown entity mode"}
 	var facility_mode: bool = mode == "facility_multi"
 	var construction_mode: bool = mode == "construction"
+	var development_mode: bool = construction_mode and str(clean.get("economy_mode", "")) == "development"
 	var wants_multi: bool = mode in ["multi_turret", "fortress_multi", "facility_multi", "construction"]
 	var wants_fortress: bool = mode in ["fortress", "fortress_multi"]
 	var has_fortress: bool = clean.has("fortress")
@@ -608,7 +609,11 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 						return {"ok": false, "error": "%s dangling id" % key}
 					if int(entity_faction[turret_id]) != fid:
 						return {"ok": false, "error": "%s faction mismatch" % key}
-		if construction_mode:
+		if development_mode:
+			var dev_check: Dictionary = _validate_development_state_block(clean, entity_faction, entity_destroyed)
+			if not bool(dev_check.get("ok", false)):
+				return dev_check
+		elif construction_mode:
 			var state_block = clean.get("construction_state", null)
 			if not state_block is Dictionary:
 				return {"ok": false, "error": "construction_state missing"}
@@ -667,6 +672,10 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 						return {"ok": false, "error": "destroyed linked turret with locked chamber"}
 		elif clean.has("construction_state"):
 			return {"ok": false, "error": "construction_state without construction mode"}
+		if development_mode and clean.has("construction_state"):
+			return {"ok": false, "error": "development cannot include construction_state"}
+		if development_mode and clean.has("reserve_state"):
+			return {"ok": false, "error": "development cannot include reserve_state"}
 		if construction_mode and clean.has("reserve_state"):
 			return {"ok": false, "error": "construction cannot combine reserve"}
 	else:
@@ -674,6 +683,8 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 			return {"ok": false, "error": "classic save has combat entities"}
 		if clean.has("construction_state"):
 			return {"ok": false, "error": "classic save has construction state"}
+		if clean.has("development_state"):
+			return {"ok": false, "error": "development_state without construction mode"}
 		for key in ["next_entity_id", "representative_entity_ids", "selected_next_turret", "last_dispatched_turret", "chamber_linked_turrets"]:
 			if clean.has(key):
 				return {"ok": false, "error": "classic save has %s" % key}
@@ -733,15 +744,110 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 	return {"ok": true}
 
 
+# A destroyed linked turret with a still-locked chamber is impossible in the live
+# simulation: the burst can no longer drain. Shared by construction and the
+# combined development save.
+static func _validate_destroyed_linked_lock(clean: Dictionary, entity_destroyed: Dictionary) -> Dictionary:
+	var factions = clean.get("factions", [])
+	if not factions is Array:
+		return {"ok": false, "error": "development factions"}
+	var faction_rows: Dictionary = {}
+	for faction_row in factions:
+		if faction_row is Dictionary:
+			faction_rows[int(faction_row.get("faction_id", -1))] = faction_row
+	var linked_map = clean.get("chamber_linked_turrets", {})
+	if linked_map is Dictionary:
+		for key in linked_map.keys():
+			var linked_fid: int = int(key)
+			var linked_tid: int = int(linked_map[key])
+			if linked_tid <= 0 or not bool(entity_destroyed.get(linked_tid, false)):
+				continue
+			var faction_row = faction_rows.get(linked_fid, {})
+			if bool(faction_row.get("chamber_is_locked", false)) \
+				or int(faction_row.get("chamber_locked_remaining", 0)) > 0 \
+				or int(faction_row.get("chamber_state_locked_remaining", 0)) > 0:
+				return {"ok": false, "error": "destroyed linked turret with locked chamber"}
+	return {"ok": true}
+
+
+# G4-D combined save. entity_mode="construction" only carries the dynamic 4-8
+# entity shape; development_state is the single economy authority. Fixed preset
+# and income model are implied and never persisted.
+static func _validate_development_state_block(clean: Dictionary, entity_faction: Dictionary, entity_destroyed: Dictionary) -> Dictionary:
+	var block = clean.get("development_state", null)
+	if not block is Dictionary:
+		return {"ok": false, "error": "development_state missing"}
+	var modes = block.get("modes", [])
+	var reserve_balances = block.get("reserve_balances", [])
+	var material_balances = block.get("material_balances", [])
+	var auxiliary_ids = block.get("auxiliary_ids", [])
+	var raw_blast = block.get("blast_state", null)
+	if not modes is Array or (modes as Array).size() != 4:
+		return {"ok": false, "error": "development modes"}
+	if not reserve_balances is Array or (reserve_balances as Array).size() != 4:
+		return {"ok": false, "error": "development reserve balances"}
+	if not material_balances is Array or (material_balances as Array).size() != 4:
+		return {"ok": false, "error": "development material balances"}
+	if not auxiliary_ids is Array or (auxiliary_ids as Array).size() != 4:
+		return {"ok": false, "error": "development auxiliary ids"}
+	if not raw_blast is String:
+		return {"ok": false, "error": "development blast state type"}
+	for value in modes:
+		if not value is int or int(value) < 0 or int(value) > int(DevelopmentState.Mode.CONSTRUCTION):
+			return {"ok": false, "error": "development mode value"}
+	for value in reserve_balances:
+		if not value is int or int(value) < 0 or int(value) > DevelopmentState.BALANCE_CAPACITY:
+			return {"ok": false, "error": "development reserve balance"}
+	for value in material_balances:
+		if not value is int or int(value) < 0 or int(value) > ConstructionState.CAPACITY:
+			return {"ok": false, "error": "development material balance"}
+	if not bool(ReserveEconomy.parse_signed_state(raw_blast).get("ok", false)):
+		return {"ok": false, "error": "development blast state"}
+	var referenced: Dictionary = {}
+	for faction_id in range(4):
+		var aux_id = auxiliary_ids[faction_id]
+		if not aux_id is int or int(aux_id) < 0 or int(aux_id) > ConstructionState.MAX_AUXILIARY_ID:
+			return {"ok": false, "error": "development auxiliary id"}
+		var mode_value: int = int(modes[faction_id])
+		if int(aux_id) > 0:
+			if int(aux_id) <= 4:
+				return {"ok": false, "error": "development auxiliary is primary"}
+			if not entity_faction.has(int(aux_id)) or int(entity_faction[int(aux_id)]) != faction_id:
+				return {"ok": false, "error": "development auxiliary faction"}
+			if referenced.has(int(aux_id)):
+				return {"ok": false, "error": "development duplicate auxiliary"}
+			referenced[int(aux_id)] = true
+			if mode_value == int(DevelopmentState.Mode.CONSTRUCTION):
+				return {"ok": false, "error": "built faction still construction"}
+	for entity_id in entity_faction.keys():
+		if int(entity_id) > 4 and not referenced.has(int(entity_id)):
+			return {"ok": false, "error": "development orphan auxiliary"}
+	return _validate_destroyed_linked_lock(clean, entity_destroyed)
+
+
 static func validate_reserve_state(clean: Dictionary) -> Dictionary:
 	var mode: String = str(clean.get("economy_mode", ""))
 	var has_block: bool = clean.has("reserve_state")
 	if mode == "":
 		if has_block:
 			return {"ok": false, "error": "reserve_state without economy_mode"}
+		if clean.has("development_state"):
+			return {"ok": false, "error": "development_state without economy_mode"}
+		return {"ok": true}
+	if mode == "development":
+		if has_block:
+			return {"ok": false, "error": "development cannot include reserve_state"}
+		if clean.has("construction_state"):
+			return {"ok": false, "error": "development cannot include construction_state"}
+		if not clean.has("development_state"):
+			return {"ok": false, "error": "development mode without development_state"}
+		if str(clean.get("entity_mode", "classic")) != "construction":
+			return {"ok": false, "error": "development mode requires construction entities"}
 		return {"ok": true}
 	if mode != "reserve":
 		return {"ok": false, "error": "unknown economy mode"}
+	if clean.has("development_state"):
+		return {"ok": false, "error": "reserve mode cannot include development_state"}
 	if not has_block:
 		return {"ok": false, "error": "reserve mode without reserve_state"}
 	if str(clean.get("entity_mode", "classic")) != "classic":

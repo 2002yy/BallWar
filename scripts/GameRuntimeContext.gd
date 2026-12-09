@@ -24,6 +24,11 @@ var reserve_gates: Array = [false, false, false, false]
 # G4-C construction lab: four primaries plus 0-4 dynamically built auxiliaries.
 var construction_lab: bool = false
 var construction = null
+# G4-D combined development mode: one authoritative direction per faction over
+# the same 4-8 entity shape as construction. Reserve and material accounts live
+# inside DevelopmentState; reserve_economy/construction stay null in this mode.
+var development_lab: bool = false
+var development = null
 var combat_turrets: Dictionary = {}
 var last_dispatched_turret: Dictionary = {}
 var selected_next_turret: Dictionary = {}
@@ -50,6 +55,8 @@ func reset() -> void:
     reserve_gates = [false, false, false, false]
     construction_lab = false
     construction = null
+    development_lab = false
+    development = null
     combat_turrets.clear()
     last_dispatched_turret.clear()
     selected_next_turret.clear()
