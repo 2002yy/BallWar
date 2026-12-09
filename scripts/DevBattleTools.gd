@@ -81,6 +81,10 @@ func construct(action: Action, faction: int, amount: int) -> String:
 	var chamber: ControlChamber = runtime.chambers.get(faction)
 	match action:
 		Action.ADD_BALLS:
+			# G4-D: active free add-ball is part of the closed economy in every
+			# development direction; the debug console must not bypass it.
+			if runtime.development_lab:
+				return ""
 			if not is_instance_valid(chamber) or chamber.is_damaged or chamber.is_locked:
 				return ""
 			var added: int = mini(maxi(0, amount), GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER - chamber.balls.size())

@@ -171,6 +171,7 @@ DEFAULT_RUNNERS=(
 	FacilityTurretTestRunner
 	ReserveEconomyTestRunner
 	ConstructionTestRunner
+	DevelopmentTestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner

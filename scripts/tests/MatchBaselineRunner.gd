@@ -81,6 +81,7 @@ var _fixture_failed: bool = false
 var _save_when: String = ""
 var _save_min_at: float = 0.0
 var _adaptive_saved: bool = false
+var _dev_post_tick: int = 0
 var _cut_tick_written: int = -1
 
 
@@ -133,6 +134,7 @@ func _run() -> void:
 	_fixture_target_hp = clampi(_env_int("BALLWAR_FIXTURE_HP", 0), 0, 3)
 	_save_when = _env_string("BALLWAR_SAVE_WHEN", "").strip_edges().to_lower()
 	_save_min_at = _env_float("BALLWAR_SAVE_MIN_AT", 0.0)
+	_dev_post_tick = maxi(0, _env_int("BALLWAR_DEV_POST_TICK", 0))
 	if not ["classic", "multi", "fortress", "fortress_multi", "facility"].has(_entity_mode):
 		printerr("[Probe] BALLWAR_ENTITY_MODE must be classic|multi|fortress|fortress_multi|facility")
 		quit(2)
@@ -323,6 +325,12 @@ func _write_audio_report() -> void:
 
 
 func _start_probe_match() -> void:
+	if _env_int("BALLWAR_DEVELOPMENT_LAB", 0) == 1:
+		if not _main.start_development_lab(GRID_SIZE):
+			printerr("[Probe] development lab failed to start")
+			return
+		_apply_development_probe_fixture()
+		return
 	if _env_int("BALLWAR_CONSTRUCTION_LAB", 0) == 1:
 		if not _main.start_construction_lab(GRID_SIZE):
 			printerr("[Probe] construction lab failed to start")
@@ -356,6 +364,78 @@ func _start_probe_match() -> void:
 				printerr("[Probe] facility lab failed to start")
 		_:
 			_main._start_game(GRID_SIZE, true, false)
+
+
+# G4-D cross-process fixture: four different directions, both accounts, one paid
+# add-ball, one lucky blast, and one auxiliary build. Base and save runs apply it
+# identically at tick 0; the resume run must not re-apply it.
+func _apply_development_probe_fixture() -> void:
+	var development: DevelopmentState = _main.runtime.development
+	if development == null:
+		printerr("[Probe] development fixture without development state")
+		return
+	var ok: bool = development.import_state({
+		"modes": [
+			int(DevelopmentState.Mode.RESERVE),
+			int(DevelopmentState.Mode.CONSTRUCTION),
+			int(DevelopmentState.Mode.CONSTRUCTION),
+			int(DevelopmentState.Mode.RESERVE),
+		],
+		"reserve_balances": [150, 0, 0, 200],
+		"material_balances": [0, 60, 50, 0],
+		"auxiliary_ids": [0, 0, 0, 0],
+		"blast_state": "12345",
+	})
+	if not ok:
+		printerr("[Probe] development fixture import failed")
+		return
+	for faction_id in range(4):
+		_main._apply_development_derived(faction_id)
+	var bought: bool = _main._buy_add_ball(0)
+	var blasted: int = _main._buy_lucky_blast(3)
+	var cell: Vector2i = _main._find_default_construction_cell(2)
+	var built: bool = _main._try_build_auxiliary(2, cell)
+	for faction_id in range(4):
+		_main._apply_development_derived(faction_id)
+	print("[Probe] DEV_FIXTURE bought=%s blast=%d built=%s aux=%d modes=%s reserve=%s materials=%s" % [
+		str(bought), blasted, str(built), development.auxiliary_id(2),
+		str(development.export_state().get("modes", [])),
+		str(development.export_state().get("reserve_balances", [])),
+		str(development.export_state().get("material_balances", [])),
+	])
+
+
+# Runs after the cross-process save cut. The resume process must reproduce the
+# same purchases and the same blast RNG draw from the restored state.
+func _apply_development_post_action() -> void:
+	var development: DevelopmentState = _main.runtime.development
+	if development == null:
+		return
+	var chamber = _main.runtime.chambers.get(0)
+	var balls_before: int = chamber.balls.size() if chamber != null and is_instance_valid(chamber) else -1
+	var bought: bool = _main._buy_add_ball(0)
+	var blasted: int = _main._buy_lucky_blast(3)
+	var balls_after: int = chamber.balls.size() if chamber != null and is_instance_valid(chamber) else -1
+	var cells: int = _main.runtime.battlefield.count_cells_by_team().get(3, 0) if _main.runtime.battlefield != null else -1
+	# Red is still in CONSTRUCTION at the save cut with unspent materials. Build
+	# after restore: the account must keep its balance and the transaction must
+	# return the faction to production.
+	var red_mode_before: int = development.mode(1)
+	var red_materials_before: int = development.material_balance(1)
+	var red_cell: Vector2i = _main._find_default_construction_cell(1)
+	var red_built: bool = _main._try_build_auxiliary(1, red_cell)
+	var red_mode_after: int = development.mode(1)
+	var red_materials_after: int = development.material_balance(1)
+	var aux = _main.runtime.combat_turrets.get(5)
+	var aux_health: int = int(aux.health) if aux != null and is_instance_valid(aux) else -1
+	var aux_max: int = int(aux.max_health) if aux != null and is_instance_valid(aux) else -1
+	print("[Probe] DEV_POST tick=%d bought=%s blast=%d reserve=%s balls=%d->%d territory3=%d red_mode=%d->%d red_materials=%d->%d red_built=%s red_aux=%d aux5_health=%d/%d" % [
+		_tick, str(bought), blasted,
+		str(development.export_state().get("reserve_balances", [])),
+		balls_before, balls_after, cells,
+		red_mode_before, red_mode_after, red_materials_before, red_materials_after,
+		str(red_built), development.auxiliary_id(1), aux_health, aux_max,
+	])
 
 
 func _attach_probe_fortress() -> bool:
@@ -769,6 +849,8 @@ func _capture_loop(max_ticks: int) -> void:
 			print("[Probe] FIXTURE_APPLY kind=%s tick=%d ok=%s detail=%s" % [
 				_fixture_kind, _tick, str(_fixture_ok), _fixture_detail
 			])
+		if _dev_post_tick > 0 and _tick == _dev_post_tick and _main.runtime.development_lab:
+			_apply_development_post_action()
 		if not _resumed and _save_only_at > 0.0 and _tick >= int(round(_save_only_at * float(_ticks_per_second))):
 			if _fixture_kind == "" or _fixture_applied:
 				if not _verify_fixture_target():
@@ -1170,6 +1252,10 @@ func _sim_state() -> Dictionary:
 			_main.runtime.reserve_economy.export_state(),
 			_main.runtime.reserve_gates.duplicate(),
 		])
+	if _main.runtime.development_lab and _main.runtime.development != null:
+		# G4-D: modes, both balances, auxiliary ids and the blast RNG state are
+		# part of the simulated state; the resume trace must match all of them.
+		payload.append(_main.runtime.development.export_state())
 	var normal_time_limit: float = float(GameConfig.get_time_limit_minutes() * 60)
 	if not is_equal_approx(GameConfig.get_time_limit_seconds(), normal_time_limit):
 		payload.append(float(GameConfig.get_time_limit_seconds()))
@@ -1287,7 +1373,13 @@ func _assert_config() -> bool:
 		if not bool(_main.runtime.reserve_lab) or _main.runtime.reserve_economy == null:
 			failures.append("reserve economy missing")
 	var construction_lab: bool = _env_int("BALLWAR_CONSTRUCTION_LAB", 0) == 1
-	if construction_lab:
+	var development_lab: bool = _env_int("BALLWAR_DEVELOPMENT_LAB", 0) == 1
+	if development_lab:
+		if not bool(_main.runtime.development_lab) or _main.runtime.development == null:
+			failures.append("development account missing")
+		if _main.runtime.combat_turrets.size() < 4 or _main.runtime.combat_turrets.size() > 8:
+			failures.append("development combat_turrets=%d want 4..8" % _main.runtime.combat_turrets.size())
+	elif construction_lab:
 		if not bool(_main.runtime.construction_lab) or _main.runtime.construction == null:
 			failures.append("construction account missing")
 		if _main.runtime.combat_turrets.size() < 4 or _main.runtime.combat_turrets.size() > 8:

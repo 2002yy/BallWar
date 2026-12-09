@@ -115,13 +115,15 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 	var facility: bool = bool(extra_state.get("facility_lab", false))
 	var construction_lab: bool = bool(extra_state.get("construction_lab", false))
 	var construction = extra_state.get("construction", null)
+	var development_lab: bool = bool(extra_state.get("development_lab", false))
+	var development = extra_state.get("development", null)
 	var fortress = extra_state.get("fortress", null)
 	var roster = extra_state.get("turret_roster", null)
 	var representatives: Dictionary = extra_state.get("representative_turrets", turrets)
 	if multi:
 		var entities: Array = build_entity_states(extra_state.get("combat_turrets", {}), battlefield)
 		if not entities.is_empty():
-			if construction_lab:
+			if construction_lab or development_lab:
 				core_payload["entity_mode"] = "construction"
 			elif facility:
 				core_payload["entity_mode"] = "facility_multi"
@@ -150,9 +152,15 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 		core_payload["entity_mode"] = "fortress"
 	if construction_lab and construction != null:
 		core_payload["construction_state"] = construction.export_state()
+	if development_lab and development != null:
+		# G4-D: the entity shape is construction's 4-8 contract, but the economy
+		# is a single development_state block. reserve_state/construction_state
+		# must not be written alongside it.
+		core_payload["economy_mode"] = "development"
+		core_payload["development_state"] = development.export_state()
 	var reserve_lab: bool = bool(extra_state.get("reserve_lab", false))
 	var economy = extra_state.get("reserve_economy", null)
-	if reserve_lab and economy != null:
+	if reserve_lab and economy != null and not development_lab:
 		var reserve_state: Dictionary = economy.export_state()
 		reserve_state["gates"] = (extra_state.get("reserve_gates", []) as Array).duplicate()
 		core_payload["economy_mode"] = "reserve"

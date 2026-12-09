@@ -1,0 +1,191 @@
+extends CanvasLayer
+
+# G4-D debug panel for the combined development mode. One authoritative
+# direction per faction; every button goes through Main and reads the same
+# DevelopmentState the simulation uses.
+
+var _main = null
+var _info_labels: Array = []
+var _mode_buttons: Array = []   # Array[Array[Button]] indexed by faction
+var _ball_buttons: Array = []
+var _blast_buttons: Array = []
+var _build_buttons: Array = []
+var _refresh_timer: float = 0.0
+
+const MODE_LABELS: Array[String] = ["生产", "储备", "建设"]
+const ACCENT := Color(0.46, 0.78, 0.96)
+
+
+func setup(main) -> void:
+	_main = main
+	layer = 85
+	_build()
+
+
+func _build() -> void:
+	var panel := PanelContainer.new()
+	panel.position = Vector2(16, 84)
+	panel.custom_minimum_size = Vector2(780, 0)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.04, 0.07, 0.09, 0.92)
+	style.border_color = Color(0.46, 0.78, 0.96, 0.9)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(6)
+	style.content_margin_left = 10
+	style.content_margin_right = 10
+	style.content_margin_top = 8
+	style.content_margin_bottom = 8
+	panel.add_theme_stylebox_override("panel", style)
+	add_child(panel)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	panel.add_child(box)
+
+	var title := Label.new()
+	title.text = "综合发展实验"
+	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_color_override("font_color", Color(0.78, 0.90, 0.98))
+	box.add_child(title)
+
+	var hint := Label.new()
+	hint.text = "左门只产生当前方向收益 · 免费加球全模式关闭 · 加球/爆炸仅储备 · 建塔仅建设"
+	hint.add_theme_font_size_override("font_size", 12)
+	hint.add_theme_color_override("font_color", Color(0.62, 0.80, 0.90))
+	box.add_child(hint)
+
+	for faction_id in range(4):
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		box.add_child(row)
+
+		var name_label := Label.new()
+		name_label.text = GameConfig.faction_nickname(faction_id)
+		name_label.custom_minimum_size = Vector2(36, 0)
+		name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.35))
+		row.add_child(name_label)
+
+		var info := Label.new()
+		info.custom_minimum_size = Vector2(250, 0)
+		info.add_theme_font_size_override("font_size", 12)
+		info.add_theme_color_override("font_color", Color(0.84, 0.92, 0.96))
+		row.add_child(info)
+		_info_labels.append(info)
+
+		var mode_row: Array = []
+		for mode_value in range(3):
+			var mode_button := Button.new()
+			mode_button.text = MODE_LABELS[mode_value]
+			mode_button.custom_minimum_size = Vector2(46, 0)
+			mode_button.pressed.connect(_on_mode.bind(faction_id, mode_value))
+			row.add_child(mode_button)
+			mode_row.append(mode_button)
+		_mode_buttons.append(mode_row)
+
+		var ball := Button.new()
+		ball.text = "加球"
+		ball.custom_minimum_size = Vector2(62, 0)
+		ball.pressed.connect(_on_ball.bind(faction_id))
+		row.add_child(ball)
+		_ball_buttons.append(ball)
+
+		var blast := Button.new()
+		blast.text = "爆炸"
+		blast.custom_minimum_size = Vector2(62, 0)
+		blast.pressed.connect(_on_blast.bind(faction_id))
+		row.add_child(blast)
+		_blast_buttons.append(blast)
+
+		var build := Button.new()
+		build.text = "建造"
+		build.custom_minimum_size = Vector2(60, 0)
+		build.pressed.connect(_on_build.bind(faction_id))
+		row.add_child(build)
+		_build_buttons.append(build)
+
+	set_process(true)
+
+
+func _process(delta: float) -> void:
+	_refresh_timer -= delta
+	if _refresh_timer > 0.0:
+		return
+	_refresh_timer = 0.2
+	_refresh()
+
+
+func _refresh() -> void:
+	if _main == null or not is_instance_valid(_main) or _main.runtime == null or not _main._development_active():
+		queue_free()
+		return
+	var development: DevelopmentState = _main.runtime.development
+	var economy: ReserveEconomy = development.reserve
+	if economy == null:
+		return
+	var blocked_switch: bool = _main.is_game_over or _main._restore_barrier_active
+	for faction_id in range(4):
+		var current: int = development.mode(faction_id)
+		var chamber = _main.runtime.chambers.get(faction_id)
+		var ball_count: int = chamber.balls.size() if chamber != null and is_instance_valid(chamber) else 0
+		var pending: int = int(chamber.pending_count) if chamber != null and is_instance_valid(chamber) else 0
+		var aux_id: int = development.auxiliary_id(faction_id)
+		var aux_status := "未建"
+		if aux_id > 0:
+			var aux = _main.runtime.combat_turrets.get(aux_id)
+			aux_status = "已毁 %d" % aux_id if aux != null and is_instance_valid(aux) and bool(aux.is_destroyed) else "已建 %d" % aux_id
+		var info: Label = _info_labels[faction_id]
+		info.text = "%s · 储备 %d · 建材 %d · 球 %d/%d · %s" % [
+			MODE_LABELS[current], development.reserve_balance(faction_id),
+			development.material_balance(faction_id), ball_count,
+			GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER, aux_status,
+		]
+		info.text += " · 待发 %d" % pending
+
+		var mode_row: Array = _mode_buttons[faction_id]
+		for mode_value in range(3):
+			var mode_button: Button = mode_row[mode_value]
+			var blocked_build: bool = mode_value == int(DevelopmentState.Mode.CONSTRUCTION) and aux_id > 0
+			mode_button.disabled = blocked_switch or mode_value == current or blocked_build
+			mode_button.text = MODE_LABELS[mode_value]
+
+		var ball_button: Button = _ball_buttons[faction_id]
+		var ball_block: String = _main._reserve_add_ball_block(faction_id)
+		var ball_ok: bool = ball_block.is_empty() and development.reserve_balance(faction_id) >= economy.add_ball_cost()
+		ball_button.disabled = not ball_ok
+		ball_button.text = "加球 %d" % economy.add_ball_cost()
+
+		var blast_button: Button = _blast_buttons[faction_id]
+		var blast_block: String = _main._reserve_blast_block(faction_id)
+		var blast_ok: bool = blast_block.is_empty() and development.reserve_balance(faction_id) >= economy.lucky_blast_cost()
+		blast_button.disabled = not blast_ok
+		blast_button.text = "爆炸 %d" % economy.lucky_blast_cost()
+
+		var build_button: Button = _build_buttons[faction_id]
+		var build_block: String = _main._construction_build_block(faction_id)
+		build_button.disabled = not build_block.is_empty()
+		if aux_id > 0:
+			build_button.text = "已建" if not aux_status.begins_with("已毁") else "已毁"
+		elif development.material_balance(faction_id) < ConstructionState.COST:
+			build_button.text = "%d/%d" % [development.material_balance(faction_id), ConstructionState.COST]
+		else:
+			build_button.text = "建造"
+
+
+func _on_mode(faction_id: int, mode_value: int) -> void:
+	if _main != null and is_instance_valid(_main):
+		_main.set_development_mode(faction_id, mode_value)
+
+
+func _on_ball(faction_id: int) -> void:
+	if _main != null and is_instance_valid(_main):
+		_main._buy_add_ball(faction_id)
+
+
+func _on_blast(faction_id: int) -> void:
+	if _main != null and is_instance_valid(_main):
+		_main._buy_lucky_blast(faction_id)
+
+
+func _on_build(faction_id: int) -> void:
+	if _main != null and is_instance_valid(_main):
+		_main._begin_construction_placement(faction_id)

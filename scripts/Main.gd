@@ -135,6 +135,7 @@ func _apply_board_transform() -> void:
 const DevSpeedPanelScript = preload("res://scripts/DevSpeedPanel.gd")
 const ReserveLabPanelScript = preload("res://scripts/ReserveLabPanel.gd")
 const ConstructionLabPanelScript = preload("res://scripts/ConstructionLabPanel.gd")
+const DevelopmentLabPanelScript = preload("res://scripts/DevelopmentLabPanel.gd")
 const ConstructionPreviewScript = preload("res://scripts/ConstructionPreview.gd")
 const IsolatedUserProfile = preload("res://scripts/IsolatedUserProfile.gd")
 const LEGACY_SAVE_PATH: String = "user://ballwar_save.json"
@@ -411,6 +412,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif key_event.keycode == KEY_F11 and menu_layer != null and is_instance_valid(menu_layer):
 		# Debug-only G4-C entry.
 		if start_construction_lab(int(selected_grid_size)):
+			get_viewport().set_input_as_handled()
+	elif key_event.keycode == KEY_F12 and menu_layer != null and is_instance_valid(menu_layer):
+		# Debug-only G4-D combined development entry.
+		if start_development_lab(int(selected_grid_size)):
 			get_viewport().set_input_as_handled()
 
 
@@ -917,6 +922,129 @@ func _create_construction_panel() -> void:
 	panel.setup(self)
 
 
+# --- G4-D combined development -------------------------------------------
+
+func _development_active() -> bool:
+	return runtime.development_lab and runtime.development != null
+
+
+func _active_construction() -> ConstructionState:
+	if _development_active():
+		return runtime.development.construction
+	if runtime.construction_lab:
+		return runtime.construction
+	return null
+
+
+func _active_reserve_economy() -> ReserveEconomy:
+	if _development_active():
+		return runtime.development.reserve
+	if runtime.reserve_lab:
+		return runtime.reserve_economy
+	return null
+
+
+# G4-D debug lab: one authoritative direction per faction (production / reserve /
+# construction), the frozen half-price reserve account and the frozen materials
+# account. Same dynamic 4-8 entity shape as construction.
+func start_development_lab(grid_size: int) -> bool:
+	if not OS.is_debug_build() or not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
+		return false
+	_start_game(grid_size, true, false, 0.0)
+	if runtime.battlefield == null or runtime.bullet_pool == null or runtime.turret_roster == null or runtime.chambers.is_empty():
+		return false
+	runtime.development_lab = true
+	runtime.multi_turret_lab = true
+	var seed_value: int = int(runtime.match_random.root_seed) if runtime.match_random != null else match_seed
+	runtime.development = DevelopmentState.new(seed_value)
+	for faction_id in runtime.turrets.keys():
+		var primary: Turret = runtime.turrets[faction_id]
+		if primary == null or not is_instance_valid(primary):
+			return false
+		primary.show_lab_aim = true
+		primary.queue_redraw()
+		var entity_id: int = runtime.turret_roster.id_of(primary)
+		if entity_id <= 0:
+			return false
+		runtime.combat_turrets[entity_id] = primary
+		_bind_multi_turret_signals(primary, false)
+		primary.set_all_turrets(runtime.combat_turrets)
+	for faction_id in runtime.chambers.keys():
+		var chamber: ControlChamber = runtime.chambers[faction_id]
+		if chamber == null or not is_instance_valid(chamber):
+			continue
+		_wire_development_chamber(chamber, int(faction_id))
+		chamber.set_development_mode_flags(false, false)
+	runtime.bullet_pool.set_tracked_turrets(runtime.combat_turrets)
+	_install_lab_route_switchers()
+	_create_development_panel()
+	for faction_id in runtime.chambers.keys():
+		_refresh_add_ball_button(int(faction_id))
+	_show_center_banner(
+		"综合发展实验",
+		"左门只产生当前方向的收益；加球/爆炸需切到储备，建塔需切到建设",
+		Color(0.46, 0.78, 0.96),
+		true
+	)
+	return true
+
+
+func _wire_development_chamber(chamber: ControlChamber, faction_id: int) -> void:
+	chamber.reserve_income_mode = int(ReserveEconomy.IncomeModel.MULTIPLIER)
+	chamber.reserve_release = Callable(self, "_reserve_release").bind(faction_id)
+	chamber.reserve_reward = Callable(self, "_reserve_reward").bind(faction_id)
+	chamber.construction_reward = Callable(self, "_construction_materials_reward").bind(faction_id)
+
+
+# Derive the chamber view from the one authoritative mode. Never set the two
+# legacy flags from anywhere else while development mode is active.
+func _apply_development_derived(faction_id: int) -> void:
+	var chamber = runtime.chambers.get(faction_id)
+	if chamber == null or not is_instance_valid(chamber) or not _development_active():
+		return
+	var current: int = runtime.development.mode(faction_id)
+	chamber.set_development_mode_flags(
+		current == int(DevelopmentState.Mode.RESERVE),
+		current == int(DevelopmentState.Mode.CONSTRUCTION)
+	)
+
+
+func set_development_mode(faction_id: int, target: int) -> bool:
+	if not _development_active():
+		return false
+	if faction_id < 0 or faction_id > 3:
+		return false
+	if target < int(DevelopmentState.Mode.PRODUCTION) or target > int(DevelopmentState.Mode.CONSTRUCTION):
+		return false
+	# Pause, restore barrier, terminal state and elimination all reject a switch.
+	if is_game_over or is_simulation_frozen():
+		return false
+	var chamber = runtime.chambers.get(faction_id)
+	if chamber == null or not is_instance_valid(chamber) or chamber.is_damaged:
+		return false
+	if target == int(DevelopmentState.Mode.CONSTRUCTION) and runtime.development.is_built(faction_id):
+		return false
+	if not runtime.development.set_mode(faction_id, target):
+		return false
+	if target != int(DevelopmentState.Mode.CONSTRUCTION) and _construction_faction == faction_id:
+		_cancel_construction_placement()
+	_apply_development_derived(faction_id)
+	_refresh_add_ball_button(faction_id)
+	return true
+
+
+func _create_development_panel() -> void:
+	if game_layer == null or not is_instance_valid(game_layer):
+		return
+	var existing = game_layer.get_node_or_null("DevelopmentLabPanel")
+	if existing != null and is_instance_valid(existing):
+		existing.queue_free()
+	var panel = DevelopmentLabPanelScript.new()
+	panel.name = "DevelopmentLabPanel"
+	game_layer.add_child(panel)
+	panel.setup(self)
+
+
 func _bind_multi_turret_signals(turret: Turret, connect_sfx: bool) -> void:
 	var destroyed_cb: Callable = Callable(self, "_on_turret_destroyed")
 	if turret.destroyed.is_connected(destroyed_cb):
@@ -1093,6 +1221,13 @@ func _create_control_buttons() -> void:
 		_refresh_add_ball_button(faction_id)
 
 func _add_ball_to_chamber(faction_id: int) -> void:
+	if _development_active():
+		# G4-D ruling D3: no free add-ball in any development direction. In
+		# RESERVE the same HUD button is the paid purchase and must go through the
+		# shared eligibility + debit path; production/construction reject it.
+		if runtime.development.mode(faction_id) == int(DevelopmentState.Mode.RESERVE):
+			_buy_add_ball(faction_id)
+		return
 	if runtime.construction_lab:
 		# Construction uses its own debug panel; never reuse the free add-ball
 		# entry or the reserve paid entry.
@@ -1117,18 +1252,58 @@ func _refresh_add_ball_button(faction_id: int) -> void:
 			construction_button.set_button_status("locked", "建设")
 			construction_button.tooltip_text = "使用建设实验面板建造辅助炮台"
 		return
+	if _development_active():
+		_refresh_development_add_ball_button(faction_id)
+		return
 	GameHudView.refresh_add_ball_button(faction_id, _ui_runtime_ref("add_ball_buttons", {}), runtime.chambers)
-	if not runtime.reserve_lab or runtime.reserve_economy == null:
+	var economy: ReserveEconomy = _active_reserve_economy()
+	if economy == null:
 		return
 	var buttons: Dictionary = _ui_runtime_ref("add_ball_buttons", {})
 	var button = buttons.get(faction_id, null)
 	if button == null or not is_instance_valid(button):
 		return
 	var chamber = runtime.chambers.get(faction_id)
-	var cost: int = runtime.reserve_economy.add_ball_cost()
-	var balance: int = runtime.reserve_economy.balance(faction_id)
+	var cost: int = economy.add_ball_cost()
+	var balance: int = economy.balance(faction_id)
 	var ball_count: int = chamber.balls.size() if chamber != null and is_instance_valid(chamber) else 0
 	var pending: int = int(chamber.pending_count) if chamber != null and is_instance_valid(chamber) else 0
+	var block: String = _reserve_add_ball_block(faction_id)
+	if block == "full":
+		button.set_button_status("full", "满球")
+	elif block == "jammed":
+		button.set_button_status("locked", "干扰")
+	elif block == "damaged":
+		button.set_button_status("damaged", "损坏")
+	elif balance < cost:
+		button.set_button_status("locked", "%d/%d" % [balance, cost])
+	elif block != "":
+		button.set_button_status("locked", "加球")
+	else:
+		button.set_button_status("normal", "加球")
+	button.tooltip_text = "储备 %d/%d · 价格 %d\n控制球 %d/%d · 待发 %d" % [
+		balance, ReserveEconomy.CAPACITY, cost, ball_count, GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER, pending
+	]
+
+
+# G4-D: the free HUD add-ball entry stays closed in every direction. It only
+# becomes a paid purchase while the faction is in RESERVE.
+func _refresh_development_add_ball_button(faction_id: int) -> void:
+	var buttons: Dictionary = _ui_runtime_ref("add_ball_buttons", {})
+	var button = buttons.get(faction_id, null)
+	if button == null or not is_instance_valid(button):
+		return
+	var chamber = runtime.chambers.get(faction_id)
+	var ball_count: int = chamber.balls.size() if chamber != null and is_instance_valid(chamber) else 0
+	var pending: int = int(chamber.pending_count) if chamber != null and is_instance_valid(chamber) else 0
+	var current: int = runtime.development.mode(faction_id)
+	var economy: ReserveEconomy = _active_reserve_economy()
+	if current != int(DevelopmentState.Mode.RESERVE) or economy == null:
+		button.set_button_status("locked", "储备")
+		button.tooltip_text = "综合模式关闭免费加球；切到储备方向才能购买"
+		return
+	var cost: int = economy.add_ball_cost()
+	var balance: int = economy.balance(faction_id)
 	var block: String = _reserve_add_ball_block(faction_id)
 	if block == "full":
 		button.set_button_status("full", "满球")
@@ -1156,8 +1331,11 @@ func _reserve_add_ball_block(faction_id: int) -> String:
 		return "restore_barrier"
 	if is_simulation_frozen():
 		return "frozen"
-	if runtime.reserve_economy == null:
+	var economy: ReserveEconomy = _active_reserve_economy()
+	if economy == null:
 		return "no_economy"
+	if _development_active() and runtime.development.mode(faction_id) != int(DevelopmentState.Mode.RESERVE):
+		return "mode"
 	if not runtime.chambers.has(faction_id):
 		return "no_chamber"
 	var chamber = runtime.chambers[faction_id]
@@ -1179,8 +1357,11 @@ func _reserve_blast_block(faction_id: int) -> String:
 		return "restore_barrier"
 	if is_simulation_frozen():
 		return "frozen"
-	if runtime.reserve_economy == null:
+	var economy: ReserveEconomy = _active_reserve_economy()
+	if economy == null:
 		return "no_economy"
+	if _development_active() and runtime.development.mode(faction_id) != int(DevelopmentState.Mode.RESERVE):
+		return "mode"
 	if runtime.turret_roster == null or runtime.turret_roster.live_ids(faction_id).is_empty():
 		return "eliminated"
 	if not runtime.chambers.has(faction_id):
@@ -1282,11 +1463,14 @@ func _toggle_reserve_gate(faction_id: int) -> void:
 # only calls this after a real left-gate landing. Returning 0 makes the chamber
 # fall back to the normal multiplier settlement.
 func _reserve_reward(faction_id: int) -> int:
-	if runtime.reserve_economy == null:
+	var economy: ReserveEconomy = _active_reserve_economy()
+	if economy == null:
 		return 0
-	if runtime.reserve_economy.income_model() != int(ReserveEconomy.IncomeModel.MULTIPLIER):
+	if economy.income_model() != int(ReserveEconomy.IncomeModel.MULTIPLIER):
 		return 0
 	if is_game_over or _restore_barrier_active or is_simulation_frozen():
+		return 0
+	if _development_active() and runtime.development.mode(faction_id) != int(DevelopmentState.Mode.RESERVE):
 		return 0
 	if not runtime.chambers.has(faction_id):
 		return 0
@@ -1297,19 +1481,23 @@ func _reserve_reward(faction_id: int) -> int:
 		return 0
 	if runtime.turret_roster == null or runtime.turret_roster.live_ids(faction_id).is_empty():
 		return 0
-	return runtime.reserve_economy.claim_multiplier_reserve(faction_id)
+	return economy.claim_multiplier_reserve(faction_id)
 
 
 # Synchronous reserve transaction. Validate everything, fire the remainder, then
 # commit the reserve balance: P = D + Q, and Q is what actually entered the
 # turret queue. If the route rejects Q, nothing is committed.
 func _reserve_release(pending: int, faction_id: int) -> Dictionary:
-	if runtime.reserve_economy == null \
-		or runtime.reserve_economy.income_model() != int(ReserveEconomy.IncomeModel.PENDING_DIVERT):
+	var economy: ReserveEconomy = _active_reserve_economy()
+	if economy == null \
+		or economy.income_model() != int(ReserveEconomy.IncomeModel.PENDING_DIVERT):
 		return {"ok": false, "diverted": 0, "queued": 0}
 	if is_game_over or _restore_barrier_active or is_simulation_frozen():
 		return {"ok": false, "diverted": 0, "queued": 0}
-	if runtime.reserve_economy == null or runtime.turret_roster == null:
+	if economy == null or runtime.turret_roster == null:
+		return {"ok": false, "diverted": 0, "queued": 0}
+	if _development_active():
+		# Combined mode never uses the historical pending-diversion gate.
 		return {"ok": false, "diverted": 0, "queued": 0}
 	if not runtime.chambers.has(faction_id):
 		return {"ok": false, "diverted": 0, "queued": 0}
@@ -1320,7 +1508,7 @@ func _reserve_release(pending: int, faction_id: int) -> Dictionary:
 		return {"ok": false, "diverted": 0, "queued": 0}
 	if runtime.turret_roster.live_ids(faction_id).is_empty():
 		return {"ok": false, "diverted": 0, "queued": 0}
-	var plan: Dictionary = runtime.reserve_economy.plan_divert(pending, faction_id)
+	var plan: Dictionary = economy.plan_divert(pending, faction_id)
 	if not bool(plan.get("ok", false)):
 		return {"ok": false, "diverted": 0, "queued": 0}
 	var queued: int = int(plan.get("queued", 0))
@@ -1328,7 +1516,7 @@ func _reserve_release(pending: int, faction_id: int) -> Dictionary:
 		return {"ok": false, "diverted": 0, "queued": 0}
 	if not _on_chamber_release_requested(faction_id, queued, chamber):
 		return {"ok": false, "diverted": 0, "queued": 0}
-	if not runtime.reserve_economy.commit_divert(faction_id, int(plan.get("diverted", 0))):
+	if not economy.commit_divert(faction_id, int(plan.get("diverted", 0))):
 		# plan_divert already bounded D by the free capacity, so this cannot
 		# happen in a single-threaded tick. Keep the guard explicit.
 		return {"ok": false, "diverted": 0, "queued": 0}
@@ -1342,9 +1530,12 @@ func _reserve_release(pending: int, faction_id: int) -> Dictionary:
 # --- G4-C construction ----------------------------------------------------
 
 func _construction_materials_reward(faction_id: int) -> int:
-	if runtime.construction == null or not runtime.construction_lab:
+	var state: ConstructionState = _active_construction()
+	if state == null:
 		return 0
 	if is_game_over or _restore_barrier_active or is_simulation_frozen():
+		return 0
+	if _development_active() and runtime.development.mode(faction_id) != int(DevelopmentState.Mode.CONSTRUCTION):
 		return 0
 	if not runtime.chambers.has(faction_id):
 		return 0
@@ -1355,28 +1546,34 @@ func _construction_materials_reward(faction_id: int) -> int:
 		return 0
 	if runtime.turret_roster == null or runtime.turret_roster.live_ids(faction_id).is_empty():
 		return 0
-	if runtime.construction.auxiliary_id(faction_id) != 0:
+	if state.auxiliary_id(faction_id) != 0:
 		return 0
-	return runtime.construction.claim_multiplier_materials(faction_id)
+	return state.claim_multiplier_materials(faction_id)
 
 
-func _toggle_construction_gate(faction_id: int) -> void:
-	if runtime.construction == null or not runtime.construction_lab:
-		return
+func _toggle_construction_gate(faction_id: int) -> bool:
+	var state: ConstructionState = _active_construction()
+	if state == null:
+		return false
 	if is_game_over or _restore_barrier_active or is_simulation_frozen():
-		return
-	if runtime.construction.auxiliary_id(faction_id) != 0:
-		return
-	var next_value: bool = not runtime.construction.gate_enabled(faction_id)
-	if not runtime.construction.set_gate_enabled(faction_id, next_value):
-		return
+		return false
+	if _development_active():
+		# The gate is a derived view of the mode in combined mode.
+		return false
+	if state.auxiliary_id(faction_id) != 0:
+		return false
+	var next_value: bool = not state.gate_enabled(faction_id)
+	if not state.set_gate_enabled(faction_id, next_value):
+		return false
 	var chamber = runtime.chambers.get(faction_id)
 	if chamber != null and is_instance_valid(chamber):
 		chamber.set_construction_materials_enabled(next_value)
+	return true
 
 
 func _construction_build_block(faction_id: int) -> String:
-	if runtime.construction == null or not runtime.construction_lab:
+	var state: ConstructionState = _active_construction()
+	if state == null:
 		return "not_active"
 	if is_game_over:
 		return "game_over"
@@ -1386,9 +1583,11 @@ func _construction_build_block(faction_id: int) -> String:
 		return "frozen"
 	if faction_id < 0 or faction_id > 3:
 		return "invalid_faction"
-	if runtime.construction.auxiliary_id(faction_id) != 0:
+	if _development_active() and runtime.development.mode(faction_id) != int(DevelopmentState.Mode.CONSTRUCTION):
+		return "mode"
+	if state.auxiliary_id(faction_id) != 0:
 		return "already_built"
-	if runtime.construction.balance(faction_id) < ConstructionState.COST:
+	if state.balance(faction_id) < ConstructionState.COST:
 		return "materials"
 	if runtime.turret_roster == null or runtime.turret_roster.live_ids(faction_id).is_empty():
 		return "eliminated"
@@ -1426,7 +1625,7 @@ func _construction_muzzle_outside(local_position: Vector2) -> bool:
 
 
 func _construction_site_issue(faction_id: int, cell: Vector2i) -> String:
-	if runtime.construction == null or not runtime.construction_lab:
+	if _active_construction() == null:
 		return "未启用"
 	var field: Battlefield = runtime.battlefield
 	if not field.is_inside(cell):
@@ -1526,7 +1725,8 @@ func _try_build_auxiliary(faction_id: int, cell: Vector2i) -> bool:
 		return false
 	if not _construction_site_issue(faction_id, cell).is_empty():
 		return false
-	if not bool(runtime.construction.plan_build(faction_id, true).get("ok", false)):
+	var state: ConstructionState = _active_construction()
+	if state == null or not bool(state.plan_build(faction_id, true).get("ok", false)):
 		return false
 	if runtime.match_random == null:
 		return false
@@ -1563,12 +1763,22 @@ func _try_build_auxiliary(faction_id: int, cell: Vector2i) -> bool:
 	if not runtime.bullet_pool.track_turret(entity_id, turret):
 		_abort_construction_internal_error("construction: failed to track new turret %d" % entity_id)
 		return false
-	if not runtime.construction.commit_build(faction_id, entity_id):
+	if not state.commit_build(faction_id, entity_id):
 		_abort_construction_internal_error("construction: failed to commit build for faction %d" % faction_id)
 		return false
-	var chamber = runtime.chambers.get(faction_id)
-	if chamber != null and is_instance_valid(chamber):
-		chamber.set_construction_materials_enabled(false)
+	if _development_active():
+		# G4-C ruling D2: a successful build closes CONSTRUCTION and returns the
+		# faction to production. This internal transition is part of the already
+		# committed build transaction, so it cannot be blocked by the public
+		# switch guards (chamber damage, freeze) that applied before the build.
+		runtime.development.set_mode(faction_id, int(DevelopmentState.Mode.PRODUCTION))
+		if _construction_faction == faction_id:
+			_cancel_construction_placement()
+		_apply_development_derived(faction_id)
+	else:
+		var chamber = runtime.chambers.get(faction_id)
+		if chamber != null and is_instance_valid(chamber):
+			chamber.set_construction_materials_enabled(false)
 	_refresh_add_ball_button(faction_id)
 	return true
 
@@ -1586,21 +1796,22 @@ func _abort_construction_internal_error(message: String) -> void:
 
 
 func _buy_add_ball(faction_id: int) -> bool:
-	if runtime.reserve_economy == null or not runtime.chambers.has(faction_id):
+	var economy: ReserveEconomy = _active_reserve_economy()
+	if economy == null or not runtime.chambers.has(faction_id):
 		return false
 	var chamber = runtime.chambers.get(faction_id)
 	if chamber == null or not is_instance_valid(chamber):
 		return false
 	if not _reserve_add_ball_block(faction_id).is_empty():
 		return false
-	var bought: bool = runtime.reserve_economy.try_buy_control_ball(
+	var bought: bool = economy.try_buy_control_ball(
 		faction_id, true, Callable(chamber, "add_control_ball_for_purchase")
 	)
 	if bought:
 		_refresh_add_ball_button(faction_id)
 		_show_center_banner(
 			"购买加球",
-			"储备 -%d；控制球 %d/%d" % [runtime.reserve_economy.add_ball_cost(), chamber.balls.size(), GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER],
+			"储备 -%d；控制球 %d/%d" % [economy.add_ball_cost(), chamber.balls.size(), GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER],
 			GameConfig.faction_color(faction_id),
 			true
 		)
@@ -1608,7 +1819,8 @@ func _buy_add_ball(faction_id: int) -> bool:
 
 
 func _buy_lucky_blast(faction_id: int) -> int:
-	if runtime.reserve_economy == null or runtime.turret_roster == null:
+	var economy: ReserveEconomy = _active_reserve_economy()
+	if economy == null or runtime.turret_roster == null:
 		return 0
 	if not runtime.chambers.has(faction_id):
 		return 0
@@ -1618,7 +1830,7 @@ func _buy_lucky_blast(faction_id: int) -> int:
 	if not _reserve_blast_block(faction_id).is_empty():
 		return 0
 	var candidates: Array = _lucky_blast_candidates(faction_id)
-	var changed: int = runtime.reserve_economy.try_buy_lucky_blast(
+	var changed: int = economy.try_buy_lucky_blast(
 		faction_id, true, candidates, Callable(self, "_apply_lucky_blast").bind(faction_id)
 	)
 	if changed > 0:
@@ -2097,16 +2309,21 @@ func _process_pending_bullet_restore() -> void:
 	var batch: Array = bullet_restore_queue.take_batch(GameConfig.get_restore_per_frame())
 	if not batch.is_empty():
 		restore_batches_completed += 1
+	# Restored bullets must collide with the same target set production bullets
+	# use. runtime.turrets only holds the four faction representatives; in
+	# multi-entity modes (fortress/facility/construction/development) the extra
+	# entities would become invisible to a restored bullet.
+	var targets: Dictionary = runtime.combat_turrets if runtime.multi_turret_lab else runtime.turrets
 	for state in batch:
 		if not (state is Dictionary):
 			continue
 
 		var bullet
 		if runtime.bullet_pool.has_method("spawn_bullet_from_state"):
-			bullet = runtime.bullet_pool.spawn_bullet_from_state(state, runtime.battlefield, runtime.turrets)
+			bullet = runtime.bullet_pool.spawn_bullet_from_state(state, runtime.battlefield, targets)
 		else:
 			bullet = Bullet.new()
-			bullet.restore_from_state(state, runtime.battlefield, runtime.turrets)
+			bullet.restore_from_state(state, runtime.battlefield, targets)
 			bullet.activate()
 			runtime.bullet_pool.add_child(bullet)
 		if bullet != null:
@@ -2125,6 +2342,8 @@ func _save_game_progress() -> Dictionary:
 		"reserve_gates": runtime.reserve_gates,
 		"construction_lab": runtime.construction_lab,
 		"construction": runtime.construction,
+		"development_lab": runtime.development_lab,
+		"development": runtime.development,
 		"combat_turrets": runtime.combat_turrets,
 		"turret_roster": runtime.turret_roster,
 		"representative_turrets": runtime.turrets,
@@ -2204,12 +2423,21 @@ func _continue_saved_game() -> void:
 
 func _restore_extra_entities(data: Dictionary) -> bool:
 	var mode: String = str(data.get("entity_mode", "classic"))
+	var economy_mode: String = str(data.get("economy_mode", ""))
 	var construction_mode: bool = mode == "construction"
+	var development_mode: bool = construction_mode and economy_mode == "development"
 	var wants_multi: bool = mode in ["multi_turret", "fortress_multi", "facility_multi", "construction"]
 	var wants_fortress: bool = mode in ["fortress", "fortress_multi"]
+	if data.has("development_state") and not development_mode:
+		return false
+	if development_mode and data.has("construction_state"):
+		return false
 	if wants_multi and not _restore_combat_entities(data):
 		return false
-	if construction_mode:
+	if development_mode:
+		if not _restore_development_state(data):
+			return false
+	elif construction_mode:
 		if not _restore_construction_state(data):
 			return false
 	if wants_fortress:
@@ -2219,7 +2447,7 @@ func _restore_extra_entities(data: Dictionary) -> bool:
 		# A classic/multi save with a fortress block is inconsistent: the mode
 		# and the payload disagree about which rules this match is running.
 		return false
-	if data.has("reserve_state") and str(data.get("economy_mode", "")) != "reserve":
+	if data.has("reserve_state") and economy_mode != "reserve":
 		return false
 	return true
 
@@ -2282,6 +2510,47 @@ func _restore_construction_state(data: Dictionary) -> bool:
 			chamber.construction_reward = Callable(self, "_construction_materials_reward").bind(faction_id)
 			chamber.set_construction_materials_enabled(state.gate_enabled(faction_id))
 	_create_construction_panel()
+	return true
+
+
+# G4-D: restore the combined economy as pure state, then derive the chamber view.
+# The single development_state block is the only economy authority; reserve_state
+# and construction_state must not appear in this payload.
+func _restore_development_state(data: Dictionary) -> bool:
+	var block = data.get("development_state", {})
+	if not block is Dictionary:
+		return false
+	var development := DevelopmentState.new(int(data.get("match_seed", -1)))
+	if not development.import_state(block):
+		return false
+	# Auxiliary ids must line up with the restored stable entity IDs before any
+	# chamber is rewired: the save block is not allowed to invent an auxiliary.
+	for turret_id in runtime.combat_turrets.keys():
+		var turret = runtime.combat_turrets[turret_id]
+		if turret == null or not is_instance_valid(turret):
+			return false
+		if int(turret_id) <= 4:
+			continue
+		var owner_id: int = int(turret.faction_id)
+		if development.auxiliary_id(owner_id) != int(turret_id):
+			return false
+	runtime.development = development
+	runtime.development_lab = true
+	runtime.multi_turret_lab = true
+	for faction_id in range(4):
+		var aux_id: int = development.auxiliary_id(faction_id)
+		if aux_id > 0:
+			var aux = runtime.combat_turrets.get(aux_id)
+			if aux == null or not is_instance_valid(aux) or int(aux.faction_id) != faction_id:
+				return false
+			if development.mode(faction_id) == int(DevelopmentState.Mode.CONSTRUCTION):
+				return false
+		var chamber = runtime.chambers.get(faction_id)
+		if chamber == null or not is_instance_valid(chamber):
+			continue
+		_wire_development_chamber(chamber, faction_id)
+		_apply_development_derived(faction_id)
+	_create_development_panel()
 	return true
 
 
