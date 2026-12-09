@@ -158,6 +158,8 @@ development_state = {
 - 非法 mode / 余额溢出 / 非文本 blast / 重复块 / 已建仍在建设 / 孤儿 aux /
   缺失块 / classic 实体形状全部拒绝。
 - 恢复后真实落门仍只结算一个方向；锁仓与在途弹幕继续。
+- 跨进程：`save_cross_process.sh` 在组合模式下 `SIMULATION HASHES MATCH`，且续跑后第二次
+  加球/爆炸的余额、控制球、爆炸中心与领土完全一致。
 - 经典 10800 tick 哈希一致。
 
 ---
