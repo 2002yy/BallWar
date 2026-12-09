@@ -30,6 +30,7 @@ var _seed: int = 20001
 var _rotation: int = 0
 var _seconds: float = 300.0
 var _add_ball_price: int = 50
+var _lucky_blast_price: int = 100
 var _ticks: int = 0
 var _elapsed: float = 0.0
 
@@ -70,8 +71,13 @@ func _run() -> void:
 	_rotation = clampi(_env_int("G4D_ROTATION", 0), 0, 3)
 	_seconds = _env_float("G4D_SECONDS", 300.0)
 	_add_ball_price = _env_int("G4D_ADD_BALL_PRICE", 50)
+	_lucky_blast_price = _env_int("G4D_LUCKY_BLAST_PRICE", 100)
 	if not DevelopmentState.is_valid_add_ball_price(_add_ball_price):
 		printerr("[G4D] G4D_ADD_BALL_PRICE must be 50 or 80")
+		quit(2)
+		return
+	if not DevelopmentState.is_valid_lucky_blast_price(_lucky_blast_price):
+		printerr("[G4D] G4D_LUCKY_BLAST_PRICE must be 100 or 70")
 		quit(2)
 		return
 	GameConfig.reset_runtime_defaults()
@@ -96,7 +102,7 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 
-	if not _main.start_development_lab(GRID, _add_ball_price):
+	if not _main.start_development_lab(GRID, _add_ball_price, _lucky_blast_price):
 		printerr("[G4D] development lab failed to start")
 		quit(3)
 		return
@@ -149,6 +155,7 @@ func _run() -> void:
 		"rotation": _rotation,
 		"layout": _layout,
 		"add_ball_price": _add_ball_price,
+		"lucky_blast_price": _lucky_blast_price,
 		"requested_seconds": _seconds,
 		"ticks": _ticks,
 		"elapsed_seconds": snappedf(_elapsed, 0.01),
@@ -282,6 +289,7 @@ func _try_reserve_blast(faction_id: int, development: DevelopmentState) -> void:
 			"t": snappedf(_elapsed, 0.01),
 			"changed": changed,
 			"cells": cells.size(),
+			"cell_list": cells.duplicate(),
 			"kept_10": -1,
 			"kept_30": -1,
 		}

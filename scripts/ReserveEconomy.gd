@@ -26,6 +26,7 @@ var _busy: bool = false
 # price in development_state and re-applies it on restore. Standalone reserve
 # saves never write or read this override.
 var _add_ball_cost_override: int = 0
+var _lucky_blast_cost_override: int = 0
 
 
 func _init(match_seed: int, preset: int = int(PricePreset.STANDARD), income_model: int = int(IncomeModel.PENDING_DIVERT)) -> void:
@@ -57,7 +58,17 @@ func add_ball_cost_override() -> int:
 
 
 func lucky_blast_cost() -> int:
+	if _lucky_blast_cost_override > 0:
+		return _lucky_blast_cost_override
 	return 100 if _preset == PricePreset.HALF_PRICE else LUCKY_BLAST_COST
+
+
+func set_lucky_blast_cost_override(value: int) -> void:
+	_lucky_blast_cost_override = value if value > 0 else 0
+
+
+func lucky_blast_cost_override() -> int:
+	return _lucky_blast_cost_override
 
 
 func income_model() -> int:
