@@ -887,6 +887,36 @@ static func validate_reserve_state(clean: Dictionary) -> Dictionary:
 	return {"ok": true}
 
 
+static func validate_battle_telemetry_block(clean: Dictionary) -> Dictionary:
+	var has_tick: bool = clean.has("match_tick")
+	var has_block: bool = clean.has("battle_telemetry")
+	if has_tick and not has_block:
+		# A tick without its window would silently lose AI history on load.
+		return {"ok": false, "error": "match tick without telemetry"}
+	if has_block and not has_tick:
+		return {"ok": false, "error": "telemetry without match tick"}
+	if has_tick:
+		var raw_tick = clean.get("match_tick")
+		if not raw_tick is int or int(raw_tick) < 0:
+			return {"ok": false, "error": "match tick"}
+	if not has_block:
+		return {"ok": true}
+	var block = clean.get("battle_telemetry")
+	var check: Dictionary = BattleTelemetry.validate_state(block)
+	if not bool(check.get("ok", false)):
+		return {"ok": false, "error": str(check.get("error", "battle telemetry"))}
+	# A sampled territory count can never exceed the board it was taken from.
+	var grid_size: int = int(clean.get("grid_size", 40))
+	var max_cells: int = grid_size * grid_size
+	for entry in (block as Dictionary).get("samples", []):
+		for value in (entry as Dictionary).get("territory", []):
+			if int(value) > max_cells:
+				return {"ok": false, "error": "telemetry territory exceeds the grid"}
+	if has_tick and int(clean.get("match_tick")) != int((block as Dictionary).get("tick", -1)):
+		return {"ok": false, "error": "match tick does not match telemetry"}
+	return {"ok": true}
+
+
 static func validate_save_data(data: Dictionary) -> Dictionary:
 	var clean: Dictionary = extract_core_payload(data)
 
@@ -919,6 +949,10 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	var reserve_check: Dictionary = validate_reserve_state(clean)
 	if not bool(reserve_check.get("ok", false)):
 		clean["_invalid_reason"] = "存档储备经济状态损坏：%s" % str(reserve_check.get("error", "unknown"))
+		return clean
+	var telemetry_check: Dictionary = validate_battle_telemetry_block(clean)
+	if not bool(telemetry_check.get("ok", false)):
+		clean["_invalid_reason"] = "存档战况观测损坏：%s" % str(telemetry_check.get("error", "unknown"))
 		return clean
 	if clean.has("lab_time_limit_seconds"):
 		var lab_seconds = clean.get("lab_time_limit_seconds")

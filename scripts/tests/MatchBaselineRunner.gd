@@ -189,6 +189,9 @@ func _run() -> void:
 		_hook_event_probe()
 	else:
 		_main._continue_saved_game()
+		# Exact restore boundary: print before any physics frame can advance the
+		# match further, so the cross-process check compares like with like.
+		_print_telemetry("resume", 0)
 		_hook_event_probe()
 		# 冷启动时场景在物理步之后才进树，第一帧不会 tick；从 start_tick-1 起算，
 		# 让循环里第一次记录正好落在 start_tick。
@@ -829,6 +832,19 @@ func _natural_cut_ready(min_tick: int) -> bool:
 	return _tick >= min_tick + int(20.0 * float(_ticks_per_second))
 
 
+# G5-A1 cross-process evidence: dump the observation window at the save cut and
+# at the cold restore boundary. The two lines must be byte-identical.
+func _print_telemetry(tag: String, probe_tick: int) -> void:
+	if _main == null or _main.runtime == null or _main.runtime.telemetry == null:
+		return
+	var state: Dictionary = _main.runtime.telemetry.export_state()
+	print("[TELEM] %s probe_tick=%d %s" % [
+		tag,
+		probe_tick,
+		JSON.stringify(state, "", true, true),
+	])
+
+
 func _write_cut_tick() -> void:
 	_cut_tick_written = _tick
 	var file: FileAccess = FileAccess.open("user://g2d_cut.json", FileAccess.WRITE)
@@ -892,6 +908,7 @@ func _capture_loop(max_ticks: int) -> void:
 			if not bool(save_result.get("ok", false)):
 				_end_reason = "save_only_failed"
 				break
+			_print_telemetry("cut", _tick)
 			_write_cut_tick()
 			print("[Probe] saved at tick %d and exiting for the cross-process test" % _tick)
 			_flush_trace()
@@ -922,6 +939,7 @@ func _capture_loop(max_ticks: int) -> void:
 				if not bool(adaptive_saved.get("ok", false)):
 					_end_reason = "adaptive_save_failed"
 					break
+				_print_telemetry("cut", _tick)
 				_write_cut_tick()
 				print("[Probe] saved natural cut at tick %d and exiting" % _tick)
 				_flush_trace()
@@ -942,8 +960,10 @@ func _capture_loop(max_ticks: int) -> void:
 			if not bool(saved.get("ok", false)):
 				_end_reason = "resume_save_failed"
 				break
+			_print_telemetry("cut", _tick)
 			_main._save_and_exit_to_menu()
 			_main._continue_saved_game()
+			_print_telemetry("cut_in_process_restore", _tick)
 			# 屏障在 _restore_bullet_states 里已同步激活，这里只需等它解除。
 			var guard: int = 0
 			while _main.has_method("is_simulation_frozen") and bool(_main.is_simulation_frozen()) and guard < 600:

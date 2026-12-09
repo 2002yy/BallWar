@@ -144,6 +144,8 @@ const SAVE_PATH_TEMPLATE: String = "user://ballwar_save_slot_%d.save"
 const SAVE_SLOT_COUNT: int = 5
 const MENU_PREF_PATH: String = "user://menu_preferences.json"
 const GameRuntimeContextScript = preload("res://scripts/GameRuntimeContext.gd")
+const BattleTelemetryScript = preload("res://scripts/BattleTelemetry.gd")
+const BattleSnapshotScript = preload("res://scripts/BattleSnapshot.gd")
 const BulletRestoreQueueScript = preload("res://scripts/BulletRestoreQueue.gd")
 const StartMenuScene = preload("res://scenes/ui/StartMenu.tscn")
 const GameHUDScene = preload("res://scenes/ui/GameHUD.tscn")
@@ -163,6 +165,9 @@ var selected_game_mode_name: String = GameConfig.GAME_MODE_BASIC
 var selected_time_limit_minutes: int = GameConfig.DEFAULT_TIMED_MODE_MINUTES
 var selected_save_slot: int = 1
 var game_elapsed_time: float = 0.0
+# G5-A1 authority tick: one unit per completed normal simulation step. It is
+# independent of the debug speed panel, wall clock, FPS and render frames.
+var match_tick: int = 0
 var is_game_over: bool = false
 # G4-B telemetry only; never saved and never part of the simulation hash.
 var reserve_diverted_total: int = 0
@@ -314,6 +319,10 @@ func _on_viewport_resized() -> void:
 
 
 func _physics_process(_delta: float) -> void:
+	# Observation runs on the boundary of the tick that already completed: Main
+	# is processed before its children, so at this point the world is exactly the
+	# state produced by `match_tick` steps. See _observe_battle_tick().
+	_observe_battle_tick()
 	if dev_speed != null:
 		dev_speed.before_simulation_step()
 	if _restore_barrier_active:
@@ -330,6 +339,7 @@ func _physics_process(_delta: float) -> void:
 	if not GameStateCoordinator.should_advance_gameplay(get_tree(), game_layer, is_game_over):
 		return
 	game_elapsed_time += MatchClock.STEP_SECONDS
+	match_tick += 1
 	if dev_speed != null:
 		dev_speed.clock.ticks += 1
 	for chamber in runtime.chambers.values():
@@ -474,6 +484,7 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 	grid_size = LayoutProfiles.sanitize_grid_size(grid_size)
 	selected_grid_size = grid_size
 	game_elapsed_time = 0.0
+	match_tick = 0
 	win_check_timer = 0.0
 	is_game_over = false
 
@@ -511,6 +522,10 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 	_sync_runtime_context(grid_size)
 	# 对局配置只在开局时快照一次：窗口缩放、UI 重建都不应该重新解释地图与武器规则。
 	runtime.set_match_config(MatchConfig.capture_current(grid_size, effective_seed))
+	# G5-A1: a fresh observation window per match. The tick authority lives on
+	# Main; telemetry only records what that tick has already produced.
+	runtime.telemetry = BattleTelemetryScript.new()
+	runtime.telemetry.begin_match()
 
 	game_layer = Node2D.new()
 	game_layer.name = "GameLayer"
@@ -555,6 +570,10 @@ func _create_battlefield(grid_size: int) -> void:
 	runtime.bullet_pool = scene_nodes.get("bullet_container", null)
 	if is_instance_valid(runtime.bullet_pool):
 		runtime.bullet_pool.match_random = runtime.match_random
+		# Count only production spawns; restored bullets keep their history but
+		# must not look like new fire to the observation layer.
+		if "production_shot_sink" in runtime.bullet_pool:
+			runtime.bullet_pool.production_shot_sink = Callable(self, "_on_production_bullet_spawned")
 	chamber_scale = float(scene_nodes.get("chamber_scale", 0.80))
 
 func _on_release_sfx(faction_id = null, count = null, _chamber = null) -> void:
@@ -1036,6 +1055,9 @@ func set_development_mode(faction_id: int, target: int) -> bool:
 		return false
 	if not runtime.development.set_mode(faction_id, target):
 		return false
+	if runtime.telemetry != null and target == int(DevelopmentState.Mode.CONSTRUCTION):
+		# A new direction invalidates the previous site probe.
+		runtime.telemetry.set_buildable(faction_id, int(BattleTelemetry.Buildable.UNKNOWN))
 	if target != int(DevelopmentState.Mode.CONSTRUCTION) and _construction_faction == faction_id:
 		_cancel_construction_placement()
 	_apply_development_derived(faction_id)
@@ -1678,6 +1700,11 @@ func _find_default_construction_cell(faction_id: int) -> Vector2i:
 			if distance < best_distance:
 				best_distance = distance
 				best = candidate
+	if runtime.telemetry != null:
+		runtime.telemetry.set_buildable(
+			faction_id,
+			int(BattleTelemetry.Buildable.AVAILABLE) if best.x >= 0 else int(BattleTelemetry.Buildable.UNAVAILABLE)
+		)
 	return best
 
 
@@ -1789,6 +1816,9 @@ func _try_build_auxiliary(faction_id: int, cell: Vector2i) -> bool:
 		var chamber = runtime.chambers.get(faction_id)
 		if chamber != null and is_instance_valid(chamber):
 			chamber.set_construction_materials_enabled(false)
+	if runtime.telemetry != null:
+		# Built (or otherwise resolved): the cached site probe no longer applies.
+		runtime.telemetry.set_buildable(faction_id, int(BattleTelemetry.Buildable.UNKNOWN))
 	_refresh_add_ball_button(faction_id)
 	return true
 
@@ -2311,6 +2341,111 @@ func _release_restore_barrier(token: int, layer_id: int) -> void:
 func is_simulation_frozen() -> bool:
 	return _restore_barrier_active or get_tree().paused
 
+
+# --- G5-A1 battle observation ------------------------------------------------
+# Read-only. Nothing here may draw RNG, change owners/accounts, spawn bullets or
+# alter child order. Consumers get BattleSnapshot copies, never live nodes.
+
+func _observe_battle_tick() -> void:
+	if runtime.telemetry == null:
+		return
+	runtime.telemetry.note_tick(match_tick)
+	if _restore_barrier_active:
+		return
+	if runtime.battlefield == null or not is_instance_valid(runtime.battlefield):
+		return
+	# Sample exact 1-second boundaries from the match origin. Anchoring to
+	# `tick % 60` keeps the phase identical after a cold restore, so a restored
+	# match produces the same sample ticks as the continuous one.
+	if match_tick % BattleTelemetry.SAMPLE_INTERVAL_TICKS != 0:
+		return
+	if runtime.telemetry.last_sampled_tick >= match_tick:
+		return
+	runtime.telemetry.record_sample(match_tick, _battle_territory_counts())
+
+
+# Saves mirror the authority tick into the observer before serialising, so a
+# save taken between observation hooks still writes one coherent tick. If the
+# save lands exactly on a sample boundary that has not been recorded yet, record
+# it now: the world is precisely at that completed tick, and this keeps the
+# restored history identical to the continuous one instead of adding the sample
+# on the first frame after restore.
+func _synced_match_tick() -> int:
+	if runtime.telemetry != null:
+		runtime.telemetry.note_tick(match_tick)
+		if match_tick % BattleTelemetry.SAMPLE_INTERVAL_TICKS == 0 \
+			and runtime.telemetry.last_sampled_tick < match_tick \
+			and runtime.battlefield != null and is_instance_valid(runtime.battlefield):
+			runtime.telemetry.record_sample(match_tick, _battle_territory_counts())
+	return match_tick
+
+
+func _battle_territory_counts() -> Array:
+	var counts: Array = [0, 0, 0, 0]
+	if runtime.battlefield == null or not is_instance_valid(runtime.battlefield):
+		return counts
+	var raw: Dictionary = runtime.battlefield.count_cells_by_team()
+	for faction in range(BattleTelemetry.FACTION_COUNT):
+		counts[faction] = maxi(0, int(raw.get(faction, 0)))
+	return counts
+
+
+func _on_production_bullet_spawned(faction_id: int) -> void:
+	if runtime.telemetry != null:
+		runtime.telemetry.note_production_shot(faction_id)
+
+
+# The single read entry point for AI, HUD and reports. Returns values only.
+func battle_snapshot() -> BattleSnapshot:
+	return BattleSnapshotScript.capture(
+		match_tick,
+		runtime.battlefield,
+		runtime.chambers,
+		runtime.turret_roster,
+		runtime.development,
+		runtime.telemetry,
+		is_game_over
+	)
+
+
+# Deterministic site query, run only when someone is actually preparing to
+# build. The tri-state cache is updated as a side effect so a per-second AI
+# decision never has to scan the map.
+func query_buildable_site(faction_id: int) -> Dictionary:
+	var unknown_state: int = int(BattleTelemetry.Buildable.UNKNOWN)
+	if not _can_build_auxiliary(faction_id):
+		return {"ok": false, "state": unknown_state, "cell": Vector2i(-1, -1)}
+	var cell: Vector2i = _find_default_construction_cell(faction_id)
+	var state: int = int(BattleTelemetry.Buildable.AVAILABLE) if cell.x >= 0 else int(BattleTelemetry.Buildable.UNAVAILABLE)
+	return {"ok": cell.x >= 0, "state": state, "cell": cell}
+
+
+func _restore_battle_telemetry(data: Dictionary) -> bool:
+	var block = data.get("battle_telemetry", null)
+	if block != null:
+		var restored := BattleTelemetryScript.new()
+		if not restored.import_state(block):
+			return false
+		runtime.telemetry = restored
+		match_tick = restored.tick
+		return true
+	# Compatibility boundary: saves written before G5-A1 have no tick and no
+	# window. Derive the tick once from elapsed time, then observe honestly from
+	# the restore moment instead of inventing 30 seconds of history.
+	var derived_tick: int = 0
+	if data.has("match_tick"):
+		var raw_tick = data.get("match_tick")
+		if not raw_tick is int or int(raw_tick) < 0:
+			return false
+		derived_tick = int(raw_tick)
+	else:
+		derived_tick = int(round(maxf(0.0, game_elapsed_time) * float(MatchClock.TICKS_PER_SECOND)))
+	var fresh := BattleTelemetryScript.new()
+	fresh.begin_at(derived_tick)
+	runtime.telemetry = fresh
+	match_tick = derived_tick
+	return true
+
 func _process_pending_bullet_restore() -> void:
 	if runtime.bullet_pool == null or runtime.battlefield == null:
 		bullet_restore_queue.reset()
@@ -2354,6 +2489,10 @@ func _save_game_progress() -> Dictionary:
 		"construction": runtime.construction,
 		"development_lab": runtime.development_lab,
 		"development": runtime.development,
+		# A save can happen before Main's next observation hook; mirror the
+		# authority tick first so payload.tick, match_tick and the window agree.
+		"match_tick": _synced_match_tick() if runtime.telemetry != null else -1,
+		"battle_telemetry": runtime.telemetry,
 		"combat_turrets": runtime.combat_turrets,
 		"turret_roster": runtime.turret_roster,
 		"representative_turrets": runtime.turrets,
@@ -2801,6 +2940,11 @@ func _apply_saved_state(restore_input) -> bool:
 	elif not win_timer_text.is_empty():
 		win_check_timer = SaveGameCodec.text_to_float(win_timer_text, win_check_timer)
 	SaveStateApplier.apply_owners(runtime.battlefield, restore_data, Callable(self, "_on_scores_changed"))
+	# G5-A1: the observation window is AI input, so it is restored with the same
+	# strictness as economy state. Legacy saves start a fresh window at the
+	# restore tick instead of fabricating the missing 30 seconds.
+	if not _restore_battle_telemetry(restore_data):
+		return false
 	SaveStateApplier.apply_factions(
 		runtime.chambers,
 		runtime.turrets,

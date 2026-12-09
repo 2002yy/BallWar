@@ -381,7 +381,7 @@ ai_state = {
 
 | 项 | 结果 |
 |---|---|
-| `BattleTelemetryTestRunner` | 152 checks PASS |
+| `BattleTelemetryTestRunner` | 156 checks PASS |
 | 全量无头套件 | 30/30 PASS |
 | 经典 10800 tick | 与 G3-B 基线 `SIMULATION HASHES MATCH` |
 | 跨进程 80/70 | `TELEMETRY WINDOW MATCH` + 轨迹哈希一致 |

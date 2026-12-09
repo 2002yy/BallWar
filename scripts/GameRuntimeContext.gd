@@ -4,6 +4,9 @@ class_name GameRuntimeContext
 var battlefield = null
 var match_random: MatchRandom
 var bullet_pool = null
+# G5-A1 read-only observation. Null when no match is running; never a second
+# authority for economy, territory or entities.
+var telemetry = null
 var turrets: Dictionary = {}
 # The classic faction map remains the primary-turret compatibility view.
 # The roster binds physical identities once per world, not once per resize.
@@ -45,6 +48,7 @@ func reset() -> void:
     battlefield = null
     match_random = null
     bullet_pool = null
+    telemetry = null
     turrets.clear()
     turret_roster = null
     multi_turret_lab = false

@@ -126,6 +126,20 @@ if grep -Eq '存档恢复失败|恢复失败|ABORT|ERROR: continue aborted' "$PA
   exit 5
 fi
 
+# G5-A1: the bounded observation window is AI input, so the cold process must
+# reproduce the save-cut window byte for byte, not just the bullet trace.
+CUT_TELEM="$(grep -o '\[TELEM\] cut .*' "$PAIR_DIR/save.log" | tail -1 | sed 's/^\[TELEM\] cut probe_tick=[0-9]* //')"
+RESUME_TELEM="$(grep -o '\[TELEM\] resume .*' "$PAIR_DIR/resume.log" | tail -1 | sed 's/^\[TELEM\] resume probe_tick=[0-9]* //')"
+if [[ -n "$CUT_TELEM" && -n "$RESUME_TELEM" ]]; then
+  if [[ "$CUT_TELEM" != "$RESUME_TELEM" ]]; then
+    echo "[xproc] TELEMETRY WINDOW MISMATCH"
+    echo "  cut:    $CUT_TELEM"
+    echo "  resume: $RESUME_TELEM"
+    exit 7
+  fi
+  echo "[xproc] TELEMETRY WINDOW MATCH"
+fi
+
 BASE_TRACE="$(ls "$BASE_DIR"/Godot/app_userdata/*/trace_"${PREFIX}_base".tsv 2>/dev/null | head -1)"
 RESUME_TRACE="$(ls "$PAIR_DIR"/Godot/app_userdata/*/trace_"${PREFIX}_resume".tsv 2>/dev/null | head -1)"
 if [[ -z "$BASE_TRACE" || -z "$RESUME_TRACE" ]]; then
