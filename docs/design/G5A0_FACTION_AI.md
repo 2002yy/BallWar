@@ -424,6 +424,8 @@ ai_state = {
 - AI 只能操作 AI 阵营；HUMAN 只能操作 HUMAN 阵营；SCRIPT 保留手动/实验路径，
   但拒绝 AI 操作。
 - 切换控制者取消未提交计划（目标回到 PRODUCE），不改变余额、炮台、弹幕。
+- 控制者切换可以早于下一次决策：`goal_started_tick` 允许晚于
+  `last_decision_tick`；两者都不得超前于 `match_tick`。
 - `last_decision_tick` 必须是 60 的倍数或 -1；`goal_started_tick` 不得晚于它；
   决策 tick 不得超前于 `match_tick`；未知 `profile_version` 拒绝。
 
