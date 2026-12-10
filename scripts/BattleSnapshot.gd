@@ -1,14 +1,14 @@
 extends RefCounted
 class_name BattleSnapshot
 
-# G5-A1: immutable-by-copy, value-only battle state.
+# G5-A1/A2: immutable-by-copy, value-only battle state.
 #
 # Rules:
 # - no Node/Turret/Chamber references escape into AI or report code;
 # - capture only reads. It never draws RNG, never writes owners/accounts and
 #   never mutates the telemetry it reads from;
-# - every consumer gets a fresh dictionary from faction(), so mutating a
-#   snapshot cannot reach the observer or another consumer.
+# - every consumer gets a fresh dictionary, so one planner cannot pollute what
+#   the next planner reads in the same decision round.
 
 const FACTION_COUNT: int = 4
 
@@ -19,17 +19,47 @@ var is_game_over: bool = false
 var history_points: int = 0
 var history_window_ticks: int = 0
 var history_full: bool = false
-var factions: Array = []
+
+var _factions: Array = []
 
 
 func seconds() -> float:
 	return float(tick) / 60.0
 
 
+func faction_count() -> int:
+	return _factions.size()
+
+
 func faction(faction_id: int) -> Dictionary:
-	if faction_id < 0 or faction_id >= factions.size():
+	if faction_id < 0 or faction_id >= _factions.size():
 		return {}
-	return (factions[faction_id] as Dictionary).duplicate(true)
+	return (_factions[faction_id] as Dictionary).duplicate(true)
+
+
+func factions_copy() -> Array:
+	return _factions.duplicate(true)
+
+
+# Factory used by capture and by planner tests. Inputs are copied, so callers
+# cannot keep a live reference into the snapshot.
+static func create(
+	snapshot_tick: int,
+	grid: int,
+	game_over: bool,
+	factions: Array,
+	history: Dictionary = {}
+) -> BattleSnapshot:
+	var snapshot := BattleSnapshot.new()
+	snapshot.tick = maxi(0, snapshot_tick)
+	snapshot.grid_size = maxi(0, grid)
+	snapshot.total_cells = snapshot.grid_size * snapshot.grid_size
+	snapshot.is_game_over = game_over
+	snapshot.history_points = int(history.get("points", 0))
+	snapshot.history_window_ticks = int(history.get("window_ticks", 0))
+	snapshot.history_full = bool(history.get("full", false))
+	snapshot._factions = factions.duplicate(true)
+	return snapshot
 
 
 static func _entity_health(entity) -> int:
@@ -53,34 +83,33 @@ static func capture(
 	roster,
 	development,
 	telemetry,
-	is_game_over_value: bool
+	is_game_over_value: bool,
+	selected_next: Dictionary = {},
+	last_dispatched: Dictionary = {}
 ) -> BattleSnapshot:
-	var snapshot := BattleSnapshot.new()
-	snapshot.tick = maxi(0, snapshot_tick)
-	snapshot.is_game_over = is_game_over_value
+	var snapshot_tick_value: int = maxi(0, snapshot_tick)
 	var counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
+	var grid: int = 0
 	if battlefield != null and is_instance_valid(battlefield):
-		snapshot.grid_size = int(battlefield.get("grid_size"))
+		grid = int(battlefield.get("grid_size"))
 		var raw_counts = battlefield.call("count_cells_by_team") if battlefield.has_method("count_cells_by_team") else battlefield.get("owner_counts")
 		if raw_counts is Dictionary:
 			for faction in range(FACTION_COUNT):
 				counts[faction] = maxi(0, int(raw_counts.get(faction, 0)))
-	snapshot.total_cells = snapshot.grid_size * snapshot.grid_size
 
 	var window: Dictionary = {
 		"points": 0, "window_ticks": 0, "full": false, "from_tick": -1, "to_tick": -1,
 	}
 	if telemetry != null and is_instance_valid(telemetry) and telemetry.has_method("window_description"):
 		window = telemetry.window_description()
-	snapshot.history_points = int(window.get("points", 0))
-	snapshot.history_window_ticks = int(window.get("window_ticks", 0))
-	snapshot.history_full = bool(window.get("full", false))
 
+	var factions: Array = []
 	for faction in range(FACTION_COUNT):
-		snapshot.factions.append(_faction_state(
-			faction, counts, chambers, roster, development, telemetry, snapshot.total_cells
+		factions.append(_faction_state(
+			faction, counts, chambers, roster, development, telemetry,
+			grid * grid, snapshot_tick_value, selected_next, last_dispatched
 		))
-	return snapshot
+	return create(snapshot_tick_value, grid, is_game_over_value, factions, window)
 
 
 static func _faction_state(
@@ -90,7 +119,10 @@ static func _faction_state(
 	roster,
 	development,
 	telemetry,
-	total_cells: int
+	total_cells: int,
+	_state_tick: int,
+	selected_next: Dictionary,
+	last_dispatched: Dictionary
 ) -> Dictionary:
 	var chamber = chambers.get(faction, null) if chambers is Dictionary else null
 	var live_ids: Array = []
@@ -98,14 +130,19 @@ static func _faction_state(
 		live_ids = roster.live_ids(faction)
 	var live_count: int = live_ids.size()
 	var health_total: int = 0
+	var health_max_total: int = 0
 	for entity_id in live_ids:
-		health_total += _entity_health(roster.entity(int(entity_id)))
+		var entity = roster.entity(int(entity_id))
+		health_total += _entity_health(entity)
+		health_max_total += _entity_max_health(entity)
+
 	var primary_id: int = faction + 1
 	var primary_health: int = 0
 	var primary_max_health: int = 0
 	var aux_id: int = 0
 	var aux_health: int = 0
 	var aux_max_health: int = 0
+	var next_turret_id: int = 0
 	if roster != null and is_instance_valid(roster):
 		var primary = roster.entity(primary_id)
 		primary_health = _entity_health(primary)
@@ -116,6 +153,19 @@ static func _faction_state(
 			var auxiliary = roster.entity(aux_id)
 			aux_health = _entity_health(auxiliary)
 			aux_max_health = _entity_max_health(auxiliary)
+		# Next firing turret by stable entity id. A stale selection falls back to
+		# the round-robin order; the dead primary is never resurrected as a name.
+		var selected_id: int = int(selected_next.get(faction, 0))
+		if selected_id > 0:
+			var selected_entity = roster.entity(selected_id)
+			if selected_entity != null and is_instance_valid(selected_entity) \
+				and int(selected_entity.get("faction_id")) == faction \
+				and not bool(selected_entity.get("is_destroyed")):
+				next_turret_id = selected_id
+		if next_turret_id == 0:
+			var next_entity = roster.next_live_turret(faction, int(last_dispatched.get(faction, 0)))
+			if next_entity != null and is_instance_valid(next_entity):
+				next_turret_id = int(roster.id_of(next_entity))
 
 	var territory: int = maxi(0, int(counts.get(faction, 0)))
 	var territory_delta: Dictionary = {"ok": false, "value": 0, "window_ticks": 0, "full": false}
@@ -130,14 +180,16 @@ static func _faction_state(
 
 	var control_balls: int = 0
 	var pending: int = 0
-	var locked: int = 0
+	var locked_remaining: int = 0
+	var is_locked: bool = false
 	var jammed: bool = false
 	var chamber_damaged: bool = false
 	if chamber != null and is_instance_valid(chamber):
 		var balls = chamber.get("balls")
 		control_balls = (balls as Array).size() if balls is Array else 0
 		pending = int(chamber.get("pending_count"))
-		locked = maxi(0, int(chamber.get("locked_remaining")))
+		locked_remaining = maxi(0, int(chamber.get("locked_remaining")))
+		is_locked = bool(chamber.get("is_locked"))
 		jammed = float(chamber.get("jammed_time_left")) > 0.0
 		chamber_damaged = bool(chamber.get("is_damaged"))
 
@@ -161,17 +213,21 @@ static func _faction_state(
 		"primary_health": primary_health,
 		"primary_max_health": primary_max_health,
 		"health_total": health_total,
+		"health_max_total": health_max_total,
 		"aux_id": aux_id,
 		"aux_health": aux_health,
 		"aux_max_health": aux_max_health,
+		"next_turret_id": next_turret_id,
 		"territory_cells": territory,
 		"territory_ratio": float(territory) / float(total_cells) if total_cells > 0 else 0.0,
 		"territory_delta": int(territory_delta.get("value", 0)),
 		"territory_delta_ok": bool(territory_delta.get("ok", false)),
 		"territory_delta_full": bool(territory_delta.get("full", false)),
 		"control_balls": control_balls,
+		"max_control_balls": GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER,
 		"pending": pending,
-		"locked": locked,
+		"locked_remaining": locked_remaining,
+		"is_locked": is_locked,
 		"jammed": jammed,
 		"chamber_damaged": chamber_damaged,
 		"mode": mode,

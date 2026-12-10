@@ -37,6 +37,16 @@ func _flush() -> void:
 	await process_frame
 
 
+# These tests jump the clock without simulating the intervening seconds. The
+# observation window is simulation state, so restart it at the new tick instead
+# of pretending 142 seconds of history exist.
+func _set_elapsed(main: Node2D, seconds: float) -> void:
+	main.game_elapsed_time = seconds
+	main.match_tick = int(round(seconds * 60.0))
+	if main.runtime != null and main.runtime.telemetry != null:
+		main.runtime.telemetry.begin_at(main.match_tick)
+
+
 func _cleanup_all() -> void:
 	GameConfig.reset_runtime_defaults()
 	_remove_if_exists(ProjectSettings.globalize_path("user://menu_preferences.json"))
@@ -117,7 +127,7 @@ func _test_full_save_continue_cycle() -> void:
 	if cb != null and is_instance_valid(cb):
 		cb.is_damaged = true
 
-	main.game_elapsed_time = 142.0
+	_set_elapsed(main, 142.0)
 
 	var counts_before: Dictionary = bf.count_cells_by_team() if bf != null and is_instance_valid(bf) else {}
 	var turret_hp_before: Dictionary = {}
@@ -236,7 +246,7 @@ func _test_continue_restores_subsystems() -> void:
 		if c != null and is_instance_valid(c):
 			c.pending_count = fid * 3 + 5
 
-	main.game_elapsed_time = 215.5
+	_set_elapsed(main, 215.5)
 
 	if main.runtime.event_controller != null:
 		main.runtime.event_controller.next_event_time_left = 38.0

@@ -251,6 +251,16 @@ func _test_pure_validation(t: TestAssert) -> void:
 	bad_floor["history_floor_tick"] = 120
 	t.that(not bool(BattleTelemetry.validate_state(bad_floor).get("ok", true)), "G5A1 floor after first sample is rejected")
 
+	var hole: Dictionary = base.duplicate(true)
+	hole["samples"][1]["tick"] = 120
+	hole["last_sampled_tick"] = 120
+	hole["tick"] = 120
+	t.that(not bool(BattleTelemetry.validate_state(hole).get("ok", true)), "G5A1 missing middle sample is rejected")
+
+	var stale: Dictionary = base.duplicate(true)
+	stale["tick"] = 120
+	t.that(not bool(BattleTelemetry.validate_state(stale).get("ok", true)), "G5A1 stale newest sample is rejected")
+
 	var bool_shot: Dictionary = base.duplicate(true)
 	bool_shot["production_shots"][0] = true
 	t.that(not bool(BattleTelemetry.validate_state(bool_shot).get("ok", true)), "G5A1 bool counter is rejected")
@@ -319,7 +329,7 @@ func _test_tick_authority(t: TestAssert) -> void:
 func _test_snapshot_values(t: TestAssert) -> void:
 	await _start(t, 20)
 	var snapshot: BattleSnapshot = _main.battle_snapshot()
-	t.eq(snapshot.factions.size(), 4, "G5A1 snapshot has four factions")
+	t.eq(snapshot.faction_count(), 4, "G5A1 snapshot has four factions")
 	t.eq(snapshot.tick, _main.match_tick, "G5A1 snapshot reports the authority tick")
 	t.eq(snapshot.grid_size, 20, "G5A1 snapshot reports the grid")
 	t.eq(snapshot.total_cells, 400, "G5A1 snapshot reports the cell count")
@@ -330,7 +340,18 @@ func _test_snapshot_values(t: TestAssert) -> void:
 	t.eq(int(blue.get("add_ball_price", 0)), 80, "G5A1 snapshot reads the live add-ball price")
 	t.eq(int(blue.get("lucky_blast_price", 0)), 70, "G5A1 snapshot reads the live blast price")
 	t.eq(int(blue.get("shots_total", -1)), 0, "G5A1 fresh snapshot has zero shots")
+	t.eq(int(blue.get("max_control_balls", 0)), 8, "G5A1 snapshot exposes the ball cap")
 	t.that(float(blue.get("territory_ratio", 1.0)) <= 1.0, "G5A1 territory ratio is a fraction")
+	t.that(blue.has("is_locked") and blue.has("locked_remaining"), "G5A1 lock state and count are separate")
+	t.that(not bool(blue.get("is_locked", true)), "G5A1 fresh chamber is not locked")
+	t.eq(int(blue.get("locked_remaining", -1)), 0, "G5A1 fresh chamber has no locked shots")
+	t.gt(int(blue.get("next_turret_id", 0)), 0, "G5A1 snapshot names the next firing turret")
+	t.gt(int(blue.get("health_max_total", 0)), 0, "G5A1 snapshot reports max health of live turrets")
+
+	# The public faction list is copied, not a live handle.
+	var listed: Array = snapshot.factions_copy()
+	listed[0]["territory_cells"] = 123456
+	t.neq(int(snapshot.faction(0).get("territory_cells", 0)), 123456, "G5A1 factions_copy returns a copy")
 
 	# Consumers must not be able to reach the observer through a snapshot.
 	blue["territory_cells"] = 999999
@@ -510,6 +531,14 @@ func _test_save_restore(t: TestAssert) -> void:
 	var bad_territory: Dictionary = payload.duplicate(true)
 	bad_territory["battle_telemetry"]["samples"][0]["territory"][0] = 401
 	t.that(SaveGameCodec.validate_save_data(bad_territory).has("_invalid_reason"), "G5A1 territory beyond the grid is rejected")
+	var bad_total: Dictionary = payload.duplicate(true)
+	for index in range(4):
+		bad_total["battle_telemetry"]["samples"][0]["territory"][index] = 101
+	t.that(SaveGameCodec.validate_save_data(bad_total).has("_invalid_reason"), "G5A1 territory total beyond the grid is rejected")
+	var bad_time: Dictionary = payload.duplicate(true)
+	bad_time["match_tick"] = int(bad_time["match_tick"]) + 6
+	bad_time["battle_telemetry"]["tick"] = int(bad_time["battle_telemetry"]["tick"]) + 6
+	t.that(SaveGameCodec.validate_save_data(bad_time).has("_invalid_reason"), "G5A1 tick/elapsed disagreement is rejected")
 	var bad_type: Dictionary = payload.duplicate(true)
 	bad_type["battle_telemetry"]["tick"] = str(bad_type["battle_telemetry"]["tick"])
 	t.that(SaveGameCodec.validate_save_data(bad_type).has("_invalid_reason"), "G5A1 string saved tick is rejected")

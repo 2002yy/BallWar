@@ -87,6 +87,11 @@ static func validate_state(data) -> Dictionary:
 			return {"ok": false, "error": "battle telemetry sample phase"}
 		if int(entry_tick) <= previous_tick:
 			return {"ok": false, "error": "battle telemetry sample order"}
+		if previous_tick >= 0 and int(entry_tick) - previous_tick != SAMPLE_INTERVAL_TICKS:
+			# Strictly increasing is not enough: a saved window with a hole cannot
+			# answer "what changed in the last N seconds" the way a continuous one
+			# does, so it must be rejected instead of reported as full coverage.
+			return {"ok": false, "error": "battle telemetry sample gap"}
 		var territory = entry.get("territory", null)
 		if not territory is Array or (territory as Array).size() != FACTION_COUNT:
 			return {"ok": false, "error": "battle telemetry sample territory"}
@@ -108,8 +113,14 @@ static func validate_state(data) -> Dictionary:
 	if (samples as Array).size() > 0:
 		if int(floor_tick) > int(samples[0].get("tick", 0)):
 			return {"ok": false, "error": "battle telemetry floor after first sample"}
+		if int(samples[0].get("tick", 0)) - int(floor_tick) >= SAMPLE_INTERVAL_TICKS:
+			return {"ok": false, "error": "battle telemetry floor too far behind first sample"}
 		if int(last_tick) != previous_tick:
 			return {"ok": false, "error": "battle telemetry last sample mismatch"}
+		# The newest sample must be the boundary at or just before the authority
+		# tick. A block that lags further behind has lost samples it claims to own.
+		if int(state_tick) - int(last_tick) >= SAMPLE_INTERVAL_TICKS:
+			return {"ok": false, "error": "battle telemetry stale last sample"}
 	elif int(last_tick) != -1:
 		return {"ok": false, "error": "battle telemetry missing samples"}
 	return {"ok": true, "error": ""}
@@ -192,8 +203,13 @@ func record_sample(sample_tick: int, territory: Array) -> bool:
 	})
 	while _samples.size() > HISTORY_CAPACITY:
 		_samples.pop_front()
+	if _samples.size() > 0:
+		# The authoritative window starts where the oldest retained sample
+		# starts; an evicted floor would claim history the window no longer has.
+		_history_floor_tick = maxi(_history_floor_tick, int(_samples[0].get("tick", 0)))
 	last_sampled_tick = sample_tick
-	tick = sample_tick
+	# The mirrored authority tick never moves backwards through an observation.
+	tick = maxi(tick, sample_tick)
 	return true
 
 
@@ -221,7 +237,9 @@ func window_description() -> Dictionary:
 		"from_tick": first_tick,
 		"to_tick": last_tick,
 		"window_ticks": window,
-		"full": window >= HISTORY_WINDOW_TICKS,
+		# Full means the complete contiguous 30-second window, not merely a
+		# first-to-last span that happens to be 1800 ticks wide.
+		"full": window == HISTORY_WINDOW_TICKS and _samples.size() == HISTORY_CAPACITY,
 		"floor_tick": _history_floor_tick,
 	}
 

@@ -55,7 +55,7 @@ for key in BALLWAR_ENTITY_MODE BALLWAR_FORTRESS_LAYOUT BALLWAR_FIXTURE_KIND \
   BALLWAR_FIXTURE_TICK BALLWAR_FIXTURE_WALL BALLWAR_FIXTURE_HP \
   BALLWAR_TEST_PALETTE BALLWAR_RESERVE_LAB BALLWAR_RESERVE_PRESET BALLWAR_RESERVE_INCOME \
   BALLWAR_CONSTRUCTION_LAB BALLWAR_DEVELOPMENT_LAB BALLWAR_DEV_POST_TICK \
-  BALLWAR_DEV_PRICE_MODE; do
+  BALLWAR_DEV_PRICE_MODE BALLWAR_TELEM_AT; do
   if [[ -n "${!key:-}" ]]; then
     COMMON+=("$key=${!key}")
   fi
@@ -130,14 +130,43 @@ fi
 # reproduce the save-cut window byte for byte, not just the bullet trace.
 CUT_TELEM="$(grep -o '\[TELEM\] cut .*' "$PAIR_DIR/save.log" | tail -1 | sed 's/^\[TELEM\] cut probe_tick=[0-9]* //')"
 RESUME_TELEM="$(grep -o '\[TELEM\] resume .*' "$PAIR_DIR/resume.log" | tail -1 | sed 's/^\[TELEM\] resume probe_tick=[0-9]* //')"
-if [[ -n "$CUT_TELEM" && -n "$RESUME_TELEM" ]]; then
-  if [[ "$CUT_TELEM" != "$RESUME_TELEM" ]]; then
-    echo "[xproc] TELEMETRY WINDOW MISMATCH"
-    echo "  cut:    $CUT_TELEM"
-    echo "  resume: $RESUME_TELEM"
-    exit 7
-  fi
-  echo "[xproc] TELEMETRY WINDOW MATCH"
+if [[ -z "$CUT_TELEM" || -z "$RESUME_TELEM" ]]; then
+  echo "[xproc] telemetry window evidence is missing; refusing to pass"
+  echo "  cut:    ${CUT_TELEM:-<none>}"
+  echo "  resume: ${RESUME_TELEM:-<none>}"
+  exit 8
+fi
+if [[ "$CUT_TELEM" != "$RESUME_TELEM" ]]; then
+  echo "[xproc] TELEMETRY WINDOW MISMATCH"
+  echo "  cut:    $CUT_TELEM"
+  echo "  resume: $RESUME_TELEM"
+  exit 7
+fi
+echo "[xproc] TELEMETRY WINDOW MATCH"
+
+# Compare the window after the cut as well: the restored run must keep producing
+# the same samples as the uninterrupted run, not merely replay the saved one.
+if [[ -n "${BALLWAR_TELEM_AT:-}" ]]; then
+  IFS=',' read -ra TELEM_TICKS <<< "$BALLWAR_TELEM_AT"
+  for tick in "${TELEM_TICKS[@]}"; do
+    base_line="$(grep -F "[TELEM] at tick=$tick " "$BASE_DIR/probe.log" | tail -1)"
+    resume_line="$(grep -F "[TELEM] at tick=$tick " "$PAIR_DIR/resume.log" | tail -1)"
+    base_json="${base_line#\[TELEM\] at tick=$tick }"
+    resume_json="${resume_line#\[TELEM\] at tick=$tick }"
+    if [[ -z "$base_line" || -z "$resume_line" ]]; then
+      echo "[xproc] telemetry tail missing at tick $tick"
+      echo "  base:   ${base_line:-<none>}"
+      echo "  resume: ${resume_line:-<none>}"
+      exit 8
+    fi
+    if [[ "$base_json" != "$resume_json" ]]; then
+      echo "[xproc] TELEMETRY TAIL MISMATCH at tick $tick"
+      echo "  base:   $base_json"
+      echo "  resume: $resume_json"
+      exit 7
+    fi
+  done
+  echo "[xproc] TELEMETRY TAIL MATCH"
 fi
 
 BASE_TRACE="$(ls "$BASE_DIR"/Godot/app_userdata/*/trace_"${PREFIX}_base".tsv 2>/dev/null | head -1)"

@@ -82,6 +82,8 @@ var _save_when: String = ""
 var _save_min_at: float = 0.0
 var _adaptive_saved: bool = false
 var _dev_post_tick: int = 0
+var _telem_at: Array = []
+var _telem_printed: Dictionary = {}
 var _cut_tick_written: int = -1
 
 
@@ -135,6 +137,10 @@ func _run() -> void:
 	_save_when = _env_string("BALLWAR_SAVE_WHEN", "").strip_edges().to_lower()
 	_save_min_at = _env_float("BALLWAR_SAVE_MIN_AT", 0.0)
 	_dev_post_tick = maxi(0, _env_int("BALLWAR_DEV_POST_TICK", 0))
+	for part in _env_string("BALLWAR_TELEM_AT", "").split(",", false):
+		var text: String = part.strip_edges()
+		if text.is_valid_int():
+			_telem_at.append(int(text))
 	if not ["classic", "multi", "fortress", "fortress_multi", "facility"].has(_entity_mode):
 		printerr("[Probe] BALLWAR_ENTITY_MODE must be classic|multi|fortress|fortress_multi|facility")
 		quit(2)
@@ -845,6 +851,21 @@ func _print_telemetry(tag: String, probe_tick: int) -> void:
 	])
 
 
+# Dump the window when it reaches a requested sample tick, so the uninterrupted
+# run and the cold-restored run can be compared after the cut, not just at it.
+func _maybe_print_telemetry_sample() -> void:
+	if _telem_at.is_empty() or _main == null or _main.runtime == null or _main.runtime.telemetry == null:
+		return
+	var sample_tick: int = int(_main.runtime.telemetry.last_sampled_tick)
+	if sample_tick < 0 or not _telem_at.has(sample_tick) or _telem_printed.has(sample_tick):
+		return
+	_telem_printed[sample_tick] = true
+	print("[TELEM] at tick=%d %s" % [
+		sample_tick,
+		JSON.stringify(_main.runtime.telemetry.export_state(), "", true, true),
+	])
+
+
 func _write_cut_tick() -> void:
 	_cut_tick_written = _tick
 	var file: FileAccess = FileAccess.open("user://g2d_cut.json", FileAccess.WRITE)
@@ -865,6 +886,7 @@ func _capture_loop(max_ticks: int) -> void:
 		await physics_frame
 		if _main != null and _main.has_method("is_simulation_frozen") and bool(_main.is_simulation_frozen()):
 			continue
+		_maybe_print_telemetry_sample()
 		if _continue_saved and not _cold_restore_reported:
 			_cold_restore_reported = true
 			if _main.runtime != null and _main.runtime.bullet_pool != null:

@@ -905,15 +905,40 @@ static func validate_battle_telemetry_block(clean: Dictionary) -> Dictionary:
 	var check: Dictionary = BattleTelemetry.validate_state(block)
 	if not bool(check.get("ok", false)):
 		return {"ok": false, "error": str(check.get("error", "battle telemetry"))}
-	# A sampled territory count can never exceed the board it was taken from.
+	# A sampled territory count can never exceed the board it was taken from, and
+	# the four factions together cannot cover more cells than exist.
 	var grid_size: int = int(clean.get("grid_size", 40))
 	var max_cells: int = grid_size * grid_size
 	for entry in (block as Dictionary).get("samples", []):
+		var total: int = 0
 		for value in (entry as Dictionary).get("territory", []):
 			if int(value) > max_cells:
 				return {"ok": false, "error": "telemetry territory exceeds the grid"}
+			total += int(value)
+		if total > max_cells:
+			return {"ok": false, "error": "telemetry territory total exceeds the grid"}
 	if has_tick and int(clean.get("match_tick")) != int((block as Dictionary).get("tick", -1)):
 		return {"ok": false, "error": "match tick does not match telemetry"}
+	# The AI tick and the rule clock must name the same instant. A whole tick of
+	# drift is already too much for income gates and event timers.
+	if has_tick:
+		var elapsed = clean.get("game_elapsed_time", null)
+		if elapsed is int or elapsed is float:
+			var expected_tick: float = float(elapsed) * 60.0
+			if absf(expected_tick - float(int(clean.get("match_tick")))) > 0.5:
+				return {"ok": false, "error": "match tick does not match elapsed time"}
+	return {"ok": true}
+
+
+static func validate_ai_state_block(clean: Dictionary) -> Dictionary:
+	if not clean.has("ai_state"):
+		return {"ok": true}
+	var max_tick: int = -1
+	if clean.has("match_tick") and clean.get("match_tick") is int:
+		max_tick = int(clean.get("match_tick"))
+	var check: Dictionary = FactionAIState.validate_state(clean.get("ai_state"), max_tick)
+	if not bool(check.get("ok", false)):
+		return {"ok": false, "error": str(check.get("error", "ai_state"))}
 	return {"ok": true}
 
 
@@ -953,6 +978,10 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	var telemetry_check: Dictionary = validate_battle_telemetry_block(clean)
 	if not bool(telemetry_check.get("ok", false)):
 		clean["_invalid_reason"] = "存档战况观测损坏：%s" % str(telemetry_check.get("error", "unknown"))
+		return clean
+	var ai_check: Dictionary = validate_ai_state_block(clean)
+	if not bool(ai_check.get("ok", false)):
+		clean["_invalid_reason"] = "存档 AI 状态损坏：%s" % str(ai_check.get("error", "unknown"))
 		return clean
 	if clean.has("lab_time_limit_seconds"):
 		var lab_seconds = clean.get("lab_time_limit_seconds")
