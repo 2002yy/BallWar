@@ -476,7 +476,7 @@ ai_state = {
 
 | 项 | 结果 |
 |---|---|
-| `FactionAITestRunner` | 128 checks PASS |
+| `FactionAITestRunner` | 195 checks PASS |
 | 全量无头套件 | 31/31 PASS |
 | 经典 10800 tick | 与 G3-B 基线 `SIMULATION HASHES MATCH` |
 | 跨进程 40→60 秒 | 恢复瞬间 + 45/50/60 秒窗口一致；轨迹哈希一致 |
@@ -495,3 +495,57 @@ ai_state = {
 - 首版不做主动炮台调度；沿用现有轮转。
 - 不做正式控制权 UI、菜单、地图组合或战报。
 - 80/70/50 冻结；#79/#80/#83 继续冻结。
+
+---
+
+## 14. G5-A2 收口与 G5-A3 实验装置
+
+### 14.1 控制权入口
+
+- `_switch_next_turret` 接入 actor 校验：HUMAN 不能改变 AI 阵营的下一发射位置。
+- `_begin_construction_placement` 接入 actor 校验：HUMAN 不能打开 AI 阵营的建设预览。
+- 控制者切换时取消该阵营未完成的建设预览与未提交计划；不改余额、炮台、弹幕。
+- 开发面板显示 `AI·目标` / `手动` / `人类`；AI 阵营的模式、购买、建设按钮禁用。
+- HUD 加球、炮台切换、建设确认都走真实输入路径测试，而不只测试事务函数。
+
+### 14.2 失败退避
+
+- 执行端统一检查：模式切换、加球、爆炸、建设在使用前都查询自己的退避。
+- 规划器同时排除“目标所需的模式切换仍在退避”的购买/建设目标。
+- 单一失败槽不缩短已生效的较长退避；更长的重试可以覆盖。
+- 失败退避仍只有 600 tick、无通用冷却框架。
+
+### 14.3 AI 存档契约
+
+活动 AI（任一 `controller_kind == AI`）必须同时满足：
+
+- `economy_mode == development` 且有 `development_state`；
+- 有 `battle_telemetry` 与 `match_tick`；
+- 已做过决策（`last_decision_tick >= 0`）时，观测窗口至少有一个采样点；
+- `retry_after_tick <= match_tick + 600`。
+
+旧档无 `ai_state` 仍恢复为 SCRIPT；控制者切换后的
+`goal_started_tick > last_decision_tick` 合法。
+
+### 14.4 真实 AI 跨进程
+
+`MatchBaselineRunner` 新增 `BALLWAR_AI_LAB` / `BALLWAR_AI_PERSONALITIES`；
+`save_cross_process.sh` 新增 AI 决策序列对照：
+
+- 115 秒保存（购买前、仍在积累），续跑到 140 秒；
+- 恢复瞬间以及 115/120/130/139 秒窗口逐项一致；
+- 从切点起 25 个决策轮的目标、评分、动作、扣费逐字节一致；
+- 首个购买发生在第 7140 tick（119 秒），切点在购买前，购买后的决策也一致；
+- 战争模拟哈希一致；日志缺失直接失败。
+
+### 14.5 A3 实验装置
+
+| 文件 | 用途 |
+|---|---|
+| `scripts/tests/A3MatchRunner.gd` | 单局 40×40 实验：固定或 AI，四角旋转，采样/事件/计时/性能 |
+| `scripts/tests/run_a3_matrix.sh` | 四配对 × 固定/AI，共八局 |
+| `scripts/tests/summarize_a3.py` | 从 JSON 生成行为报告 |
+
+固定脚本复现 G4-E2 基准：P 只生产；R1 储备买一球；R2 储备买一次爆炸；
+D 建设一次辅助塔；投资后回生产。AI 局使用当前 profile 1，不调权重。
+结果落在 `_G0_acceptance/a3_runs/`，报告为 `A3_BEHAVIOR_REPORT.md`。

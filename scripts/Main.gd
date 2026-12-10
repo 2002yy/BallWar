@@ -172,6 +172,11 @@ var game_elapsed_time: float = 0.0
 var match_tick: int = 0
 # G5-A2: last decision round, for logs and tests. No node references.
 var last_ai_round: Dictionary = {}
+# G5-A3 experiment timing, in microseconds. Presentation only; never saved.
+var last_ai_plan_us: int = 0
+var last_ai_commit_us: int = 0
+var last_site_query_us: int = 0
+var last_blast_query_us: int = 0
 var is_game_over: bool = false
 # G4-B telemetry only; never saved and never part of the simulation hash.
 var reserve_diverted_total: int = 0
@@ -1133,7 +1138,7 @@ func _install_lab_route_switchers() -> void:
 		card.add_child(switcher)
 		switcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		switcher.tooltip_text = "切换下一批火力的发射位置；当前弹幕继续发射"
-		switcher.pressed.connect(_switch_next_turret.bind(faction_id))
+		switcher.pressed.connect(_switch_next_turret.bind(faction_id, int(FactionAIState.Controller.HUMAN)))
 		_refresh_lab_route(faction_id)
 
 
@@ -1144,7 +1149,9 @@ func _next_lab_turret(faction_id: int) -> Turret:
 	return runtime.turret_roster.next_live_turret(faction_id, runtime.last_dispatched_turret.get(faction_id, 0))
 
 
-func _switch_next_turret(faction_id: int) -> void:
+func _switch_next_turret(faction_id: int, actor: int = 0) -> void:
+	if not _actor_allowed(faction_id, actor):
+		return
 	if not runtime.multi_turret_lab or is_game_over or is_simulation_frozen():
 		return
 	var targets: Array[int] = runtime.turret_roster.live_ids(faction_id)
@@ -1723,7 +1730,9 @@ func _find_default_construction_cell(faction_id: int) -> Vector2i:
 	return best
 
 
-func _begin_construction_placement(faction_id: int) -> void:
+func _begin_construction_placement(faction_id: int, actor: int = 0) -> void:
+	if not _actor_allowed(faction_id, actor):
+		return
 	if _construction_faction == faction_id:
 		_cancel_construction_placement()
 		return
@@ -1906,17 +1915,21 @@ func _buy_lucky_blast(faction_id: int, actor: int = 0) -> int:
 
 
 func _lucky_blast_candidates(faction_id: int) -> Array:
+	var started: int = Time.get_ticks_usec()
 	var out: Array = []
 	if runtime.battlefield == null:
+		last_blast_query_us = Time.get_ticks_usec() - started
 		return out
 	# G4-B does not combine with walls or facilities.
 	if runtime.battlefield.fortress != null or runtime.facility_lab:
+		last_blast_query_us = Time.get_ticks_usec() - started
 		return out
 	var field = runtime.battlefield
 	for x in range(field.grid_size):
 		for y in range(field.grid_size):
 			if int(field.owners[x][y]) != faction_id:
 				out.append(Vector2i(x, y))
+	last_blast_query_us = Time.get_ticks_usec() - started
 	return out
 
 
@@ -2438,7 +2451,9 @@ func query_buildable_site(faction_id: int) -> Dictionary:
 	var unknown_state: int = int(BattleTelemetry.Buildable.UNKNOWN)
 	if not _can_build_auxiliary(faction_id):
 		return {"ok": false, "state": unknown_state, "cell": Vector2i(-1, -1)}
+	var started: int = Time.get_ticks_usec()
 	var cell: Vector2i = _find_default_construction_cell(faction_id)
+	last_site_query_us = Time.get_ticks_usec() - started
 	var state: int = int(BattleTelemetry.Buildable.AVAILABLE) if cell.x >= 0 else int(BattleTelemetry.Buildable.UNAVAILABLE)
 	return {"ok": cell.x >= 0, "state": state, "cell": cell}
 
@@ -2477,7 +2492,13 @@ func _restore_battle_telemetry(data: Dictionary) -> bool:
 func set_faction_controller(faction_id: int, kind: int) -> bool:
 	if runtime.ai_state == null or faction_id < 0 or faction_id > 3:
 		return false
-	return runtime.ai_state.set_controller(faction_id, kind, match_tick)
+	if not runtime.ai_state.set_controller(faction_id, kind, match_tick):
+		return false
+	# A new owner cancels the old owner's unfinished placement preview. No
+	# balance, turret or bullet is touched.
+	if _construction_faction == faction_id:
+		_cancel_construction_placement()
+	return true
 
 
 func set_faction_personality(faction_id: int, persona: int) -> bool:
@@ -2541,6 +2562,7 @@ func _run_ai_decision_round() -> void:
 	if not _should_run_ai_decisions():
 		return
 	# One snapshot for every planner. No faction may act during this phase.
+	var plan_started: int = Time.get_ticks_usec()
 	var snapshot: BattleSnapshot = battle_snapshot()
 	var plans: Dictionary = {}
 	for faction in range(4):
@@ -2549,7 +2571,9 @@ func _run_ai_decision_round() -> void:
 		if int(runtime.ai_state.last_decision_tick[faction]) >= match_tick:
 			continue
 		plans[faction] = FactionAIPlanner.decide(snapshot, runtime.ai_state, faction, match_tick)
+	last_ai_plan_us = Time.get_ticks_usec() - plan_started
 
+	var commit_started: int = Time.get_ticks_usec()
 	var round_log: Dictionary = {"tick": match_tick, "snapshot_tick": snapshot.tick, "factions": {}}
 	for faction in range(4):
 		if not plans.has(faction):
@@ -2568,14 +2592,16 @@ func _run_ai_decision_round() -> void:
 			"best_goal": int(plan.get("best_goal", chosen_goal)),
 			"best_score": float(plan.get("best_score", 0.0)),
 			"switched": bool(plan.get("switched", false)),
+			"emergency": bool(plan.get("emergency", false)),
 			"reason": str(plan.get("reason", "")),
 			"action": int(execution.get("action", int(FactionAIState.Action.NONE))),
 			"ok": bool(execution.get("ok", false)),
 			"detail": str(execution.get("reason", "")),
 		}
+	last_ai_commit_us = Time.get_ticks_usec() - commit_started
 	last_ai_round = round_log
 	if OS.get_environment("BALLWAR_AI_TRACE") == "1":
-		print("[AI] %s" % JSON.stringify(round_log, "", true, true))
+		print("[AI] tick=%d %s" % [match_tick, JSON.stringify(round_log, "", true, true)])
 
 
 func _execute_ai_goal(faction_id: int, goal: int, snapshot: BattleSnapshot) -> Dictionary:
@@ -2590,6 +2616,8 @@ func _execute_ai_goal(faction_id: int, goal: int, snapshot: BattleSnapshot) -> D
 
 	match goal:
 		int(FactionAIState.Goal.PRODUCE):
+			if runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.SWITCH_PRODUCTION), match_tick):
+				return {"action": action, "ok": false, "reason": "backoff"}
 			if mode == int(DevelopmentState.Mode.PRODUCTION):
 				return {"action": action, "ok": true, "reason": "producing"}
 			if set_development_mode(faction_id, int(DevelopmentState.Mode.PRODUCTION), int(FactionAIState.Controller.AI)):
@@ -2599,6 +2627,9 @@ func _execute_ai_goal(faction_id: int, goal: int, snapshot: BattleSnapshot) -> D
 		int(FactionAIState.Goal.INVEST_BALL):
 			if int(data.get("control_balls", 0)) >= int(data.get("max_control_balls", FactionAIPlanner.MAX_CONTROL_BALLS)):
 				return {"action": action, "ok": false, "reason": "balls_full"}
+			if mode != int(DevelopmentState.Mode.RESERVE) \
+				and runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.SWITCH_RESERVE), match_tick):
+				return {"action": action, "ok": false, "reason": "switch_backoff"}
 			if mode != int(DevelopmentState.Mode.RESERVE):
 				if not set_development_mode(faction_id, int(DevelopmentState.Mode.RESERVE), int(FactionAIState.Controller.AI)):
 					return _ai_failure(faction_id, int(FactionAIState.Action.SWITCH_RESERVE), "switch_failed")
@@ -2606,11 +2637,16 @@ func _execute_ai_goal(faction_id: int, goal: int, snapshot: BattleSnapshot) -> D
 				action = int(FactionAIState.Action.SWITCH_RESERVE)
 			if development.reserve_balance(faction_id) < int(data.get("add_ball_price", 0)):
 				return {"action": action, "ok": true, "reason": "accumulating"}
+			if runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.BUY_BALL), match_tick):
+				return {"action": action, "ok": false, "reason": "buy_backoff"}
 			if _buy_add_ball(faction_id, int(FactionAIState.Controller.AI)):
 				return {"action": int(FactionAIState.Action.BUY_BALL), "ok": true, "reason": "bought"}
 			return _ai_failure(faction_id, int(FactionAIState.Action.BUY_BALL), _reserve_add_ball_block(faction_id))
 
 		int(FactionAIState.Goal.USE_BLAST):
+			if mode != int(DevelopmentState.Mode.RESERVE) \
+				and runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.SWITCH_RESERVE), match_tick):
+				return {"action": action, "ok": false, "reason": "switch_backoff"}
 			if mode != int(DevelopmentState.Mode.RESERVE):
 				if not set_development_mode(faction_id, int(DevelopmentState.Mode.RESERVE), int(FactionAIState.Controller.AI)):
 					return _ai_failure(faction_id, int(FactionAIState.Action.SWITCH_RESERVE), "switch_failed")
@@ -2618,6 +2654,8 @@ func _execute_ai_goal(faction_id: int, goal: int, snapshot: BattleSnapshot) -> D
 				action = int(FactionAIState.Action.SWITCH_RESERVE)
 			if development.reserve_balance(faction_id) < int(data.get("lucky_blast_price", 0)):
 				return {"action": action, "ok": true, "reason": "accumulating"}
+			if runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.BUY_BLAST), match_tick):
+				return {"action": action, "ok": false, "reason": "buy_backoff"}
 			if _buy_lucky_blast(faction_id, int(FactionAIState.Controller.AI)) > 0:
 				return {"action": int(FactionAIState.Action.BUY_BLAST), "ok": true, "reason": "bought"}
 			return _ai_failure(faction_id, int(FactionAIState.Action.BUY_BLAST), _reserve_blast_block(faction_id))
@@ -2625,6 +2663,9 @@ func _execute_ai_goal(faction_id: int, goal: int, snapshot: BattleSnapshot) -> D
 		int(FactionAIState.Goal.BUILD_AUXILIARY):
 			if development.is_built(faction_id):
 				return {"action": action, "ok": false, "reason": "already_built"}
+			if mode != int(DevelopmentState.Mode.CONSTRUCTION) \
+				and runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.SWITCH_CONSTRUCTION), match_tick):
+				return {"action": action, "ok": false, "reason": "switch_backoff"}
 			if mode != int(DevelopmentState.Mode.CONSTRUCTION):
 				if not set_development_mode(faction_id, int(DevelopmentState.Mode.CONSTRUCTION), int(FactionAIState.Controller.AI)):
 					return _ai_failure(faction_id, int(FactionAIState.Action.SWITCH_CONSTRUCTION), "switch_failed")
@@ -2632,6 +2673,8 @@ func _execute_ai_goal(faction_id: int, goal: int, snapshot: BattleSnapshot) -> D
 				action = int(FactionAIState.Action.SWITCH_CONSTRUCTION)
 			if development.material_balance(faction_id) < ConstructionState.COST:
 				return {"action": action, "ok": true, "reason": "accumulating"}
+			if runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.BUILD_AUXILIARY), match_tick):
+				return {"action": action, "ok": false, "reason": "build_backoff"}
 			var query: Dictionary = query_buildable_site(faction_id)
 			if not bool(query.get("ok", false)):
 				return _ai_failure(faction_id, int(FactionAIState.Action.BUILD_AUXILIARY), "no_site")

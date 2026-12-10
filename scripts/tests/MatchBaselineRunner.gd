@@ -334,6 +334,22 @@ func _write_audio_report() -> void:
 
 
 func _start_probe_match() -> void:
+	if _env_int("BALLWAR_AI_LAB", 0) == 1:
+		var personas: Array = [0, 1, 2, 3]
+		var raw_personas: String = _env_string("BALLWAR_AI_PERSONALITIES", "")
+		if raw_personas.strip_edges() != "":
+			personas = []
+			for part in raw_personas.split(",", false):
+				var text: String = part.strip_edges()
+				if text.is_valid_int():
+					personas.append(int(text))
+		if personas.size() != 4:
+			printerr("[Probe] BALLWAR_AI_PERSONALITIES must list four personalities")
+			return
+		if not _main.start_ai_lab(GRID_SIZE, [2, 2, 2, 2], personas):
+			printerr("[Probe] AI lab failed to start")
+			return
+		return
 	if _env_int("BALLWAR_DEVELOPMENT_LAB", 0) == 1:
 		var price_mode: String = _env_string("BALLWAR_DEV_PRICE_MODE", "default").strip_edges().to_lower()
 		var add_price: int = 80 if price_mode == "e2" else 50
@@ -1435,7 +1451,7 @@ func _assert_config() -> bool:
 		if not bool(_main.runtime.reserve_lab) or _main.runtime.reserve_economy == null:
 			failures.append("reserve economy missing")
 	var construction_lab: bool = _env_int("BALLWAR_CONSTRUCTION_LAB", 0) == 1
-	var development_lab: bool = _env_int("BALLWAR_DEVELOPMENT_LAB", 0) == 1
+	var development_lab: bool = _env_int("BALLWAR_DEVELOPMENT_LAB", 0) == 1 or _env_int("BALLWAR_AI_LAB", 0) == 1
 	if development_lab:
 		if not bool(_main.runtime.development_lab) or _main.runtime.development == null:
 			failures.append("development account missing")

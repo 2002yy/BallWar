@@ -25,13 +25,19 @@ func _run() -> void:
 	_test_planner_goals(t)
 	_test_planner_hold_and_emergency(t)
 	_test_personalities(t)
+	_test_profile_scores(t)
 	_test_state_validation(t)
 	await _test_accumulate_and_buy(t)
 	await _test_exclusions(t)
 	await _test_failure_backoff(t)
 	await _test_control_ownership(t)
+	await _test_control_entry_points(t)
+	await _test_panel_status(t)
+	await _test_backoff_execution(t)
+	await _test_save_contract(t)
 	await _test_shared_snapshot(t)
 	await _test_pause_and_terminal(t)
+	await _test_decision_step_boundary(t)
 	await _test_save_restore(t)
 	await _test_performance(t)
 	await _dispose_async(_main)
@@ -258,6 +264,21 @@ func _test_planner_hold_and_emergency(t: TestAssert) -> void:
 	t.that(bool(emergency.get("switched", false)), "G5A2 emergency switch bypasses the hold time")
 
 
+func _test_profile_scores(t: TestAssert) -> void:
+	# Frozen profile 1 reference point: full health, one ball, zero resources,
+	# equal territory, no pressure, usable history.
+	var snapshot: BattleSnapshot = _snapshot({"control_balls": 1, "territory_cells": 120}, 2)
+	for personality in range(4):
+		var state: FactionAIState = _state_for(personality)
+		var scores: Dictionary = {}
+		for goal in range(4):
+			var entry: Dictionary = FactionAIPlanner.score_goal(snapshot, state, 0, goal, 120)
+			var value: float = float(entry.get("score", 0.0)) if bool(entry.get("ok", false)) else 0.0
+			scores[FactionAIPlanner.goal_name(goal)] = snappedf(value, 0.001)
+			t.that(value >= 0.0 and is_finite(value), "G5A2 profile score is finite and non-negative")
+		print("[Profile] personality=%d scores=%s" % [personality, JSON.stringify(scores, "", true, true)])
+
+
 func _test_personalities(t: TestAssert) -> void:
 	var shared: BattleSnapshot = _snapshot({
 		"health_total": 336,
@@ -469,6 +490,188 @@ func _test_control_ownership(t: TestAssert) -> void:
 	t.that(not _main._buy_add_ball(0, int(FactionAIState.Controller.AI)), "G5A2 AI cannot seize a scripted faction")
 	var switch_export: Dictionary = _main.runtime.ai_state.export_state()
 	t.that(bool(FactionAIState.validate_state(switch_export, _main.match_tick).get("ok", false)), "G5A2 post-switch state still validates")
+
+
+func _test_control_entry_points(t: TestAssert) -> void:
+	await _start_dev(t)
+	t.that(_main.runtime.development.import_state({
+		"modes": [int(DevelopmentState.Mode.CONSTRUCTION), 0, 0, 0],
+		"reserve_balances": [0, 0, 0, 0],
+		"material_balances": [50, 0, 0, 0],
+		"auxiliary_ids": [0, 0, 0, 0],
+		"blast_state": "12345",
+		"add_ball_price": 80,
+		"lucky_blast_price": 70,
+	}), "G5A2 entry fixture imports construction")
+	_main._apply_development_derived(0)
+	t.that(_main._try_build_auxiliary(0, _main._find_default_construction_cell(0)), "G5A2 entry fixture builds an auxiliary")
+	var before_switch: int = int(_main.runtime.selected_next_turret.get(0, 0))
+	t.that(_main.set_faction_controller(0, int(FactionAIState.Controller.AI)), "G5A2 entry fixture sets AI")
+	_main._switch_next_turret(0, int(FactionAIState.Controller.HUMAN))
+	t.eq(int(_main.runtime.selected_next_turret.get(0, 0)), before_switch, "G5A2 human HUD cannot switch an AI faction's next turret")
+	_main._switch_next_turret(0, int(FactionAIState.Controller.AI))
+	t.neq(int(_main.runtime.selected_next_turret.get(0, 0)), before_switch, "G5A2 AI can switch its own next turret")
+
+	t.that(_main.runtime.development.import_state({
+		"modes": [0, int(DevelopmentState.Mode.CONSTRUCTION), 0, 0],
+		"reserve_balances": [0, 0, 0, 0],
+		"material_balances": [0, 50, 0, 0],
+		"auxiliary_ids": [5, 0, 0, 0],
+		"blast_state": "12345",
+		"add_ball_price": 80,
+		"lucky_blast_price": 70,
+	}), "G5A2 entry fixture imports a second builder")
+	for faction in range(4):
+		_main._apply_development_derived(faction)
+	t.that(_main.set_faction_controller(1, int(FactionAIState.Controller.AI)), "G5A2 second builder is AI")
+	_main._begin_construction_placement(1, int(FactionAIState.Controller.HUMAN))
+	t.eq(_main._construction_faction, -1, "G5A2 human HUD cannot open an AI construction preview")
+	t.that(_main.set_faction_controller(1, int(FactionAIState.Controller.HUMAN)), "G5A2 second builder becomes human")
+	_main._begin_construction_placement(1, int(FactionAIState.Controller.HUMAN))
+	t.eq(_main._construction_faction, 1, "G5A2 human can open its own preview")
+	t.that(_main.set_faction_controller(1, int(FactionAIState.Controller.AI)), "G5A2 second builder returns to AI")
+	t.eq(_main._construction_faction, -1, "G5A2 control switch cancels the preview")
+
+	t.that(_main.runtime.development.import_state({
+		"modes": [0, int(DevelopmentState.Mode.RESERVE), 0, 0],
+		"reserve_balances": [0, 80, 0, 0],
+		"material_balances": [0, 0, 0, 0],
+		"auxiliary_ids": [5, 0, 0, 0],
+		"blast_state": "12345",
+		"add_ball_price": 80,
+		"lucky_blast_price": 70,
+	}), "G5A2 HUD fixture imports a funded reserve")
+	for faction in range(4):
+		_main._apply_development_derived(faction)
+	var balls_before: int = _main.runtime.chambers[1].balls.size()
+	_main._add_ball_to_chamber(1)
+	t.eq(_main.runtime.chambers[1].balls.size(), balls_before, "G5A2 HUD add-ball cannot buy for an AI faction")
+
+
+func _test_panel_status(t: TestAssert) -> void:
+	await _start_dev(t)
+	_set_ai(0, int(FactionAIState.Personality.ECONOMY))
+	var round_data: Dictionary = await _wait_ai_round()
+	t.that(not round_data.is_empty(), "G5A2 panel fixture decided")
+	await create_timer(0.35).timeout
+	var panel = _main.game_layer.get_node_or_null("DevelopmentLabPanel")
+	t.that(panel != null, "G5A2 development panel exists")
+	if panel == null:
+		return
+	var labels: Array = panel._info_labels
+	t.eq(labels.size(), 4, "G5A2 panel shows four factions")
+	t.that(str(labels[0].text).find("AI·") >= 0, "G5A2 panel shows the AI goal")
+	t.that(str(labels[1].text).find("手动") >= 0, "G5A2 panel marks script factions as manual")
+	var mode_button = panel._mode_buttons[0][1]
+	t.that(bool(mode_button.disabled), "G5A2 AI mode buttons are disabled")
+	var ball_button = panel._ball_buttons[0]
+	t.that(bool(ball_button.disabled), "G5A2 AI purchase buttons are disabled")
+
+
+func _test_backoff_execution(t: TestAssert) -> void:
+	await _start_dev(t)
+	t.that(_import(int(DevelopmentState.Mode.RESERVE), 80, 0), "G5A2 backoff fixture imports")
+	t.that(_main.set_development_mode(0, int(DevelopmentState.Mode.PRODUCTION), int(FactionAIState.Controller.SCRIPT)), "G5A2 backoff fixture returns to production")
+	_set_ai(0, int(FactionAIState.Personality.ECONOMY))
+	_main.runtime.ai_state.note_failure(
+		0, int(FactionAIState.Action.SWITCH_RESERVE), _main.match_tick + FactionAIPlanner.FAILURE_BACKOFF_TICKS
+	)
+	var retry_tick: int = int(_main.runtime.ai_state.retry_after_tick[0])
+	var round_data: Dictionary = await _wait_ai_round()
+	var entry: Dictionary = _round_entry(round_data, 0)
+	t.neq(int(entry.get("goal", -1)), int(FactionAIState.Goal.INVEST_BALL), "G5A2 switch backoff excludes investment")
+	t.eq(int(_main.runtime.development.mode(0)), int(DevelopmentState.Mode.PRODUCTION), "G5A2 switch backoff blocks the mode change")
+	t.eq(_main.runtime.chambers[0].balls.size(), 1, "G5A2 switch backoff blocks the purchase")
+
+	# A shorter failure must not erase the active longer backoff.
+	_main.runtime.ai_state.note_failure(
+		0, int(FactionAIState.Action.BUY_BALL), _main.match_tick + 300
+	)
+	t.eq(int(_main.runtime.ai_state.last_failed_action[0]), int(FactionAIState.Action.SWITCH_RESERVE), "G5A2 shorter failure does not replace the active lock")
+	t.eq(int(_main.runtime.ai_state.retry_after_tick[0]), retry_tick, "G5A2 shorter failure does not shorten the retry tick")
+
+
+func _test_save_contract(t: TestAssert) -> void:
+	await _start_dev(t)
+	t.that(_import(int(DevelopmentState.Mode.RESERVE), 0, 0), "G5A2 contract fixture imports")
+	_set_ai(0, int(FactionAIState.Personality.ECONOMY))
+	var round_data: Dictionary = await _wait_ai_round()
+	t.that(not round_data.is_empty(), "G5A2 contract fixture decided")
+	t.that(bool(_main._save_game_progress().get("ok", false)), "G5A2 contract fixture saves")
+	var read_result: Dictionary = SaveFlowController._read_save_dictionary(_main._get_save_path(7))
+	var payload: Dictionary = read_result.get("data", {}) if read_result is Dictionary else {}
+	t.that(bool(SaveGameCodec.validate_ai_state_block(payload).get("ok", false)), "G5A2 AI contract accepts a development save")
+
+	var no_dev: Dictionary = payload.duplicate(true)
+	no_dev["economy_mode"] = "classic"
+	no_dev.erase("development_state")
+	t.that(not bool(SaveGameCodec.validate_ai_state_block(no_dev).get("ok", true)), "G5A2 active AI requires the development economy")
+	var no_tel: Dictionary = payload.duplicate(true)
+	no_tel.erase("battle_telemetry")
+	no_tel.erase("match_tick")
+	t.that(not bool(SaveGameCodec.validate_ai_state_block(no_tel).get("ok", true)), "G5A2 active AI requires observation state")
+	var no_samples: Dictionary = payload.duplicate(true)
+	no_samples["battle_telemetry"]["samples"] = []
+	no_samples["battle_telemetry"]["last_sampled_tick"] = -1
+	no_samples["battle_telemetry"]["history_floor_tick"] = int(no_samples["match_tick"])
+	t.that(not bool(SaveGameCodec.validate_ai_state_block(no_samples).get("ok", true)), "G5A2 a decided AI requires observed history")
+	var far_retry: Dictionary = payload.duplicate(true)
+	far_retry["ai_state"]["retry_after_tick"][0] = int(far_retry["match_tick"]) + FactionAIPlanner.FAILURE_BACKOFF_TICKS + 1
+	t.that(not bool(SaveGameCodec.validate_ai_state_block(far_retry).get("ok", true)), "G5A2 rejects a retry beyond the backoff bound")
+	var legacy: Dictionary = payload.duplicate(true)
+	legacy.erase("ai_state")
+	t.that(bool(SaveGameCodec.validate_ai_state_block(legacy).get("ok", false)), "G5A2 legacy saves without ai_state still validate")
+
+
+func _test_decision_step_boundary(t: TestAssert) -> void:
+	await _start_dev(t)
+	t.that(_import(int(DevelopmentState.Mode.RESERVE), 0, 0), "G5A2 step fixture imports")
+	_set_ai(0, int(FactionAIState.Personality.ECONOMY))
+	var target: int = ((_main.match_tick / FactionAIPlanner.DECISION_INTERVAL_TICKS) + 1) * FactionAIPlanner.DECISION_INTERVAL_TICKS
+	var guard: int = 0
+	while _main.match_tick < target - 1 and guard < 200:
+		guard += 1
+		await process_frame
+	paused = true
+	var stepper := MatchClock.new(self)
+	var stepped: int = 0
+	while _main.match_tick < target and stepped < 120:
+		var before: int = _main.match_tick
+		stepper.request_step()
+		var inner: int = 0
+		while inner < 80 and (_main.match_tick < before + 1 or not paused):
+			inner += 1
+			await process_frame
+		if inner >= 80:
+			break
+		stepped += 1
+	t.eq(_main.match_tick, target, "G5A2 single step reaches the decision boundary")
+	t.eq(int(_main.last_ai_round.get("tick", -1)), -1, "G5A2 a paused boundary does not decide")
+	t.eq(int(_main.runtime.ai_state.last_decision_tick[0]), -1, "G5A2 a paused boundary records nothing")
+
+	# The next single step runs at match_tick == target before advancing to
+	# target + 1: the decision is not lost, and it is not repeated later.
+	var before_decision: int = _main.match_tick
+	stepper.request_step()
+	var inner2: int = 0
+	while inner2 < 80 and (_main.match_tick < before_decision + 1 or not paused):
+		inner2 += 1
+		await process_frame
+	t.eq(_main.match_tick, target + 1, "G5A2 the boundary decision frame advances one tick")
+	t.eq(int(_main.last_ai_round.get("tick", -1)), target, "G5A2 the boundary decision runs exactly once")
+	t.eq(int(_main.runtime.ai_state.last_decision_tick[0]), target, "G5A2 the boundary decision is recorded at the boundary")
+
+	var before_extra: int = _main.match_tick
+	stepper.request_step()
+	var inner3: int = 0
+	while inner3 < 80 and (_main.match_tick < before_extra + 1 or not paused):
+		inner3 += 1
+		await process_frame
+	t.eq(_main.match_tick, target + 2, "G5A2 the next step advances one tick")
+	t.eq(int(_main.last_ai_round.get("tick", -1)), target, "G5A2 no duplicate round inside the same second")
+	stepper.cancel_step()
+	paused = false
+	await _flush(2)
 
 
 func _test_shared_snapshot(t: TestAssert) -> void:

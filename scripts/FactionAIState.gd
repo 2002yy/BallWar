@@ -153,8 +153,13 @@ func note_decision(faction: int, decision_tick: int) -> void:
 func note_failure(faction: int, action: int, retry_tick: int) -> void:
 	if faction < 0 or faction >= FACTION_COUNT:
 		return
+	# One failure slot: never shorten an active backoff by overwriting it with a
+	# later, smaller retry. A failure that extends the wait replaces the slot.
+	var bounded: int = maxi(0, retry_tick)
+	if int(retry_after_tick[faction]) > bounded:
+		return
 	last_failed_action[faction] = action
-	retry_after_tick[faction] = maxi(0, retry_tick)
+	retry_after_tick[faction] = bounded
 
 
 func clear_failure(faction: int) -> void:

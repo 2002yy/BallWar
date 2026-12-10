@@ -145,6 +145,9 @@ static func score_goal(
 				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "balls_full"}
 			if add_price <= 0 or add_price > BALANCE_CAPACITY:
 				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "price_invalid"}
+			if int(data.get("mode", -1)) != int(DevelopmentState.Mode.RESERVE) \
+				and state.failure_blocks(faction, int(FactionAIState.Action.SWITCH_RESERVE), current_tick):
+				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "switch_backoff"}
 			if state.failure_blocks(faction, int(FactionAIState.Action.BUY_BALL), current_tick):
 				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "retry_backoff"}
 			value = _ball_value(balls) * clampf(1.0 - 0.5 * pressure, 0.1, 1.0)
@@ -153,6 +156,9 @@ static func score_goal(
 		int(FactionAIState.Goal.USE_BLAST):
 			if blast_price <= 0 or blast_price > BALANCE_CAPACITY:
 				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "price_invalid"}
+			if int(data.get("mode", -1)) != int(DevelopmentState.Mode.RESERVE) \
+				and state.failure_blocks(faction, int(FactionAIState.Action.SWITCH_RESERVE), current_tick):
+				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "switch_backoff"}
 			if state.failure_blocks(faction, int(FactionAIState.Action.BUY_BLAST), current_tick):
 				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "retry_backoff"}
 			if _enemy_territory_max(snapshot, faction) <= 0:
@@ -165,6 +171,9 @@ static func score_goal(
 		int(FactionAIState.Goal.BUILD_AUXILIARY):
 			if aux_id != 0:
 				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "already_built"}
+			if int(data.get("mode", -1)) != int(DevelopmentState.Mode.CONSTRUCTION) \
+				and state.failure_blocks(faction, int(FactionAIState.Action.SWITCH_CONSTRUCTION), current_tick):
+				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "switch_backoff"}
 			if state.failure_blocks(faction, int(FactionAIState.Action.BUILD_AUXILIARY), current_tick):
 				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "retry_backoff"}
 			value = clampf(0.5 + 0.7 * (1.0 - health_ratio) + (0.25 if live_turrets == 1 else 0.0), 0.3, 1.5)
@@ -248,6 +257,7 @@ static func decide(
 	var had_decision: bool = last_decision >= 0 and last_decision >= int(state.goal_started_tick[faction])
 	var chosen: int = current_goal
 	var switched: bool = false
+	var emergency_used: bool = false
 	if not scores.has(current_goal):
 		chosen = best_goal
 		switched = chosen != current_goal
@@ -263,6 +273,7 @@ static func decide(
 			# even if the utility model still ranks the current investment high.
 			chosen = best_goal if best_goal == int(FactionAIState.Goal.BUILD_AUXILIARY) else int(FactionAIState.Goal.PRODUCE)
 			switched = chosen != current_goal
+			emergency_used = true
 		elif best_goal != current_goal:
 			var allowed: bool = hold_elapsed >= MIN_GOAL_HOLD_TICKS \
 				and best_score > current_score * SWITCH_THRESHOLD
@@ -282,6 +293,7 @@ static func decide(
 		"best_score": best_score,
 		"current_goal": current_goal,
 		"switched": switched,
+		"emergency": emergency_used,
 		"reason": reason,
 		"scores": scores,
 	}

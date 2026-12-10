@@ -936,9 +936,33 @@ static func validate_ai_state_block(clean: Dictionary) -> Dictionary:
 	var max_tick: int = -1
 	if clean.has("match_tick") and clean.get("match_tick") is int:
 		max_tick = int(clean.get("match_tick"))
-	var check: Dictionary = FactionAIState.validate_state(clean.get("ai_state"), max_tick)
+	var block = clean.get("ai_state")
+	var check: Dictionary = FactionAIState.validate_state(block, max_tick)
 	if not bool(check.get("ok", false)):
 		return {"ok": false, "error": str(check.get("error", "ai_state"))}
+	var state: Dictionary = block
+	var any_ai: bool = false
+	var last_decided: bool = false
+	for faction in range(4):
+		if int(state["controller_kind"][faction]) == int(FactionAIState.Controller.AI):
+			any_ai = true
+		if int(state["last_decision_tick"][faction]) >= 0:
+			last_decided = true
+	if any_ai:
+		# Active AI needs the combined economy and the observation window it
+		# decides from; a classic save with an AI controller is a contradiction.
+		if str(clean.get("economy_mode", "")) != "development" or not clean.has("development_state"):
+			return {"ok": false, "error": "active AI without development economy"}
+		if not clean.has("battle_telemetry") or not clean.has("match_tick"):
+			return {"ok": false, "error": "active AI without observation state"}
+		if last_decided:
+			var samples = (clean["battle_telemetry"] as Dictionary).get("samples", [])
+			if not samples is Array or (samples as Array).is_empty():
+				return {"ok": false, "error": "active AI without observed history"}
+		if max_tick >= 0:
+			for faction in range(4):
+				if int(state["retry_after_tick"][faction]) > max_tick + FactionAIPlanner.FAILURE_BACKOFF_TICKS:
+					return {"ok": false, "error": "ai_state retry beyond the backoff bound"}
 	return {"ok": true}
 
 
