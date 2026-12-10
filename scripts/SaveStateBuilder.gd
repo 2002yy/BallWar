@@ -167,6 +167,9 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 	var battle_telemetry = extra_state.get("battle_telemetry", null)
 	if battle_telemetry != null and battle_telemetry.has_method("export_state"):
 		core_payload["battle_telemetry"] = battle_telemetry.export_state()
+	var ai_state = extra_state.get("ai_state", null)
+	if ai_state != null and ai_state.has_method("export_state"):
+		core_payload["ai_state"] = ai_state.export_state()
 	var reserve_lab: bool = bool(extra_state.get("reserve_lab", false))
 	var economy = extra_state.get("reserve_economy", null)
 	if reserve_lab and economy != null and not development_lab:

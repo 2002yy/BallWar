@@ -146,6 +146,8 @@ const MENU_PREF_PATH: String = "user://menu_preferences.json"
 const GameRuntimeContextScript = preload("res://scripts/GameRuntimeContext.gd")
 const BattleTelemetryScript = preload("res://scripts/BattleTelemetry.gd")
 const BattleSnapshotScript = preload("res://scripts/BattleSnapshot.gd")
+const FactionAIStateScript = preload("res://scripts/FactionAIState.gd")
+const FactionAIPlannerScript = preload("res://scripts/FactionAIPlanner.gd")
 const BulletRestoreQueueScript = preload("res://scripts/BulletRestoreQueue.gd")
 const StartMenuScene = preload("res://scenes/ui/StartMenu.tscn")
 const GameHUDScene = preload("res://scenes/ui/GameHUD.tscn")
@@ -168,6 +170,8 @@ var game_elapsed_time: float = 0.0
 # G5-A1 authority tick: one unit per completed normal simulation step. It is
 # independent of the debug speed panel, wall clock, FPS and render frames.
 var match_tick: int = 0
+# G5-A2: last decision round, for logs and tests. No node references.
+var last_ai_round: Dictionary = {}
 var is_game_over: bool = false
 # G4-B telemetry only; never saved and never part of the simulation hash.
 var reserve_diverted_total: int = 0
@@ -323,6 +327,7 @@ func _physics_process(_delta: float) -> void:
 	# is processed before its children, so at this point the world is exactly the
 	# state produced by `match_tick` steps. See _observe_battle_tick().
 	_observe_battle_tick()
+	_run_ai_decision_round()
 	if dev_speed != null:
 		dev_speed.before_simulation_step()
 	if _restore_barrier_active:
@@ -526,6 +531,13 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 	# Main; telemetry only records what that tick has already produced.
 	runtime.telemetry = BattleTelemetryScript.new()
 	runtime.telemetry.begin_match()
+	# G5-A2: every new match starts on the historical SCRIPT controller. AI is
+	# opt-in (lab/tests today, command mode later), so existing saves and play
+	# keep their old behaviour.
+	runtime.ai_state = FactionAIStateScript.new()
+	runtime.ai_state.begin_match()
+	match_tick = 0
+	last_ai_round = {}
 
 	game_layer = Node2D.new()
 	game_layer.name = "GameLayer"
@@ -1038,10 +1050,13 @@ func _apply_development_derived(faction_id: int) -> void:
 	)
 
 
-func set_development_mode(faction_id: int, target: int) -> bool:
+func set_development_mode(faction_id: int, target: int, actor: int = 0) -> bool:
+	# actor: 0 = SCRIPT/manual (historical path), 1 = HUMAN, 2 = AI.
 	if not _development_active():
 		return false
 	if faction_id < 0 or faction_id > 3:
+		return false
+	if not _actor_allowed(faction_id, actor):
 		return false
 	if target < int(DevelopmentState.Mode.PRODUCTION) or target > int(DevelopmentState.Mode.CONSTRUCTION):
 		return false
@@ -1258,7 +1273,7 @@ func _add_ball_to_chamber(faction_id: int) -> void:
 		# RESERVE the same HUD button is the paid purchase and must go through the
 		# shared eligibility + debit path; production/construction reject it.
 		if runtime.development.mode(faction_id) == int(DevelopmentState.Mode.RESERVE):
-			_buy_add_ball(faction_id)
+			_buy_add_ball(faction_id, int(FactionAIState.Controller.HUMAN))
 		return
 	if runtime.construction_lab:
 		# Construction uses its own debug panel; never reuse the free add-ball
@@ -1267,7 +1282,7 @@ func _add_ball_to_chamber(faction_id: int) -> void:
 	if runtime.reserve_lab:
 		# The free entry is closed in the reserve experiment; the same button
 		# becomes the paid purchase.
-		_buy_add_ball(faction_id)
+		_buy_add_ball(faction_id, int(FactionAIState.Controller.HUMAN))
 		return
 	if not runtime.chambers.has(faction_id):
 		return
@@ -1753,11 +1768,13 @@ func _construction_cell_at(viewport_position: Vector2) -> Vector2i:
 
 func _confirm_construction_placement(cell: Vector2i) -> void:
 	_update_construction_preview(cell)
-	if _try_build_auxiliary(_construction_faction, cell):
+	if _try_build_auxiliary(_construction_faction, cell, int(FactionAIState.Controller.HUMAN)):
 		_cancel_construction_placement()
 
 
-func _try_build_auxiliary(faction_id: int, cell: Vector2i) -> bool:
+func _try_build_auxiliary(faction_id: int, cell: Vector2i, actor: int = 0) -> bool:
+	if not _actor_allowed(faction_id, actor):
+		return false
 	if not _can_build_auxiliary(faction_id):
 		return false
 	if not _construction_site_issue(faction_id, cell).is_empty():
@@ -1835,7 +1852,9 @@ func _abort_construction_internal_error(message: String) -> void:
 	_stop_all_actions_for_game_over()
 
 
-func _buy_add_ball(faction_id: int) -> bool:
+func _buy_add_ball(faction_id: int, actor: int = 0) -> bool:
+	if not _actor_allowed(faction_id, actor):
+		return false
 	var economy: ReserveEconomy = _active_reserve_economy()
 	if economy == null or not runtime.chambers.has(faction_id):
 		return false
@@ -1858,7 +1877,9 @@ func _buy_add_ball(faction_id: int) -> bool:
 	return bought
 
 
-func _buy_lucky_blast(faction_id: int) -> int:
+func _buy_lucky_blast(faction_id: int, actor: int = 0) -> int:
+	if not _actor_allowed(faction_id, actor):
+		return 0
 	var economy: ReserveEconomy = _active_reserve_economy()
 	if economy == null or runtime.turret_roster == null:
 		return 0
@@ -2404,7 +2425,9 @@ func battle_snapshot() -> BattleSnapshot:
 		runtime.turret_roster,
 		runtime.development,
 		runtime.telemetry,
-		is_game_over
+		is_game_over,
+		runtime.selected_next_turret,
+		runtime.last_dispatched_turret
 	)
 
 
@@ -2445,6 +2468,204 @@ func _restore_battle_telemetry(data: Dictionary) -> bool:
 	runtime.telemetry = fresh
 	match_tick = derived_tick
 	return true
+
+# --- G5-A2 target-driven AI ---------------------------------------------------
+# Planning is read-only. All world changes go through the same economy/build
+# transactions the player uses, and each faction commits at most one paid action
+# per decision round.
+
+func set_faction_controller(faction_id: int, kind: int) -> bool:
+	if runtime.ai_state == null or faction_id < 0 or faction_id > 3:
+		return false
+	return runtime.ai_state.set_controller(faction_id, kind, match_tick)
+
+
+func set_faction_personality(faction_id: int, persona: int) -> bool:
+	if runtime.ai_state == null or faction_id < 0 or faction_id > 3:
+		return false
+	return runtime.ai_state.set_personality(faction_id, persona)
+
+
+# Debug entry: a development match driven by four AI factions. Ordinary menu and
+# continue paths never call this; controllers stay SCRIPT unless explicit.
+func start_ai_lab(
+	grid_size: int,
+	controllers: Array = [2, 2, 2, 2],
+	personalities: Array = [0, 1, 2, 3]
+) -> bool:
+	if not OS.is_debug_build() or not grid_size in [20, 30, 40, 50, 60]:
+		return false
+	if controllers.size() != 4 or personalities.size() != 4:
+		return false
+	if not start_development_lab(grid_size):
+		return false
+	for faction in range(4):
+		if not set_faction_controller(faction, int(controllers[faction])):
+			return false
+		if not set_faction_personality(faction, int(personalities[faction])):
+			return false
+	return true
+
+
+func _actor_allowed(faction_id: int, actor: int) -> bool:
+	if runtime.ai_state == null:
+		return actor == int(FactionAIState.Controller.SCRIPT)
+	if faction_id < 0 or faction_id > 3:
+		return false
+	var owner: int = int(runtime.ai_state.controller_kind[faction_id])
+	if owner == int(FactionAIState.Controller.AI):
+		return actor == int(FactionAIState.Controller.AI)
+	if owner == int(FactionAIState.Controller.HUMAN):
+		return actor == int(FactionAIState.Controller.HUMAN)
+	# SCRIPT keeps the historical manual path: tests and human UI both work, but
+	# an AI may never seize a scripted faction.
+	return actor != int(FactionAIState.Controller.AI)
+
+
+func _should_run_ai_decisions() -> bool:
+	if runtime.ai_state == null or runtime.development == null or runtime.telemetry == null:
+		return false
+	if not runtime.development_lab:
+		return false
+	if _restore_barrier_active or is_game_over or get_tree().paused:
+		return false
+	if match_tick <= 0 or match_tick % FactionAIPlanner.DECISION_INTERVAL_TICKS != 0:
+		return false
+	for faction in range(4):
+		if runtime.ai_state.is_ai(faction) and int(runtime.ai_state.last_decision_tick[faction]) < match_tick:
+			return true
+	return false
+
+
+func _run_ai_decision_round() -> void:
+	if not _should_run_ai_decisions():
+		return
+	# One snapshot for every planner. No faction may act during this phase.
+	var snapshot: BattleSnapshot = battle_snapshot()
+	var plans: Dictionary = {}
+	for faction in range(4):
+		if not runtime.ai_state.is_ai(faction):
+			continue
+		if int(runtime.ai_state.last_decision_tick[faction]) >= match_tick:
+			continue
+		plans[faction] = FactionAIPlanner.decide(snapshot, runtime.ai_state, faction, match_tick)
+
+	var round_log: Dictionary = {"tick": match_tick, "snapshot_tick": snapshot.tick, "factions": {}}
+	for faction in range(4):
+		if not plans.has(faction):
+			continue
+		var plan: Dictionary = plans[faction]
+		var chosen_goal: int = int(plan.get("goal", int(FactionAIState.Goal.PRODUCE)))
+		runtime.ai_state.note_decision(faction, match_tick)
+		if chosen_goal != int(runtime.ai_state.goal[faction]):
+			runtime.ai_state.goal[faction] = chosen_goal
+			runtime.ai_state.goal_started_tick[faction] = match_tick
+		var execution: Dictionary = _execute_ai_goal(faction, chosen_goal, snapshot)
+		round_log["factions"][faction] = {
+			"goal": chosen_goal,
+			"goal_name": FactionAIPlanner.goal_name(chosen_goal),
+			"score": float(plan.get("score", 0.0)),
+			"best_goal": int(plan.get("best_goal", chosen_goal)),
+			"best_score": float(plan.get("best_score", 0.0)),
+			"switched": bool(plan.get("switched", false)),
+			"reason": str(plan.get("reason", "")),
+			"action": int(execution.get("action", int(FactionAIState.Action.NONE))),
+			"ok": bool(execution.get("ok", false)),
+			"detail": str(execution.get("reason", "")),
+		}
+	last_ai_round = round_log
+	if OS.get_environment("BALLWAR_AI_TRACE") == "1":
+		print("[AI] %s" % JSON.stringify(round_log, "", true, true))
+
+
+func _execute_ai_goal(faction_id: int, goal: int, snapshot: BattleSnapshot) -> Dictionary:
+	var data: Dictionary = snapshot.faction(faction_id)
+	if not bool(data.get("alive", false)):
+		return {"action": int(FactionAIState.Action.NONE), "ok": false, "reason": "eliminated"}
+	var development: DevelopmentState = runtime.development
+	if development == null:
+		return {"action": int(FactionAIState.Action.NONE), "ok": false, "reason": "no_economy"}
+	var mode: int = int(development.mode(faction_id))
+	var action: int = int(FactionAIState.Action.NONE)
+
+	match goal:
+		int(FactionAIState.Goal.PRODUCE):
+			if mode == int(DevelopmentState.Mode.PRODUCTION):
+				return {"action": action, "ok": true, "reason": "producing"}
+			if set_development_mode(faction_id, int(DevelopmentState.Mode.PRODUCTION), int(FactionAIState.Controller.AI)):
+				return {"action": int(FactionAIState.Action.SWITCH_PRODUCTION), "ok": true, "reason": "switched"}
+			return _ai_failure(faction_id, int(FactionAIState.Action.SWITCH_PRODUCTION), "switch_failed")
+
+		int(FactionAIState.Goal.INVEST_BALL):
+			if int(data.get("control_balls", 0)) >= int(data.get("max_control_balls", FactionAIPlanner.MAX_CONTROL_BALLS)):
+				return {"action": action, "ok": false, "reason": "balls_full"}
+			if mode != int(DevelopmentState.Mode.RESERVE):
+				if not set_development_mode(faction_id, int(DevelopmentState.Mode.RESERVE), int(FactionAIState.Controller.AI)):
+					return _ai_failure(faction_id, int(FactionAIState.Action.SWITCH_RESERVE), "switch_failed")
+				mode = int(DevelopmentState.Mode.RESERVE)
+				action = int(FactionAIState.Action.SWITCH_RESERVE)
+			if development.reserve_balance(faction_id) < int(data.get("add_ball_price", 0)):
+				return {"action": action, "ok": true, "reason": "accumulating"}
+			if _buy_add_ball(faction_id, int(FactionAIState.Controller.AI)):
+				return {"action": int(FactionAIState.Action.BUY_BALL), "ok": true, "reason": "bought"}
+			return _ai_failure(faction_id, int(FactionAIState.Action.BUY_BALL), _reserve_add_ball_block(faction_id))
+
+		int(FactionAIState.Goal.USE_BLAST):
+			if mode != int(DevelopmentState.Mode.RESERVE):
+				if not set_development_mode(faction_id, int(DevelopmentState.Mode.RESERVE), int(FactionAIState.Controller.AI)):
+					return _ai_failure(faction_id, int(FactionAIState.Action.SWITCH_RESERVE), "switch_failed")
+				mode = int(DevelopmentState.Mode.RESERVE)
+				action = int(FactionAIState.Action.SWITCH_RESERVE)
+			if development.reserve_balance(faction_id) < int(data.get("lucky_blast_price", 0)):
+				return {"action": action, "ok": true, "reason": "accumulating"}
+			if _buy_lucky_blast(faction_id, int(FactionAIState.Controller.AI)) > 0:
+				return {"action": int(FactionAIState.Action.BUY_BLAST), "ok": true, "reason": "bought"}
+			return _ai_failure(faction_id, int(FactionAIState.Action.BUY_BLAST), _reserve_blast_block(faction_id))
+
+		int(FactionAIState.Goal.BUILD_AUXILIARY):
+			if development.is_built(faction_id):
+				return {"action": action, "ok": false, "reason": "already_built"}
+			if mode != int(DevelopmentState.Mode.CONSTRUCTION):
+				if not set_development_mode(faction_id, int(DevelopmentState.Mode.CONSTRUCTION), int(FactionAIState.Controller.AI)):
+					return _ai_failure(faction_id, int(FactionAIState.Action.SWITCH_CONSTRUCTION), "switch_failed")
+				mode = int(DevelopmentState.Mode.CONSTRUCTION)
+				action = int(FactionAIState.Action.SWITCH_CONSTRUCTION)
+			if development.material_balance(faction_id) < ConstructionState.COST:
+				return {"action": action, "ok": true, "reason": "accumulating"}
+			var query: Dictionary = query_buildable_site(faction_id)
+			if not bool(query.get("ok", false)):
+				return _ai_failure(faction_id, int(FactionAIState.Action.BUILD_AUXILIARY), "no_site")
+			var cell: Vector2i = query.get("cell", Vector2i(-1, -1))
+			if _try_build_auxiliary(faction_id, cell, int(FactionAIState.Controller.AI)):
+				return {"action": int(FactionAIState.Action.BUILD_AUXILIARY), "ok": true, "reason": "built"}
+			return _ai_failure(faction_id, int(FactionAIState.Action.BUILD_AUXILIARY), _construction_build_block(faction_id))
+
+	return {"action": action, "ok": false, "reason": "unknown_goal"}
+
+
+func _ai_failure(faction_id: int, action: int, reason: String) -> Dictionary:
+	if runtime.ai_state != null:
+		runtime.ai_state.note_failure(
+			faction_id, action, match_tick + FactionAIPlanner.FAILURE_BACKOFF_TICKS
+		)
+	return {"action": action, "ok": false, "reason": reason}
+
+
+func _restore_ai_state(data: Dictionary) -> bool:
+	var block = data.get("ai_state", null)
+	if block == null:
+		# Pre-A2 saves had no controller concept. Keep their historical SCRIPT
+		# behaviour instead of silently starting an AI.
+		var legacy := FactionAIStateScript.new()
+		legacy.begin_match()
+		runtime.ai_state = legacy
+		return true
+	var restored := FactionAIStateScript.new()
+	if not restored.import_state(block, match_tick):
+		return false
+	runtime.ai_state = restored
+	return true
+
 
 func _process_pending_bullet_restore() -> void:
 	if runtime.bullet_pool == null or runtime.battlefield == null:
@@ -2493,6 +2714,7 @@ func _save_game_progress() -> Dictionary:
 		# authority tick first so payload.tick, match_tick and the window agree.
 		"match_tick": _synced_match_tick() if runtime.telemetry != null else -1,
 		"battle_telemetry": runtime.telemetry,
+		"ai_state": runtime.ai_state,
 		"combat_turrets": runtime.combat_turrets,
 		"turret_roster": runtime.turret_roster,
 		"representative_turrets": runtime.turrets,
@@ -2944,6 +3166,8 @@ func _apply_saved_state(restore_input) -> bool:
 	# strictness as economy state. Legacy saves start a fresh window at the
 	# restore tick instead of fabricating the missing 30 seconds.
 	if not _restore_battle_telemetry(restore_data):
+		return false
+	if not _restore_ai_state(restore_data):
 		return false
 	SaveStateApplier.apply_factions(
 		runtime.chambers,

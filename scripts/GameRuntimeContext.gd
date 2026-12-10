@@ -7,6 +7,9 @@ var bullet_pool = null
 # G5-A1 read-only observation. Null when no match is running; never a second
 # authority for economy, territory or entities.
 var telemetry = null
+# G5-A2 controller/goal state. Null outside a match; never a second authority
+# for economy or entities.
+var ai_state = null
 var turrets: Dictionary = {}
 # The classic faction map remains the primary-turret compatibility view.
 # The roster binds physical identities once per world, not once per resize.
@@ -49,6 +52,7 @@ func reset() -> void:
     match_random = null
     bullet_pool = null
     telemetry = null
+    ai_state = null
     turrets.clear()
     turret_roster = null
     multi_turret_lab = false

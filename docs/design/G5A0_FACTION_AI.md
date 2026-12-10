@@ -367,9 +367,14 @@ ai_state = {
 
 ### 12.3 存档
 
-- 顶层 `match_tick` + `battle_telemetry`；Codec 严格校验，两个 tick 必须一致。
+- 顶层 `match_tick` + `battle_telemetry`；Codec 严格校验，两个 tick 必须一致，
+  且必须与 `game_elapsed_time` 在半个 tick 内一致。
+- 相邻采样点必须正好相隔 60 tick；最新采样最多落后权威 tick 59 tick；
+  完整窗口必须是连续 31 点。
+- 四阵营领土之和不得超过地图总格数。
 - 旧档缺少两块时仍可读；恢复时从恢复点重新观测。
-- `battle_telemetry` 损坏、越界、采样不在 60 tick 相位、发射量回退等一律拒绝。
+- `battle_telemetry` 损坏、越界、采样不在 60 tick 相位、采样空洞、窗口过旧、
+  发射量回退等一律拒绝。
 
 ### 12.4 选址
 
@@ -381,13 +386,110 @@ ai_state = {
 
 | 项 | 结果 |
 |---|---|
-| `BattleTelemetryTestRunner` | 156 checks PASS |
-| 全量无头套件 | 30/30 PASS |
+| `BattleTelemetryTestRunner` | 167 checks PASS |
+| 全量无头套件 | 31/31 PASS（A2 后） |
 | 经典 10800 tick | 与 G3-B 基线 `SIMULATION HASHES MATCH` |
 | 跨进程 80/70 | `TELEMETRY WINDOW MATCH` + 轨迹哈希一致 |
-| 40×40 快照 | 均值约 0.12 ms，P95 约 0.21 ms，峰值 < 0.5 ms |
+| 跨进程 40→60 秒 | 恢复瞬间 + 45/50/60 秒窗口 `TELEMETRY TAIL MATCH` |
+| 40×40 快照 | 均值约 0.12 ms，P95 约 0.21 ms，峰值 < 0.9 ms |
 | 60×60 快照 | 均值约 0.10 ms，P95 约 0.10 ms，峰值 < 0.2 ms |
 | 单次采样 | 均值约 0.002 ms |
 
 性能数字来自本机无头运行，作为工程预算证据，不是跨机器保证；
 观测开关不改变模拟：经典 10800 tick 哈希与 G5 之前完全一致。
+
+---
+
+## 13. G5-A2 生效契约与实现记录
+
+### 13.1 控制权与持久化
+
+`FactionAIState` 是独立顶层块：
+
+```text
+ai_state = {
+  version: 1
+  profile_version: 1
+  controller_kind: [4]   # 0 SCRIPT / 1 HUMAN / 2 AI
+  personality: [4]       # 0 强攻 / 1 经济 / 2 爆破 / 3 防御
+  goal: [4]              # 0 PRODUCE / 1 INVEST_BALL / 2 USE_BLAST / 3 BUILD
+  goal_started_tick: [4]
+  last_decision_tick: [4]
+  last_failed_action: [4]
+  retry_after_tick: [4]
+}
+```
+
+- 新对局与旧档默认 SCRIPT；只有显式设置后 AI 才运行。
+- AI 只能操作 AI 阵营；HUMAN 只能操作 HUMAN 阵营；SCRIPT 保留手动/实验路径，
+  但拒绝 AI 操作。
+- 切换控制者取消未提交计划（目标回到 PRODUCE），不改变余额、炮台、弹幕。
+- `last_decision_tick` 必须是 60 的倍数或 -1；`goal_started_tick` 不得晚于它；
+  决策 tick 不得超前于 `match_tick`；未知 `profile_version` 拒绝。
+
+### 13.2 决策时序
+
+在已完成 tick 的 60/120/180… 边界：
+
+1. 记录观测采样。
+2. 构建同一份只读快照。
+3. 所有 AI 阵营分别规划。
+4. 按阵营 0→3 顺序提交。
+5. 返回正常模拟步。
+
+- 暂停、恢复屏障、终局、淘汰不行动。
+- 每阵营每轮最多一次付费购买或建设；模式切换不重复扣费。
+- 恢复后按持久化的 `last_decision_tick` 跳过已完成的决策。
+- 默认 SCRIPT 的阵营不进入规划。
+
+### 13.3 评分
+
+`S = W（性格）× V（局势）× F（可达性/成本）`：
+
+| 目标 | 不可达条件 | 主要价值 |
+|---|---|---|
+| PRODUCE | 淘汰 | 基础 1.0 + 0.8 × 领土压力 |
+| INVEST_BALL | 满 8 球、价格非法、退避中、淘汰 | 球价值随已有球数下降（每球 -0.13） |
+| USE_BLAST | 无敌人领土、价格非法、退避中、淘汰 | 敌方领先 + 领土压力 |
+| BUILD_AUXILIARY | 已建、退避中、淘汰 | 存活炮台血量比例 + 仅剩一座塔 |
+
+- 成本修正：`F = 0.75 + 0.25 × min(余额/价格, 1)`；没钱仍可达，只是先积累。
+- 未知窗口：`pressure = 0.25`，不把缺数据当成零威胁；完全无历史时不决策。
+- 首版参数：决策 60 tick、最短维持 300 tick、切换阈值 +15%、
+  失败退避 600 tick；紧急中止可绕过维持时间。
+- 满球、已建、淘汰等永久不可达目标直接排除，不靠低分占位。
+- 价格读取快照中的本局权威价格，不写死 80/70。
+
+### 13.4 文件
+
+| 文件 | 职责 |
+|---|---|
+| `scripts/FactionAIState.gd` | 控制器/性格/目标/计时器/退避的严格持久化 |
+| `scripts/FactionAIPlanner.gd` | 纯效用规划器；四目标、性格权重、维持/切换/紧急中止 |
+| `scripts/Main.gd` | 决策边界、同一快照、顺序提交、actor 校验、保存/恢复 |
+| `scripts/GameRuntimeContext.gd` | `runtime.ai_state` 生命周期 |
+| `scripts/SaveStateBuilder.gd` / `SaveGameCodec.gd` | 写入并校验 `ai_state` |
+
+### 13.5 验证
+
+| 项 | 结果 |
+|---|---|
+| `FactionAITestRunner` | 126 checks PASS |
+| 全量无头套件 | 31/31 PASS |
+| 经典 10800 tick | 与 G3-B 基线 `SIMULATION HASHES MATCH` |
+| 跨进程 40→60 秒 | 恢复瞬间 + 45/50/60 秒窗口一致；轨迹哈希一致 |
+| 四阵营规划（完整 31 点窗口、5 实体） | 均值约 0.31–0.40 ms，P95 约 0.42–0.73 ms，峰值 < 0.9 ms |
+| 行动提交（模式切换） | 均值约 0.10–0.28 ms，P95 约 0.12–0.45 ms |
+| 选址扫描（40×40） | 均值约 2.7–3.7 ms，只在准备建设时执行，不进入每秒决策 |
+
+验收覆盖：积累后购买、真实价格（80 与历史 50）、满球与已建排除、
+边际收益下降、失败退避、统一快照、顺序提交、暂停/终局、
+控制权切换与外部输入拒绝、冷启动恢复目标与决策 tick、决策边界不重复购买。
+
+### 13.6 边界
+
+- 只在组合发展模式运行；经典模式没有 AI 经济入口。
+- 三态选址缓存只是查询提示，不进入评分；真正的失败由持久化退避表达。
+- 首版不做主动炮台调度；沿用现有轮转。
+- 不做正式控制权 UI、菜单、地图组合或战报。
+- 80/70/50 冻结；#79/#80/#83 继续冻结。

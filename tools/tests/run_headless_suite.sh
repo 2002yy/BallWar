@@ -173,6 +173,7 @@ DEFAULT_RUNNERS=(
 	ConstructionTestRunner
 	DevelopmentTestRunner
 	BattleTelemetryTestRunner
+	FactionAITestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner

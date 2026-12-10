@@ -173,17 +173,17 @@ func _refresh() -> void:
 
 func _on_mode(faction_id: int, mode_value: int) -> void:
 	if _main != null and is_instance_valid(_main):
-		_main.set_development_mode(faction_id, mode_value)
+		_main.set_development_mode(faction_id, mode_value, int(FactionAIState.Controller.HUMAN))
 
 
 func _on_ball(faction_id: int) -> void:
 	if _main != null and is_instance_valid(_main):
-		_main._buy_add_ball(faction_id)
+		_main._buy_add_ball(faction_id, int(FactionAIState.Controller.HUMAN))
 
 
 func _on_blast(faction_id: int) -> void:
 	if _main != null and is_instance_valid(_main):
-		_main._buy_lucky_blast(faction_id)
+		_main._buy_lucky_blast(faction_id, int(FactionAIState.Controller.HUMAN))
 
 
 func _on_build(faction_id: int) -> void:
