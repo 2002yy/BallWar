@@ -2,8 +2,8 @@
 
 Date: 2026-12-11
 Role: G5-B0 设计调查 / 设计提案，不是实现承诺
-Status: 未实现；本文件只定义入口、控制权、存档与 UI 信息结构
-前置: G5-A 已通过行为验收；Profile 2 冻结为新 AI 对局默认版本
+Status: 六项产品裁定与架构复审已并入；待最新 CI 后合并
+前置: G5-A 已合并 `7938dd0`；Profile 2 冻结为新 AI 对局默认版本
 边界: 不重写正式 UI 美术，不组合设施/要塞/环境事件，不改经济参数
 
 ---
@@ -73,48 +73,95 @@ _begin_construction_placement(faction, actor)
 | 字段 | 说明 |
 |---|---|
 | `play_mode` | `spectate` / `command` / `lab` / `classic` |
-| `human_faction` | 策略指挥时为 0–3；观战为 -1 |
+| `human_faction` | 策略指挥为 0–3；观战为 -1 |
 | `observed_faction` | 当前观察对象，0–3 |
-| `controllers[4]` | SCRIPT/HUMAN/AI，必须与 `play_mode` 一致 |
-| `personalities[4]` | 仅 AI 阵营使用 |
+| `initial_controllers[4]` | 战前初始 SCRIPT/HUMAN/AI |
+| `initial_personalities[4]` | 战前初始性格，仅 AI 使用 |
 | `ai_profile` | 1 或 2；新对局默认 2 |
-| `match_seed` | 确定性种子 |
-| `grid_size` | 首版 40 |
-| `game_mode` | 首版基础歼灭 |
-| `time_limit_minutes` | 首版 15 分钟上限 |
+| `match_seed` | 确定性种子；启动后以 `MatchRandom.root_seed` 为实际值 |
+| `grid_size` | 首版 40；实验室开放 20/30/40/50/60 |
+| `win_condition` | `elimination` / `time_limit` |
+| `time_limit_minutes` | 仅限时模式使用 |
 | `map_id` | 首版经典平原 |
-| `save_slot` | 正式存档槽 |
+| `save_slot` | 复用现有 5 个存档槽 |
 
 校验规则：
 
-- `spectate`：四个控制器必须全为 AI，`human_faction = -1`；
+- `spectate`：四个初始控制器必须全为 AI，`human_faction = -1`；
 - `command`：恰好一个 HUMAN，其余 AI；`human_faction` 指向 HUMAN；
 - `lab`：至少一个非 SCRIPT 控制器，允许混合；
 - `classic`：沿用旧经典契约，不要求 `ai_state`；
+- 基础歼灭：只剩一个存活阵营时结束，不设隐藏 15 分钟强制终局；
+- 限时模式：到达玩家指定时间后按现有规则结算；
+- 实验观察上限只停止记录，不产生虚假胜者；
 - `ai_profile` 与 `controllers` 必须一致；Profile 2 存档必须有恢复期字段。
+
+### 4.1 配置与实时状态的权威
+
+战前配置只表达“初始条件”，不能覆盖运行中的实际状态。
+
+| 数据 | 权威来源 |
+|---|---|
+| 玩家选择的玩法入口 | 正式玩法配置 |
+| 初始阵营性格 | 战前配置 |
+| 当前实际控制者 | `FactionAIState.controller_kind` |
+| 当前实际 AI 性格与目标 | `FactionAIState.personality/goal` |
+| 当前实际价格 | `DevelopmentState` |
+| 当前观察对象 | UI 会话状态 |
+| 当前模拟时间 | `match_tick` |
+| 实际随机种子 | `MatchRandom.root_seed` |
+
+实验室允许中途切换控制者，因此“初始配置”和“当前实际控制者”不同是合法状态。重新开始使用初始配置；读档必须使用存档中的实际运行状态，不能重新应用初始控制器覆盖玩家已经做出的改变。
 
 ## 5. 启动路径
 
-从现有 debug 能力提取最小正式启动，而不是复制一套模拟：
+当前 `start_development_lab()` 同时承担两件事：
+
+1. 创建综合发展模式的实际战争世界；
+2. 初始化实验专用显示、交互和运行环境。
+
+正式入口不能只是把 debug 面板搬到菜单，必须把共用初始化与实验工具拆开。
 
 ```text
 start_formal_match(config) -> bool
   validate_config(config)
-  start_development_match(config)        # 复用现有地图/经济/炮台/观测初始化
-  apply_controllers(config.controllers)
-  apply_personalities(config.personalities)
+  start_development_match(config)       # 共用：地图/经济/炮台/观测/模拟
+  apply_initial_controllers(config.initial_controllers)
+  apply_initial_personalities(config.initial_personalities)
   apply_ai_profile(config.ai_profile)
   set_observed_faction(config.observed_faction)
+  attach_formal_hud(config)
   mark_formal_match(config)
 ```
 
 要求：
 
-- `start_formal_match` 不检查 `OS.is_debug_build()`；
-- 不要求 `DevelopmentLabPanel` 存在；
-- `start_ai_lab` / `start_development_lab` 可以保留为实验入口，但正式入口不调用它们；
+- 模拟能力不依赖 UI；正式输入不依赖 debug build；
+- 正式入口不检查 `OS.is_debug_build()`，不要求 `DevelopmentLabPanel`；
+- `start_ai_lab` / `start_development_lab` 保留为实验入口，但正式入口不调用它们；
 - 经典入口仍走原有 `_start_game`，不改既有经典行为；
-- 启动失败必须返回明确原因，不静默回退到另一个入口。
+- 启动失败返回明确原因，不静默回退到另一个入口。
+
+### 5.1 输入入口的 debug 早退
+
+`Main._unhandled_input()` 当前在入口处检查 `OS.is_debug_build()`。正式发行构建若只开放建造按钮而不处理这里，玩家无法确认建设位置。
+
+处理原则：
+
+- 建设预览、确认、取消属于正式玩法能力，必须在正式构建可用；
+- 只保留实验快捷键（F10/F11/F12 等）的 debug 限制；
+- 不简单删除全部 debug 限制并暴露实验工具；
+- 用一条明确的“正式建造输入路径”测试真实窗口。
+
+### 5.2 正式/实验分离
+
+| 层 | 正式入口 | 实验入口 |
+|---|---|---|
+| 模拟世界初始化 | 共用 | 共用 |
+| 控制器/性格应用 | 正式配置 | 实验配置 |
+| HUD | 正式信息面板 | debug 面板 |
+| 快捷键 | 仅正式操作 | 允许 F10/F11/F12 |
+| 启动条件 | 不依赖 debug build | 可限制 debug build |
 
 ## 6. 三个入口的权限矩阵
 
@@ -133,13 +180,20 @@ start_formal_match(config) -> bool
 
 ## 7. 玩家生命周期
 
+### 7.0 开局与观察
+
+- 策略指挥开局自由选择四个阵营之一；阵营颜色、空间位置、AI 性格与控制者是四个不同概念。
+- 观战默认观察蓝方，玩家可自由切换观察对象。
+- 不把玩家永久绑定蓝方，也不因位置差异把某一角固定成“玩家位”。
+- 策略指挥默认观察己方；玩家可以切换观察对象，但只有己方事务可操作。
+
 ### 7.1 策略指挥
 
-- 开局：HUMAN 阵营可操作；三个 AI 按 Profile 2 决策。
-- 玩家淘汰：停止该阵营所有输入；弹出“继续观战 / 退出到菜单”选择。
-- 继续观战：`observed_faction` 可切到仍存活的 AI；不改变控制器。
+- 开局：玩家选择的 HUMAN 阵营可操作；三个 AI 按 Profile 2 决策。
+- 玩家淘汰：默认继续观战，也可以退出；不自动接管其他阵营。
+- 继续观战：`observed_faction` 可切到仍存活的 AI；不改变控制器，不获得其操作权。
 - 退出：允许保存当前观战状态，但存档必须满足活动 AI 的观测契约。
-- 重新开始：新对局使用同一配置与种子；旧局存档不被覆盖，除非玩家明确选择。
+- 重新开始：新对局使用初始配置与种子；旧局存档不被覆盖，除非玩家明确选择。
 
 ### 7.2 观战
 
@@ -149,13 +203,29 @@ start_formal_match(config) -> bool
 
 ### 7.3 实验室
 
-- 可以逐阵营指定 SCRIPT/HUMAN/AI；
+- 可以逐阵营指定 HUMAN/AI；SCRIPT 保留为内部测试兼容，不向普通玩家暴露；
 - 可以切换控制器，但必须走 `set_faction_controller` 的取消计划/预览路径；
 - 自定义配置必须显示在面板与存档身份中，不能伪装成观战或指挥。
 
 ## 8. 正式 UI 信息结构
 
 沿用现有机械能量风 HUD。重点是信息层级与操作闭环，不是重新做视觉。
+
+### 8.0 创建对局
+
+首版创建页只承载三个入口和最小配置：
+
+| 区域 | 内容 |
+|---|---|
+| 玩法 | 战争观战 / 策略指挥 / 战争实验室 |
+| 战场 | 经典平原（首版固定） |
+| 玩家阵营 | 策略指挥时四选一；观战/实验室可隐藏或只读 |
+| 对手性格 | 三个 AI 的性格；实验室可逐阵营配置 |
+| 种子/地图 | 实验室开放；观战/指挥使用基础默认 |
+| 胜利条件 | 观战/指挥基础歼灭；实验室基础歼灭/限时 |
+| 开始 | 校验配置后启动；失败显示原因 |
+
+不要求正式美术重做；信息结构先可用，视觉沿用现有机械能量风。
 
 ### 8.1 顶部战况
 
@@ -205,10 +275,18 @@ can_switch = _actor_allowed(faction, actor)
 - `play_mode`；
 - `human_faction`；
 - `observed_faction`；
-- `formal_config`（seed、grid、game mode、time limit、map id、profile）；
+- `formal_config`（seed、grid、win condition、time limit、map id、profile）；
 - `formal_match_started` 标记，防止旧 debug 存档被误认成正式对局。
 
-校验：
+### 9.1 存档槽
+
+- 复用现有 `SAVE_SLOT_COUNT = 5`，不建立“五个经典槽 + 五个观战槽 + 五个指挥槽”。
+- 存档卡片显示玩法类型、玩家阵营、地图尺寸与对局时间。
+- 保留现有保存退出流程；本阶段不新增定时自动存档。
+- `_start_game()` 已有清除指定存档及备份的路径：正式新建、重新开始、切换玩法时，不能未经明确确认删除已有存档。
+- 经典存档与正式存档共用槽位时，必须靠 `play_mode` 明确区分，不能互相覆盖。
+
+### 9.2 校验
 
 - 正式观战存档必须四 AI；
 - 正式指挥存档必须恰好一个 HUMAN；
@@ -216,7 +294,8 @@ can_switch = _actor_allowed(faction, actor)
 - Profile 2 的恢复期字段必须存在且合法；
 - Profile 1 的恢复期字段缺失或四零合法，显式 null/错误类型/非零拒绝；
 - 旧经典存档不因新增字段而失效；
-- 恢复失败必须明确报错，不静默选择默认入口。
+- 恢复失败必须明确报错，不静默选择默认入口；
+- 读档使用存档中的实际控制者与状态，不重新应用初始配置。
 
 ## 10. 最小实现切分
 
@@ -242,14 +321,24 @@ can_switch = _actor_allowed(faction, actor)
 - 经典回归：经典入口、旧存档、10800 tick 哈希不变。
 - 真实窗口：观战、指挥、实验室各一次；至少一次建设与一次投资可见。
 
-## 12. 待总控裁定
+## 12. 总控裁定（已并入）
 
-1. 策略指挥是否固定“玩家 = 蓝方”，还是允许开局选阵营？
-2. 观战入口默认观察对象是领先方、固定蓝方，还是玩家上次选择？
-3. 玩家淘汰后默认“继续观战”还是“退出到菜单”？
-4. 正式存档槽数量与自动存档策略是否沿用现有槽位？
-5. 实验室首版是否允许修改种子、地图、时间上限，还是只允许控制器/性格？
-6. 正式入口是否需要一个独立的“对局摘要”页面，还是先复用现有结算？
+| 问题 | 裁定 |
+|---|---|
+| 玩家阵营 | 开局自由选择四个阵营之一 |
+| 默认观察对象 | 固定蓝方，玩家可自由切换 |
+| 玩家淘汰 | 默认继续观战，也可退出；不接管其他阵营 |
+| 存档槽与自动存档 | 复用现有 5 槽；不新增定时自动存档；不得未经确认覆盖 |
+| 实验室配置 | 开放种子、20/30/40/50/60 地图、控制器、性格、已有合法胜利条件 |
+| 对局摘要 | 首版复用现有结算；完整战报留待 G5-D |
+
+首版开放范围：
+
+- 只开放经典平原；
+- 观战/指挥采用基础歼灭，无隐藏 15 分钟终局；
+- 实验室开放基础歼灭与已有合法限时模式；
+- 占领、狂野组合暂不开放；
+- 正式界面只显示 HUMAN 与 AI，SCRIPT 保留内部兼容。
 
 ## 13. 边界
 
