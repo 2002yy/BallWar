@@ -887,6 +887,85 @@ static func validate_reserve_state(clean: Dictionary) -> Dictionary:
 	return {"ok": true}
 
 
+static func validate_battle_telemetry_block(clean: Dictionary) -> Dictionary:
+	var has_tick: bool = clean.has("match_tick")
+	var has_block: bool = clean.has("battle_telemetry")
+	if has_tick and not has_block:
+		# A tick without its window would silently lose AI history on load.
+		return {"ok": false, "error": "match tick without telemetry"}
+	if has_block and not has_tick:
+		return {"ok": false, "error": "telemetry without match tick"}
+	if has_tick:
+		var raw_tick = clean.get("match_tick")
+		if not raw_tick is int or int(raw_tick) < 0:
+			return {"ok": false, "error": "match tick"}
+	if not has_block:
+		return {"ok": true}
+	var block = clean.get("battle_telemetry")
+	var check: Dictionary = BattleTelemetry.validate_state(block)
+	if not bool(check.get("ok", false)):
+		return {"ok": false, "error": str(check.get("error", "battle telemetry"))}
+	# A sampled territory count can never exceed the board it was taken from, and
+	# the four factions together cannot cover more cells than exist.
+	var grid_size: int = int(clean.get("grid_size", 40))
+	var max_cells: int = grid_size * grid_size
+	for entry in (block as Dictionary).get("samples", []):
+		var total: int = 0
+		for value in (entry as Dictionary).get("territory", []):
+			if int(value) > max_cells:
+				return {"ok": false, "error": "telemetry territory exceeds the grid"}
+			total += int(value)
+		if total > max_cells:
+			return {"ok": false, "error": "telemetry territory total exceeds the grid"}
+	if has_tick and int(clean.get("match_tick")) != int((block as Dictionary).get("tick", -1)):
+		return {"ok": false, "error": "match tick does not match telemetry"}
+	# The AI tick and the rule clock must name the same instant. A whole tick of
+	# drift is already too much for income gates and event timers.
+	if has_tick:
+		var elapsed = clean.get("game_elapsed_time", null)
+		if elapsed is int or elapsed is float:
+			var expected_tick: float = float(elapsed) * 60.0
+			if absf(expected_tick - float(int(clean.get("match_tick")))) > 0.5:
+				return {"ok": false, "error": "match tick does not match elapsed time"}
+	return {"ok": true}
+
+
+static func validate_ai_state_block(clean: Dictionary) -> Dictionary:
+	if not clean.has("ai_state"):
+		return {"ok": true}
+	var max_tick: int = -1
+	if clean.has("match_tick") and clean.get("match_tick") is int:
+		max_tick = int(clean.get("match_tick"))
+	var block = clean.get("ai_state")
+	var check: Dictionary = FactionAIState.validate_state(block, max_tick)
+	if not bool(check.get("ok", false)):
+		return {"ok": false, "error": str(check.get("error", "ai_state"))}
+	var state: Dictionary = block
+	var any_ai: bool = false
+	var last_decided: bool = false
+	for faction in range(4):
+		if int(state["controller_kind"][faction]) == int(FactionAIState.Controller.AI):
+			any_ai = true
+		if int(state["last_decision_tick"][faction]) >= 0:
+			last_decided = true
+	if any_ai:
+		# Active AI needs the combined economy and the observation window it
+		# decides from; a classic save with an AI controller is a contradiction.
+		if str(clean.get("economy_mode", "")) != "development" or not clean.has("development_state"):
+			return {"ok": false, "error": "active AI without development economy"}
+		if not clean.has("battle_telemetry") or not clean.has("match_tick"):
+			return {"ok": false, "error": "active AI without observation state"}
+		if last_decided:
+			var samples = (clean["battle_telemetry"] as Dictionary).get("samples", [])
+			if not samples is Array or (samples as Array).is_empty():
+				return {"ok": false, "error": "active AI without observed history"}
+		if max_tick >= 0:
+			for faction in range(4):
+				if int(state["retry_after_tick"][faction]) > max_tick + FactionAIPlanner.FAILURE_BACKOFF_TICKS:
+					return {"ok": false, "error": "ai_state retry beyond the backoff bound"}
+	return {"ok": true}
+
+
 static func validate_save_data(data: Dictionary) -> Dictionary:
 	var clean: Dictionary = extract_core_payload(data)
 
@@ -919,6 +998,14 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	var reserve_check: Dictionary = validate_reserve_state(clean)
 	if not bool(reserve_check.get("ok", false)):
 		clean["_invalid_reason"] = "存档储备经济状态损坏：%s" % str(reserve_check.get("error", "unknown"))
+		return clean
+	var telemetry_check: Dictionary = validate_battle_telemetry_block(clean)
+	if not bool(telemetry_check.get("ok", false)):
+		clean["_invalid_reason"] = "存档战况观测损坏：%s" % str(telemetry_check.get("error", "unknown"))
+		return clean
+	var ai_check: Dictionary = validate_ai_state_block(clean)
+	if not bool(ai_check.get("ok", false)):
+		clean["_invalid_reason"] = "存档 AI 状态损坏：%s" % str(ai_check.get("error", "unknown"))
 		return clean
 	if clean.has("lab_time_limit_seconds"):
 		var lab_seconds = clean.get("lab_time_limit_seconds")

@@ -144,6 +144,10 @@ const SAVE_PATH_TEMPLATE: String = "user://ballwar_save_slot_%d.save"
 const SAVE_SLOT_COUNT: int = 5
 const MENU_PREF_PATH: String = "user://menu_preferences.json"
 const GameRuntimeContextScript = preload("res://scripts/GameRuntimeContext.gd")
+const BattleTelemetryScript = preload("res://scripts/BattleTelemetry.gd")
+const BattleSnapshotScript = preload("res://scripts/BattleSnapshot.gd")
+const FactionAIStateScript = preload("res://scripts/FactionAIState.gd")
+const FactionAIPlannerScript = preload("res://scripts/FactionAIPlanner.gd")
 const BulletRestoreQueueScript = preload("res://scripts/BulletRestoreQueue.gd")
 const StartMenuScene = preload("res://scenes/ui/StartMenu.tscn")
 const GameHUDScene = preload("res://scenes/ui/GameHUD.tscn")
@@ -163,6 +167,16 @@ var selected_game_mode_name: String = GameConfig.GAME_MODE_BASIC
 var selected_time_limit_minutes: int = GameConfig.DEFAULT_TIMED_MODE_MINUTES
 var selected_save_slot: int = 1
 var game_elapsed_time: float = 0.0
+# G5-A1 authority tick: one unit per completed normal simulation step. It is
+# independent of the debug speed panel, wall clock, FPS and render frames.
+var match_tick: int = 0
+# G5-A2: last decision round, for logs and tests. No node references.
+var last_ai_round: Dictionary = {}
+# G5-A3 experiment timing, in microseconds. Presentation only; never saved.
+var last_ai_plan_us: int = 0
+var last_ai_commit_us: int = 0
+var last_site_query_us: int = 0
+var last_blast_query_us: int = 0
 var is_game_over: bool = false
 # G4-B telemetry only; never saved and never part of the simulation hash.
 var reserve_diverted_total: int = 0
@@ -314,6 +328,11 @@ func _on_viewport_resized() -> void:
 
 
 func _physics_process(_delta: float) -> void:
+	# Observation runs on the boundary of the tick that already completed: Main
+	# is processed before its children, so at this point the world is exactly the
+	# state produced by `match_tick` steps. See _observe_battle_tick().
+	_observe_battle_tick()
+	_run_ai_decision_round()
 	if dev_speed != null:
 		dev_speed.before_simulation_step()
 	if _restore_barrier_active:
@@ -330,6 +349,7 @@ func _physics_process(_delta: float) -> void:
 	if not GameStateCoordinator.should_advance_gameplay(get_tree(), game_layer, is_game_over):
 		return
 	game_elapsed_time += MatchClock.STEP_SECONDS
+	match_tick += 1
 	if dev_speed != null:
 		dev_speed.clock.ticks += 1
 	for chamber in runtime.chambers.values():
@@ -474,6 +494,7 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 	grid_size = LayoutProfiles.sanitize_grid_size(grid_size)
 	selected_grid_size = grid_size
 	game_elapsed_time = 0.0
+	match_tick = 0
 	win_check_timer = 0.0
 	is_game_over = false
 
@@ -511,6 +532,17 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 	_sync_runtime_context(grid_size)
 	# 对局配置只在开局时快照一次：窗口缩放、UI 重建都不应该重新解释地图与武器规则。
 	runtime.set_match_config(MatchConfig.capture_current(grid_size, effective_seed))
+	# G5-A1: a fresh observation window per match. The tick authority lives on
+	# Main; telemetry only records what that tick has already produced.
+	runtime.telemetry = BattleTelemetryScript.new()
+	runtime.telemetry.begin_match()
+	# G5-A2: every new match starts on the historical SCRIPT controller. AI is
+	# opt-in (lab/tests today, command mode later), so existing saves and play
+	# keep their old behaviour.
+	runtime.ai_state = FactionAIStateScript.new()
+	runtime.ai_state.begin_match()
+	match_tick = 0
+	last_ai_round = {}
 
 	game_layer = Node2D.new()
 	game_layer.name = "GameLayer"
@@ -555,6 +587,10 @@ func _create_battlefield(grid_size: int) -> void:
 	runtime.bullet_pool = scene_nodes.get("bullet_container", null)
 	if is_instance_valid(runtime.bullet_pool):
 		runtime.bullet_pool.match_random = runtime.match_random
+		# Count only production spawns; restored bullets keep their history but
+		# must not look like new fire to the observation layer.
+		if "production_shot_sink" in runtime.bullet_pool:
+			runtime.bullet_pool.production_shot_sink = Callable(self, "_on_production_bullet_spawned")
 	chamber_scale = float(scene_nodes.get("chamber_scale", 0.80))
 
 func _on_release_sfx(faction_id = null, count = null, _chamber = null) -> void:
@@ -1019,10 +1055,13 @@ func _apply_development_derived(faction_id: int) -> void:
 	)
 
 
-func set_development_mode(faction_id: int, target: int) -> bool:
+func set_development_mode(faction_id: int, target: int, actor: int = 0) -> bool:
+	# actor: 0 = SCRIPT/manual (historical path), 1 = HUMAN, 2 = AI.
 	if not _development_active():
 		return false
 	if faction_id < 0 or faction_id > 3:
+		return false
+	if not _actor_allowed(faction_id, actor):
 		return false
 	if target < int(DevelopmentState.Mode.PRODUCTION) or target > int(DevelopmentState.Mode.CONSTRUCTION):
 		return false
@@ -1036,6 +1075,9 @@ func set_development_mode(faction_id: int, target: int) -> bool:
 		return false
 	if not runtime.development.set_mode(faction_id, target):
 		return false
+	if runtime.telemetry != null and target == int(DevelopmentState.Mode.CONSTRUCTION):
+		# A new direction invalidates the previous site probe.
+		runtime.telemetry.set_buildable(faction_id, int(BattleTelemetry.Buildable.UNKNOWN))
 	if target != int(DevelopmentState.Mode.CONSTRUCTION) and _construction_faction == faction_id:
 		_cancel_construction_placement()
 	_apply_development_derived(faction_id)
@@ -1096,7 +1138,7 @@ func _install_lab_route_switchers() -> void:
 		card.add_child(switcher)
 		switcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		switcher.tooltip_text = "切换下一批火力的发射位置；当前弹幕继续发射"
-		switcher.pressed.connect(_switch_next_turret.bind(faction_id))
+		switcher.pressed.connect(_switch_next_turret.bind(faction_id, int(FactionAIState.Controller.HUMAN)))
 		_refresh_lab_route(faction_id)
 
 
@@ -1107,7 +1149,9 @@ func _next_lab_turret(faction_id: int) -> Turret:
 	return runtime.turret_roster.next_live_turret(faction_id, runtime.last_dispatched_turret.get(faction_id, 0))
 
 
-func _switch_next_turret(faction_id: int) -> void:
+func _switch_next_turret(faction_id: int, actor: int = 0) -> void:
+	if not _actor_allowed(faction_id, actor):
+		return
 	if not runtime.multi_turret_lab or is_game_over or is_simulation_frozen():
 		return
 	var targets: Array[int] = runtime.turret_roster.live_ids(faction_id)
@@ -1236,7 +1280,7 @@ func _add_ball_to_chamber(faction_id: int) -> void:
 		# RESERVE the same HUD button is the paid purchase and must go through the
 		# shared eligibility + debit path; production/construction reject it.
 		if runtime.development.mode(faction_id) == int(DevelopmentState.Mode.RESERVE):
-			_buy_add_ball(faction_id)
+			_buy_add_ball(faction_id, int(FactionAIState.Controller.HUMAN))
 		return
 	if runtime.construction_lab:
 		# Construction uses its own debug panel; never reuse the free add-ball
@@ -1245,7 +1289,7 @@ func _add_ball_to_chamber(faction_id: int) -> void:
 	if runtime.reserve_lab:
 		# The free entry is closed in the reserve experiment; the same button
 		# becomes the paid purchase.
-		_buy_add_ball(faction_id)
+		_buy_add_ball(faction_id, int(FactionAIState.Controller.HUMAN))
 		return
 	if not runtime.chambers.has(faction_id):
 		return
@@ -1678,10 +1722,17 @@ func _find_default_construction_cell(faction_id: int) -> Vector2i:
 			if distance < best_distance:
 				best_distance = distance
 				best = candidate
+	if runtime.telemetry != null:
+		runtime.telemetry.set_buildable(
+			faction_id,
+			int(BattleTelemetry.Buildable.AVAILABLE) if best.x >= 0 else int(BattleTelemetry.Buildable.UNAVAILABLE)
+		)
 	return best
 
 
-func _begin_construction_placement(faction_id: int) -> void:
+func _begin_construction_placement(faction_id: int, actor: int = 0) -> void:
+	if not _actor_allowed(faction_id, actor):
+		return
 	if _construction_faction == faction_id:
 		_cancel_construction_placement()
 		return
@@ -1726,11 +1777,13 @@ func _construction_cell_at(viewport_position: Vector2) -> Vector2i:
 
 func _confirm_construction_placement(cell: Vector2i) -> void:
 	_update_construction_preview(cell)
-	if _try_build_auxiliary(_construction_faction, cell):
+	if _try_build_auxiliary(_construction_faction, cell, int(FactionAIState.Controller.HUMAN)):
 		_cancel_construction_placement()
 
 
-func _try_build_auxiliary(faction_id: int, cell: Vector2i) -> bool:
+func _try_build_auxiliary(faction_id: int, cell: Vector2i, actor: int = 0) -> bool:
+	if not _actor_allowed(faction_id, actor):
+		return false
 	if not _can_build_auxiliary(faction_id):
 		return false
 	if not _construction_site_issue(faction_id, cell).is_empty():
@@ -1789,6 +1842,9 @@ func _try_build_auxiliary(faction_id: int, cell: Vector2i) -> bool:
 		var chamber = runtime.chambers.get(faction_id)
 		if chamber != null and is_instance_valid(chamber):
 			chamber.set_construction_materials_enabled(false)
+	if runtime.telemetry != null:
+		# Built (or otherwise resolved): the cached site probe no longer applies.
+		runtime.telemetry.set_buildable(faction_id, int(BattleTelemetry.Buildable.UNKNOWN))
 	_refresh_add_ball_button(faction_id)
 	return true
 
@@ -1805,7 +1861,9 @@ func _abort_construction_internal_error(message: String) -> void:
 	_stop_all_actions_for_game_over()
 
 
-func _buy_add_ball(faction_id: int) -> bool:
+func _buy_add_ball(faction_id: int, actor: int = 0) -> bool:
+	if not _actor_allowed(faction_id, actor):
+		return false
 	var economy: ReserveEconomy = _active_reserve_economy()
 	if economy == null or not runtime.chambers.has(faction_id):
 		return false
@@ -1828,7 +1886,9 @@ func _buy_add_ball(faction_id: int) -> bool:
 	return bought
 
 
-func _buy_lucky_blast(faction_id: int) -> int:
+func _buy_lucky_blast(faction_id: int, actor: int = 0) -> int:
+	if not _actor_allowed(faction_id, actor):
+		return 0
 	var economy: ReserveEconomy = _active_reserve_economy()
 	if economy == null or runtime.turret_roster == null:
 		return 0
@@ -1855,17 +1915,21 @@ func _buy_lucky_blast(faction_id: int) -> int:
 
 
 func _lucky_blast_candidates(faction_id: int) -> Array:
+	var started: int = Time.get_ticks_usec()
 	var out: Array = []
 	if runtime.battlefield == null:
+		last_blast_query_us = Time.get_ticks_usec() - started
 		return out
 	# G4-B does not combine with walls or facilities.
 	if runtime.battlefield.fortress != null or runtime.facility_lab:
+		last_blast_query_us = Time.get_ticks_usec() - started
 		return out
 	var field = runtime.battlefield
 	for x in range(field.grid_size):
 		for y in range(field.grid_size):
 			if int(field.owners[x][y]) != faction_id:
 				out.append(Vector2i(x, y))
+	last_blast_query_us = Time.get_ticks_usec() - started
 	return out
 
 
@@ -2311,6 +2375,362 @@ func _release_restore_barrier(token: int, layer_id: int) -> void:
 func is_simulation_frozen() -> bool:
 	return _restore_barrier_active or get_tree().paused
 
+
+# --- G5-A1 battle observation ------------------------------------------------
+# Read-only. Nothing here may draw RNG, change owners/accounts, spawn bullets or
+# alter child order. Consumers get BattleSnapshot copies, never live nodes.
+
+func _observe_battle_tick() -> void:
+	if runtime.telemetry == null:
+		return
+	runtime.telemetry.note_tick(match_tick)
+	if _restore_barrier_active:
+		return
+	if runtime.battlefield == null or not is_instance_valid(runtime.battlefield):
+		return
+	# Sample exact 1-second boundaries from the match origin. Anchoring to
+	# `tick % 60` keeps the phase identical after a cold restore, so a restored
+	# match produces the same sample ticks as the continuous one.
+	if match_tick % BattleTelemetry.SAMPLE_INTERVAL_TICKS != 0:
+		return
+	if runtime.telemetry.last_sampled_tick >= match_tick:
+		return
+	runtime.telemetry.record_sample(match_tick, _battle_territory_counts())
+
+
+# Saves mirror the authority tick into the observer before serialising, so a
+# save taken between observation hooks still writes one coherent tick. If the
+# save lands exactly on a sample boundary that has not been recorded yet, record
+# it now: the world is precisely at that completed tick, and this keeps the
+# restored history identical to the continuous one instead of adding the sample
+# on the first frame after restore.
+func _synced_match_tick() -> int:
+	if runtime.telemetry != null:
+		runtime.telemetry.note_tick(match_tick)
+		if match_tick % BattleTelemetry.SAMPLE_INTERVAL_TICKS == 0 \
+			and runtime.telemetry.last_sampled_tick < match_tick \
+			and runtime.battlefield != null and is_instance_valid(runtime.battlefield):
+			runtime.telemetry.record_sample(match_tick, _battle_territory_counts())
+	return match_tick
+
+
+func _battle_territory_counts() -> Array:
+	var counts: Array = [0, 0, 0, 0]
+	if runtime.battlefield == null or not is_instance_valid(runtime.battlefield):
+		return counts
+	var raw: Dictionary = runtime.battlefield.count_cells_by_team()
+	for faction in range(BattleTelemetry.FACTION_COUNT):
+		counts[faction] = maxi(0, int(raw.get(faction, 0)))
+	return counts
+
+
+func _on_production_bullet_spawned(faction_id: int) -> void:
+	if runtime.telemetry != null:
+		runtime.telemetry.note_production_shot(faction_id)
+
+
+# The single read entry point for AI, HUD and reports. Returns values only.
+func battle_snapshot() -> BattleSnapshot:
+	return BattleSnapshotScript.capture(
+		match_tick,
+		runtime.battlefield,
+		runtime.chambers,
+		runtime.turret_roster,
+		runtime.development,
+		runtime.telemetry,
+		is_game_over,
+		runtime.selected_next_turret,
+		runtime.last_dispatched_turret
+	)
+
+
+# Deterministic site query, run only when someone is actually preparing to
+# build. The tri-state cache is updated as a side effect so a per-second AI
+# decision never has to scan the map.
+func query_buildable_site(faction_id: int) -> Dictionary:
+	var unknown_state: int = int(BattleTelemetry.Buildable.UNKNOWN)
+	if not _can_build_auxiliary(faction_id):
+		return {"ok": false, "state": unknown_state, "cell": Vector2i(-1, -1)}
+	var started: int = Time.get_ticks_usec()
+	var cell: Vector2i = _find_default_construction_cell(faction_id)
+	last_site_query_us = Time.get_ticks_usec() - started
+	var state: int = int(BattleTelemetry.Buildable.AVAILABLE) if cell.x >= 0 else int(BattleTelemetry.Buildable.UNAVAILABLE)
+	return {"ok": cell.x >= 0, "state": state, "cell": cell}
+
+
+func _restore_battle_telemetry(data: Dictionary) -> bool:
+	var block = data.get("battle_telemetry", null)
+	if block != null:
+		var restored := BattleTelemetryScript.new()
+		if not restored.import_state(block):
+			return false
+		runtime.telemetry = restored
+		match_tick = restored.tick
+		return true
+	# Compatibility boundary: saves written before G5-A1 have no tick and no
+	# window. Derive the tick once from elapsed time, then observe honestly from
+	# the restore moment instead of inventing 30 seconds of history.
+	var derived_tick: int = 0
+	if data.has("match_tick"):
+		var raw_tick = data.get("match_tick")
+		if not raw_tick is int or int(raw_tick) < 0:
+			return false
+		derived_tick = int(raw_tick)
+	else:
+		derived_tick = int(round(maxf(0.0, game_elapsed_time) * float(MatchClock.TICKS_PER_SECOND)))
+	var fresh := BattleTelemetryScript.new()
+	fresh.begin_at(derived_tick)
+	runtime.telemetry = fresh
+	match_tick = derived_tick
+	return true
+
+# --- G5-A2 target-driven AI ---------------------------------------------------
+# Planning is read-only. All world changes go through the same economy/build
+# transactions the player uses, and each faction commits at most one paid action
+# per decision round.
+
+func set_faction_controller(faction_id: int, kind: int) -> bool:
+	if runtime.ai_state == null or faction_id < 0 or faction_id > 3:
+		return false
+	if not runtime.ai_state.set_controller(faction_id, kind, match_tick):
+		return false
+	# A new owner cancels the old owner's unfinished placement preview. No
+	# balance, turret or bullet is touched.
+	if _construction_faction == faction_id:
+		_cancel_construction_placement()
+	return true
+
+
+func set_faction_personality(faction_id: int, persona: int) -> bool:
+	if runtime.ai_state == null or faction_id < 0 or faction_id > 3:
+		return false
+	return runtime.ai_state.set_personality(faction_id, persona)
+
+
+# Debug entry: a development match driven by four AI factions. Ordinary menu and
+# continue paths never call this; controllers stay SCRIPT unless explicit.
+func start_ai_lab(
+	grid_size: int,
+	controllers: Array = [2, 2, 2, 2],
+	personalities: Array = [0, 1, 2, 3],
+	profile: int = FactionAIState.PROFILE_VERSION
+) -> bool:
+	if not OS.is_debug_build() or not grid_size in [20, 30, 40, 50, 60]:
+		return false
+	if controllers.size() != 4 or personalities.size() != 4:
+		return false
+	if profile < int(FactionAIState.PROFILE_LEGACY) or profile > int(FactionAIState.PROFILE_MAX):
+		return false
+	if not start_development_lab(grid_size):
+		return false
+	runtime.ai_state.profile_version = profile
+	for faction in range(4):
+		if not set_faction_controller(faction, int(controllers[faction])):
+			return false
+		if not set_faction_personality(faction, int(personalities[faction])):
+			return false
+	return true
+
+
+func _actor_allowed(faction_id: int, actor: int) -> bool:
+	if runtime.ai_state == null:
+		return actor == int(FactionAIState.Controller.SCRIPT)
+	if faction_id < 0 or faction_id > 3:
+		return false
+	var owner: int = int(runtime.ai_state.controller_kind[faction_id])
+	if owner == int(FactionAIState.Controller.AI):
+		return actor == int(FactionAIState.Controller.AI)
+	if owner == int(FactionAIState.Controller.HUMAN):
+		return actor == int(FactionAIState.Controller.HUMAN)
+	# SCRIPT keeps the historical manual path: tests and human UI both work, but
+	# an AI may never seize a scripted faction.
+	return actor != int(FactionAIState.Controller.AI)
+
+
+func _should_run_ai_decisions() -> bool:
+	if runtime.ai_state == null or runtime.development == null or runtime.telemetry == null:
+		return false
+	if not runtime.development_lab:
+		return false
+	if _restore_barrier_active or is_game_over or get_tree().paused:
+		return false
+	if match_tick <= 0 or match_tick % FactionAIPlanner.DECISION_INTERVAL_TICKS != 0:
+		return false
+	for faction in range(4):
+		if runtime.ai_state.is_ai(faction) and int(runtime.ai_state.last_decision_tick[faction]) < match_tick:
+			return true
+	return false
+
+
+func _run_ai_decision_round() -> void:
+	if not _should_run_ai_decisions():
+		return
+	# One snapshot for every planner. No faction may act during this phase.
+	var plan_started: int = Time.get_ticks_usec()
+	var snapshot: BattleSnapshot = battle_snapshot()
+	var plans: Dictionary = {}
+	for faction in range(4):
+		if not runtime.ai_state.is_ai(faction):
+			continue
+		if int(runtime.ai_state.last_decision_tick[faction]) >= match_tick:
+			continue
+		plans[faction] = FactionAIPlanner.decide(snapshot, runtime.ai_state, faction, match_tick)
+	last_ai_plan_us = Time.get_ticks_usec() - plan_started
+
+	var commit_started: int = Time.get_ticks_usec()
+	var round_log: Dictionary = {"tick": match_tick, "snapshot_tick": snapshot.tick, "factions": {}}
+	for faction in range(4):
+		if not plans.has(faction):
+			continue
+		var plan: Dictionary = plans[faction]
+		var chosen_goal: int = int(plan.get("goal", int(FactionAIState.Goal.PRODUCE)))
+		runtime.ai_state.note_decision(faction, match_tick)
+		if chosen_goal != int(runtime.ai_state.goal[faction]):
+			runtime.ai_state.goal[faction] = chosen_goal
+			runtime.ai_state.goal_started_tick[faction] = match_tick
+		var execution: Dictionary = _execute_ai_goal(faction, chosen_goal, snapshot)
+		round_log["factions"][faction] = {
+			"goal": chosen_goal,
+			"goal_name": FactionAIPlanner.goal_name(chosen_goal),
+			"score": float(plan.get("score", 0.0)),
+			"best_goal": int(plan.get("best_goal", chosen_goal)),
+			"best_score": float(plan.get("best_score", 0.0)),
+			"switched": bool(plan.get("switched", false)),
+			"emergency": bool(plan.get("emergency", false)),
+			"reason": str(plan.get("reason", "")),
+			"scores": plan.get("scores", {}),
+			"evaluations": plan.get("evaluations", {}),
+			"profile": int(runtime.ai_state.profile_version),
+			"recovery_until": int(runtime.ai_state.blast_recovery_until_tick[faction]),
+			"action": int(execution.get("action", int(FactionAIState.Action.NONE))),
+			"ok": bool(execution.get("ok", false)),
+			"detail": str(execution.get("reason", "")),
+			"cost": int(execution.get("cost", 0)),
+			"changed_cells": int(execution.get("changed_cells", 0)),
+		}
+	last_ai_commit_us = Time.get_ticks_usec() - commit_started
+	last_ai_round = round_log
+	if OS.get_environment("BALLWAR_AI_TRACE") == "1":
+		print("[AI] tick=%d %s" % [match_tick, JSON.stringify(round_log, "", true, true)])
+
+
+func _execute_ai_goal(faction_id: int, goal: int, snapshot: BattleSnapshot) -> Dictionary:
+	var data: Dictionary = snapshot.faction(faction_id)
+	if not bool(data.get("alive", false)):
+		return {"action": int(FactionAIState.Action.NONE), "ok": false, "reason": "eliminated"}
+	var development: DevelopmentState = runtime.development
+	if development == null:
+		return {"action": int(FactionAIState.Action.NONE), "ok": false, "reason": "no_economy"}
+	var mode: int = int(development.mode(faction_id))
+	var action: int = int(FactionAIState.Action.NONE)
+
+	match goal:
+		int(FactionAIState.Goal.PRODUCE):
+			if runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.SWITCH_PRODUCTION), match_tick):
+				return {"action": action, "ok": false, "reason": "backoff"}
+			if mode == int(DevelopmentState.Mode.PRODUCTION):
+				return {"action": action, "ok": true, "reason": "producing"}
+			if set_development_mode(faction_id, int(DevelopmentState.Mode.PRODUCTION), int(FactionAIState.Controller.AI)):
+				return {"action": int(FactionAIState.Action.SWITCH_PRODUCTION), "ok": true, "reason": "switched"}
+			return _ai_failure(faction_id, int(FactionAIState.Action.SWITCH_PRODUCTION), "switch_failed")
+
+		int(FactionAIState.Goal.INVEST_BALL):
+			if int(data.get("control_balls", 0)) >= int(data.get("max_control_balls", FactionAIPlanner.MAX_CONTROL_BALLS)):
+				return {"action": action, "ok": false, "reason": "balls_full"}
+			if mode != int(DevelopmentState.Mode.RESERVE) \
+				and runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.SWITCH_RESERVE), match_tick):
+				return {"action": action, "ok": false, "reason": "switch_backoff"}
+			if mode != int(DevelopmentState.Mode.RESERVE):
+				if not set_development_mode(faction_id, int(DevelopmentState.Mode.RESERVE), int(FactionAIState.Controller.AI)):
+					return _ai_failure(faction_id, int(FactionAIState.Action.SWITCH_RESERVE), "switch_failed")
+				mode = int(DevelopmentState.Mode.RESERVE)
+				action = int(FactionAIState.Action.SWITCH_RESERVE)
+			if development.reserve_balance(faction_id) < int(data.get("add_ball_price", 0)):
+				return {"action": action, "ok": true, "reason": "accumulating"}
+			if runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.BUY_BALL), match_tick):
+				return {"action": action, "ok": false, "reason": "buy_backoff"}
+			if _buy_add_ball(faction_id, int(FactionAIState.Controller.AI)):
+				return {"action": int(FactionAIState.Action.BUY_BALL), "ok": true, "reason": "bought", "cost": int(data.get("add_ball_price", 0))}
+			return _ai_failure(faction_id, int(FactionAIState.Action.BUY_BALL), _reserve_add_ball_block(faction_id))
+
+		int(FactionAIState.Goal.USE_BLAST):
+			if mode != int(DevelopmentState.Mode.RESERVE) \
+				and runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.SWITCH_RESERVE), match_tick):
+				return {"action": action, "ok": false, "reason": "switch_backoff"}
+			if mode != int(DevelopmentState.Mode.RESERVE):
+				if not set_development_mode(faction_id, int(DevelopmentState.Mode.RESERVE), int(FactionAIState.Controller.AI)):
+					return _ai_failure(faction_id, int(FactionAIState.Action.SWITCH_RESERVE), "switch_failed")
+				mode = int(DevelopmentState.Mode.RESERVE)
+				action = int(FactionAIState.Action.SWITCH_RESERVE)
+			if development.reserve_balance(faction_id) < int(data.get("lucky_blast_price", 0)):
+				return {"action": action, "ok": true, "reason": "accumulating"}
+			if runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.BUY_BLAST), match_tick):
+				return {"action": action, "ok": false, "reason": "buy_backoff"}
+			var changed: int = _buy_lucky_blast(faction_id, int(FactionAIState.Controller.AI))
+			if changed > 0:
+				if int(runtime.ai_state.profile_version) >= 2:
+					runtime.ai_state.note_blast_recovery(
+						faction_id, match_tick + FactionAIPlanner.BLAST_RECOVERY_TICKS
+					)
+				return {
+					"action": int(FactionAIState.Action.BUY_BLAST),
+					"ok": true,
+					"reason": "bought",
+					"cost": int(data.get("lucky_blast_price", 0)),
+					"changed_cells": changed,
+				}
+			return _ai_failure(faction_id, int(FactionAIState.Action.BUY_BLAST), _reserve_blast_block(faction_id))
+
+		int(FactionAIState.Goal.BUILD_AUXILIARY):
+			if development.is_built(faction_id):
+				return {"action": action, "ok": false, "reason": "already_built"}
+			if mode != int(DevelopmentState.Mode.CONSTRUCTION) \
+				and runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.SWITCH_CONSTRUCTION), match_tick):
+				return {"action": action, "ok": false, "reason": "switch_backoff"}
+			if mode != int(DevelopmentState.Mode.CONSTRUCTION):
+				if not set_development_mode(faction_id, int(DevelopmentState.Mode.CONSTRUCTION), int(FactionAIState.Controller.AI)):
+					return _ai_failure(faction_id, int(FactionAIState.Action.SWITCH_CONSTRUCTION), "switch_failed")
+				mode = int(DevelopmentState.Mode.CONSTRUCTION)
+				action = int(FactionAIState.Action.SWITCH_CONSTRUCTION)
+			if development.material_balance(faction_id) < ConstructionState.COST:
+				return {"action": action, "ok": true, "reason": "accumulating"}
+			if runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.BUILD_AUXILIARY), match_tick):
+				return {"action": action, "ok": false, "reason": "build_backoff"}
+			var query: Dictionary = query_buildable_site(faction_id)
+			if not bool(query.get("ok", false)):
+				return _ai_failure(faction_id, int(FactionAIState.Action.BUILD_AUXILIARY), "no_site")
+			var cell: Vector2i = query.get("cell", Vector2i(-1, -1))
+			if _try_build_auxiliary(faction_id, cell, int(FactionAIState.Controller.AI)):
+				return {"action": int(FactionAIState.Action.BUILD_AUXILIARY), "ok": true, "reason": "built", "cost": ConstructionState.COST}
+			return _ai_failure(faction_id, int(FactionAIState.Action.BUILD_AUXILIARY), _construction_build_block(faction_id))
+
+	return {"action": action, "ok": false, "reason": "unknown_goal"}
+
+
+func _ai_failure(faction_id: int, action: int, reason: String) -> Dictionary:
+	if runtime.ai_state != null:
+		runtime.ai_state.note_failure(
+			faction_id, action, match_tick + FactionAIPlanner.FAILURE_BACKOFF_TICKS, match_tick
+		)
+	return {"action": action, "ok": false, "reason": reason}
+
+
+func _restore_ai_state(data: Dictionary) -> bool:
+	var block = data.get("ai_state", null)
+	if block == null:
+		# Pre-A2 saves had no controller concept. Keep their historical SCRIPT
+		# behaviour instead of silently starting an AI.
+		var legacy := FactionAIStateScript.new()
+		legacy.begin_match(int(FactionAIState.PROFILE_LEGACY))
+		runtime.ai_state = legacy
+		return true
+	var restored := FactionAIStateScript.new()
+	if not restored.import_state(block, match_tick):
+		return false
+	runtime.ai_state = restored
+	return true
+
+
 func _process_pending_bullet_restore() -> void:
 	if runtime.bullet_pool == null or runtime.battlefield == null:
 		bullet_restore_queue.reset()
@@ -2354,6 +2774,11 @@ func _save_game_progress() -> Dictionary:
 		"construction": runtime.construction,
 		"development_lab": runtime.development_lab,
 		"development": runtime.development,
+		# A save can happen before Main's next observation hook; mirror the
+		# authority tick first so payload.tick, match_tick and the window agree.
+		"match_tick": _synced_match_tick() if runtime.telemetry != null else -1,
+		"battle_telemetry": runtime.telemetry,
+		"ai_state": runtime.ai_state,
 		"combat_turrets": runtime.combat_turrets,
 		"turret_roster": runtime.turret_roster,
 		"representative_turrets": runtime.turrets,
@@ -2801,6 +3226,13 @@ func _apply_saved_state(restore_input) -> bool:
 	elif not win_timer_text.is_empty():
 		win_check_timer = SaveGameCodec.text_to_float(win_timer_text, win_check_timer)
 	SaveStateApplier.apply_owners(runtime.battlefield, restore_data, Callable(self, "_on_scores_changed"))
+	# G5-A1: the observation window is AI input, so it is restored with the same
+	# strictness as economy state. Legacy saves start a fresh window at the
+	# restore tick instead of fabricating the missing 30 seconds.
+	if not _restore_battle_telemetry(restore_data):
+		return false
+	if not _restore_ai_state(restore_data):
+		return false
 	SaveStateApplier.apply_factions(
 		runtime.chambers,
 		runtime.turrets,

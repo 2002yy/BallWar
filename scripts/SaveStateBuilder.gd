@@ -158,6 +158,18 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 		# must not be written alongside it.
 		core_payload["economy_mode"] = "development"
 		core_payload["development_state"] = development.export_state()
+	# G5-A1: authority tick + bounded AI observation window. Written for every
+	# match that has an observer; absent in pre-A1 saves, which restore through
+	# the compatibility boundary in Main.
+	var match_tick = extra_state.get("match_tick", -1)
+	if match_tick is int and int(match_tick) >= 0:
+		core_payload["match_tick"] = int(match_tick)
+	var battle_telemetry = extra_state.get("battle_telemetry", null)
+	if battle_telemetry != null and battle_telemetry.has_method("export_state"):
+		core_payload["battle_telemetry"] = battle_telemetry.export_state()
+	var ai_state = extra_state.get("ai_state", null)
+	if ai_state != null and ai_state.has_method("export_state"):
+		core_payload["ai_state"] = ai_state.export_state()
 	var reserve_lab: bool = bool(extra_state.get("reserve_lab", false))
 	var economy = extra_state.get("reserve_economy", null)
 	if reserve_lab and economy != null and not development_lab:

@@ -164,6 +164,11 @@ func _make_saved_battle(main: Node2D, bullet_count: int) -> Dictionary:
 	await _add_and_start(main, 20)
 	_spawn_bullets(main, bullet_count)
 	main.game_elapsed_time = 123.5
+	# Synthetic time jump: restart the observation window at the new tick rather
+	# than claiming 123 seconds of history that never ran.
+	main.match_tick = int(round(123.5 * 60.0))
+	if main.runtime.telemetry != null:
+		main.runtime.telemetry.begin_at(main.match_tick)
 	main._sync_chamber_game_elapsed_time()
 	for faction_id in main.runtime.chambers.keys():
 		var chamber = main.runtime.chambers[faction_id]
@@ -490,6 +495,9 @@ func _test_game_over_restore() -> void:
 	await _add_and_start(main, 20)
 	_spawn_bullets(main, 40)
 	main.game_elapsed_time = 88.25
+	main.match_tick = int(round(88.25 * 60.0))
+	if main.runtime.telemetry != null:
+		main.runtime.telemetry.begin_at(main.match_tick)
 	main.is_game_over = true
 	var winner_label = main._hud_ref("winner_label")
 	if winner_label != null and is_instance_valid(winner_label):

@@ -145,9 +145,9 @@ func _on_gate(faction_id: int) -> void:
 
 func _on_ball(faction_id: int) -> void:
 	if _main != null and is_instance_valid(_main):
-		_main._buy_add_ball(faction_id)
+		_main._buy_add_ball(faction_id, int(FactionAIState.Controller.HUMAN))
 
 
 func _on_blast(faction_id: int) -> void:
 	if _main != null and is_instance_valid(_main):
-		_main._buy_lucky_blast(faction_id)
+		_main._buy_lucky_blast(faction_id, int(FactionAIState.Controller.HUMAN))

@@ -13,6 +13,7 @@ var _build_buttons: Array = []
 var _refresh_timer: float = 0.0
 
 const MODE_LABELS: Array[String] = ["生产", "储备", "建设"]
+const GOAL_LABELS: Array[String] = ["生产", "投资加球", "准备爆炸", "建设炮台"]
 const ACCENT := Color(0.46, 0.78, 0.96)
 
 
@@ -133,9 +134,19 @@ func _refresh() -> void:
 		if aux_id > 0:
 			var aux = _main.runtime.combat_turrets.get(aux_id)
 			aux_status = "已毁 %d" % aux_id if aux != null and is_instance_valid(aux) and bool(aux.is_destroyed) else "已建 %d" % aux_id
+		var controller: int = int(FactionAIState.Controller.SCRIPT)
+		var control_text := "手动"
+		if _main.runtime.ai_state != null:
+			controller = int(_main.runtime.ai_state.controller_kind[faction_id])
+			if controller == int(FactionAIState.Controller.AI):
+				var goal: int = int(_main.runtime.ai_state.goal[faction_id])
+				control_text = "AI·%s" % GOAL_LABELS[clampi(goal, 0, GOAL_LABELS.size() - 1)]
+			elif controller == int(FactionAIState.Controller.HUMAN):
+				control_text = "人类"
+		var human_blocked: bool = controller == int(FactionAIState.Controller.AI)
 		var info: Label = _info_labels[faction_id]
-		info.text = "%s · 储备 %d · 建材 %d · 球 %d/%d · %s" % [
-			MODE_LABELS[current], development.reserve_balance(faction_id),
+		info.text = "%s · %s · 储备 %d · 建材 %d · 球 %d/%d · %s" % [
+			control_text, MODE_LABELS[current], development.reserve_balance(faction_id),
 			development.material_balance(faction_id), ball_count,
 			GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER, aux_status,
 		]
@@ -145,25 +156,27 @@ func _refresh() -> void:
 		for mode_value in range(3):
 			var mode_button: Button = mode_row[mode_value]
 			var blocked_build: bool = mode_value == int(DevelopmentState.Mode.CONSTRUCTION) and aux_id > 0
-			mode_button.disabled = blocked_switch or mode_value == current or blocked_build
+			mode_button.disabled = human_blocked or blocked_switch or mode_value == current or blocked_build
 			mode_button.text = MODE_LABELS[mode_value]
 
 		var ball_button: Button = _ball_buttons[faction_id]
 		var ball_block: String = _main._reserve_add_ball_block(faction_id)
 		var ball_ok: bool = ball_block.is_empty() and development.reserve_balance(faction_id) >= economy.add_ball_cost()
-		ball_button.disabled = not ball_ok
+		ball_button.disabled = human_blocked or not ball_ok
 		ball_button.text = "加球 %d" % economy.add_ball_cost()
 
 		var blast_button: Button = _blast_buttons[faction_id]
 		var blast_block: String = _main._reserve_blast_block(faction_id)
 		var blast_ok: bool = blast_block.is_empty() and development.reserve_balance(faction_id) >= economy.lucky_blast_cost()
-		blast_button.disabled = not blast_ok
+		blast_button.disabled = human_blocked or not blast_ok
 		blast_button.text = "爆炸 %d" % economy.lucky_blast_cost()
 
 		var build_button: Button = _build_buttons[faction_id]
 		var build_block: String = _main._construction_build_block(faction_id)
-		build_button.disabled = not build_block.is_empty()
-		if aux_id > 0:
+		build_button.disabled = human_blocked or not build_block.is_empty()
+		if human_blocked:
+			build_button.text = "AI"
+		elif aux_id > 0:
 			build_button.text = "已建" if not aux_status.begins_with("已毁") else "已毁"
 		elif development.material_balance(faction_id) < ConstructionState.COST:
 			build_button.text = "%d/%d" % [development.material_balance(faction_id), ConstructionState.COST]
@@ -173,19 +186,19 @@ func _refresh() -> void:
 
 func _on_mode(faction_id: int, mode_value: int) -> void:
 	if _main != null and is_instance_valid(_main):
-		_main.set_development_mode(faction_id, mode_value)
+		_main.set_development_mode(faction_id, mode_value, int(FactionAIState.Controller.HUMAN))
 
 
 func _on_ball(faction_id: int) -> void:
 	if _main != null and is_instance_valid(_main):
-		_main._buy_add_ball(faction_id)
+		_main._buy_add_ball(faction_id, int(FactionAIState.Controller.HUMAN))
 
 
 func _on_blast(faction_id: int) -> void:
 	if _main != null and is_instance_valid(_main):
-		_main._buy_lucky_blast(faction_id)
+		_main._buy_lucky_blast(faction_id, int(FactionAIState.Controller.HUMAN))
 
 
 func _on_build(faction_id: int) -> void:
 	if _main != null and is_instance_valid(_main):
-		_main._begin_construction_placement(faction_id)
+		_main._begin_construction_placement(faction_id, int(FactionAIState.Controller.HUMAN))

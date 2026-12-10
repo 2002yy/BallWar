@@ -82,6 +82,8 @@ var _save_when: String = ""
 var _save_min_at: float = 0.0
 var _adaptive_saved: bool = false
 var _dev_post_tick: int = 0
+var _telem_at: Array = []
+var _telem_printed: Dictionary = {}
 var _cut_tick_written: int = -1
 
 
@@ -135,6 +137,10 @@ func _run() -> void:
 	_save_when = _env_string("BALLWAR_SAVE_WHEN", "").strip_edges().to_lower()
 	_save_min_at = _env_float("BALLWAR_SAVE_MIN_AT", 0.0)
 	_dev_post_tick = maxi(0, _env_int("BALLWAR_DEV_POST_TICK", 0))
+	for part in _env_string("BALLWAR_TELEM_AT", "").split(",", false):
+		var text: String = part.strip_edges()
+		if text.is_valid_int():
+			_telem_at.append(int(text))
 	if not ["classic", "multi", "fortress", "fortress_multi", "facility"].has(_entity_mode):
 		printerr("[Probe] BALLWAR_ENTITY_MODE must be classic|multi|fortress|fortress_multi|facility")
 		quit(2)
@@ -189,6 +195,9 @@ func _run() -> void:
 		_hook_event_probe()
 	else:
 		_main._continue_saved_game()
+		# Exact restore boundary: print before any physics frame can advance the
+		# match further, so the cross-process check compares like with like.
+		_print_telemetry("resume", 0)
 		_hook_event_probe()
 		# 冷启动时场景在物理步之后才进树，第一帧不会 tick；从 start_tick-1 起算，
 		# 让循环里第一次记录正好落在 start_tick。
@@ -325,6 +334,24 @@ func _write_audio_report() -> void:
 
 
 func _start_probe_match() -> void:
+	if _env_int("BALLWAR_AI_LAB", 0) == 1:
+		var personas: Array = [0, 1, 2, 3]
+		var raw_personas: String = _env_string("BALLWAR_AI_PERSONALITIES", "")
+		if raw_personas.strip_edges() != "":
+			personas = []
+			for part in raw_personas.split(",", false):
+				var text: String = part.strip_edges()
+				if text.is_valid_int():
+					personas.append(int(text))
+		if personas.size() != 4:
+			printerr("[Probe] BALLWAR_AI_PERSONALITIES must list four personalities")
+			return
+		var profile: int = _env_int("BALLWAR_AI_PROFILE", int(FactionAIState.PROFILE_LEGACY))
+		if not _main.start_ai_lab(GRID_SIZE, [2, 2, 2, 2], personas, profile):
+			printerr("[Probe] AI lab failed to start")
+			return
+		_apply_ai_probe_fixture()
+		return
 	if _env_int("BALLWAR_DEVELOPMENT_LAB", 0) == 1:
 		var price_mode: String = _env_string("BALLWAR_DEV_PRICE_MODE", "default").strip_edges().to_lower()
 		var add_price: int = 80 if price_mode == "e2" else 50
@@ -367,6 +394,50 @@ func _start_probe_match() -> void:
 				printerr("[Probe] facility lab failed to start")
 		_:
 			_main._start_game(GRID_SIZE, true, false)
+
+
+# G5-A4 cross-process fixture: fund the profile-2 defense build and the blast
+# purchase so the save cut happens after both, with the blast recovery already
+# active. Base and save runs apply it at tick 0; the resume process must restore
+# the recovery from the save instead of re-applying the fixture.
+func _apply_ai_probe_fixture() -> void:
+	if _env_string("BALLWAR_AI_FIXTURE", "") != "build_blast":
+		return
+	var development: DevelopmentState = _main.runtime.development
+	if development == null or _main.runtime.ai_state == null:
+		printerr("[Probe] AI fixture without development state")
+		return
+	var ok: bool = development.import_state({
+		"modes": [
+			int(DevelopmentState.Mode.PRODUCTION),
+			int(DevelopmentState.Mode.PRODUCTION),
+			int(DevelopmentState.Mode.RESERVE),
+			int(DevelopmentState.Mode.CONSTRUCTION),
+		],
+		"reserve_balances": [0, 0, 200, 0],
+		"material_balances": [0, 0, 0, 50],
+		"auxiliary_ids": [0, 0, 0, 0],
+		"blast_state": "12345",
+		"add_ball_price": 80,
+		"lucky_blast_price": 70,
+	})
+	if not ok:
+		printerr("[Probe] AI fixture import failed")
+		return
+	for faction_id in range(4):
+		_main._apply_development_derived(faction_id)
+	# Treat tick 0 as a prior decision so the 300-tick hold keeps the seeded
+	# goals through the first boundary. Both goals execute at tick 60.
+	for faction in [2, 3]:
+		_main.runtime.ai_state.last_decision_tick[faction] = 0
+		_main.runtime.ai_state.goal_started_tick[faction] = 0
+	_main.runtime.ai_state.goal[2] = int(FactionAIState.Goal.USE_BLAST)
+	_main.runtime.ai_state.goal[3] = int(FactionAIState.Goal.BUILD_AUXILIARY)
+	print("[Probe] AI_FIXTURE build_blast profile=%d reserve=%s materials=%s" % [
+		int(_main.runtime.ai_state.profile_version),
+		str(development.export_state().get("reserve_balances", [])),
+		str(development.export_state().get("material_balances", [])),
+	])
 
 
 # G4-D cross-process fixture: four different directions, both accounts, one paid
@@ -829,6 +900,34 @@ func _natural_cut_ready(min_tick: int) -> bool:
 	return _tick >= min_tick + int(20.0 * float(_ticks_per_second))
 
 
+# G5-A1 cross-process evidence: dump the observation window at the save cut and
+# at the cold restore boundary. The two lines must be byte-identical.
+func _print_telemetry(tag: String, probe_tick: int) -> void:
+	if _main == null or _main.runtime == null or _main.runtime.telemetry == null:
+		return
+	var state: Dictionary = _main.runtime.telemetry.export_state()
+	print("[TELEM] %s probe_tick=%d %s" % [
+		tag,
+		probe_tick,
+		JSON.stringify(state, "", true, true),
+	])
+
+
+# Dump the window when it reaches a requested sample tick, so the uninterrupted
+# run and the cold-restored run can be compared after the cut, not just at it.
+func _maybe_print_telemetry_sample() -> void:
+	if _telem_at.is_empty() or _main == null or _main.runtime == null or _main.runtime.telemetry == null:
+		return
+	var sample_tick: int = int(_main.runtime.telemetry.last_sampled_tick)
+	if sample_tick < 0 or not _telem_at.has(sample_tick) or _telem_printed.has(sample_tick):
+		return
+	_telem_printed[sample_tick] = true
+	print("[TELEM] at tick=%d %s" % [
+		sample_tick,
+		JSON.stringify(_main.runtime.telemetry.export_state(), "", true, true),
+	])
+
+
 func _write_cut_tick() -> void:
 	_cut_tick_written = _tick
 	var file: FileAccess = FileAccess.open("user://g2d_cut.json", FileAccess.WRITE)
@@ -849,6 +948,7 @@ func _capture_loop(max_ticks: int) -> void:
 		await physics_frame
 		if _main != null and _main.has_method("is_simulation_frozen") and bool(_main.is_simulation_frozen()):
 			continue
+		_maybe_print_telemetry_sample()
 		if _continue_saved and not _cold_restore_reported:
 			_cold_restore_reported = true
 			if _main.runtime != null and _main.runtime.bullet_pool != null:
@@ -892,6 +992,7 @@ func _capture_loop(max_ticks: int) -> void:
 			if not bool(save_result.get("ok", false)):
 				_end_reason = "save_only_failed"
 				break
+			_print_telemetry("cut", _tick)
 			_write_cut_tick()
 			print("[Probe] saved at tick %d and exiting for the cross-process test" % _tick)
 			_flush_trace()
@@ -922,6 +1023,7 @@ func _capture_loop(max_ticks: int) -> void:
 				if not bool(adaptive_saved.get("ok", false)):
 					_end_reason = "adaptive_save_failed"
 					break
+				_print_telemetry("cut", _tick)
 				_write_cut_tick()
 				print("[Probe] saved natural cut at tick %d and exiting" % _tick)
 				_flush_trace()
@@ -942,8 +1044,10 @@ func _capture_loop(max_ticks: int) -> void:
 			if not bool(saved.get("ok", false)):
 				_end_reason = "resume_save_failed"
 				break
+			_print_telemetry("cut", _tick)
 			_main._save_and_exit_to_menu()
 			_main._continue_saved_game()
+			_print_telemetry("cut_in_process_restore", _tick)
 			# 屏障在 _restore_bullet_states 里已同步激活，这里只需等它解除。
 			var guard: int = 0
 			while _main.has_method("is_simulation_frozen") and bool(_main.is_simulation_frozen()) and guard < 600:
@@ -1393,7 +1497,7 @@ func _assert_config() -> bool:
 		if not bool(_main.runtime.reserve_lab) or _main.runtime.reserve_economy == null:
 			failures.append("reserve economy missing")
 	var construction_lab: bool = _env_int("BALLWAR_CONSTRUCTION_LAB", 0) == 1
-	var development_lab: bool = _env_int("BALLWAR_DEVELOPMENT_LAB", 0) == 1
+	var development_lab: bool = _env_int("BALLWAR_DEVELOPMENT_LAB", 0) == 1 or _env_int("BALLWAR_AI_LAB", 0) == 1
 	if development_lab:
 		if not bool(_main.runtime.development_lab) or _main.runtime.development == null:
 			failures.append("development account missing")

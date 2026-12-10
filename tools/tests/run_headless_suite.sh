@@ -172,6 +172,8 @@ DEFAULT_RUNNERS=(
 	ReserveEconomyTestRunner
 	ConstructionTestRunner
 	DevelopmentTestRunner
+	BattleTelemetryTestRunner
+	FactionAITestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner

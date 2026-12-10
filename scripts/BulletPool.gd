@@ -2,6 +2,11 @@ extends Node2D
 class_name BulletPool
 
 var match_random: MatchRandom
+# G5-A1: fires after a production bullet is actually accepted by the pool
+# (restored bullets do not fire it). Main forwards this to BattleTelemetry, so
+# the cumulative per-faction shot count is a simulation input with one owner,
+# not a per-turret debug counter that resets on load.
+var production_shot_sink: Callable
 
 var inactive_bullets: Array = []
 var active_bullets: Array = []
@@ -119,7 +124,10 @@ func spawn_bullet(faction_id: int, pos: Vector2, dir: Vector2, battlefield, targ
 		random_source = match_random.get_stream(MatchRandom.Stream.PROJECTILE, faction_id)
 	bullet.setup(faction_id, pos, dir, battlefield, target_turrets, random_source)
 	bullet.activate()
-	return _finalize_spawned_bullet(bullet)
+	var finalized = _finalize_spawned_bullet(bullet)
+	if finalized != null and production_shot_sink.is_valid():
+		production_shot_sink.call(int(faction_id))
+	return finalized
 
 func spawn_bullet_from_state(state: Dictionary, battlefield, target_turrets: Dictionary = {}):
 	var max_active: int = GameConfig.get_max_active_bullets()
