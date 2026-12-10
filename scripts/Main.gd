@@ -2512,14 +2512,18 @@ func set_faction_personality(faction_id: int, persona: int) -> bool:
 func start_ai_lab(
 	grid_size: int,
 	controllers: Array = [2, 2, 2, 2],
-	personalities: Array = [0, 1, 2, 3]
+	personalities: Array = [0, 1, 2, 3],
+	profile: int = FactionAIState.PROFILE_VERSION
 ) -> bool:
 	if not OS.is_debug_build() or not grid_size in [20, 30, 40, 50, 60]:
 		return false
 	if controllers.size() != 4 or personalities.size() != 4:
 		return false
+	if profile < int(FactionAIState.PROFILE_LEGACY) or profile > int(FactionAIState.PROFILE_MAX):
+		return false
 	if not start_development_lab(grid_size):
 		return false
+	runtime.ai_state.profile_version = profile
 	for faction in range(4):
 		if not set_faction_controller(faction, int(controllers[faction])):
 			return false
@@ -2594,9 +2598,15 @@ func _run_ai_decision_round() -> void:
 			"switched": bool(plan.get("switched", false)),
 			"emergency": bool(plan.get("emergency", false)),
 			"reason": str(plan.get("reason", "")),
+			"scores": plan.get("scores", {}),
+			"evaluations": plan.get("evaluations", {}),
+			"profile": int(runtime.ai_state.profile_version),
+			"recovery_until": int(runtime.ai_state.blast_recovery_until_tick[faction]),
 			"action": int(execution.get("action", int(FactionAIState.Action.NONE))),
 			"ok": bool(execution.get("ok", false)),
 			"detail": str(execution.get("reason", "")),
+			"cost": int(execution.get("cost", 0)),
+			"changed_cells": int(execution.get("changed_cells", 0)),
 		}
 	last_ai_commit_us = Time.get_ticks_usec() - commit_started
 	last_ai_round = round_log
@@ -2640,7 +2650,7 @@ func _execute_ai_goal(faction_id: int, goal: int, snapshot: BattleSnapshot) -> D
 			if runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.BUY_BALL), match_tick):
 				return {"action": action, "ok": false, "reason": "buy_backoff"}
 			if _buy_add_ball(faction_id, int(FactionAIState.Controller.AI)):
-				return {"action": int(FactionAIState.Action.BUY_BALL), "ok": true, "reason": "bought"}
+				return {"action": int(FactionAIState.Action.BUY_BALL), "ok": true, "reason": "bought", "cost": int(data.get("add_ball_price", 0))}
 			return _ai_failure(faction_id, int(FactionAIState.Action.BUY_BALL), _reserve_add_ball_block(faction_id))
 
 		int(FactionAIState.Goal.USE_BLAST):
@@ -2656,8 +2666,19 @@ func _execute_ai_goal(faction_id: int, goal: int, snapshot: BattleSnapshot) -> D
 				return {"action": action, "ok": true, "reason": "accumulating"}
 			if runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.BUY_BLAST), match_tick):
 				return {"action": action, "ok": false, "reason": "buy_backoff"}
-			if _buy_lucky_blast(faction_id, int(FactionAIState.Controller.AI)) > 0:
-				return {"action": int(FactionAIState.Action.BUY_BLAST), "ok": true, "reason": "bought"}
+			var changed: int = _buy_lucky_blast(faction_id, int(FactionAIState.Controller.AI))
+			if changed > 0:
+				if int(runtime.ai_state.profile_version) >= 2:
+					runtime.ai_state.note_blast_recovery(
+						faction_id, match_tick + FactionAIPlanner.BLAST_RECOVERY_TICKS
+					)
+				return {
+					"action": int(FactionAIState.Action.BUY_BLAST),
+					"ok": true,
+					"reason": "bought",
+					"cost": int(data.get("lucky_blast_price", 0)),
+					"changed_cells": changed,
+				}
 			return _ai_failure(faction_id, int(FactionAIState.Action.BUY_BLAST), _reserve_blast_block(faction_id))
 
 		int(FactionAIState.Goal.BUILD_AUXILIARY):
@@ -2680,7 +2701,7 @@ func _execute_ai_goal(faction_id: int, goal: int, snapshot: BattleSnapshot) -> D
 				return _ai_failure(faction_id, int(FactionAIState.Action.BUILD_AUXILIARY), "no_site")
 			var cell: Vector2i = query.get("cell", Vector2i(-1, -1))
 			if _try_build_auxiliary(faction_id, cell, int(FactionAIState.Controller.AI)):
-				return {"action": int(FactionAIState.Action.BUILD_AUXILIARY), "ok": true, "reason": "built"}
+				return {"action": int(FactionAIState.Action.BUILD_AUXILIARY), "ok": true, "reason": "built", "cost": ConstructionState.COST}
 			return _ai_failure(faction_id, int(FactionAIState.Action.BUILD_AUXILIARY), _construction_build_block(faction_id))
 
 	return {"action": action, "ok": false, "reason": "unknown_goal"}
@@ -2689,7 +2710,7 @@ func _execute_ai_goal(faction_id: int, goal: int, snapshot: BattleSnapshot) -> D
 func _ai_failure(faction_id: int, action: int, reason: String) -> Dictionary:
 	if runtime.ai_state != null:
 		runtime.ai_state.note_failure(
-			faction_id, action, match_tick + FactionAIPlanner.FAILURE_BACKOFF_TICKS
+			faction_id, action, match_tick + FactionAIPlanner.FAILURE_BACKOFF_TICKS, match_tick
 		)
 	return {"action": action, "ok": false, "reason": reason}
 
@@ -2700,7 +2721,7 @@ func _restore_ai_state(data: Dictionary) -> bool:
 		# Pre-A2 saves had no controller concept. Keep their historical SCRIPT
 		# behaviour instead of silently starting an AI.
 		var legacy := FactionAIStateScript.new()
-		legacy.begin_match()
+		legacy.begin_match(int(FactionAIState.PROFILE_LEGACY))
 		runtime.ai_state = legacy
 		return true
 	var restored := FactionAIStateScript.new()

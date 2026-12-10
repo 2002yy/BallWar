@@ -27,8 +27,12 @@ func _run() -> void:
 	_test_personalities(t)
 	_test_profile_scores(t)
 	_test_state_validation(t)
+	_test_blast_recovery_rules(t)
+	_test_alternating_backoff(t)
 	await _test_accumulate_and_buy(t)
 	await _test_exclusions(t)
+	await _test_defense_build_at_full_health(t)
+	await _test_blast_recovery_execution(t)
 	await _test_failure_backoff(t)
 	await _test_control_ownership(t)
 	await _test_control_entry_points(t)
@@ -201,9 +205,9 @@ func _snapshot(own: Dictionary = {}, history_points: int = 2) -> BattleSnapshot:
 	})
 
 
-func _state_for(personality: int, goal: int = 0, started: int = 0) -> FactionAIState:
+func _state_for(personality: int, goal: int = 0, started: int = 0, profile: int = FactionAIState.PROFILE_VERSION) -> FactionAIState:
 	var state := FactionAIState.new()
-	state.begin_match()
+	state.begin_match(profile)
 	state.controller_kind[0] = int(FactionAIState.Controller.AI)
 	state.personality[0] = personality
 	state.goal[0] = goal
@@ -268,15 +272,32 @@ func _test_profile_scores(t: TestAssert) -> void:
 	# Frozen profile 1 reference point: full health, one ball, zero resources,
 	# equal territory, no pressure, usable history.
 	var snapshot: BattleSnapshot = _snapshot({"control_balls": 1, "territory_cells": 120}, 2)
-	for personality in range(4):
-		var state: FactionAIState = _state_for(personality)
-		var scores: Dictionary = {}
-		for goal in range(4):
-			var entry: Dictionary = FactionAIPlanner.score_goal(snapshot, state, 0, goal, 120)
-			var value: float = float(entry.get("score", 0.0)) if bool(entry.get("ok", false)) else 0.0
-			scores[FactionAIPlanner.goal_name(goal)] = snappedf(value, 0.001)
-			t.that(value >= 0.0 and is_finite(value), "G5A2 profile score is finite and non-negative")
-		print("[Profile] personality=%d scores=%s" % [personality, JSON.stringify(scores, "", true, true)])
+	for profile in [int(FactionAIState.PROFILE_LEGACY), int(FactionAIState.PROFILE_VERSION)]:
+		for personality in range(4):
+			var state: FactionAIState = _state_for(personality, 0, 0, profile)
+			var scores: Dictionary = {}
+			for goal in range(4):
+				var entry: Dictionary = FactionAIPlanner.score_goal(snapshot, state, 0, goal, 120)
+				var value: float = float(entry.get("score", 0.0)) if bool(entry.get("ok", false)) else 0.0
+				scores[FactionAIPlanner.goal_name(goal)] = snappedf(value, 0.001)
+				t.that(value >= 0.0 and is_finite(value), "G5A2 profile score is finite and non-negative")
+			print("[Profile] profile=%d personality=%d scores=%s" % [profile, personality, JSON.stringify(scores, "", true, true)])
+
+	# The approved profile-2 correction: at full health, with one turret and no
+	# materials, defense now prefers building (2.5 * 0.75 * 0.75 = 1.406) over
+	# producing (1.0). Profile 1 keeps its frozen 0.956 < 1.0 ordering.
+	var defense1: FactionAIState = _state_for(int(FactionAIState.Personality.DEFENSE), 0, 0, int(FactionAIState.PROFILE_LEGACY))
+	var defense2: FactionAIState = _state_for(int(FactionAIState.Personality.DEFENSE), 0, 0, int(FactionAIState.PROFILE_VERSION))
+	var build1: float = float(FactionAIPlanner.score_goal(snapshot, defense1, 0, int(FactionAIState.Goal.BUILD_AUXILIARY), 120).get("score", 0.0))
+	var build2: float = float(FactionAIPlanner.score_goal(snapshot, defense2, 0, int(FactionAIState.Goal.BUILD_AUXILIARY), 120).get("score", 0.0))
+	var produce: float = float(FactionAIPlanner.score_goal(snapshot, defense2, 0, int(FactionAIState.Goal.PRODUCE), 120).get("score", 0.0))
+	t.that(absf(build1 - 0.956) < 0.001, "G5A4 profile 1 defense build score is frozen")
+	t.that(absf(build2 - 1.406) < 0.001, "G5A4 profile 2 defense build score is 1.406")
+	t.gt(build2, produce, "G5A4 profile 2 defense builds before it is damaged")
+	t.eq(float(FactionAIPlanner.weights_for(int(FactionAIState.Personality.DEFENSE), 2)[int(FactionAIState.Goal.BUILD_AUXILIARY)]), 2.5, "G5A4 profile 2 defense build weight is 2.5")
+	t.eq(float(FactionAIPlanner.weights_for(int(FactionAIState.Personality.ASSAULT), 2)[int(FactionAIState.Goal.PRODUCE)]), 1.5, "G5A4 profile 2 leaves assault unchanged")
+	t.eq(float(FactionAIPlanner.weights_for(int(FactionAIState.Personality.ECONOMY), 2)[int(FactionAIState.Goal.INVEST_BALL)]), 1.6, "G5A4 profile 2 leaves economy unchanged")
+	t.eq(float(FactionAIPlanner.weights_for(int(FactionAIState.Personality.BLAST), 2)[int(FactionAIState.Goal.USE_BLAST)]), 1.7, "G5A4 profile 2 leaves blast weight unchanged")
 
 
 func _test_personalities(t: TestAssert) -> void:
@@ -340,8 +361,24 @@ func _test_state_validation(t: TestAssert) -> void:
 	switched_state["last_decision_tick"][0] = 180
 	t.that(bool(FactionAIState.validate_state(switched_state, 300).get("ok", false)), "G5A2 controller switch may precede the next decision")
 	var bad_profile: Dictionary = exported.duplicate(true)
-	bad_profile["profile_version"] = 2
+	bad_profile["profile_version"] = 9
 	t.that(not bool(FactionAIState.validate_state(bad_profile).get("ok", true)), "G5A2 unknown profile version is rejected")
+	# Profile 2 owns the persisted blast recovery; missing or out-of-bound values
+	# are rejected instead of being silently invented or clamped.
+	var missing_recovery: Dictionary = exported.duplicate(true)
+	missing_recovery.erase("blast_recovery_until_tick")
+	t.that(not bool(FactionAIState.validate_state(missing_recovery).get("ok", true)), "G5A4 profile 2 rejects a missing blast recovery")
+	var far_recovery: Dictionary = exported.duplicate(true)
+	far_recovery["blast_recovery_until_tick"][0] = 5000
+	t.that(not bool(FactionAIState.validate_state(far_recovery, 900).get("ok", true)), "G5A4 profile 2 rejects an out-of-bound blast recovery")
+	var legacy_profile: Dictionary = exported.duplicate(true)
+	legacy_profile["profile_version"] = int(FactionAIState.PROFILE_LEGACY)
+	legacy_profile.erase("blast_recovery_until_tick")
+	t.that(bool(FactionAIState.validate_state(legacy_profile, 900).get("ok", false)), "G5A4 profile 1 without a recovery field still validates")
+	var legacy_fake: Dictionary = exported.duplicate(true)
+	legacy_fake["profile_version"] = int(FactionAIState.PROFILE_LEGACY)
+	legacy_fake["blast_recovery_until_tick"] = [600, 0, 0, 0]
+	t.that(not bool(FactionAIState.validate_state(legacy_fake, 900).get("ok", true)), "G5A4 profile 1 cannot carry a blast recovery")
 
 	# Old saves without ai_state restore as SCRIPT, never AI.
 	var legacy := FactionAIState.new()
@@ -351,6 +388,52 @@ func _test_state_validation(t: TestAssert) -> void:
 
 
 # --- integration ----------------------------------------------------------
+
+func _test_blast_recovery_rules(t: TestAssert) -> void:
+	var snapshot: BattleSnapshot = _snapshot({"territory_cells": 40})
+	var state: FactionAIState = _state_for(int(FactionAIState.Personality.BLAST), int(FactionAIState.Goal.USE_BLAST), 120)
+	state.note_decision(0, 120)
+	state.note_blast_recovery(0, 600)
+	var blocked: Dictionary = FactionAIPlanner.score_goal(snapshot, state, 0, int(FactionAIState.Goal.USE_BLAST), 300)
+	t.that(not bool(blocked.get("ok", true)), "G5A4 recovery excludes the blast goal")
+	t.eq(str(blocked.get("reason", "")), "blast_recovery", "G5A4 recovery reports its own reason")
+	var plan: Dictionary = FactionAIPlanner.decide(snapshot, state, 0, 300)
+	t.neq(int(plan.get("goal", -1)), int(FactionAIState.Goal.USE_BLAST), "G5A4 recovery switches away from blast")
+	var after: Dictionary = FactionAIPlanner.score_goal(snapshot, state, 0, int(FactionAIState.Goal.USE_BLAST), 700)
+	t.that(bool(after.get("ok", false)), "G5A4 recovery expires after its persisted tick")
+
+	var legacy: FactionAIState = _state_for(int(FactionAIState.Personality.BLAST), int(FactionAIState.Goal.USE_BLAST), 120, int(FactionAIState.PROFILE_LEGACY))
+	legacy.blast_recovery_until_tick[0] = 600
+	var legacy_score: Dictionary = FactionAIPlanner.score_goal(snapshot, legacy, 0, int(FactionAIState.Goal.USE_BLAST), 300)
+	t.that(bool(legacy_score.get("ok", false)), "G5A4 profile 1 ignores a blast recovery field")
+	legacy.note_blast_recovery(0, 900)
+	t.eq(int(legacy.blast_recovery_until_tick[0]), 0, "G5A4 profile 1 never writes a blast recovery")
+
+	var exported: Dictionary = state.export_state()
+	t.eq(int(exported["blast_recovery_until_tick"][0]), 600, "G5A4 blast recovery is exported")
+	var restored := FactionAIState.new()
+	t.that(restored.import_state(exported, 900), "G5A4 blast recovery imports")
+	t.eq(int(restored.blast_recovery_until_tick[0]), 600, "G5A4 blast recovery round-trips")
+
+
+func _test_alternating_backoff(t: TestAssert) -> void:
+	var state := FactionAIState.new()
+	state.begin_match(int(FactionAIState.PROFILE_VERSION))
+	state.note_failure(0, int(FactionAIState.Action.SWITCH_RESERVE), 700, 100)
+	# A different action fails later with a later retry. It must not steal the
+	# active slot and silently release the switch backoff at tick 300.
+	state.note_failure(0, int(FactionAIState.Action.BUY_BALL), 800, 200)
+	t.eq(int(state.last_failed_action[0]), int(FactionAIState.Action.SWITCH_RESERVE), "G5A4 alternate failure keeps the active slot")
+	t.eq(int(state.retry_after_tick[0]), 700, "G5A4 alternate failure cannot shorten the active retry")
+	t.that(state.failure_blocks(0, int(FactionAIState.Action.SWITCH_RESERVE), 300), "G5A4 switch backoff survives an alternate failure")
+	# The same action may extend its own retry.
+	state.note_failure(0, int(FactionAIState.Action.SWITCH_RESERVE), 900, 300)
+	t.eq(int(state.retry_after_tick[0]), 900, "G5A4 same-action failure extends its retry")
+	# Once expired, another action can take the slot.
+	state.note_failure(0, int(FactionAIState.Action.BUY_BALL), 1500, 1000)
+	t.eq(int(state.last_failed_action[0]), int(FactionAIState.Action.BUY_BALL), "G5A4 expired slot accepts a different action")
+	t.eq(int(state.retry_after_tick[0]), 1500, "G5A4 expired slot stores the new retry")
+
 
 func _test_accumulate_and_buy(t: TestAssert) -> void:
 	await _start_dev(t)
@@ -431,6 +514,49 @@ func _test_exclusions(t: TestAssert) -> void:
 	var built_round: Dictionary = await _wait_ai_round()
 	t.neq(int(_round_entry(built_round, 0).get("goal", -1)), int(FactionAIState.Goal.BUILD_AUXILIARY), "G5A2 built faction stops choosing building")
 	t.eq(_main.runtime.combat_turrets.size(), 5, "G5A2 no second auxiliary appears")
+
+
+func _test_defense_build_at_full_health(t: TestAssert) -> void:
+	await _start_dev(t)
+	_set_ai(0, int(FactionAIState.Personality.DEFENSE))
+	t.eq(int(_main.runtime.ai_state.profile_version), int(FactionAIState.PROFILE_VERSION), "G5A4 AI lab starts on profile 2")
+	var first: Dictionary = await _wait_ai_round()
+	var first_entry: Dictionary = _round_entry(first, 0)
+	t.eq(int(first_entry.get("goal", -1)), int(FactionAIState.Goal.BUILD_AUXILIARY), "G5A4 full-health defense chooses building")
+	t.eq(int(_main.runtime.development.mode(0)), int(DevelopmentState.Mode.CONSTRUCTION), "G5A4 full-health defense enters construction")
+	t.eq(int(_main.runtime.turrets[0].health), int(_main.runtime.turrets[0].max_health), "G5A4 defense is undamaged before building")
+	t.that(_import(int(DevelopmentState.Mode.CONSTRUCTION), 0, 50), "G5A4 defense fixture imports materials")
+	var second: Dictionary = await _wait_ai_round()
+	var second_entry: Dictionary = _round_entry(second, 0)
+	t.eq(int(second_entry.get("action", -1)), int(FactionAIState.Action.BUILD_AUXILIARY), "G5A4 defense builds with materials")
+	t.that(bool(second_entry.get("ok", false)), "G5A4 defense build succeeds")
+	t.eq(_main.runtime.combat_turrets.size(), 5, "G5A4 defense auxiliary exists")
+	t.eq(int(_main.runtime.development.mode(0)), int(DevelopmentState.Mode.PRODUCTION), "G5A4 build returns defense to production")
+	var third: Dictionary = await _wait_ai_round()
+	t.neq(int(_round_entry(third, 0).get("goal", -1)), int(FactionAIState.Goal.BUILD_AUXILIARY), "G5A4 built defense re-evaluates its goal")
+
+
+func _test_blast_recovery_execution(t: TestAssert) -> void:
+	await _start_dev(t)
+	t.that(_import(int(DevelopmentState.Mode.RESERVE), 200, 0), "G5A4 blast fixture imports reserve")
+	_set_ai(0, int(FactionAIState.Personality.BLAST))
+	# Start the faction on the blast goal so the executor takes the purchase path;
+	# the planner still owns the next decision and must honour the recovery.
+	_main.runtime.ai_state.goal[0] = int(FactionAIState.Goal.USE_BLAST)
+	_main.runtime.ai_state.goal_started_tick[0] = _main.match_tick
+	_main.runtime.ai_state.last_decision_tick[0] = _main.match_tick
+	var first: Dictionary = await _wait_ai_round()
+	var first_entry: Dictionary = _round_entry(first, 0)
+	t.eq(int(first_entry.get("action", -1)), int(FactionAIState.Action.BUY_BLAST), "G5A4 blast buys on the blast goal")
+	t.gt(int(first_entry.get("changed_cells", 0)), 0, "G5A4 blast changes territory")
+	var recovery: int = int(_main.runtime.ai_state.blast_recovery_until_tick[0])
+	t.gt(recovery, int(first.get("tick", 0)) + 1700, "G5A4 successful blast opens a 30-second recovery")
+	t.that(_import(int(DevelopmentState.Mode.RESERVE), 200, 0), "G5A4 blast fixture refills reserve")
+	var second: Dictionary = await _wait_ai_round()
+	var second_entry: Dictionary = _round_entry(second, 0)
+	t.neq(int(second_entry.get("goal", -1)), int(FactionAIState.Goal.USE_BLAST), "G5A4 recovery keeps the blast goal out")
+	t.neq(int(second_entry.get("action", -1)), int(FactionAIState.Action.BUY_BLAST), "G5A4 recovery blocks a second immediate blast")
+	t.gte(int(_main.runtime.development.reserve_balance(0)), 200, "G5A4 recovery did not charge a second blast")
 
 
 func _test_failure_backoff(t: TestAssert) -> void:
@@ -574,7 +700,7 @@ func _test_backoff_execution(t: TestAssert) -> void:
 	t.that(_main.set_development_mode(0, int(DevelopmentState.Mode.PRODUCTION), int(FactionAIState.Controller.SCRIPT)), "G5A2 backoff fixture returns to production")
 	_set_ai(0, int(FactionAIState.Personality.ECONOMY))
 	_main.runtime.ai_state.note_failure(
-		0, int(FactionAIState.Action.SWITCH_RESERVE), _main.match_tick + FactionAIPlanner.FAILURE_BACKOFF_TICKS
+		0, int(FactionAIState.Action.SWITCH_RESERVE), _main.match_tick + FactionAIPlanner.FAILURE_BACKOFF_TICKS, _main.match_tick
 	)
 	var retry_tick: int = int(_main.runtime.ai_state.retry_after_tick[0])
 	var round_data: Dictionary = await _wait_ai_round()
@@ -585,7 +711,7 @@ func _test_backoff_execution(t: TestAssert) -> void:
 
 	# A shorter failure must not erase the active longer backoff.
 	_main.runtime.ai_state.note_failure(
-		0, int(FactionAIState.Action.BUY_BALL), _main.match_tick + 300
+		0, int(FactionAIState.Action.BUY_BALL), _main.match_tick + 300, _main.match_tick
 	)
 	t.eq(int(_main.runtime.ai_state.last_failed_action[0]), int(FactionAIState.Action.SWITCH_RESERVE), "G5A2 shorter failure does not replace the active lock")
 	t.eq(int(_main.runtime.ai_state.retry_after_tick[0]), retry_tick, "G5A2 shorter failure does not shorten the retry tick")

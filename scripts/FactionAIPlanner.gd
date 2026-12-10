@@ -11,11 +11,13 @@ class_name FactionAIPlanner
 # Reachable but unaffordable goals keep a nonzero score because "accumulate and
 # wait" is a valid stage of that goal. Permanently impossible goals score 0.
 
-const PROFILE_VERSION: int = 1
+const PROFILE_VERSION: int = 2
+const PROFILE_LEGACY: int = 1
 const DECISION_INTERVAL_TICKS: int = 60
 const MIN_GOAL_HOLD_TICKS: int = 300
 const SWITCH_THRESHOLD: float = 1.15
 const FAILURE_BACKOFF_TICKS: int = 600
+const BLAST_RECOVERY_TICKS: int = 1800
 const MAX_CONTROL_BALLS: int = 8
 const BALL_DECAY: float = 0.13
 const BALANCE_CAPACITY: int = 400
@@ -55,9 +57,23 @@ const _GOAL_ORDER: Array[int] = [
 	int(FactionAIState.Goal.BUILD_AUXILIARY),
 ]
 
+# Profile 2 changes exactly one weight: defense values early military redundancy
+# enough to build before it is already losing. No other personality, price,
+# pressure formula or game rule changes.
+const _PROFILE_2_OVERRIDES: Dictionary = {
+	int(FactionAIState.Personality.DEFENSE): {
+		int(FactionAIState.Goal.BUILD_AUXILIARY): 2.5,
+	},
+}
 
-static func weights_for(personality: int) -> Dictionary:
-	return (_WEIGHTS.get(personality, _WEIGHTS[int(FactionAIState.Personality.ASSAULT)]) as Dictionary).duplicate()
+
+static func weights_for(personality: int, profile: int = PROFILE_VERSION) -> Dictionary:
+	var out: Dictionary = (_WEIGHTS.get(personality, _WEIGHTS[int(FactionAIState.Personality.ASSAULT)]) as Dictionary).duplicate()
+	if profile >= 2 and _PROFILE_2_OVERRIDES.has(personality):
+		var overrides: Dictionary = _PROFILE_2_OVERRIDES[personality]
+		for goal in overrides.keys():
+			out[goal] = overrides[goal]
+	return out
 
 
 static func goal_name(goal: int) -> String:
@@ -121,7 +137,8 @@ static func score_goal(
 		return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "no_history"}
 
 	var personality: int = int(state.personality[faction])
-	var weight: float = float(weights_for(personality).get(goal, 1.0))
+	var profile: int = int(state.profile_version)
+	var weight: float = float(weights_for(personality, profile).get(goal, 1.0))
 	var pressure: float = _pressure(snapshot, faction)
 	var health_ratio: float = _health_ratio(data)
 	var balls: int = int(data.get("control_balls", 0))
@@ -154,6 +171,8 @@ static func score_goal(
 			factor = 0.75 + 0.25 * clampf(float(reserve) / float(add_price), 0.0, 1.0)
 			reason = "balls=%d" % balls
 		int(FactionAIState.Goal.USE_BLAST):
+			if profile >= 2 and state.blast_recovery_active(faction, current_tick):
+				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "blast_recovery"}
 			if blast_price <= 0 or blast_price > BALANCE_CAPACITY:
 				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "price_invalid"}
 			if int(data.get("mode", -1)) != int(DevelopmentState.Mode.RESERVE) \
@@ -221,13 +240,16 @@ static func decide(
 			"switched": false,
 			"reason": "eliminated",
 			"scores": {},
+			"evaluations": {},
 		}
 
 	var scores: Dictionary = {}
+	var evaluations: Dictionary = {}
 	var best_goal: int = int(FactionAIState.Goal.PRODUCE)
 	var best_score: float = -1.0
 	for goal in _GOAL_ORDER:
 		var entry: Dictionary = score_goal(snapshot, state, faction, goal, current_tick)
+		evaluations[goal] = entry
 		if not bool(entry.get("ok", false)):
 			continue
 		scores[goal] = entry
@@ -246,6 +268,7 @@ static func decide(
 			"switched": false,
 			"reason": "no_reachable_goal",
 			"scores": scores,
+			"evaluations": evaluations,
 		}
 
 	var current_goal: int = int(state.goal[faction])
@@ -296,4 +319,5 @@ static func decide(
 		"emergency": emergency_used,
 		"reason": reason,
 		"scores": scores,
+		"evaluations": evaluations,
 	}

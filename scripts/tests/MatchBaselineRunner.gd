@@ -346,9 +346,11 @@ func _start_probe_match() -> void:
 		if personas.size() != 4:
 			printerr("[Probe] BALLWAR_AI_PERSONALITIES must list four personalities")
 			return
-		if not _main.start_ai_lab(GRID_SIZE, [2, 2, 2, 2], personas):
+		var profile: int = _env_int("BALLWAR_AI_PROFILE", int(FactionAIState.PROFILE_LEGACY))
+		if not _main.start_ai_lab(GRID_SIZE, [2, 2, 2, 2], personas, profile):
 			printerr("[Probe] AI lab failed to start")
 			return
+		_apply_ai_probe_fixture()
 		return
 	if _env_int("BALLWAR_DEVELOPMENT_LAB", 0) == 1:
 		var price_mode: String = _env_string("BALLWAR_DEV_PRICE_MODE", "default").strip_edges().to_lower()
@@ -392,6 +394,50 @@ func _start_probe_match() -> void:
 				printerr("[Probe] facility lab failed to start")
 		_:
 			_main._start_game(GRID_SIZE, true, false)
+
+
+# G5-A4 cross-process fixture: fund the profile-2 defense build and the blast
+# purchase so the save cut happens after both, with the blast recovery already
+# active. Base and save runs apply it at tick 0; the resume process must restore
+# the recovery from the save instead of re-applying the fixture.
+func _apply_ai_probe_fixture() -> void:
+	if _env_string("BALLWAR_AI_FIXTURE", "") != "build_blast":
+		return
+	var development: DevelopmentState = _main.runtime.development
+	if development == null or _main.runtime.ai_state == null:
+		printerr("[Probe] AI fixture without development state")
+		return
+	var ok: bool = development.import_state({
+		"modes": [
+			int(DevelopmentState.Mode.PRODUCTION),
+			int(DevelopmentState.Mode.PRODUCTION),
+			int(DevelopmentState.Mode.RESERVE),
+			int(DevelopmentState.Mode.CONSTRUCTION),
+		],
+		"reserve_balances": [0, 0, 200, 0],
+		"material_balances": [0, 0, 0, 50],
+		"auxiliary_ids": [0, 0, 0, 0],
+		"blast_state": "12345",
+		"add_ball_price": 80,
+		"lucky_blast_price": 70,
+	})
+	if not ok:
+		printerr("[Probe] AI fixture import failed")
+		return
+	for faction_id in range(4):
+		_main._apply_development_derived(faction_id)
+	# Treat tick 0 as a prior decision so the 300-tick hold keeps the seeded
+	# goals through the first boundary. Both goals execute at tick 60.
+	for faction in [2, 3]:
+		_main.runtime.ai_state.last_decision_tick[faction] = 0
+		_main.runtime.ai_state.goal_started_tick[faction] = 0
+	_main.runtime.ai_state.goal[2] = int(FactionAIState.Goal.USE_BLAST)
+	_main.runtime.ai_state.goal[3] = int(FactionAIState.Goal.BUILD_AUXILIARY)
+	print("[Probe] AI_FIXTURE build_blast profile=%d reserve=%s materials=%s" % [
+		int(_main.runtime.ai_state.profile_version),
+		str(development.export_state().get("reserve_balances", [])),
+		str(development.export_state().get("material_balances", [])),
+	])
 
 
 # G4-D cross-process fixture: four different directions, both accounts, one paid
