@@ -87,11 +87,11 @@ static func validate_state(data, max_tick: int = -1) -> Dictionary:
 		var retry_tick = retry[faction]
 		if not _is_int(retry_tick) or int(retry_tick) < 0:
 			return {"ok": false, "error": "ai_state retry tick"}
-		if int(decision_tick) >= 0 and int(started_tick) > int(decision_tick):
-			return {"ok": false, "error": "ai_state goal starts after the last decision"}
-		if max_tick >= 0:
-			if int(decision_tick) > max_tick or int(started_tick) > max_tick:
-				return {"ok": false, "error": "ai_state tick is ahead of the match"}
+		# A controller switch sets a new goal_started_tick without a decision, so
+		# started_tick > last_decision_tick is legitimate. Only the match tick is
+		# a hard ceiling.
+		if max_tick >= 0 and (int(decision_tick) > max_tick or int(started_tick) > max_tick):
+			return {"ok": false, "error": "ai_state tick is ahead of the match"}
 	return {"ok": true, "error": ""}
 
 

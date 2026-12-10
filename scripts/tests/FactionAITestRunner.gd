@@ -310,8 +310,14 @@ func _test_state_validation(t: TestAssert) -> void:
 	ahead["last_decision_tick"][0] = 600
 	t.that(not bool(FactionAIState.validate_state(ahead, 300).get("ok", true)), "G5A2 decision ahead of the match is rejected")
 	var bad_start: Dictionary = exported.duplicate(true)
-	bad_start["goal_started_tick"][3] = 240
-	t.that(not bool(FactionAIState.validate_state(bad_start).get("ok", true)), "G5A2 goal starting after the decision is rejected")
+	bad_start["goal_started_tick"][3] = 1000
+	t.that(not bool(FactionAIState.validate_state(bad_start, 900).get("ok", true)), "G5A2 goal start ahead of the match is rejected")
+	# A controller switch sets a newer goal start without a decision; this is a
+	# valid state and must survive save/restore.
+	var switched_state: Dictionary = exported.duplicate(true)
+	switched_state["goal_started_tick"][0] = 240
+	switched_state["last_decision_tick"][0] = 180
+	t.that(bool(FactionAIState.validate_state(switched_state, 300).get("ok", false)), "G5A2 controller switch may precede the next decision")
 	var bad_profile: Dictionary = exported.duplicate(true)
 	bad_profile["profile_version"] = 2
 	t.that(not bool(FactionAIState.validate_state(bad_profile).get("ok", true)), "G5A2 unknown profile version is rejected")
@@ -461,6 +467,8 @@ func _test_control_ownership(t: TestAssert) -> void:
 	t.that(_import(int(DevelopmentState.Mode.RESERVE), 80, 0), "G5A2 script fixture refills the reserve")
 	t.that(_main._buy_add_ball(0, int(FactionAIState.Controller.SCRIPT)), "G5A2 script path can still buy")
 	t.that(not _main._buy_add_ball(0, int(FactionAIState.Controller.AI)), "G5A2 AI cannot seize a scripted faction")
+	var switch_export: Dictionary = _main.runtime.ai_state.export_state()
+	t.that(bool(FactionAIState.validate_state(switch_export, _main.match_tick).get("ok", false)), "G5A2 post-switch state still validates")
 
 
 func _test_shared_snapshot(t: TestAssert) -> void:

@@ -474,7 +474,7 @@ ai_state = {
 
 | 项 | 结果 |
 |---|---|
-| `FactionAITestRunner` | 126 checks PASS |
+| `FactionAITestRunner` | 128 checks PASS |
 | 全量无头套件 | 31/31 PASS |
 | 经典 10800 tick | 与 G3-B 基线 `SIMULATION HASHES MATCH` |
 | 跨进程 40→60 秒 | 恢复瞬间 + 45/50/60 秒窗口一致；轨迹哈希一致 |
