@@ -62,17 +62,22 @@ static func validate_state(data, max_tick: int = -1) -> Dictionary:
 	var decisions = data.get("last_decision_tick", null)
 	var failed = data.get("last_failed_action", null)
 	var retry = data.get("retry_after_tick", null)
+	var has_recovery: bool = data.has("blast_recovery_until_tick")
 	var recovery = data.get("blast_recovery_until_tick", null)
-	if int(profile) >= 2 and recovery == null:
+	if int(profile) >= 2 and not has_recovery:
 		# Profile 2 owns a persisted strategic recovery. Refuse to invent it.
 		return {"ok": false, "error": "ai_state profile 2 recovery missing"}
+	if has_recovery and (not recovery is Array or (recovery as Array).size() != FACTION_COUNT):
+		# Explicit null is not "missing": Profile 1 must reject it rather than
+		# silently converting it to zeros during import.
+		return {"ok": false, "error": "ai_state blast recovery shape"}
 	var arrays: Array = [
 		["controller_kind", controllers], ["personality", personalities],
 		["goal", goals], ["goal_started_tick", started],
 		["last_decision_tick", decisions], ["last_failed_action", failed],
 		["retry_after_tick", retry],
 	]
-	if recovery != null:
+	if has_recovery:
 		arrays.append(["blast_recovery_until_tick", recovery])
 	for pair in arrays:
 		if not pair[1] is Array or (pair[1] as Array).size() != FACTION_COUNT:

@@ -379,6 +379,30 @@ func _test_state_validation(t: TestAssert) -> void:
 	legacy_fake["profile_version"] = int(FactionAIState.PROFILE_LEGACY)
 	legacy_fake["blast_recovery_until_tick"] = [600, 0, 0, 0]
 	t.that(not bool(FactionAIState.validate_state(legacy_fake, 900).get("ok", true)), "G5A4 profile 1 cannot carry a blast recovery")
+	var legacy_zero: Dictionary = exported.duplicate(true)
+	legacy_zero["profile_version"] = int(FactionAIState.PROFILE_LEGACY)
+	legacy_zero["blast_recovery_until_tick"] = [0, 0, 0, 0]
+	t.that(bool(FactionAIState.validate_state(legacy_zero, 900).get("ok", false)), "G5A4 profile 1 accepts an explicit zero recovery")
+	var legacy_null: Dictionary = exported.duplicate(true)
+	legacy_null["profile_version"] = int(FactionAIState.PROFILE_LEGACY)
+	legacy_null["blast_recovery_until_tick"] = null
+	t.that(not bool(FactionAIState.validate_state(legacy_null, 900).get("ok", true)), "G5A4 profile 1 rejects an explicit null recovery")
+	var legacy_wrong: Dictionary = exported.duplicate(true)
+	legacy_wrong["profile_version"] = int(FactionAIState.PROFILE_LEGACY)
+	legacy_wrong["blast_recovery_until_tick"] = "0"
+	t.that(not bool(FactionAIState.validate_state(legacy_wrong, 900).get("ok", true)), "G5A4 profile 1 rejects a wrong recovery type")
+	var profile2_null: Dictionary = exported.duplicate(true)
+	profile2_null["blast_recovery_until_tick"] = null
+	t.that(not bool(FactionAIState.validate_state(profile2_null, 900).get("ok", true)), "G5A4 profile 2 rejects an explicit null recovery")
+	var null_import = FactionAIState.new()
+	t.that(not null_import.import_state(legacy_null, 900), "G5A4 explicit null recovery cannot import")
+	t.eq(int(null_import.blast_recovery_until_tick[0]), 0, "G5A4 failed import leaves the recovery at zero")
+	var profile2_zero: Dictionary = exported.duplicate(true)
+	profile2_zero["blast_recovery_until_tick"] = [0, 0, 0, 0]
+	t.that(bool(FactionAIState.validate_state(profile2_zero, 900).get("ok", false)), "G5A4 profile 2 accepts a zero recovery")
+	var profile2_valid: Dictionary = exported.duplicate(true)
+	profile2_valid["blast_recovery_until_tick"] = [600, 0, 0, 0]
+	t.that(bool(FactionAIState.validate_state(profile2_valid, 900).get("ok", false)), "G5A4 profile 2 accepts an active recovery")
 
 	# Old saves without ai_state restore as SCRIPT, never AI.
 	var legacy := FactionAIState.new()
