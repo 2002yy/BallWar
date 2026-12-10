@@ -4,6 +4,7 @@ Design, asset, UI, and audio planning materials that should not clutter the repo
 设计、素材、UI 和音效规划文档，不堆在仓库根目录。
 
 - `G5A0_FACTION_AI.md` — G5-A0 阵营 AI 设计调查：行动权限、只读战况观测层、目标驱动效用 AI、四种性格、确定性与存档、验收方案（设计，未实现）
+- `G5E_DYNAMIC_WAR_PLAN.md` — G5-E 动态战争环境：三层事件、集体加球、中央十字崩塌、确定性引力、设施苏醒、事件—战略矩阵与验证协议（设计提案，未实现；不抢跑 G5-B/C）
 - `GAMEPLAY_INTEGRATION_PLAN.md` — **G5 总控依据**：用 G4 实验结果修订旧路线，产品三入口、优先级 P0–P3、AI/交互/地图/战报边界（设计提案，未实施）
 - `GAMEPLAY_MASTER_PLAN.md` — v2.2—v3.0 玩法总路线：四类控制仓（含道具经济与多炮塔建设）、模式三层结构、架构与性能路线、四个并行窗口
 - `BULLET_AND_MAP_SYSTEMS.md` — 弹种、地图与地形系统：八弹种参数与火力转换、九张地图、十种地形组件、三层数据模型、P0–P8 实现顺序与平衡实验协议（取代总路线 §4、§6 的简表；数值待实测）
