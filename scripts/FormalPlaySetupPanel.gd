@@ -13,12 +13,17 @@ var _mode_option: OptionButton
 var _faction_option: OptionButton
 var _grid_option: OptionButton
 var _win_option: OptionButton
+var _minutes_spin: SpinBox
+var _slot_option: OptionButton
 var _seed_edit: LineEdit
 var _status: Label
 var _lab_box: VBoxContainer
 var _controller_options: Array = []
 var _personality_options: Array = []
 var _faction_row: HBoxContainer
+var _overwrite_dialog: ConfirmationDialog
+var _pending_config: Dictionary = {}
+var _overwrite_confirmed: bool = false
 
 
 func setup(main) -> void:
@@ -108,16 +113,41 @@ func _build() -> void:
 	_win_option.add_item("基础歼灭", 0)
 	_win_option.add_item("限时模式", 1)
 	_win_option.select(0)
+	_win_option.item_selected.connect(func(_index): _refresh_visibility())
 	win_row.add_child(_win_option)
 	box.add_child(win_row)
+
+	var minutes_row := HBoxContainer.new()
+	minutes_row.add_child(_label("限时时长"))
+	_minutes_spin = SpinBox.new()
+	_minutes_spin.min_value = GameConfig.TIMED_MODE_MIN_MINUTES
+	_minutes_spin.max_value = GameConfig.TIMED_MODE_MAX_MINUTES
+	_minutes_spin.value = 15
+	minutes_row.add_child(_minutes_spin)
+	box.add_child(minutes_row)
 
 	var seed_row := HBoxContainer.new()
 	seed_row.add_child(_label("种子"))
 	_seed_edit = LineEdit.new()
-	_seed_edit.text = "12345"
-	_seed_edit.custom_minimum_size = Vector2(180, 0)
+	_seed_edit.text = str(_random_seed())
+	_seed_edit.custom_minimum_size = Vector2(160, 0)
 	seed_row.add_child(_seed_edit)
+	var random_seed := Button.new()
+	random_seed.text = "随机"
+	random_seed.pressed.connect(func(): _seed_edit.text = str(_random_seed()))
+	seed_row.add_child(random_seed)
 	box.add_child(seed_row)
+
+	var slot_row := HBoxContainer.new()
+	slot_row.add_child(_label("存档槽"))
+	_slot_option = OptionButton.new()
+	for slot in range(1, 6):
+		var suffix := "（已占用）" if _main._has_save_file(slot) else "（空）"
+		_slot_option.add_item("槽 %d %s" % [slot, suffix], slot)
+	_slot_option.select(clampi(int(_main.selected_save_slot), 1, 5) - 1)
+	_slot_option.item_selected.connect(func(_index): _overwrite_confirmed = false)
+	slot_row.add_child(_slot_option)
+	box.add_child(slot_row)
 
 	_lab_box = VBoxContainer.new()
 	_lab_box.add_theme_constant_override("separation", 4)
@@ -160,6 +190,12 @@ func _build() -> void:
 	actions.add_child(start)
 	box.add_child(actions)
 
+	_overwrite_dialog = ConfirmationDialog.new()
+	_overwrite_dialog.dialog_text = "目标存档槽已有存档，确认覆盖？"
+	_overwrite_dialog.title = "覆盖存档"
+	_overwrite_dialog.confirmed.connect(_on_overwrite_confirmed)
+	add_child(_overwrite_dialog)
+
 
 func _label(text: String) -> Label:
 	var label := Label.new()
@@ -184,7 +220,17 @@ func _refresh_visibility() -> void:
 	_lab_box.visible = mode == FormalMatchConfigScript.PLAY_LAB
 	_seed_edit.editable = true
 	_grid_option.disabled = false
-	_win_option.disabled = false
+	if mode != FormalMatchConfigScript.PLAY_LAB:
+		_win_option.select(0)
+		_win_option.disabled = true
+	else:
+		_win_option.disabled = false
+	_minutes_spin.visible = mode == FormalMatchConfigScript.PLAY_LAB and _win_option.selected == 1
+	_minutes_spin.editable = _minutes_spin.visible
+
+
+func _random_seed() -> int:
+	return int(Time.get_unix_time_from_system() * 1000.0) ^ randi()
 
 
 func _on_start() -> void:
@@ -207,12 +253,15 @@ func _on_start() -> void:
 	var observed: int = human_faction if human_faction >= 0 else 0
 	var grid: int = _grid_option.get_selected_id()
 	var win_condition: String = FormalMatchConfigScript.WIN_ELIMINATION
-	if _win_option.selected == 1:
+	var minutes: int = 15
+	if mode == FormalMatchConfigScript.PLAY_LAB and _win_option.selected == 1:
 		win_condition = FormalMatchConfigScript.WIN_TIME_LIMIT
+		minutes = int(_minutes_spin.value)
 	var seed_text: String = _seed_edit.text.strip_edges()
 	if not seed_text.is_valid_int():
 		_status.text = "种子必须是整数"
 		return
+	var slot: int = _slot_option.get_selected_id()
 	var config := FormalMatchConfigScript.make(
 		mode,
 		human_faction,
@@ -221,10 +270,29 @@ func _on_start() -> void:
 		int(seed_text),
 		grid,
 		win_condition,
-		15,
+		minutes,
 		observed,
 		int(FactionAIState.PROFILE_VERSION),
-		int(_main.selected_save_slot)
+		slot,
+		_overwrite_confirmed
 	)
+	if _main._has_save_file(slot) and not _overwrite_confirmed:
+		_pending_config = config
+		_overwrite_dialog.popup_centered()
+		return
+	_start_with_config(config)
+
+
+func _on_overwrite_confirmed() -> void:
+	_overwrite_confirmed = true
+	if _pending_config.is_empty():
+		return
+	_pending_config["overwrite_confirmed"] = true
+	var config: Dictionary = _pending_config.duplicate(true)
+	_pending_config.clear()
+	_start_with_config(config)
+
+
+func _start_with_config(config: Dictionary) -> void:
 	if not _main._start_formal_from_setup(config):
 		_status.text = "启动失败：配置不合法或对局初始化失败"

@@ -154,12 +154,18 @@ func _run() -> void:
 		return
 	await create_timer(0.8).timeout
 	await _shot("09_lab")
-	if not _main.set_faction_controller(1, int(FactionAIStateScript.Controller.HUMAN)):
-		printerr("[FormalWindow] lab controller switch failed")
+	var lab_panel = _main.game_layer.get_node_or_null("FormalMatchPanel")
+	if lab_panel == null:
+		printerr("[FormalWindow] lab panel missing")
 		quit(13)
 		return
+	lab_panel._on_toggle_controller(1)
 	await create_timer(0.3).timeout
 	await _shot("10_lab_switch")
+	if int(_main.runtime.ai_state.controller_kind[1]) != int(FactionAIStateScript.Controller.HUMAN):
+		printerr("[FormalWindow] lab UI controller toggle failed")
+		quit(14)
+		return
 	print("[FormalWindow] PASS all entries")
 	quit(0)
 

@@ -96,6 +96,7 @@ func _test_start_and_permission(t: TestAssert) -> void:
 	t.eq(_main.runtime.ai_state.controller_kind, before, "G5B observer does not change controllers")
 	t.that(not _main._buy_add_ball(0, int(FactionAIState.Controller.HUMAN)), "G5B human cannot buy for AI")
 	t.that(not _main._buy_add_ball(2, int(FactionAIState.Controller.AI)), "G5B AI cannot buy for human")
+	t.that(not _main.set_faction_controller(0, int(FactionAIState.Controller.HUMAN)), "G5B command cannot change controllers")
 
 	t.that(_main.runtime.development.import_state({
 		"modes": [0, 0, int(DevelopmentState.Mode.RESERVE), 0],
@@ -124,8 +125,12 @@ func _test_setup_panel(t: TestAssert) -> void:
 
 
 func _test_save_identity(t: TestAssert) -> void:
+	var blocked: Dictionary = _main._save_game_progress()
+	t.that(not bool(blocked.get("ok", true)), "G5B occupied slot requires overwrite confirmation")
+	t.that(FileAccess.file_exists(_main._get_save_path(5)), "G5B blocked save leaves the old file")
+	_main.runtime.formal_overwrite_confirmed = true
 	var result: Dictionary = _main._save_game_progress()
-	t.that(bool(result.get("ok", false)), "G5B formal save succeeds")
+	t.that(bool(result.get("ok", false)), "G5B confirmed formal save succeeds")
 	var read_result: Dictionary = SaveFlowController._read_save_dictionary(_main._get_save_path(5))
 	var payload: Dictionary = read_result.get("data", {}) if read_result is Dictionary else {}
 	var valid = SaveGameCodec.validate_save_data(payload)
@@ -136,6 +141,12 @@ func _test_save_identity(t: TestAssert) -> void:
 	var bad := payload.duplicate(true)
 	bad["formal_state"]["human_faction"] = 0
 	t.that(not bool(SaveGameCodec.validate_formal_state_block(bad).get("ok", true)), "G5B rejects a formal human mismatch")
+	var bad_script := payload.duplicate(true)
+	bad_script["ai_state"]["controller_kind"][0] = int(FactionAIState.Controller.SCRIPT)
+	t.that(not bool(SaveGameCodec.validate_formal_state_block(bad_script).get("ok", true)), "G5B rejects SCRIPT in a formal live state")
+	var bad_grid := payload.duplicate(true)
+	bad_grid["grid_size"] = 30
+	t.that(not bool(SaveGameCodec.validate_formal_state_block(bad_grid).get("ok", true)), "G5B rejects a formal grid mismatch")
 
 	# Same-process cold restore from the written file: identity, live controller,
 	# observer and economy must come from the save, not from a fresh default.
@@ -155,10 +166,14 @@ func _test_save_identity(t: TestAssert) -> void:
 	# must not overwrite the live controller state.
 	var lab := FormalMatchConfigScript.make(
 		"lab", 0, [1, 2, 2, 2], [0, 1, 2, 3], 20002, 40,
-		"elimination", 15, 0, 2, 5
+		"elimination", 15, 0, 2, 5, true
 	)
 	t.that(_main.start_formal_match(lab), "G5B lab starts")
-	t.that(_main.set_faction_controller(1, int(FactionAIState.Controller.HUMAN)), "G5B lab switches a second faction to human")
+	var lab_panel = _main.game_layer.get_node_or_null("FormalMatchPanel")
+	t.that(lab_panel != null, "G5B lab panel exists")
+	if lab_panel != null:
+		lab_panel._on_toggle_controller(1)
+	t.eq(int(_main.runtime.ai_state.controller_kind[1]), int(FactionAIState.Controller.HUMAN), "G5B lab UI switches a second faction to human")
 	t.that(bool(_main._save_game_progress().get("ok", false)), "G5B lab save succeeds")
 	_main._continue_saved_game()
 	await create_timer(0.4).timeout

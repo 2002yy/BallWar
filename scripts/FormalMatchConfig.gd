@@ -31,7 +31,8 @@ static func make(
 	time_limit_minutes: int = 15,
 	observed_faction: int = 0,
 	ai_profile: int = DEFAULT_PROFILE,
-	save_slot: int = 1
+	save_slot: int = 1,
+	overwrite_confirmed: bool = false
 ) -> Dictionary:
 	return {
 		"play_mode": play_mode,
@@ -46,6 +47,7 @@ static func make(
 		"ai_profile": int(ai_profile),
 		"map_id": MatchConfig.CLASSIC_MAP_ID,
 		"save_slot": int(save_slot),
+		"overwrite_confirmed": bool(overwrite_confirmed),
 	}
 
 
@@ -64,6 +66,8 @@ static func validate(config) -> Dictionary:
 	for value in controllers:
 		if not value is int or int(value) < int(FactionAIState.Controller.SCRIPT) or int(value) > int(FactionAIState.Controller.AI):
 			return {"ok": false, "error": "formal controller value", "config": {}}
+		if int(value) == int(FactionAIState.Controller.SCRIPT):
+			return {"ok": false, "error": "formal play cannot use SCRIPT", "config": {}}
 	for value in personalities:
 		if not value is int or int(value) < 0 or int(value) > int(FactionAIState.Personality.DEFENSE):
 			return {"ok": false, "error": "formal personality value", "config": {}}
@@ -88,6 +92,9 @@ static func validate(config) -> Dictionary:
 			return {"ok": false, "error": "command needs exactly one human", "config": {}}
 		if int(controllers[human_faction]) != int(FactionAIState.Controller.HUMAN):
 			return {"ok": false, "error": "command human faction", "config": {}}
+		for index in range(4):
+			if index != human_faction and int(controllers[index]) != int(FactionAIState.Controller.AI):
+				return {"ok": false, "error": "command others must be AI", "config": {}}
 	elif play_mode == PLAY_LAB:
 		if humans == 1 and human_faction < 0:
 			return {"ok": false, "error": "lab human faction missing", "config": {}}
@@ -124,12 +131,15 @@ static func validate(config) -> Dictionary:
 	var slot: int = int(config.get("save_slot", 1))
 	if slot < 1 or slot > 5:
 		return {"ok": false, "error": "formal save slot", "config": {}}
+	var overwrite = config.get("overwrite_confirmed", false)
+	if not overwrite is bool:
+		return {"ok": false, "error": "formal overwrite flag", "config": {}}
 	return {
 		"ok": true,
 		"error": "",
 		"config": make(
 			play_mode, human_faction, controllers, personalities, int(seed_value), grid_size,
-			win_condition, minutes, observed_faction, profile, slot
+			win_condition, minutes, observed_faction, profile, slot, bool(overwrite)
 		),
 	}
 

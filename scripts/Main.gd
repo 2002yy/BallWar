@@ -336,9 +336,10 @@ func _physics_process(_delta: float) -> void:
 	# is processed before its children, so at this point the world is exactly the
 	# state produced by `match_tick` steps. See _observe_battle_tick().
 	_observe_battle_tick()
+	if not _restore_barrier_active and not is_game_over and not get_tree().paused:
+		if runtime.phase_event != null:
+			runtime.phase_event.tick(match_tick)
 	_run_ai_decision_round()
-	if runtime.phase_event != null:
-		runtime.phase_event.tick(match_tick)
 	if dev_speed != null:
 		dev_speed.before_simulation_step()
 	if _restore_barrier_active:
@@ -2529,6 +2530,8 @@ func _restore_battle_telemetry(data: Dictionary) -> bool:
 func set_faction_controller(faction_id: int, kind: int) -> bool:
 	if runtime.ai_state == null or faction_id < 0 or faction_id > 3:
 		return false
+	if runtime.formal_mode and str(runtime.formal_config.get("play_mode", "")) != FormalMatchConfigScript.PLAY_LAB:
+		return false
 	if not runtime.ai_state.set_controller(faction_id, kind, match_tick):
 		return false
 	# A new owner cancels the old owner's unfinished placement preview. No
@@ -2583,6 +2586,8 @@ func start_formal_match(config: Dictionary) -> bool:
 	var win_condition: String = str(clean.get("win_condition", FormalMatchConfigScript.WIN_ELIMINATION))
 	selected_grid_size = grid
 	selected_save_slot = clampi(int(clean.get("save_slot", selected_save_slot)), 1, SAVE_SLOT_COUNT)
+	var slot_was_occupied: bool = _has_save_file(selected_save_slot)
+	var overwrite_confirmed: bool = bool(clean.get("overwrite_confirmed", false))
 	selected_game_mode_name = GameConfig.GAME_MODE_TIMED if win_condition == FormalMatchConfigScript.WIN_TIME_LIMIT else GameConfig.GAME_MODE_BASIC
 	selected_time_limit_minutes = clampi(int(clean.get("time_limit_minutes", 15)), GameConfig.TIMED_MODE_MIN_MINUTES, GameConfig.TIMED_MODE_MAX_MINUTES)
 	match_seed = int(clean.get("seed", 12345))
@@ -2592,6 +2597,9 @@ func start_formal_match(config: Dictionary) -> bool:
 	runtime.formal_config = clean.duplicate(true)
 	runtime.human_faction = int(clean.get("human_faction", -1))
 	runtime.observed_faction = int(clean.get("observed_faction", 0))
+	runtime.formal_slot_was_occupied = slot_was_occupied
+	runtime.formal_overwrite_confirmed = overwrite_confirmed
+	runtime.formal_save_written = false
 	var controllers: Array = clean.get("initial_controllers", [2, 2, 2, 2])
 	var personalities: Array = clean.get("initial_personalities", [0, 1, 2, 3])
 	for faction in range(4):
@@ -2643,6 +2651,16 @@ func enable_industrialization_event(preview_tick: int = 15600, apply_tick: int =
 	if runtime.phase_event == null:
 		return false
 	return runtime.phase_event.enable_industrialization(preview_tick, apply_tick)
+
+
+func restart_formal_match() -> bool:
+	if not runtime.formal_mode or runtime.formal_config.is_empty():
+		return false
+	var config: Dictionary = runtime.formal_config.duplicate(true)
+	if runtime.match_random != null:
+		config["seed"] = int(runtime.match_random.root_seed)
+	config["overwrite_confirmed"] = runtime.formal_overwrite_confirmed
+	return start_formal_match(config)
 
 
 func _show_formal_setup() -> void:
@@ -2932,6 +2950,9 @@ func _restore_formal_state(data) -> bool:
 	runtime.formal_config = clean.duplicate(true)
 	runtime.human_faction = human
 	runtime.observed_faction = observed
+	runtime.formal_slot_was_occupied = true
+	runtime.formal_overwrite_confirmed = true
+	runtime.formal_save_written = true
 	_create_formal_panel()
 	return true
 
@@ -2952,6 +2973,9 @@ func _save_game_progress() -> Dictionary:
 	if _restore_barrier_active or bullet_restore_queue.pending_count() > 0:
 		# 恢复未完成时存档只会写出半个战场，不能覆盖已有的有效存档。
 		return {"ok": false, "error_message": "恢复尚未完成，暂不能保存"}
+	if runtime.formal_mode and runtime.formal_slot_was_occupied \
+		and not runtime.formal_overwrite_confirmed and not runtime.formal_save_written:
+		return {"ok": false, "error_message": "目标存档槽已有存档，请确认覆盖或选择空槽"}
 	var extra_state: Dictionary = {
 		"multi_turret_lab": runtime.multi_turret_lab,
 		"fortress_lab": runtime.fortress_lab,
@@ -2969,7 +2993,7 @@ func _save_game_progress() -> Dictionary:
 		"battle_telemetry": runtime.telemetry,
 		"ai_state": runtime.ai_state,
 		"formal_state": _formal_save_state(),
-		"global_event": runtime.phase_event.export_state() if runtime.phase_event != null else {},
+		"global_event": runtime.phase_event.export_state() if runtime.phase_event != null and runtime.phase_event.is_active() else {},
 		"combat_turrets": runtime.combat_turrets,
 		"turret_roster": runtime.turret_roster,
 		"representative_turrets": runtime.turrets,
@@ -2998,6 +3022,8 @@ func _save_game_progress() -> Dictionary:
 		push_warning(pending_menu_status_message)
 		if _hud_ref("ui_canvas") != null:
 			_show_center_banner("保存失败", pending_menu_status_message, Color(1.0, 0.50, 0.36), true)
+	else:
+		runtime.formal_save_written = true
 	return result
 
 func _load_saved_data(slot_index: int = -1, allow_legacy: bool = true) -> Dictionary:

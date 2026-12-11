@@ -10,6 +10,7 @@ var _mode_buttons: Array = []   # Array[Array[Button]] indexed by faction
 var _ball_buttons: Array = []
 var _blast_buttons: Array = []
 var _build_buttons: Array = []
+var _controller_buttons: Array = []
 var _observer_buttons: Array = []
 var _refresh_timer: float = 0.0
 var _formal_mode: bool = false
@@ -95,6 +96,13 @@ func _build() -> void:
 			observe_row.add_child(observe_button)
 			_observer_buttons.append(observe_button)
 		box.add_child(observe_row)
+		var action_row := HBoxContainer.new()
+		action_row.alignment = BoxContainer.ALIGNMENT_END
+		var restart := Button.new()
+		restart.text = "重开"
+		restart.pressed.connect(func(): _main.restart_formal_match())
+		action_row.add_child(restart)
+		box.add_child(action_row)
 
 	for faction_id in range(4):
 		var row := HBoxContainer.new()
@@ -144,6 +152,14 @@ func _build() -> void:
 		build.pressed.connect(_on_build.bind(faction_id))
 		row.add_child(build)
 		_build_buttons.append(build)
+
+		if _formal_mode:
+			var controller := Button.new()
+			controller.text = "AI"
+			controller.custom_minimum_size = Vector2(58, 0)
+			controller.pressed.connect(_on_toggle_controller.bind(faction_id))
+			row.add_child(controller)
+			_controller_buttons.append(controller)
 
 	set_process(true)
 
@@ -234,12 +250,27 @@ func _refresh() -> void:
 		else:
 			build_button.text = "建造"
 
+		if _formal_mode and faction_id < _controller_buttons.size():
+			var play_mode: String = str(_main.runtime.formal_config.get("play_mode", ""))
+			var toggle: Button = _controller_buttons[faction_id]
+			toggle.visible = play_mode == FormalMatchConfigScript.PLAY_LAB
+			toggle.disabled = play_mode != FormalMatchConfigScript.PLAY_LAB or _main.is_game_over
+			toggle.text = "人类" if controller == int(FactionAIState.Controller.HUMAN) else "AI"
+
 	if _formal_mode and _formal_status_label != null:
 		if _human_faction >= 0 and _main.runtime.turret_roster != null \
 			and _main.runtime.turret_roster.live_ids(_human_faction).is_empty():
 			_formal_status_label.text = "你已淘汰 · 可切换观察对象继续观战，或退出到菜单"
 		else:
 			_formal_status_label.text = ""
+
+
+func _on_toggle_controller(faction_id: int) -> void:
+	if _main == null or not is_instance_valid(_main) or _main.runtime.ai_state == null:
+		return
+	var current: int = int(_main.runtime.ai_state.controller_kind[faction_id])
+	var target: int = int(FactionAIState.Controller.AI) if current == int(FactionAIState.Controller.HUMAN) else int(FactionAIState.Controller.HUMAN)
+	_main.set_faction_controller(faction_id, target)
 
 
 func _on_observe(faction_id: int) -> void:

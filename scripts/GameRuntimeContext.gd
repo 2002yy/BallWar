@@ -41,6 +41,9 @@ var formal_mode: bool = false
 var formal_config: Dictionary = {}
 var human_faction: int = -1
 var observed_faction: int = 0
+var formal_slot_was_occupied: bool = false
+var formal_overwrite_confirmed: bool = false
+var formal_save_written: bool = false
 # G5-E1 opt-in global phase event. Null/disabled in classic and formal modes.
 var phase_event = null
 var combat_turrets: Dictionary = {}
@@ -77,6 +80,9 @@ func reset() -> void:
     formal_config.clear()
     human_faction = -1
     observed_faction = 0
+    formal_slot_was_occupied = false
+    formal_overwrite_confirmed = false
+    formal_save_written = false
     phase_event = null
     combat_turrets.clear()
     last_dispatched_turret.clear()

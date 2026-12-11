@@ -39,8 +39,9 @@ func reset() -> void:
 	_factions.clear()
 	_log.clear()
 
-
 func enable_industrialization(preview_tick: int = PREVIEW_TICKS, apply_tick: int = APPLY_TICKS) -> bool:
+	if _enabled or _triggered:
+		return false
 	if preview_tick < 0 or apply_tick <= preview_tick:
 		return false
 	reset()
@@ -53,6 +54,10 @@ func enable_industrialization(preview_tick: int = PREVIEW_TICKS, apply_tick: int
 
 func is_enabled() -> bool:
 	return _enabled
+
+
+func is_active() -> bool:
+	return _enabled or _triggered or _announced
 
 
 func tick(match_tick: int) -> void:
@@ -94,7 +99,7 @@ func _trigger(match_tick: int) -> void:
 		if not alive:
 			_factions[str(faction)] = record
 			continue
-		var result: Dictionary = chamber.grant_event_ball()
+		var result: Dictionary = chamber.grant_event_ball("industrialization")
 		record["status"] = str(result.get("status", "blocked"))
 		record["balls_after"] = int(chamber.balls.size())
 		record["pending_after"] = int(chamber.pending_count)
@@ -102,11 +107,38 @@ func _trigger(match_tick: int) -> void:
 			record["delivered_tick"] = match_tick
 		_factions[str(faction)] = record
 	_log.append({"tick": match_tick, "kind": "apply", "event": _event_id, "factions": _factions.duplicate(true)})
+	_consume_receipts(match_tick)
 	if _main != null:
 		_main._show_center_banner("全民工业化", "所有存活阵营获得 1 个控制球", Color(0.46, 0.78, 0.96), true)
 
 
+func _consume_receipts(match_tick: int) -> void:
+	if _main == null:
+		return
+	var changed: bool = false
+	for faction in range(4):
+		var chamber = _main.runtime.chambers.get(faction)
+		if chamber == null or not is_instance_valid(chamber) or not chamber.has_method("consume_event_receipts"):
+			continue
+		for receipt in chamber.consume_event_receipts():
+			if not receipt is Dictionary or str((receipt as Dictionary).get("source", "")) != "industrialization":
+				continue
+			var record: Dictionary = _factions.get(str(faction), {})
+			if record.is_empty():
+				continue
+			record["status"] = str(receipt.get("status", record.get("status", "")))
+			record["delivered_tick"] = match_tick
+			record["actual_amount"] = int(receipt.get("amount", 0))
+			record["balls_after"] = int(chamber.balls.size())
+			record["pending_after"] = int(chamber.pending_count)
+			_factions[str(faction)] = record
+			changed = true
+	if changed:
+		_log.append({"tick": match_tick, "kind": "receipt", "event": _event_id, "factions": _factions.duplicate(true)})
+
+
 func _poll_delivery(match_tick: int) -> void:
+	_consume_receipts(match_tick)
 	var changed: bool = false
 	for key in _factions.keys():
 		var record: Dictionary = _factions[key]
@@ -119,10 +151,10 @@ func _poll_delivery(match_tick: int) -> void:
 			record["delivered_tick"] = match_tick
 			changed = true
 		elif not bool(chamber.is_locked) and int(chamber.get_queued_modifier_count()) == 0:
-			record["status"] = "delivered"
+			# The queue is gone but no industrialization receipt arrived: the
+			# reward was dropped/cancelled, never silently claim delivery.
+			record["status"] = "cancelled"
 			record["delivered_tick"] = match_tick
-			record["balls_after"] = int(chamber.balls.size())
-			record["pending_after"] = int(chamber.pending_count)
 			changed = true
 	if changed:
 		_log.append({"tick": match_tick, "kind": "delivery", "event": _event_id, "factions": _factions.duplicate(true)})
@@ -160,17 +192,34 @@ func import_state(data) -> bool:
 	var apply = data.get("apply_tick", -1)
 	if not preview is int or not apply is int or preview < 0 or apply <= preview:
 		return false
+	var announced = data.get("announced", false)
+	var triggered = data.get("triggered", false)
+	var triggered_tick = data.get("triggered_tick", -1)
+	if not announced is bool or not triggered is bool or not triggered_tick is int:
+		return false
+	if not bool(enabled) and (bool(announced) or bool(triggered)):
+		return false
+	if bool(triggered) and not bool(announced):
+		return false
+	if bool(triggered):
+		if int(triggered_tick) < int(preview):
+			return false
+	else:
+		if int(triggered_tick) != -1:
+			return false
 	_enabled = bool(enabled)
 	_event_id = str(data.get("event_id", EVENT_INDUSTRIALIZATION))
 	if _event_id != EVENT_INDUSTRIALIZATION:
 		return false
 	_preview_tick = int(preview)
 	_apply_tick = int(apply)
-	_announced = bool(data.get("announced", false))
-	_triggered = bool(data.get("triggered", false))
-	_triggered_tick = int(data.get("triggered_tick", -1))
+	_announced = bool(announced)
+	_triggered = bool(triggered)
+	_triggered_tick = int(triggered_tick)
 	var factions = data.get("factions", {})
 	if not factions is Dictionary:
+		return false
+	if bool(triggered) and (factions as Dictionary).size() != 4:
 		return false
 	_factions = (factions as Dictionary).duplicate(true)
 	for key in _factions.keys():

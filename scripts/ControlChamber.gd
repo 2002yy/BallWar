@@ -90,6 +90,7 @@ var ball_stay_times: Dictionary = {}
 var _t21_trace_steps: int = 0
 var jammed_time_left: float = 0.0
 var queued_round_modifiers: Array = []
+var event_receipts: Array = []
 
 var name_label
 # V03.3：76px 待发数字退役，改由渲染层在铭牌右侧画固定格计数器。
@@ -236,23 +237,37 @@ func apply_pending_multiplier(multiplier: int) -> void:
 	_force_visual_redraw()
 
 func add_control_ball_from_event() -> void:
-	grant_event_ball()
+	grant_event_ball("")
 
 
 # G5-E1: return what actually happened so a global phase event can separate
 # "triggered" from "delivered". Locked chambers queue through the existing
 # round-modifier path; full chambers keep the historical pending +10 fallback.
-func grant_event_ball() -> Dictionary:
+# A source tag is mandatory for the global event path so the old local-roulette
+# add_ball queue item keeps its historical (dropped) semantics.
+func grant_event_ball(source: String = "") -> Dictionary:
 	if is_damaged:
+		if source != "":
+			event_receipts.append({"source": source, "status": "blocked", "amount": 0})
 		return {"status": "blocked"}
 	if is_locked:
-		queue_next_round_modifier({"type": "add_ball"})
+		queue_next_round_modifier({"type": "add_ball", "source": source})
 		return {"status": "queued"}
 	if balls.size() >= GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER:
 		apply_pending_bonus(10)
+		if source != "":
+			event_receipts.append({"source": source, "status": "pending", "amount": 10})
 		return {"status": "pending", "amount": 10}
 	add_control_ball()
-	return {"status": "added"}
+	if source != "":
+		event_receipts.append({"source": source, "status": "added", "amount": 1})
+	return {"status": "added", "amount": 1}
+
+
+func consume_event_receipts() -> Array:
+	var out: Array = event_receipts.duplicate(true)
+	event_receipts.clear()
+	return out
 
 func apply_jammed(duration: float) -> void:
 	if is_damaged:
@@ -328,8 +343,9 @@ func _apply_queued_round_modifiers() -> void:
 	# math. Consume them first, then let ChamberState apply pending/multiplier.
 	var remaining: Array = []
 	for modifier in chamber_state.queued_round_modifiers:
-		if modifier is Dictionary and str((modifier as Dictionary).get("type", "")) == "add_ball":
-			add_control_ball_from_event()
+		if modifier is Dictionary and str((modifier as Dictionary).get("type", "")) == "add_ball" \
+			and str((modifier as Dictionary).get("source", "")) == "industrialization":
+			grant_event_ball("industrialization")
 		else:
 			remaining.append(modifier)
 	chamber_state.queued_round_modifiers = remaining
@@ -650,7 +666,7 @@ func set_locked(locked: bool) -> void:
 		chamber_state.is_locked = true
 	else:
 		chamber_state.unlock(1)
-		is_locked = false
+		_sync_shadow_fields()
 		_apply_queued_round_modifiers()
 
 	is_locked = chamber_state.is_locked
@@ -671,6 +687,7 @@ func set_damaged() -> void:
 	is_damaged = true
 	chamber_state.reset(0)
 	_sync_shadow_fields()
+	event_receipts.clear()
 	release_ball = null
 	for ball in balls:
 		if ball != null:
