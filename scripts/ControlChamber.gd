@@ -91,6 +91,7 @@ var _t21_trace_steps: int = 0
 var jammed_time_left: float = 0.0
 var queued_round_modifiers: Array = []
 var event_receipts: Array = []
+var event_receipt_sink: Callable
 
 var name_label
 # V03.3：76px 待发数字退役，改由渲染层在铭牌右侧画固定格计数器。
@@ -248,20 +249,30 @@ func add_control_ball_from_event() -> void:
 func grant_event_ball(source: String = "") -> Dictionary:
 	if is_damaged:
 		if source != "":
-			event_receipts.append({"source": source, "status": "blocked", "amount": 0})
+			_emit_event_receipt(source, "blocked", 0)
 		return {"status": "blocked"}
 	if is_locked:
 		queue_next_round_modifier({"type": "add_ball", "source": source})
 		return {"status": "queued"}
 	if balls.size() >= GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER:
+		var before: int = int(pending_count)
 		apply_pending_bonus(10)
+		var actual: int = int(pending_count) - before
 		if source != "":
-			event_receipts.append({"source": source, "status": "pending", "amount": 10})
-		return {"status": "pending", "amount": 10}
+			_emit_event_receipt(source, "pending", actual)
+		return {"status": "pending", "amount": actual}
 	add_control_ball()
 	if source != "":
-		event_receipts.append({"source": source, "status": "added", "amount": 1})
+		_emit_event_receipt(source, "added", 1)
 	return {"status": "added", "amount": 1}
+
+
+func _emit_event_receipt(source: String, status: String, amount: int) -> void:
+	var receipt: Dictionary = {"source": source, "status": status, "amount": int(amount)}
+	if event_receipt_sink.is_valid():
+		event_receipt_sink.call(faction_id, receipt)
+	else:
+		event_receipts.append(receipt)
 
 
 func consume_event_receipts() -> Array:
@@ -687,7 +698,6 @@ func set_damaged() -> void:
 	is_damaged = true
 	chamber_state.reset(0)
 	_sync_shadow_fields()
-	event_receipts.clear()
 	release_ball = null
 	for ball in balls:
 		if ball != null:

@@ -54,7 +54,10 @@ static func make(
 static func validate(config) -> Dictionary:
 	if not config is Dictionary:
 		return {"ok": false, "error": "formal config is not a dictionary", "config": {}}
-	var play_mode: String = str(config.get("play_mode", ""))
+	var play_raw = config.get("play_mode", "")
+	if not play_raw is String:
+		return {"ok": false, "error": "formal play mode type", "config": {}}
+	var play_mode: String = str(play_raw)
 	if not PLAY_MODES.has(play_mode) or play_mode == PLAY_CLASSIC:
 		return {"ok": false, "error": "formal play mode", "config": {}}
 	var controllers = config.get("initial_controllers", null)
@@ -71,8 +74,14 @@ static func validate(config) -> Dictionary:
 	for value in personalities:
 		if not value is int or int(value) < 0 or int(value) > int(FactionAIState.Personality.DEFENSE):
 			return {"ok": false, "error": "formal personality value", "config": {}}
-	var human_faction: int = int(config.get("human_faction", -1))
-	var observed_faction: int = int(config.get("observed_faction", -1))
+	var human_raw = config.get("human_faction", -1)
+	var observed_raw = config.get("observed_faction", -1)
+	if not human_raw is int or not observed_raw is int:
+		return {"ok": false, "error": "formal faction types", "config": {}}
+	var human_faction: int = int(human_raw)
+	var observed_faction: int = int(observed_raw)
+	if human_faction < -1 or human_faction > 3:
+		return {"ok": false, "error": "formal human faction", "config": {}}
 	if observed_faction < 0 or observed_faction > 3:
 		return {"ok": false, "error": "formal observed faction", "config": {}}
 	var humans: int = 0
@@ -112,23 +121,40 @@ static func validate(config) -> Dictionary:
 	var seed_value = config.get("seed", DEFAULT_SEED)
 	if not seed_value is int:
 		return {"ok": false, "error": "formal seed", "config": {}}
-	var grid_size: int = int(config.get("grid_size", DEFAULT_GRID))
+	var grid_raw = config.get("grid_size", DEFAULT_GRID)
+	if not grid_raw is int:
+		return {"ok": false, "error": "formal grid type", "config": {}}
+	var grid_size: int = int(grid_raw)
 	if not ALLOWED_GRIDS.has(grid_size):
 		return {"ok": false, "error": "formal grid", "config": {}}
-	var win_condition: String = str(config.get("win_condition", WIN_ELIMINATION))
+	var win_raw = config.get("win_condition", WIN_ELIMINATION)
+	if not win_raw is String:
+		return {"ok": false, "error": "formal win condition type", "config": {}}
+	var win_condition: String = str(win_raw)
 	if not WIN_CONDITIONS.has(win_condition):
 		return {"ok": false, "error": "formal win condition", "config": {}}
-	var minutes: int = clampi(int(config.get("time_limit_minutes", GameConfig.DEFAULT_TIMED_MODE_MINUTES)),
-		GameConfig.TIMED_MODE_MIN_MINUTES, GameConfig.TIMED_MODE_MAX_MINUTES)
-	if win_condition == WIN_TIME_LIMIT and minutes < GameConfig.TIMED_MODE_MIN_MINUTES:
+	var minutes_raw = config.get("time_limit_minutes", GameConfig.DEFAULT_TIMED_MODE_MINUTES)
+	if not minutes_raw is int:
+		return {"ok": false, "error": "formal time limit type", "config": {}}
+	var minutes: int = int(minutes_raw)
+	if minutes < GameConfig.TIMED_MODE_MIN_MINUTES or minutes > GameConfig.TIMED_MODE_MAX_MINUTES:
 		return {"ok": false, "error": "formal time limit", "config": {}}
-	var profile: int = int(config.get("ai_profile", DEFAULT_PROFILE))
+	var profile_raw = config.get("ai_profile", DEFAULT_PROFILE)
+	if not profile_raw is int:
+		return {"ok": false, "error": "formal AI profile type", "config": {}}
+	var profile: int = int(profile_raw)
 	if profile < int(FactionAIState.PROFILE_LEGACY) or profile > int(FactionAIState.PROFILE_MAX):
 		return {"ok": false, "error": "formal AI profile", "config": {}}
-	var map_id: String = str(config.get("map_id", MatchConfig.CLASSIC_MAP_ID))
+	var map_raw = config.get("map_id", MatchConfig.CLASSIC_MAP_ID)
+	if not map_raw is String:
+		return {"ok": false, "error": "formal map type", "config": {}}
+	var map_id: String = str(map_raw)
 	if map_id != MatchConfig.CLASSIC_MAP_ID:
 		return {"ok": false, "error": "formal map", "config": {}}
-	var slot: int = int(config.get("save_slot", 1))
+	var slot_raw = config.get("save_slot", 1)
+	if not slot_raw is int:
+		return {"ok": false, "error": "formal save slot type", "config": {}}
+	var slot: int = int(slot_raw)
 	if slot < 1 or slot > 5:
 		return {"ok": false, "error": "formal save slot", "config": {}}
 	var overwrite = config.get("overwrite_confirmed", false)

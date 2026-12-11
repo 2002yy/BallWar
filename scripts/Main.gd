@@ -2530,6 +2530,9 @@ func _restore_battle_telemetry(data: Dictionary) -> bool:
 func set_faction_controller(faction_id: int, kind: int) -> bool:
 	if runtime.ai_state == null or faction_id < 0 or faction_id > 3:
 		return false
+	if kind != int(FactionAIState.Controller.HUMAN) and kind != int(FactionAIState.Controller.AI) \
+		and not (not runtime.formal_mode and kind == int(FactionAIState.Controller.SCRIPT)):
+		return false
 	if runtime.formal_mode and str(runtime.formal_config.get("play_mode", "")) != FormalMatchConfigScript.PLAY_LAB:
 		return false
 	if not runtime.ai_state.set_controller(faction_id, kind, match_tick):
@@ -2648,6 +2651,8 @@ func set_observed_faction(faction_id: int) -> bool:
 
 # G5-E1 experiment switch. Disabled by default in every normal entry.
 func enable_industrialization_event(preview_tick: int = 15600, apply_tick: int = 16200) -> bool:
+	if runtime.formal_mode:
+		return false
 	if runtime.phase_event == null:
 		return false
 	return runtime.phase_event.enable_industrialization(preview_tick, apply_tick)

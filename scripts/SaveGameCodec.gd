@@ -979,11 +979,18 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 	if not bool(check.get("ok", false)):
 		return {"ok": false, "error": str(check.get("error", "formal config"))}
 	var clean_config: Dictionary = check.get("config", {})
-	var play_mode: String = str(block.get("play_mode", ""))
+	var play_raw = block.get("play_mode", "")
+	if not play_raw is String:
+		return {"ok": false, "error": "formal play mode type"}
+	var play_mode: String = str(play_raw)
 	if play_mode != str(clean_config.get("play_mode", "")):
 		return {"ok": false, "error": "formal play mode mismatch"}
-	var human: int = int(block.get("human_faction", -1))
-	var observed: int = int(block.get("observed_faction", 0))
+	var human_raw = block.get("human_faction", -1)
+	var observed_raw = block.get("observed_faction", 0)
+	if not human_raw is int or not observed_raw is int:
+		return {"ok": false, "error": "formal faction types"}
+	var human: int = int(human_raw)
+	var observed: int = int(observed_raw)
 	if observed < 0 or observed > 3:
 		return {"ok": false, "error": "formal observed faction"}
 	if play_mode == FormalMatchConfigScript.PLAY_SPECTATE and human != -1:
@@ -1032,8 +1039,9 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 			if index != human and int(controllers[index]) != int(FactionAIState.Controller.AI):
 				return {"ok": false, "error": "command live state others must be AI"}
 	elif play_mode == FormalMatchConfigScript.PLAY_LAB:
-		if humans > 0 and human >= 0 and int(controllers[human]) != int(FactionAIState.Controller.HUMAN):
-			return {"ok": false, "error": "lab human faction mismatch"}
+		# Lab authority is the live controller array; the initial human_faction
+		# may legitimately point at a faction that has since switched to AI.
+		pass
 	return {"ok": true}
 
 
@@ -1077,13 +1085,31 @@ static func validate_global_event_block(clean: Dictionary) -> Dictionary:
 	if bool(triggered) and not bool(announced):
 		return {"ok": false, "error": "triggered before preview"}
 	if bool(triggered):
-		if int(triggered_tick) < int(preview) or (match_tick >= 0 and int(triggered_tick) > match_tick):
+		if int(triggered_tick) < int(preview) or int(triggered_tick) < int(apply) or (match_tick >= 0 and int(triggered_tick) > match_tick):
 			return {"ok": false, "error": "trigger tick out of range"}
 		if (factions as Dictionary).size() != 4:
 			return {"ok": false, "error": "triggered event needs four faction records"}
+		for expected in ["0", "1", "2", "3"]:
+			if not (factions as Dictionary).has(expected):
+				return {"ok": false, "error": "global event faction keys"}
 	else:
 		if int(triggered_tick) != -1:
 			return {"ok": false, "error": "untriggered event has a trigger tick"}
+		if not (factions as Dictionary).is_empty():
+			return {"ok": false, "error": "untriggered event has faction records"}
+	var queue_counts: Array[int] = [0, 0, 0, 0]
+	var faction_rows = clean.get("factions", [])
+	if faction_rows is Array:
+		for row in faction_rows:
+			if not row is Dictionary:
+				continue
+			var fid = row.get("faction_id", -1)
+			if not fid is int or int(fid) < 0 or int(fid) > 3:
+				continue
+			for modifier in row.get("queued_round_modifiers", []):
+				if modifier is Dictionary and str((modifier as Dictionary).get("type", "")) == "add_ball" \
+					and str((modifier as Dictionary).get("source", "")) == "industrialization":
+					queue_counts[int(fid)] += 1
 	for key in (factions as Dictionary).keys():
 		var record: Dictionary = (factions as Dictionary)[key]
 		var status: String = str(record.get("status", ""))
@@ -1094,6 +1120,24 @@ static func validate_global_event_block(clean: Dictionary) -> Dictionary:
 			return {"ok": false, "error": "global event delivery tick"}
 		if int(delivered) >= 0 and match_tick >= 0 and int(delivered) > match_tick:
 			return {"ok": false, "error": "global event delivery ahead of match"}
+		var faction_id: int = int(key)
+		if status == "queued":
+			if queue_counts[faction_id] != 1:
+				return {"ok": false, "error": "queued reward has no unique queue item"}
+			if int(delivered) != -1:
+				return {"ok": false, "error": "queued reward already has a delivery tick"}
+		else:
+			if queue_counts[faction_id] != 0:
+				return {"ok": false, "error": "settled reward still has a queue item"}
+			if status in ["added", "pending", "cancelled", "blocked"] and int(delivered) < int(triggered_tick):
+				return {"ok": false, "error": "settled reward lacks a delivery tick"}
+		if status == "added" and int(record.get("actual_amount", 1)) != 1:
+			return {"ok": false, "error": "added reward amount"}
+		if status == "pending" and int(record.get("actual_amount", -1)) < 0:
+			return {"ok": false, "error": "pending reward amount"}
+	for count in queue_counts:
+		if count > 1:
+			return {"ok": false, "error": "duplicate industrialization queue items"}
 	return {"ok": true}
 
 

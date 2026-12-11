@@ -22,6 +22,7 @@ var _triggered: bool = false
 var _triggered_tick: int = -1
 var _factions: Dictionary = {}
 var _log: Array = []
+var _current_tick: int = 0
 
 
 func setup(main) -> void:
@@ -61,6 +62,8 @@ func is_active() -> bool:
 
 
 func tick(match_tick: int) -> void:
+	_current_tick = match_tick
+	_bind_receipt_sinks()
 	if not _enabled:
 		return
 	if not _announced and match_tick >= _preview_tick:
@@ -77,7 +80,34 @@ func tick(match_tick: int) -> void:
 		_poll_delivery(match_tick)
 
 
+func _bind_receipt_sinks() -> void:
+	if _main == null:
+		return
+	for faction in range(4):
+		var chamber = _main.runtime.chambers.get(faction)
+		if chamber != null and is_instance_valid(chamber):
+			chamber.event_receipt_sink = Callable(self, "_on_receipt")
+
+
+func _on_receipt(faction: int, receipt: Dictionary) -> void:
+	if str(receipt.get("source", "")) != "industrialization":
+		return
+	var record: Dictionary = _factions.get(str(faction), {})
+	if record.is_empty():
+		return
+	record["status"] = str(receipt.get("status", record.get("status", "")))
+	record["delivered_tick"] = _current_tick
+	record["actual_amount"] = int(receipt.get("amount", 0))
+	var chamber = _main.runtime.chambers.get(faction) if _main != null else null
+	if chamber != null and is_instance_valid(chamber):
+		record["balls_after"] = int(chamber.balls.size())
+		record["pending_after"] = int(chamber.pending_count)
+	_factions[str(faction)] = record
+	_log.append({"tick": _current_tick, "kind": "receipt", "event": _event_id, "faction": faction, "status": record["status"], "amount": record["actual_amount"]})
+
+
 func _trigger(match_tick: int) -> void:
+	_bind_receipt_sinks()
 	var roster = _main.runtime.turret_roster if _main != null else null
 	for faction in range(4):
 		var record: Dictionary = {
@@ -99,6 +129,7 @@ func _trigger(match_tick: int) -> void:
 		if not alive:
 			_factions[str(faction)] = record
 			continue
+		_factions[str(faction)] = record
 		var result: Dictionary = chamber.grant_event_ball("industrialization")
 		record["status"] = str(result.get("status", "blocked"))
 		record["balls_after"] = int(chamber.balls.size())
@@ -202,7 +233,7 @@ func import_state(data) -> bool:
 	if bool(triggered) and not bool(announced):
 		return false
 	if bool(triggered):
-		if int(triggered_tick) < int(preview):
+		if int(triggered_tick) < int(preview) or int(triggered_tick) < int(apply):
 			return false
 	else:
 		if int(triggered_tick) != -1:
