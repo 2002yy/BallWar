@@ -158,6 +158,16 @@ func _remove_temp_file() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEMP_SAVE_PATH))
 
 
+func _owners_grid() -> Array:
+	var grid: Array = []
+	for x in range(40):
+		var col: Array = []
+		for y in range(40):
+			col.append(0)
+		grid.append(col)
+	return grid
+
+
 func _test_cross_quality_capacity(t: TestAssert) -> void:
 	# 高画质存档（6000 发）在低画质菜单里读取时不得被截断。
 	var bullets: Array = []
@@ -168,6 +178,7 @@ func _test_cross_quality_capacity(t: TestAssert) -> void:
 		"quality_name": GameConfig.QUALITY_HIGH,
 		"bullets": bullets,
 		"next_spawn_serial": 6001,
+		"owners": _owners_grid(),
 		"event_state": {"is_presenting_event": false, "event_history": [], "next_event_time_left": 30.0, "current_event_interval": 60.0, "reroll_count": 0},
 	}
 	GameConfig.set_quality_by_name(GameConfig.QUALITY_LOW)
@@ -206,6 +217,11 @@ func _test_structural_rejections(t: TestAssert) -> void:
 	t.that(not bool(SaveGameCodec.validate_bullet_serials_for_version(bad_bullets).get("ok", true)), "non-array bullets rejected for 2.2 saves")
 	var bad_next: Dictionary = {"save_version": "2.2.0", "bullets": [], "next_spawn_serial": 1.5}
 	t.that(not bool(SaveGameCodec.validate_bullet_serials_for_version(bad_next).get("ok", true)), "fractional next_spawn_serial rejected on empty battlefield")
+	var modern_no_owners: Dictionary = {"save_version": "2.2.0", "bullets": [], "next_spawn_serial": 1, "event_state": base_event}
+	t.that(SaveGameCodec.validate_save_data(modern_no_owners).has("_invalid_reason"), "modern save without an owner grid is rejected")
+	var legacy_no_owners: Dictionary = modern_no_owners.duplicate(true)
+	legacy_no_owners["save_version"] = "2.1.0"
+	t.that(not SaveGameCodec.validate_save_data(legacy_no_owners).has("_invalid_reason"), "explicitly old save without an owner grid keeps legacy compatibility")
 	var string_next: Dictionary = {"save_version": "2.2.0", "bullets": [], "next_spawn_serial": "6001"}
 	t.that(not bool(SaveGameCodec.validate_bullet_serials_for_version(string_next).get("ok", true)), "string next_spawn_serial rejected before any int() conversion")
 	var absurd_serial: Dictionary = {"save_version": "2.2.0", "bullets": [{"spawn_serial": SaveGameCodec.MAX_SPAWN_SERIAL + 1}], "next_spawn_serial": SaveGameCodec.MAX_SPAWN_SERIAL + 2}
@@ -323,7 +339,14 @@ func _test_backup_fallback(t: TestAssert) -> void:
 		primary.close()
 	var backup: FileAccess = FileAccess.open(backup_path, FileAccess.WRITE)
 	if backup != null:
-		backup.store_string('{"save_version":"2.2.0","bullets":[],"next_spawn_serial":1,"quality_name":"\u4e2d","event_state":{"is_presenting_event":false,"event_history":[]}}')
+		backup.store_string(JSON.stringify({
+			"save_version": "2.2.0",
+			"bullets": [],
+			"next_spawn_serial": 1,
+			"quality_name": "中",
+			"owners": _owners_grid(),
+			"event_state": {"is_presenting_event": false, "event_history": []},
+		}))
 		backup.close()
 	var result: Dictionary = SaveFlowController.load_saved_data_result(1, 1, 5, path_template, "user://t21_legacy_missing.json", false, "")
 	t.that(bool(result.get("ok", false)), "corrupted primary falls back to the backup")

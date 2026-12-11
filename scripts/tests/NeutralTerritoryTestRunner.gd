@@ -19,6 +19,7 @@ func _run() -> void:
 	var t: TestAssert = TestAssert.new()
 	print("[NeutralTerritoryTest] map identity, owner=4, neutralization, save/restore")
 	_test_map_identity(t)
+	_test_hud_denominator(t)
 	await _test_owner_grid(t)
 	await _test_match_neutral_and_save(t)
 	await _dispose_async()
@@ -30,8 +31,12 @@ func _test_map_identity(t: TestAssert) -> void:
 	t.eq(MapRules.entity_capacity(MapRules.CLASSIC_PLAINS), 8, "C1 classic capacity is eight")
 	t.eq(MapRules.entity_capacity(MapRules.BORDER_FACILITY), 10, "C1 facility capacity is ten")
 	t.eq(MapRules.entity_capacity(MapRules.BORDER_FORTRESS), 8, "C1 fortress capacity is eight")
-	t.that(MapRules.allows_neutral(MapRules.BORDER_FACILITY), "C1 facility map allows neutral territory")
-	t.that(not MapRules.allows_neutral(MapRules.CLASSIC_PLAINS), "C1 classic map has no neutral territory")
+	t.that(MapRules.allows_neutral(MapRules.BORDER_FACILITY), "C1 facility map default allows neutral territory")
+	t.that(not MapRules.allows_neutral(MapRules.CLASSIC_PLAINS), "C1 classic map default has no neutral territory")
+	t.that(MapRules.territory_allows_neutral(MapRules.TERRITORY_NEUTRAL_EXPERIMENT), "C1 neutral experiment territory rule allows gray cells")
+	t.that(not MapRules.territory_allows_neutral(MapRules.TERRITORY_CLASSIC), "C1 classic territory rule rejects gray cells")
+	t.that(MapRules.is_formal_available(MapRules.CLASSIC_PLAINS), "C1 classic map is formal-available")
+	t.that(not MapRules.is_formal_available(MapRules.BORDER_FACILITY), "C1 incomplete facility map is not formal-available")
 
 	var default_cfg := FormalMatchConfigScript.make("command", 0, [1, 2, 2, 2], [0, 1, 2, 3], 20001, 20, "elimination", 15, 0, 2, 5, true)
 	var default_check: Dictionary = FormalMatchConfigScript.validate(default_cfg)
@@ -41,10 +46,31 @@ func _test_map_identity(t: TestAssert) -> void:
 
 	var facility_cfg := default_cfg.duplicate(true)
 	facility_cfg["map_id"] = MapRules.BORDER_FACILITY
+	facility_cfg["territory_rule"] = MapRules.TERRITORY_NEUTRAL_EXPERIMENT
 	var facility_check: Dictionary = FormalMatchConfigScript.validate(facility_cfg)
 	t.that(bool(facility_check.get("ok", false)), "C1 border facility config validates")
 	t.eq(int(MapRules.resolve(str(facility_check["config"]["map_id"]), int(facility_check["config"]["map_version"])).get("entity_capacity", -1)), 10,
 		"C1 map rules derive the facility entity capacity")
+
+	var plains_neutral := default_cfg.duplicate(true)
+	plains_neutral["territory_rule"] = MapRules.TERRITORY_NEUTRAL_EXPERIMENT
+	t.that(bool(FormalMatchConfigScript.validate(plains_neutral).get("ok", false)), "C1 classic plains can use the neutral territory rule")
+
+	var mismatch := {
+		"map_id": MapRules.CLASSIC_PLAINS,
+		"map_version": 1,
+		"territory_rule": MapRules.TERRITORY_CLASSIC,
+		"formal_state": {
+			"map_id": MapRules.BORDER_FACILITY,
+			"map_version": 1,
+			"territory_rule": MapRules.TERRITORY_CLASSIC,
+			"initial_config": {"map_id": MapRules.BORDER_FACILITY, "map_version": 1, "territory_rule": MapRules.TERRITORY_CLASSIC},
+		},
+	}
+	t.that(not bool(MapRules.parse_save_identity(mismatch).get("ok", true)), "C1 conflicting map identity sources are rejected")
+	var null_map := mismatch.duplicate(true)
+	null_map["map_id"] = null
+	t.that(not bool(MapRules.parse_save_identity(null_map).get("ok", true)), "C1 null map id is rejected")
 
 	var unknown := default_cfg.duplicate(true)
 	unknown["map_id"] = "unknown_map"
@@ -52,6 +78,16 @@ func _test_map_identity(t: TestAssert) -> void:
 	var wrong_version := default_cfg.duplicate(true)
 	wrong_version["map_version"] = 99
 	t.that(not bool(FormalMatchConfigScript.validate(wrong_version).get("ok", true)), "C1 unknown map version is rejected")
+
+
+func _test_hud_denominator(t: TestAssert) -> void:
+	t.eq(RuntimeHudController.territory_ratio(90, 400), 0.225, "C2 HUD uses the full map denominator")
+	t.eq(RuntimeHudController.territory_ratio(90, 0, 360), 0.25, "C2 HUD falls back to faction sum only for legacy calls")
+	var counts: Dictionary = {0: 90, 1: 90, 2: 90, 3: 90}
+	var label := Label.new()
+	RuntimeHudController.update_meta(null, null, label, counts, 0.0, 400)
+	t.eq(label.text, "并列：23%", "C2 leader percent uses the full map denominator")
+	label.free()
 
 
 func _test_owner_grid(t: TestAssert) -> void:
@@ -88,8 +124,11 @@ func _test_owner_grid(t: TestAssert) -> void:
 	t.eq(field.owner_at(Vector2i(3, 3)), 1, "C2 claim captures the neutral cell")
 
 	var before_counts: Dictionary = field.owner_counts.duplicate()
+	var before_neutral: int = field.count_neutral_cells()
 	field.owners[5][5] = 7
 	t.that(not field.rebuild_owner_counts(), "C2 invalid owner is rejected, not clamped")
+	t.eq(field.owner_counts, before_counts, "C2 failed rebuild leaves counts unchanged")
+	t.eq(field.count_neutral_cells(), before_neutral, "C2 failed rebuild leaves neutral count unchanged")
 	field.owners[5][5] = 0
 	t.that(field.rebuild_owner_counts(), "C2 grid recovers after removing the invalid owner")
 
@@ -103,6 +142,18 @@ func _test_owner_grid(t: TestAssert) -> void:
 	var atomic: int = field.neutralize_region([Vector2i(9, 9), Vector2i(999, 999)])
 	t.eq(atomic, 0, "C2 invalid region is rejected as a whole")
 	t.eq(field.count_neutral_cells(), atomic_before, "C2 rejected region changes nothing")
+
+	var partial_cell := Vector2i(10, 10)
+	var invalid_cell := Vector2i(11, 11)
+	field.owners[invalid_cell.x][invalid_cell.y] = 7
+	var partial_owner_before: int = field.owner_at(partial_cell)
+	var partial_before: int = field.count_neutral_cells()
+	var partial: int = field.neutralize_region([partial_cell, invalid_cell])
+	t.eq(partial, 0, "C2 invalid owner later in the region rejects the whole batch")
+	t.eq(field.owner_at(partial_cell), partial_owner_before, "C2 no earlier cell was partially neutralized")
+	t.eq(field.count_neutral_cells(), partial_before, "C2 partial batch changes no counter")
+	field.owners[invalid_cell.x][invalid_cell.y] = 1
+	field.rebuild_owner_counts()
 
 	field.queue_free()
 
@@ -119,9 +170,10 @@ func _test_match_neutral_and_save(t: TestAssert) -> void:
 	await process_frame
 	var config := FormalMatchConfigScript.make(
 		"command", 0, [1, 2, 2, 2], [0, 1, 2, 3], 20001, 20,
-		"elimination", 15, 0, 2, 5, true, MapRules.BORDER_FACILITY, 1
+		"elimination", 15, 0, 2, 5, true, MapRules.BORDER_FACILITY, 1, MapRules.TERRITORY_NEUTRAL_EXPERIMENT
 	)
-	t.that(_main.start_formal_match(config), "C2 formal border facility match starts")
+	t.that(not _main.start_formal_match(config), "C2 incomplete map is rejected at formal entry")
+	t.that(_main.start_formal_match(config, true), "C2 formal border facility match starts in controlled experiment mode")
 	await create_timer(0.3).timeout
 	var field = _main.runtime.battlefield
 	t.eq(_main.runtime.map_id, MapRules.BORDER_FACILITY, "C2 runtime carries the map id")
@@ -151,8 +203,12 @@ func _test_match_neutral_and_save(t: TestAssert) -> void:
 	t.eq(int(payload.get("map_version", -1)), 1, "C2 save carries the map version")
 
 	var bad_classic: Dictionary = payload.duplicate(true)
-	bad_classic.erase("formal_state")
 	bad_classic["map_id"] = MapRules.CLASSIC_PLAINS
+	bad_classic["territory_rule"] = MapRules.TERRITORY_CLASSIC
+	bad_classic["formal_state"]["map_id"] = MapRules.CLASSIC_PLAINS
+	bad_classic["formal_state"]["territory_rule"] = MapRules.TERRITORY_CLASSIC
+	bad_classic["formal_state"]["initial_config"]["map_id"] = MapRules.CLASSIC_PLAINS
+	bad_classic["formal_state"]["initial_config"]["territory_rule"] = MapRules.TERRITORY_CLASSIC
 	var bad_clean: Dictionary = SaveGameCodec.validate_save_data(bad_classic)
 	t.that(bad_clean.has("_invalid_reason"), "C2 classic-rules save rejects owner=4")
 

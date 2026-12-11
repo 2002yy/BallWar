@@ -34,7 +34,8 @@ static func make(
 	save_slot: int = 1,
 	overwrite_confirmed: bool = false,
 	map_id: String = MapRules.DEFAULT_MAP,
-	map_version: int = MapRules.DEFAULT_VERSION
+	map_version: int = MapRules.DEFAULT_VERSION,
+	territory_rule: String = MapRules.TERRITORY_CLASSIC
 ) -> Dictionary:
 	return {
 		"play_mode": play_mode,
@@ -49,6 +50,7 @@ static func make(
 		"ai_profile": int(ai_profile),
 		"map_id": str(map_id),
 		"map_version": int(map_version),
+		"territory_rule": str(territory_rule),
 		"save_slot": int(save_slot),
 		"overwrite_confirmed": bool(overwrite_confirmed),
 	}
@@ -159,6 +161,12 @@ static func validate(config) -> Dictionary:
 	var map_definition: Dictionary = MapRules.resolve(map_id, map_version)
 	if map_definition.is_empty():
 		return {"ok": false, "error": "formal map identity", "config": {}}
+	var territory_raw = config.get("territory_rule", MapRules.TERRITORY_CLASSIC)
+	if not territory_raw is String:
+		return {"ok": false, "error": "formal territory rule type", "config": {}}
+	var territory_rule: String = str(territory_raw)
+	if not MapRules.territory_rule_known(territory_rule):
+		return {"ok": false, "error": "formal territory rule", "config": {}}
 	var slot_raw = config.get("save_slot", 1)
 	if not slot_raw is int:
 		return {"ok": false, "error": "formal save slot type", "config": {}}
@@ -174,7 +182,7 @@ static func validate(config) -> Dictionary:
 		"config": make(
 			play_mode, human_faction, controllers, personalities, int(seed_value), grid_size,
 			win_condition, minutes, observed_faction, profile, slot, bool(overwrite),
-			map_id, map_version
+			map_id, map_version, territory_rule
 		),
 	}
 

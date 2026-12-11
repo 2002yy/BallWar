@@ -380,7 +380,7 @@ func _process(delta: float) -> void:
 	hud_meta_update_timer -= delta
 	if hud_meta_update_timer <= 0.0:
 		hud_meta_update_timer = HUD_META_UPDATE_INTERVAL
-		RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time)
+		RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _runtime_grid_size() * _runtime_grid_size())
 
 	UIAnimationController.animate_menu_and_title(
 		ui_time,
@@ -2086,9 +2086,10 @@ func _on_scores_changed(counts: Dictionary) -> void:
 		_ui_runtime_ref("top_bar_state_labels", {}),
 		turret_states,
 		is_mobile_layout,
-		runtime.multi_turret_lab
+		runtime.multi_turret_lab,
+		_runtime_grid_size() * _runtime_grid_size()
 	)
-	RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time)
+	RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _runtime_grid_size() * _runtime_grid_size())
 
 func _show_center_banner(title_text: String, sub_text: String, accent: Color, auto_hide: bool) -> void:
 	_set_hud_ref(
@@ -2580,7 +2581,7 @@ func start_ai_lab(
 
 # G5-B0: formal match entry. The initial config is an input; FactionAIState is
 # the live controller authority after the match starts.
-func start_formal_match(config: Dictionary) -> bool:
+func start_formal_match(config: Dictionary, experimental_map: bool = false) -> bool:
 	if _restore_barrier_active:
 		return false
 	var check: Dictionary = FormalMatchConfigScript.validate(config)
@@ -2588,6 +2589,9 @@ func start_formal_match(config: Dictionary) -> bool:
 		push_warning("[Formal] invalid config: %s" % str(check.get("error", "unknown")))
 		return false
 	var clean: Dictionary = check.get("config", {})
+	if not MapRules.is_formal_available(str(clean.get("map_id", MapRules.DEFAULT_MAP))) and not experimental_map:
+		push_warning("[Formal] map is not available for formal play: %s" % str(clean.get("map_id", "")))
+		return false
 	var grid: int = int(clean.get("grid_size", 40))
 	var win_condition: String = str(clean.get("win_condition", FormalMatchConfigScript.WIN_ELIMINATION))
 	selected_grid_size = grid
@@ -2935,6 +2939,7 @@ func _formal_save_state() -> Dictionary:
 		"observed_faction": int(runtime.observed_faction),
 		"map_id": runtime.map_id,
 		"map_version": runtime.map_version,
+		"territory_rule": runtime.territory_rule,
 		"initial_config": runtime.formal_config.duplicate(true),
 		"formal_match_started": true,
 	}
@@ -2949,7 +2954,11 @@ func _apply_map_identity(config: Dictionary) -> bool:
 	runtime.map_id = map_id
 	runtime.map_version = version
 	runtime.map_entity_capacity = int(definition.get("entity_capacity", 8))
-	runtime.map_allows_neutral = bool(definition.get("allows_neutral", false))
+	var territory_raw: String = str(config.get("territory_rule", MapRules.TERRITORY_CLASSIC))
+	if not MapRules.territory_rule_known(territory_raw):
+		return false
+	runtime.territory_rule = territory_raw
+	runtime.map_allows_neutral = MapRules.territory_allows_neutral(territory_raw)
 	# C1/C2 keep the legacy four auxiliary slots. C3 raises the auxiliary range
 	# to 7-10 when neutral facilities reserve 5/6.
 	if runtime.development != null and runtime.development.construction != null:
@@ -2974,6 +2983,8 @@ func _restore_formal_state(data) -> bool:
 	if state.has("map_id") and str(state.get("map_id", "")) != str(clean.get("map_id", "")):
 		return false
 	if state.has("map_version") and int(state.get("map_version", -1)) != int(clean.get("map_version", -1)):
+		return false
+	if state.has("territory_rule") and str(state.get("territory_rule", "")) != str(clean.get("territory_rule", "")):
 		return false
 	var play_mode: String = str(state.get("play_mode", clean.get("play_mode", "")))
 	if play_mode != str(clean.get("play_mode", "")):
@@ -3035,6 +3046,7 @@ func _save_game_progress() -> Dictionary:
 		"formal_state": _formal_save_state(),
 		"map_id": runtime.map_id,
 		"map_version": runtime.map_version,
+		"territory_rule": runtime.territory_rule,
 		"global_event": runtime.phase_event.export_state() if runtime.phase_event != null and runtime.phase_event.is_active() else {},
 		"combat_turrets": runtime.combat_turrets,
 		"turret_roster": runtime.turret_roster,
@@ -3485,7 +3497,11 @@ func _apply_saved_state(restore_input) -> bool:
 		win_check_timer = float(restore_data.get("win_check_timer", win_check_timer))
 	elif not win_timer_text.is_empty():
 		win_check_timer = SaveGameCodec.text_to_float(win_timer_text, win_check_timer)
-	if not SaveStateApplier.apply_owners(runtime.battlefield, restore_data, Callable(self, "_on_scores_changed"), MapRules.allows_neutral(str(restore_data.get("map_id", MapRules.DEFAULT_MAP)))):
+	var restore_version: String = str(restore_data.get("save_version", ""))
+	var legacy_missing_owners: bool = not restore_version.begins_with("2.2")
+	var territory_parse: Dictionary = MapRules.parse_territory_rule(restore_data)
+	var restore_allows_neutral: bool = bool(territory_parse.get("ok", false)) and MapRules.territory_allows_neutral(str(territory_parse.get("territory_rule", MapRules.TERRITORY_CLASSIC)))
+	if not SaveStateApplier.apply_owners(runtime.battlefield, restore_data, Callable(self, "_on_scores_changed"), restore_allows_neutral, legacy_missing_owners):
 		return false
 	# G5-A1: the observation window is AI input, so it is restored with the same
 	# strictness as economy state. Legacy saves start a fresh window at the

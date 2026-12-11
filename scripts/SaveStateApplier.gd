@@ -1,10 +1,12 @@
 extends RefCounted
 class_name SaveStateApplier
 
-static func apply_owners(battlefield, data: Dictionary, on_scores_changed: Callable = Callable(), allow_neutral: bool = false) -> bool:
+static func apply_owners(battlefield, data: Dictionary, on_scores_changed: Callable = Callable(), allow_neutral: bool = false, allow_missing_legacy: bool = false) -> bool:
 	if battlefield == null:
 		return false
 
+	if not data.has("owners"):
+		return allow_missing_legacy
 	var owners = data.get("owners", [])
 	if not owners is Array or owners.size() != battlefield.grid_size:
 		return false

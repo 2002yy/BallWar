@@ -981,10 +981,12 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 	if not bool(check.get("ok", false)):
 		return {"ok": false, "error": str(check.get("error", "formal config"))}
 	var clean_config: Dictionary = check.get("config", {})
-	if clean.has("map_id") and str(clean.get("map_id", "")) != str(clean_config.get("map_id", "")):
-		return {"ok": false, "error": "formal map id mismatch"}
-	if clean.has("map_version") and int(clean.get("map_version", -1)) != int(clean_config.get("map_version", -1)):
-		return {"ok": false, "error": "formal map version mismatch"}
+	var identity: Dictionary = MapRules.parse_save_identity(clean)
+	if not bool(identity.get("ok", false)):
+		return {"ok": false, "error": str(identity.get("error", "map identity"))}
+	var territory: Dictionary = MapRules.parse_territory_rule(clean)
+	if not bool(territory.get("ok", false)):
+		return {"ok": false, "error": str(territory.get("error", "territory rule"))}
 	var play_raw = block.get("play_mode", "")
 	if not play_raw is String:
 		return {"ok": false, "error": "formal play mode type"}
@@ -1148,12 +1150,17 @@ static func validate_global_event_block(clean: Dictionary) -> Dictionary:
 
 
 static func _save_map_id(clean: Dictionary) -> String:
-	var block = clean.get("formal_state", {})
-	if block is Dictionary and not (block as Dictionary).is_empty():
-		var config = (block as Dictionary).get("initial_config", {})
-		if config is Dictionary and (config as Dictionary).has("map_id"):
-			return str((config as Dictionary).get("map_id", MapRules.DEFAULT_MAP))
-	return str(clean.get("map_id", MapRules.DEFAULT_MAP))
+	var identity: Dictionary = MapRules.parse_save_identity(clean)
+	if not bool(identity.get("ok", false)):
+		return MapRules.DEFAULT_MAP
+	return str(identity.get("map_id", MapRules.DEFAULT_MAP))
+
+
+static func _save_territory_rule(clean: Dictionary) -> String:
+	var parsed: Dictionary = MapRules.parse_territory_rule(clean)
+	if not bool(parsed.get("ok", false)):
+		return MapRules.TERRITORY_CLASSIC
+	return str(parsed.get("territory_rule", MapRules.TERRITORY_CLASSIC))
 
 
 static func validate_save_data(data: Dictionary) -> Dictionary:
@@ -1205,15 +1212,15 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	if not bool(event_check.get("ok", false)):
 		clean["_invalid_reason"] = "存档阶段事件损坏：%s" % str(event_check.get("error", "unknown"))
 		return clean
-	if clean.has("map_id"):
-		var map_id: String = str(clean.get("map_id", MapRules.DEFAULT_MAP))
-		var map_version: int = int(clean.get("map_version", MapRules.DEFAULT_VERSION))
-		if MapRules.resolve(map_id, map_version).is_empty():
-			clean["_invalid_reason"] = "存档地图身份未知"
+	if clean.has("map_id") or clean.has("map_version"):
+		var identity: Dictionary = MapRules.parse_save_identity(clean)
+		if not bool(identity.get("ok", false)):
+			clean["_invalid_reason"] = "存档地图身份损坏：%s" % str(identity.get("error", "unknown"))
 			return clean
-		if not clean.has("formal_state") and map_id != MapRules.CLASSIC_PLAINS:
-			clean["_invalid_reason"] = "非正式存档不能使用正式地图"
-			return clean
+	var territory_check: Dictionary = MapRules.parse_territory_rule(clean)
+	if not bool(territory_check.get("ok", false)):
+		clean["_invalid_reason"] = "存档领土规则损坏：%s" % str(territory_check.get("error", "unknown"))
+		return clean
 	if clean.has("lab_time_limit_seconds"):
 		var lab_seconds = clean.get("lab_time_limit_seconds")
 		if not (lab_seconds is int or lab_seconds is float) or not is_finite(float(lab_seconds)) or float(lab_seconds) <= 0.0:
@@ -1233,9 +1240,12 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	var owners = clean.get("owners", [])
 	var grid_size: int = int(clean["grid_size"])
 	if not clean.has("owners"):
-		# Old/classic payloads without an owner grid still restore from the
-		# default quadrants. New saves always carry one.
-		pass
+		# Only explicitly old schemas may omit the owner grid. Modern saves
+		# must carry it; otherwise a corrupt payload would silently restore the
+		# default quadrants.
+		if is_modern:
+			clean["_invalid_reason"] = "现代存档缺少领土网格"
+			return clean
 	else:
 		var owners_ok: bool = owners is Array and owners.size() == grid_size
 		if owners_ok:
@@ -1246,7 +1256,7 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 		if not owners_ok:
 			clean["_invalid_reason"] = "存档领土网格损坏"
 			return clean
-		var allow_neutral: bool = MapRules.allows_neutral(_save_map_id(clean))
+		var allow_neutral: bool = MapRules.territory_allows_neutral(_save_territory_rule(clean))
 		var max_owner: int = 4 if allow_neutral else 3
 		var faction_counts: Array[int] = [0, 0, 0, 0]
 		var neutral_cells: int = 0

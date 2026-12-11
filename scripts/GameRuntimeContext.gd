@@ -45,6 +45,7 @@ var map_id: String = MapRules.DEFAULT_MAP
 var map_version: int = MapRules.DEFAULT_VERSION
 var map_entity_capacity: int = 8
 var map_allows_neutral: bool = false
+var territory_rule: String = MapRules.TERRITORY_CLASSIC
 var human_faction: int = -1
 var observed_faction: int = 0
 var formal_slot_was_occupied: bool = false
@@ -88,6 +89,7 @@ func reset() -> void:
     map_version = MapRules.DEFAULT_VERSION
     map_entity_capacity = 8
     map_allows_neutral = false
+    territory_rule = MapRules.TERRITORY_CLASSIC
     human_faction = -1
     observed_faction = 0
     formal_slot_was_occupied = false

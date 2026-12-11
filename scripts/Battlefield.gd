@@ -156,8 +156,6 @@ func reset_quadrants() -> void:
 	_rebuild_cell_texture()
 
 func rebuild_owner_counts() -> bool:
-	owner_counts = {0: 0, 1: 0, 2: 0, 3: 0}
-	neutral_count = 0
 	if owners.size() != grid_size:
 		return false
 	for x in range(grid_size):
@@ -170,11 +168,17 @@ func rebuild_owner_counts() -> bool:
 			var cell_owner: int = int(raw)
 			if cell_owner < 0 or cell_owner > NEUTRAL_OWNER:
 				return false
-			owners[x][y] = cell_owner
+	var new_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
+	var new_neutral: int = 0
+	for x in range(grid_size):
+		for y in range(grid_size):
+			var cell_owner: int = int(owners[x][y])
 			if cell_owner == NEUTRAL_OWNER:
-				neutral_count += 1
+				new_neutral += 1
 			else:
-				owner_counts[cell_owner] += 1
+				new_counts[cell_owner] += 1
+	owner_counts = new_counts
+	neutral_count = new_neutral
 	_rebuild_cell_texture()
 	return true
 
@@ -226,7 +230,10 @@ func neutralize_region(cells: Array) -> int:
 		var cell: Vector2i = raw
 		if not is_inside(cell):
 			return 0
-		if int(owners[cell.x][cell.y]) == NEUTRAL_OWNER:
+		var current: int = int(owners[cell.x][cell.y])
+		if current < 0 or current > NEUTRAL_OWNER:
+			return 0
+		if current == NEUTRAL_OWNER:
 			continue
 		target[cell] = true
 	if target.is_empty():
@@ -237,10 +244,9 @@ func neutralize_region(cells: Array) -> int:
 			return a.y < b.y
 		return a.x < b.x
 	)
+	# Full validation is complete above; commit only now.
 	for cell in ordered:
 		var old: int = int(owners[cell.x][cell.y])
-		if old < 0 or old > 3:
-			return 0
 		owners[cell.x][cell.y] = NEUTRAL_OWNER
 		owner_counts[old] -= 1
 		neutral_count += 1
