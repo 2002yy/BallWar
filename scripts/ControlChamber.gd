@@ -90,6 +90,8 @@ var ball_stay_times: Dictionary = {}
 var _t21_trace_steps: int = 0
 var jammed_time_left: float = 0.0
 var queued_round_modifiers: Array = []
+var event_receipts: Array = []
+var event_receipt_sink: Callable
 
 var name_label
 # V03.3：76px 待发数字退役，改由渲染层在铭牌右侧画固定格计数器。
@@ -236,12 +238,47 @@ func apply_pending_multiplier(multiplier: int) -> void:
 	_force_visual_redraw()
 
 func add_control_ball_from_event() -> void:
+	grant_event_ball("")
+
+
+# G5-E1: return what actually happened so a global phase event can separate
+# "triggered" from "delivered". Locked chambers queue through the existing
+# round-modifier path; full chambers keep the historical pending +10 fallback.
+# A source tag is mandatory for the global event path so the old local-roulette
+# add_ball queue item keeps its historical (dropped) semantics.
+func grant_event_ball(source: String = "") -> Dictionary:
 	if is_damaged:
-		return
-	if balls.size() < GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER:
-		add_control_ball()
-	else:
+		if source != "":
+			_emit_event_receipt(source, "blocked", 0)
+		return {"status": "blocked"}
+	if is_locked:
+		queue_next_round_modifier({"type": "add_ball", "source": source})
+		return {"status": "queued"}
+	if balls.size() >= GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER:
+		var before: int = int(pending_count)
 		apply_pending_bonus(10)
+		var actual: int = int(pending_count) - before
+		if source != "":
+			_emit_event_receipt(source, "pending", actual)
+		return {"status": "pending", "amount": actual}
+	add_control_ball()
+	if source != "":
+		_emit_event_receipt(source, "added", 1)
+	return {"status": "added", "amount": 1}
+
+
+func _emit_event_receipt(source: String, status: String, amount: int) -> void:
+	var receipt: Dictionary = {"source": source, "status": status, "amount": int(amount)}
+	if event_receipt_sink.is_valid():
+		event_receipt_sink.call(faction_id, receipt)
+	else:
+		event_receipts.append(receipt)
+
+
+func consume_event_receipts() -> Array:
+	var out: Array = event_receipts.duplicate(true)
+	event_receipts.clear()
+	return out
 
 func apply_jammed(duration: float) -> void:
 	if is_damaged:
@@ -313,7 +350,18 @@ func _apply_queued_round_modifiers() -> void:
 	var had_modifiers: bool = not chamber_state.queued_round_modifiers.is_empty()
 	if not had_modifiers:
 		return
-	chamber_state.apply_queued_modifiers(GameConfig.get_max_pending_count())
+	# G5-E1: queued add-ball rewards are node mutations, not pure ChamberState
+	# math. Consume them first, then let ChamberState apply pending/multiplier.
+	var remaining: Array = []
+	for modifier in chamber_state.queued_round_modifiers:
+		if modifier is Dictionary and str((modifier as Dictionary).get("type", "")) == "add_ball" \
+			and str((modifier as Dictionary).get("source", "")) == "industrialization":
+			grant_event_ball("industrialization")
+		else:
+			remaining.append(modifier)
+	chamber_state.queued_round_modifiers = remaining
+	if not remaining.is_empty():
+		chamber_state.apply_queued_modifiers(GameConfig.get_max_pending_count())
 	pending_count = chamber_state.pending_count
 	queued_round_modifiers = chamber_state.queued_round_modifiers
 	if had_modifiers:
@@ -629,7 +677,8 @@ func set_locked(locked: bool) -> void:
 		chamber_state.is_locked = true
 	else:
 		chamber_state.unlock(1)
-		chamber_state.apply_queued_modifiers(GameConfig.get_max_pending_count())
+		_sync_shadow_fields()
+		_apply_queued_round_modifiers()
 
 	is_locked = chamber_state.is_locked
 	pending_count = chamber_state.pending_count
@@ -646,9 +695,20 @@ func set_locked(locked: bool) -> void:
 func set_damaged() -> void:
 	if is_damaged:
 		return
+	# G5-E1: a chamber destroyed while an event reward is still queued must
+	# settle that reward in the same transaction. Waiting for the next Main
+	# tick would leave a save with status=queued and no matching queue item.
+	var cancelled_event_sources: Array = []
+	for modifier in chamber_state.queued_round_modifiers:
+		if modifier is Dictionary:
+			var source: String = str((modifier as Dictionary).get("source", ""))
+			if source != "":
+				cancelled_event_sources.append(source)
 	is_damaged = true
 	chamber_state.reset(0)
 	_sync_shadow_fields()
+	for source in cancelled_event_sources:
+		_emit_event_receipt(source, "cancelled", 0)
 	release_ball = null
 	for ball in balls:
 		if ball != null:

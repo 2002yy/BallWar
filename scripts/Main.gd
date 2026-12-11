@@ -152,6 +152,9 @@ const BulletRestoreQueueScript = preload("res://scripts/BulletRestoreQueue.gd")
 const StartMenuScene = preload("res://scenes/ui/StartMenu.tscn")
 const GameHUDScene = preload("res://scenes/ui/GameHUD.tscn")
 const EventRouletteScene = preload("res://scenes/ui/EventRouletteView.tscn")
+const FormalPlaySetupPanelScript = preload("res://scripts/FormalPlaySetupPanel.gd")
+const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
+const GlobalPhaseEventScript = preload("res://scripts/GlobalPhaseEvent.gd")
 
 var runtime = GameRuntimeContextScript.new()
 var current_score_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
@@ -160,6 +163,7 @@ var player_settings: Dictionary = {}
 
 var menu_layer
 var game_layer
+var _formal_setup_panel = null
 var selected_grid_size: int = 40
 var selected_palette_name: String = "默认随机"
 var selected_quality_name: String = GameConfig.QUALITY_MEDIUM
@@ -332,6 +336,9 @@ func _physics_process(_delta: float) -> void:
 	# is processed before its children, so at this point the world is exactly the
 	# state produced by `match_tick` steps. See _observe_battle_tick().
 	_observe_battle_tick()
+	if not _restore_barrier_active and not is_game_over and not get_tree().paused:
+		if runtime.phase_event != null:
+			runtime.phase_event.tick(match_tick)
 	_run_ai_decision_round()
 	if dev_speed != null:
 		dev_speed.before_simulation_step()
@@ -391,8 +398,6 @@ func _process(delta: float) -> void:
 	)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not OS.is_debug_build():
-		return
 	if _construction_faction >= 0 and not get_tree().paused and not is_game_over:
 		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 			_cancel_construction_placement()
@@ -420,6 +425,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	if not event is InputEventKey:
+		return
+	if not OS.is_debug_build():
 		return
 	var key_event: InputEventKey = event
 	if not key_event.pressed or key_event.echo:
@@ -467,6 +474,9 @@ func _create_background() -> void:
 	background.name = "MainBackground"
 	background.color = Color(0.03, 0.07, 0.14)
 	background.size = _view_size
+	# A full-rect Control stops GUI input by default, which also keeps board
+	# clicks from reaching Main._unhandled_input (construction placement).
+	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(background)
 	background.z_index = -100
 
@@ -480,6 +490,15 @@ func _create_start_menu() -> void:
 	add_child(instance)
 	instance.setup(self, _view_size, _get_save_slot_summaries(), menu_layout)
 	menu_nodes = instance.get_parts()
+	var nav_list = instance.get_node_or_null("RootPanel/Columns/ActionColumn/NavList")
+	if nav_list != null and nav_list.get_node_or_null("NavFormalButton") == null and instance.nav_start_button != null:
+		var formal_button = instance.nav_start_button.duplicate()
+		formal_button.name = "NavFormalButton"
+		formal_button.unique_name_in_owner = false
+		formal_button.text = "正式玩法"
+		formal_button.pressed.connect(_show_formal_setup)
+		nav_list.add_child(formal_button)
+		nav_list.move_child(formal_button, 1)
 
 	menu_layer = menu_nodes.get("menu_layer", null)
 	menu_title_label = menu_nodes.get("menu_title_label", null)
@@ -541,6 +560,10 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 	# keep their old behaviour.
 	runtime.ai_state = FactionAIStateScript.new()
 	runtime.ai_state.begin_match()
+	runtime.phase_event = GlobalPhaseEventScript.new()
+	runtime.phase_event.setup(self)
+	runtime.phase_event.reset()
+	add_child(runtime.phase_event)
 	match_tick = 0
 	last_ai_round = {}
 
@@ -988,7 +1011,28 @@ func start_development_lab(
 	add_ball_price: int = DevelopmentState.COMBINED_DEFAULT_ADD_BALL_PRICE,
 	lucky_blast_price: int = DevelopmentState.COMBINED_DEFAULT_LUCKY_BLAST_PRICE
 ) -> bool:
-	if not OS.is_debug_build() or not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
+	if not OS.is_debug_build() or _restore_barrier_active:
+		return false
+	if not _start_development_match(grid_size, add_ball_price, lucky_blast_price):
+		return false
+	_create_development_panel()
+	_show_center_banner(
+		"综合发展实验",
+		"左门只产生当前方向的收益；加球/爆炸需切到储备，建塔需切到建设",
+		Color(0.46, 0.78, 0.96),
+		true
+	)
+	return true
+
+
+# Shared simulation/economy initialization for the debug lab and the formal
+# development modes. No debug gate and no debug panel live here.
+func _start_development_match(
+	grid_size: int,
+	add_ball_price: int = DevelopmentState.COMBINED_DEFAULT_ADD_BALL_PRICE,
+	lucky_blast_price: int = DevelopmentState.COMBINED_DEFAULT_LUCKY_BLAST_PRICE
+) -> bool:
+	if not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
 		return false
 	if not DevelopmentState.is_valid_add_ball_price(add_ball_price):
 		return false
@@ -1023,15 +1067,8 @@ func start_development_lab(
 		chamber.set_development_mode_flags(false, false)
 	runtime.bullet_pool.set_tracked_turrets(runtime.combat_turrets)
 	_install_lab_route_switchers()
-	_create_development_panel()
 	for faction_id in runtime.chambers.keys():
 		_refresh_add_ball_button(int(faction_id))
-	_show_center_banner(
-		"综合发展实验",
-		"左门只产生当前方向的收益；加球/爆炸需切到储备，建塔需切到建设",
-		Color(0.46, 0.78, 0.96),
-		true
-	)
 	return true
 
 
@@ -1179,7 +1216,9 @@ func _refresh_lab_route(faction_id: int) -> void:
 	var switcher: Button = card.get_node("SwitchNextTurret")
 	var label: Label = _ui_runtime_ref("top_bar_state_labels", {})[faction_id]
 	var count: int = runtime.turret_roster.live_ids(faction_id).size()
-	switcher.disabled = count < 2
+	var allowed: bool = _actor_allowed(faction_id, int(FactionAIState.Controller.HUMAN))
+	switcher.disabled = count < 2 or not allowed
+	switcher.tooltip_text = "切换下一发射炮台" if allowed else "AI 控制，无法切换"
 	var next := _next_lab_turret(faction_id)
 	for turret: Turret in runtime.combat_turrets.values():
 		if turret.faction_id == faction_id and turret.shows_next_volley != (turret == next):
@@ -2268,6 +2307,8 @@ func _cleanup_game_layer() -> void:
 		audio_manager.stop_all()
 	if presentation_events != null:
 		presentation_events.reset_counts()
+	if runtime.phase_event != null and is_instance_valid(runtime.phase_event):
+		runtime.phase_event.queue_free()
 	runtime.reset()
 	bullet_restore_queue.reset()
 	GameConfig.clear_lab_time_limit()
@@ -2492,6 +2533,11 @@ func _restore_battle_telemetry(data: Dictionary) -> bool:
 func set_faction_controller(faction_id: int, kind: int) -> bool:
 	if runtime.ai_state == null or faction_id < 0 or faction_id > 3:
 		return false
+	if kind != int(FactionAIState.Controller.HUMAN) and kind != int(FactionAIState.Controller.AI) \
+		and not (not runtime.formal_mode and kind == int(FactionAIState.Controller.SCRIPT)):
+		return false
+	if runtime.formal_mode and str(runtime.formal_config.get("play_mode", "")) != FormalMatchConfigScript.PLAY_LAB:
+		return false
 	if not runtime.ai_state.set_controller(faction_id, kind, match_tick):
 		return false
 	# A new owner cancels the old owner's unfinished placement preview. No
@@ -2530,6 +2576,125 @@ func start_ai_lab(
 		if not set_faction_personality(faction, int(personalities[faction])):
 			return false
 	return true
+
+
+# G5-B0: formal match entry. The initial config is an input; FactionAIState is
+# the live controller authority after the match starts.
+func start_formal_match(config: Dictionary) -> bool:
+	if _restore_barrier_active:
+		return false
+	var check: Dictionary = FormalMatchConfigScript.validate(config)
+	if not bool(check.get("ok", false)):
+		push_warning("[Formal] invalid config: %s" % str(check.get("error", "unknown")))
+		return false
+	var clean: Dictionary = check.get("config", {})
+	var grid: int = int(clean.get("grid_size", 40))
+	var win_condition: String = str(clean.get("win_condition", FormalMatchConfigScript.WIN_ELIMINATION))
+	selected_grid_size = grid
+	selected_save_slot = clampi(int(clean.get("save_slot", selected_save_slot)), 1, SAVE_SLOT_COUNT)
+	var slot_was_occupied: bool = _has_save_file(selected_save_slot)
+	var overwrite_confirmed: bool = bool(clean.get("overwrite_confirmed", false))
+	selected_game_mode_name = GameConfig.GAME_MODE_TIMED if win_condition == FormalMatchConfigScript.WIN_TIME_LIMIT else GameConfig.GAME_MODE_BASIC
+	selected_time_limit_minutes = clampi(int(clean.get("time_limit_minutes", 15)), GameConfig.TIMED_MODE_MIN_MINUTES, GameConfig.TIMED_MODE_MAX_MINUTES)
+	match_seed = int(clean.get("seed", 12345))
+	if not _start_development_match(grid, DevelopmentState.COMBINED_DEFAULT_ADD_BALL_PRICE, DevelopmentState.COMBINED_DEFAULT_LUCKY_BLAST_PRICE):
+		return false
+	runtime.formal_mode = true
+	runtime.formal_config = clean.duplicate(true)
+	runtime.human_faction = int(clean.get("human_faction", -1))
+	runtime.observed_faction = int(clean.get("observed_faction", 0))
+	runtime.formal_slot_was_occupied = slot_was_occupied
+	runtime.formal_overwrite_confirmed = overwrite_confirmed
+	runtime.formal_save_written = false
+	var controllers: Array = clean.get("initial_controllers", [2, 2, 2, 2])
+	var personalities: Array = clean.get("initial_personalities", [0, 1, 2, 3])
+	for faction in range(4):
+		if not runtime.ai_state.set_controller(faction, int(controllers[faction]), 0):
+			return false
+		if not runtime.ai_state.set_personality(faction, int(personalities[faction])):
+			return false
+	runtime.ai_state.profile_version = int(clean.get("ai_profile", 2))
+	_create_formal_panel()
+	_show_center_banner(
+		FormalMatchConfigScript.play_mode_label(str(clean.get("play_mode", ""))),
+		_formal_banner_subtitle(clean),
+		GameConfig.faction_color(runtime.observed_faction).lightened(0.25),
+		true
+	)
+	return true
+
+
+func _formal_banner_subtitle(config: Dictionary) -> String:
+	var play_mode: String = str(config.get("play_mode", ""))
+	if play_mode == FormalMatchConfigScript.PLAY_SPECTATE:
+		return "四阵营自主战争 · 观察对象 %s" % FormalMatchConfigScript.faction_name(int(config.get("observed_faction", 0)))
+	if play_mode == FormalMatchConfigScript.PLAY_COMMAND:
+		return "你控制 %s；其余三个阵营由 AI 指挥" % FormalMatchConfigScript.faction_name(int(config.get("human_faction", 0)))
+	return "战争实验室 · 自定义控制者与性格"
+
+
+func _create_formal_panel() -> void:
+	if game_layer == null:
+		return
+	var existing = game_layer.get_node_or_null("DevelopmentLabPanel")
+	if existing != null and is_instance_valid(existing):
+		existing.queue_free()
+	var panel = DevelopmentLabPanelScript.new()
+	panel.name = "FormalMatchPanel"
+	game_layer.add_child(panel)
+	panel.setup(self, true, runtime.human_faction)
+
+
+func set_observed_faction(faction_id: int) -> bool:
+	if not runtime.formal_mode or faction_id < 0 or faction_id > 3:
+		return false
+	runtime.observed_faction = faction_id
+	return true
+
+
+# G5-E1 experiment switch. Disabled by default in every normal entry.
+func enable_industrialization_event(preview_tick: int = 15600, apply_tick: int = 16200) -> bool:
+	if runtime.formal_mode:
+		return false
+	if runtime.phase_event == null:
+		return false
+	return runtime.phase_event.enable_industrialization(preview_tick, apply_tick)
+
+
+func restart_formal_match() -> bool:
+	if not runtime.formal_mode or runtime.formal_config.is_empty():
+		return false
+	var config: Dictionary = runtime.formal_config.duplicate(true)
+	if runtime.match_random != null:
+		config["seed"] = int(runtime.match_random.root_seed)
+	config["overwrite_confirmed"] = runtime.formal_overwrite_confirmed
+	return start_formal_match(config)
+
+
+func _show_formal_setup() -> void:
+	if _formal_setup_panel != null and is_instance_valid(_formal_setup_panel):
+		_formal_setup_panel.queue_free()
+	_formal_setup_panel = FormalPlaySetupPanelScript.new()
+	_formal_setup_panel.name = "FormalPlaySetupPanel"
+	add_child(_formal_setup_panel)
+	_formal_setup_panel.setup(self)
+	if menu_layer != null and is_instance_valid(menu_layer):
+		menu_layer.visible = false
+
+
+func _close_formal_setup() -> void:
+	if _formal_setup_panel != null and is_instance_valid(_formal_setup_panel):
+		_formal_setup_panel.queue_free()
+	_formal_setup_panel = null
+	if menu_layer != null and is_instance_valid(menu_layer):
+		menu_layer.visible = true
+
+
+func _start_formal_from_setup(config: Dictionary) -> bool:
+	var started: bool = start_formal_match(config)
+	if started:
+		_close_formal_setup()
+	return started
 
 
 func _actor_allowed(faction_id: int, actor: int) -> bool:
@@ -2759,10 +2924,66 @@ func _process_pending_bullet_restore() -> void:
 		if bullet != null:
 			restore_bullets_created += 1
 
+func _formal_save_state() -> Dictionary:
+	if not runtime.formal_mode:
+		return {}
+	return {
+		"play_mode": str(runtime.formal_config.get("play_mode", "")),
+		"human_faction": int(runtime.human_faction),
+		"observed_faction": int(runtime.observed_faction),
+		"initial_config": runtime.formal_config.duplicate(true),
+		"formal_match_started": true,
+	}
+
+
+func _restore_formal_state(data) -> bool:
+	if data == null or not data is Dictionary or (data as Dictionary).is_empty():
+		return true
+	var state: Dictionary = data
+	var config = state.get("initial_config", null)
+	var check: Dictionary = FormalMatchConfigScript.validate(config)
+	if not bool(check.get("ok", false)):
+		return false
+	var clean: Dictionary = check.get("config", {})
+	var play_mode: String = str(state.get("play_mode", clean.get("play_mode", "")))
+	if play_mode != str(clean.get("play_mode", "")):
+		return false
+	var human: int = int(state.get("human_faction", -1))
+	if human < -1 or human > 3:
+		return false
+	var observed: int = int(state.get("observed_faction", 0))
+	if observed < 0 or observed > 3:
+		return false
+	runtime.formal_mode = true
+	runtime.formal_config = clean.duplicate(true)
+	runtime.human_faction = human
+	runtime.observed_faction = observed
+	runtime.formal_slot_was_occupied = true
+	runtime.formal_overwrite_confirmed = true
+	runtime.formal_save_written = true
+	_create_formal_panel()
+	return true
+
+
+func _restore_global_event(data) -> bool:
+	if data == null or not data is Dictionary or (data as Dictionary).is_empty():
+		if runtime.phase_event != null:
+			runtime.phase_event.reset()
+		return true
+	if runtime.phase_event == null:
+		runtime.phase_event = GlobalPhaseEventScript.new()
+		runtime.phase_event.setup(self)
+		add_child(runtime.phase_event)
+	return runtime.phase_event.import_state(data)
+
+
 func _save_game_progress() -> Dictionary:
 	if _restore_barrier_active or bullet_restore_queue.pending_count() > 0:
 		# 恢复未完成时存档只会写出半个战场，不能覆盖已有的有效存档。
 		return {"ok": false, "error_message": "恢复尚未完成，暂不能保存"}
+	if runtime.formal_mode and runtime.formal_slot_was_occupied \
+		and not runtime.formal_overwrite_confirmed and not runtime.formal_save_written:
+		return {"ok": false, "error_message": "目标存档槽已有存档，请确认覆盖或选择空槽"}
 	var extra_state: Dictionary = {
 		"multi_turret_lab": runtime.multi_turret_lab,
 		"fortress_lab": runtime.fortress_lab,
@@ -2779,6 +3000,8 @@ func _save_game_progress() -> Dictionary:
 		"match_tick": _synced_match_tick() if runtime.telemetry != null else -1,
 		"battle_telemetry": runtime.telemetry,
 		"ai_state": runtime.ai_state,
+		"formal_state": _formal_save_state(),
+		"global_event": runtime.phase_event.export_state() if runtime.phase_event != null and runtime.phase_event.is_active() else {},
 		"combat_turrets": runtime.combat_turrets,
 		"turret_roster": runtime.turret_roster,
 		"representative_turrets": runtime.turrets,
@@ -2807,6 +3030,8 @@ func _save_game_progress() -> Dictionary:
 		push_warning(pending_menu_status_message)
 		if _hud_ref("ui_canvas") != null:
 			_show_center_banner("保存失败", pending_menu_status_message, Color(1.0, 0.50, 0.36), true)
+	else:
+		runtime.formal_save_written = true
 	return result
 
 func _load_saved_data(slot_index: int = -1, allow_legacy: bool = true) -> Dictionary:
@@ -3232,6 +3457,10 @@ func _apply_saved_state(restore_input) -> bool:
 	if not _restore_battle_telemetry(restore_data):
 		return false
 	if not _restore_ai_state(restore_data):
+		return false
+	if not _restore_formal_state(restore_data.get("formal_state", null)):
+		return false
+	if not _restore_global_event(restore_data.get("global_event", null)):
 		return false
 	SaveStateApplier.apply_factions(
 		runtime.chambers,

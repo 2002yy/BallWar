@@ -193,6 +193,11 @@ func _run() -> void:
 	if not _continue_saved:
 		_start_probe_match()
 		_hook_event_probe()
+		if _env_int("BALLWAR_INDUSTRIALIZATION", 0) == 1:
+			if not _main.enable_industrialization_event(15600, 16200):
+				printerr("[Probe] industrialization event failed to enable")
+				quit(2)
+				return
 	else:
 		_main._continue_saved_game()
 		# Exact restore boundary: print before any physics frame can advance the

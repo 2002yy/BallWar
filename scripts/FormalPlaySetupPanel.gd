@@ -1,0 +1,310 @@
+extends CanvasLayer
+class_name FormalPlaySetupPanel
+
+# G5-B0 formal match creation UI. This is intentionally a compact setup sheet,
+# not a second start menu. It only builds an initial config; live control stays
+# with FactionAIState after the match starts.
+
+const ACCENT := Color(0.46, 0.78, 0.96)
+const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
+
+var _main = null
+var _mode_option: OptionButton
+var _faction_option: OptionButton
+var _grid_option: OptionButton
+var _win_option: OptionButton
+var _minutes_spin: SpinBox
+var _minutes_row: HBoxContainer
+var _slot_option: OptionButton
+var _seed_edit: LineEdit
+var _status: Label
+var _lab_box: VBoxContainer
+var _controller_options: Array = []
+var _personality_options: Array = []
+var _faction_row: HBoxContainer
+var _overwrite_dialog: ConfirmationDialog
+var _pending_config: Dictionary = {}
+var _overwrite_confirmed: bool = false
+
+
+func setup(main) -> void:
+	_main = main
+	layer = 120
+	_build()
+	_refresh_visibility()
+
+
+func _build() -> void:
+	var shade := ColorRect.new()
+	shade.color = Color(0.01, 0.02, 0.03, 0.72)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(shade)
+
+	var panel := PanelContainer.new()
+	var view: Vector2 = Vector2(get_window().size)
+	var panel_w: float = minf(480.0, maxf(360.0, view.x - 40.0))
+	var panel_h: float = minf(420.0, maxf(320.0, view.y - 40.0))
+	panel.custom_minimum_size = Vector2(panel_w, panel_h)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.04, 0.07, 0.09, 0.98)
+	style.border_color = Color(0.46, 0.78, 0.96, 0.9)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(8)
+	style.content_margin_left = 18
+	style.content_margin_right = 18
+	style.content_margin_top = 14
+	style.content_margin_bottom = 14
+	panel.add_theme_stylebox_override("panel", style)
+	add_child(panel)
+	panel.position = Vector2(20, 20)
+
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 6)
+	panel.add_child(outer)
+
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(panel_w - 36.0, panel_h - 78.0)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	outer.add_child(scroll)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	scroll.add_child(box)
+
+	var title := Label.new()
+	title.text = "领土战争 · 创建对局"
+	title.add_theme_font_size_override("font_size", 22)
+	title.add_theme_color_override("font_color", Color(0.84, 0.94, 1.0))
+	box.add_child(title)
+
+	var hint := Label.new()
+	hint.text = "选择玩法与初始条件。正式对局共用同一模拟、经济与 AI 规则。"
+	hint.add_theme_font_size_override("font_size", 12)
+	hint.add_theme_color_override("font_color", Color(0.62, 0.80, 0.90))
+	box.add_child(hint)
+
+	box.add_child(_label("玩法"))
+	_mode_option = OptionButton.new()
+	_mode_option.add_item("战争观战", 0)
+	_mode_option.add_item("策略指挥", 1)
+	_mode_option.add_item("战争实验室", 2)
+	_mode_option.select(1)
+	_mode_option.item_selected.connect(func(_index): _refresh_visibility())
+	box.add_child(_mode_option)
+
+	_faction_row = HBoxContainer.new()
+	_faction_row.add_child(_label("你的阵营"))
+	_faction_option = OptionButton.new()
+	for faction in range(4):
+		_faction_option.add_item(FormalMatchConfigScript.faction_name(faction), faction)
+	_faction_option.select(0)
+	_faction_row.add_child(_faction_option)
+	box.add_child(_faction_row)
+
+	var map_row := HBoxContainer.new()
+	map_row.add_child(_label("战场"))
+	var map_label := Label.new()
+	map_label.text = "经典平原"
+	map_label.add_theme_color_override("font_color", Color(0.80, 0.90, 0.96))
+	map_row.add_child(map_label)
+	box.add_child(map_row)
+
+	var grid_row := HBoxContainer.new()
+	grid_row.add_child(_label("地图尺寸"))
+	_grid_option = OptionButton.new()
+	for grid in FormalMatchConfigScript.ALLOWED_GRIDS:
+		_grid_option.add_item("%d×%d" % [grid, grid], grid)
+	_grid_option.select(2)
+	grid_row.add_child(_grid_option)
+	box.add_child(grid_row)
+
+	var win_row := HBoxContainer.new()
+	win_row.add_child(_label("胜利条件"))
+	_win_option = OptionButton.new()
+	_win_option.add_item("基础歼灭", 0)
+	_win_option.add_item("限时模式", 1)
+	_win_option.select(0)
+	_win_option.item_selected.connect(func(_index): _refresh_visibility())
+	win_row.add_child(_win_option)
+	box.add_child(win_row)
+
+	_minutes_row = HBoxContainer.new()
+	_minutes_row.add_child(_label("限时时长"))
+	_minutes_spin = SpinBox.new()
+	_minutes_spin.min_value = GameConfig.TIMED_MODE_MIN_MINUTES
+	_minutes_spin.max_value = GameConfig.TIMED_MODE_MAX_MINUTES
+	_minutes_spin.value = 15
+	_minutes_row.add_child(_minutes_spin)
+	box.add_child(_minutes_row)
+
+	var seed_row := HBoxContainer.new()
+	seed_row.add_child(_label("种子"))
+	_seed_edit = LineEdit.new()
+	_seed_edit.text = str(_random_seed())
+	_seed_edit.custom_minimum_size = Vector2(160, 0)
+	seed_row.add_child(_seed_edit)
+	var random_seed := Button.new()
+	random_seed.text = "随机"
+	random_seed.pressed.connect(func(): _seed_edit.text = str(_random_seed()))
+	seed_row.add_child(random_seed)
+	box.add_child(seed_row)
+
+	var slot_row := HBoxContainer.new()
+	slot_row.add_child(_label("存档槽"))
+	_slot_option = OptionButton.new()
+	for slot in range(1, 6):
+		var suffix := "（已占用）" if _main._has_save_file(slot) else "（空）"
+		_slot_option.add_item("槽 %d %s" % [slot, suffix], slot)
+	_slot_option.select(clampi(int(_main.selected_save_slot), 1, 5) - 1)
+	_slot_option.item_selected.connect(func(_index): _overwrite_confirmed = false)
+	slot_row.add_child(_slot_option)
+	box.add_child(slot_row)
+
+	_lab_box = VBoxContainer.new()
+	_lab_box.add_theme_constant_override("separation", 4)
+	box.add_child(_lab_box)
+	for faction in range(4):
+		var row := HBoxContainer.new()
+		var name_label := Label.new()
+		name_label.text = FormalMatchConfigScript.faction_name(faction)
+		name_label.custom_minimum_size = Vector2(42, 0)
+		name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction).lightened(0.35))
+		row.add_child(name_label)
+		var controller := OptionButton.new()
+		controller.add_item("AI", int(FactionAIState.Controller.AI))
+		controller.add_item("HUMAN", int(FactionAIState.Controller.HUMAN))
+		controller.select(0)
+		row.add_child(controller)
+		_controller_options.append(controller)
+		var personality := OptionButton.new()
+		for persona in range(4):
+			personality.add_item(["强攻", "经济", "爆破", "防御"][persona], persona)
+		personality.select(faction)
+		row.add_child(personality)
+		_personality_options.append(personality)
+		_lab_box.add_child(row)
+
+	_status = Label.new()
+	_status.add_theme_font_size_override("font_size", 12)
+	_status.add_theme_color_override("font_color", Color(1.0, 0.55, 0.45))
+	box.add_child(_status)
+
+	var actions := HBoxContainer.new()
+	actions.alignment = BoxContainer.ALIGNMENT_END
+	var back := Button.new()
+	back.text = "返回"
+	back.pressed.connect(func(): _main._close_formal_setup())
+	actions.add_child(back)
+	var start := Button.new()
+	start.text = "开始"
+	start.pressed.connect(_on_start)
+	actions.add_child(start)
+	outer.add_child(actions)
+
+	_overwrite_dialog = ConfirmationDialog.new()
+	_overwrite_dialog.dialog_text = "目标存档槽已有存档，确认覆盖？"
+	_overwrite_dialog.title = "覆盖存档"
+	_overwrite_dialog.confirmed.connect(_on_overwrite_confirmed)
+	add_child(_overwrite_dialog)
+
+
+func _label(text: String) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.custom_minimum_size = Vector2(92, 0)
+	label.add_theme_color_override("font_color", Color(0.72, 0.86, 0.94))
+	return label
+
+
+func _mode() -> String:
+	match _mode_option.selected:
+		0:
+			return FormalMatchConfigScript.PLAY_SPECTATE
+		2:
+			return FormalMatchConfigScript.PLAY_LAB
+	return FormalMatchConfigScript.PLAY_COMMAND
+
+
+func _refresh_visibility() -> void:
+	var mode: String = _mode()
+	_faction_row.visible = mode == FormalMatchConfigScript.PLAY_COMMAND
+	_lab_box.visible = mode == FormalMatchConfigScript.PLAY_LAB
+	_seed_edit.editable = true
+	_grid_option.disabled = false
+	if mode != FormalMatchConfigScript.PLAY_LAB:
+		_win_option.select(0)
+		_win_option.disabled = true
+	else:
+		_win_option.disabled = false
+	_minutes_row.visible = mode == FormalMatchConfigScript.PLAY_LAB and _win_option.selected == 1
+	_minutes_spin.editable = _minutes_row.visible
+
+
+func _random_seed() -> int:
+	return int(Time.get_unix_time_from_system() * 1000.0) ^ randi()
+
+
+func _on_start() -> void:
+	var mode: String = _mode()
+	var controllers: Array = [2, 2, 2, 2]
+	var personalities: Array = [0, 1, 2, 3]
+	var human_faction: int = -1
+	if mode == FormalMatchConfigScript.PLAY_SPECTATE:
+		human_faction = -1
+	elif mode == FormalMatchConfigScript.PLAY_COMMAND:
+		human_faction = _faction_option.get_selected_id()
+		controllers[human_faction] = int(FactionAIState.Controller.HUMAN)
+	else:
+		human_faction = -1
+		for faction in range(4):
+			controllers[faction] = _controller_options[faction].get_selected_id()
+			personalities[faction] = _personality_options[faction].get_selected_id()
+			if int(controllers[faction]) == int(FactionAIState.Controller.HUMAN) and human_faction < 0:
+				human_faction = faction
+	var observed: int = human_faction if human_faction >= 0 else 0
+	var grid: int = _grid_option.get_selected_id()
+	var win_condition: String = FormalMatchConfigScript.WIN_ELIMINATION
+	var minutes: int = 15
+	if mode == FormalMatchConfigScript.PLAY_LAB and _win_option.selected == 1:
+		win_condition = FormalMatchConfigScript.WIN_TIME_LIMIT
+		minutes = int(_minutes_spin.value)
+	var seed_text: String = _seed_edit.text.strip_edges()
+	if not seed_text.is_valid_int():
+		_status.text = "种子必须是整数"
+		return
+	var slot: int = _slot_option.get_selected_id()
+	var config := FormalMatchConfigScript.make(
+		mode,
+		human_faction,
+		controllers,
+		personalities,
+		int(seed_text),
+		grid,
+		win_condition,
+		minutes,
+		observed,
+		int(FactionAIState.PROFILE_VERSION),
+		slot,
+		_overwrite_confirmed
+	)
+	if _main._has_save_file(slot) and not _overwrite_confirmed:
+		_pending_config = config
+		_overwrite_dialog.popup_centered()
+		return
+	_start_with_config(config)
+
+
+func _on_overwrite_confirmed() -> void:
+	_overwrite_confirmed = true
+	if _pending_config.is_empty():
+		return
+	_pending_config["overwrite_confirmed"] = true
+	var config: Dictionary = _pending_config.duplicate(true)
+	_pending_config.clear()
+	_start_with_config(config)
+
+
+func _start_with_config(config: Dictionary) -> void:
+	if not _main._start_formal_from_setup(config):
+		_status.text = "启动失败：配置不合法或对局初始化失败"

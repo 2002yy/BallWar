@@ -10,15 +10,23 @@ var _mode_buttons: Array = []   # Array[Array[Button]] indexed by faction
 var _ball_buttons: Array = []
 var _blast_buttons: Array = []
 var _build_buttons: Array = []
+var _controller_buttons: Array = []
+var _observer_buttons: Array = []
 var _refresh_timer: float = 0.0
+var _formal_mode: bool = false
+var _human_faction: int = -1
+var _formal_status_label: Label = null
 
 const MODE_LABELS: Array[String] = ["生产", "储备", "建设"]
 const GOAL_LABELS: Array[String] = ["生产", "投资加球", "准备爆炸", "建设炮台"]
 const ACCENT := Color(0.46, 0.78, 0.96)
+const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 
 
-func setup(main) -> void:
+func setup(main, formal_mode: bool = false, human_faction: int = -1) -> void:
 	_main = main
+	_formal_mode = formal_mode
+	_human_faction = human_faction
 	layer = 85
 	_build()
 
@@ -44,16 +52,57 @@ func _build() -> void:
 	panel.add_child(box)
 
 	var title := Label.new()
-	title.text = "综合发展实验"
+	if _formal_mode:
+		title.text = FormalMatchConfigScript.play_mode_label(str(_main.runtime.formal_config.get("play_mode", "")))
+	else:
+		title.text = "综合发展实验"
 	title.add_theme_font_size_override("font_size", 16)
 	title.add_theme_color_override("font_color", Color(0.78, 0.90, 0.98))
 	box.add_child(title)
 
 	var hint := Label.new()
-	hint.text = "左门只产生当前方向收益 · 免费加球全模式关闭 · 加球/爆炸仅储备 · 建塔仅建设"
+	if _formal_mode:
+		var formal_mode: String = str(_main.runtime.formal_config.get("play_mode", ""))
+		if formal_mode == FormalMatchConfigScript.PLAY_LAB:
+			hint.text = "战争实验室 · 可逐阵营切换控制者 · 观察对象只影响查看"
+		elif formal_mode == FormalMatchConfigScript.PLAY_SPECTATE:
+			hint.text = "战争观战 · 四阵营 AI 自主战争 · 只读"
+		else:
+			hint.text = "策略指挥 · 仅可操作己方 · AI 阵营只读"
+	else:
+		hint.text = "左门只产生当前方向收益 · 免费加球全模式关闭 · 加球/爆炸仅储备 · 建塔仅建设"
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.add_theme_color_override("font_color", Color(0.62, 0.80, 0.90))
 	box.add_child(hint)
+
+	if _formal_mode:
+		_formal_status_label = Label.new()
+		_formal_status_label.add_theme_font_size_override("font_size", 12)
+		_formal_status_label.add_theme_color_override("font_color", Color(1.0, 0.72, 0.36))
+		box.add_child(_formal_status_label)
+
+	if _formal_mode:
+		var observe_row := HBoxContainer.new()
+		observe_row.add_theme_constant_override("separation", 4)
+		var observe_label := Label.new()
+		observe_label.text = "观察"
+		observe_label.custom_minimum_size = Vector2(36, 0)
+		observe_row.add_child(observe_label)
+		for faction in range(4):
+			var observe_button := Button.new()
+			observe_button.text = GameConfig.faction_nickname(faction)
+			observe_button.custom_minimum_size = Vector2(54, 0)
+			observe_button.pressed.connect(_on_observe.bind(faction))
+			observe_row.add_child(observe_button)
+			_observer_buttons.append(observe_button)
+		box.add_child(observe_row)
+		var action_row := HBoxContainer.new()
+		action_row.alignment = BoxContainer.ALIGNMENT_END
+		var restart := Button.new()
+		restart.text = "重开"
+		restart.pressed.connect(func(): _main.restart_formal_match())
+		action_row.add_child(restart)
+		box.add_child(action_row)
 
 	for faction_id in range(4):
 		var row := HBoxContainer.new()
@@ -104,6 +153,14 @@ func _build() -> void:
 		row.add_child(build)
 		_build_buttons.append(build)
 
+		if _formal_mode:
+			var controller := Button.new()
+			controller.text = "AI"
+			controller.custom_minimum_size = Vector2(58, 0)
+			controller.pressed.connect(_on_toggle_controller.bind(faction_id))
+			row.add_child(controller)
+			_controller_buttons.append(controller)
+
 	set_process(true)
 
 
@@ -144,6 +201,12 @@ func _refresh() -> void:
 			elif controller == int(FactionAIState.Controller.HUMAN):
 				control_text = "人类"
 		var human_blocked: bool = controller == int(FactionAIState.Controller.AI)
+		if _formal_mode:
+			var play_mode: String = str(_main.runtime.formal_config.get("play_mode", ""))
+			if play_mode == FormalMatchConfigScript.PLAY_LAB:
+				human_blocked = controller != int(FactionAIState.Controller.HUMAN)
+			else:
+				human_blocked = _human_faction < 0 or faction_id != _human_faction
 		var info: Label = _info_labels[faction_id]
 		info.text = "%s · %s · 储备 %d · 建材 %d · 球 %d/%d · %s" % [
 			control_text, MODE_LABELS[current], development.reserve_balance(faction_id),
@@ -151,6 +214,10 @@ func _refresh() -> void:
 			GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER, aux_status,
 		]
 		info.text += " · 待发 %d" % pending
+		if _formal_mode and faction_id < _observer_buttons.size():
+			var observed: bool = int(_main.runtime.observed_faction) == faction_id
+			var observer_button: Button = _observer_buttons[faction_id]
+			observer_button.add_theme_color_override("font_color", ACCENT if observed else Color(0.72, 0.86, 0.94))
 
 		var mode_row: Array = _mode_buttons[faction_id]
 		for mode_value in range(3):
@@ -182,6 +249,33 @@ func _refresh() -> void:
 			build_button.text = "%d/%d" % [development.material_balance(faction_id), ConstructionState.COST]
 		else:
 			build_button.text = "建造"
+
+		if _formal_mode and faction_id < _controller_buttons.size():
+			var play_mode: String = str(_main.runtime.formal_config.get("play_mode", ""))
+			var toggle: Button = _controller_buttons[faction_id]
+			toggle.visible = play_mode == FormalMatchConfigScript.PLAY_LAB
+			toggle.disabled = play_mode != FormalMatchConfigScript.PLAY_LAB or _main.is_game_over
+			toggle.text = "人类" if controller == int(FactionAIState.Controller.HUMAN) else "AI"
+
+	if _formal_mode and _formal_status_label != null:
+		if _human_faction >= 0 and _main.runtime.turret_roster != null \
+			and _main.runtime.turret_roster.live_ids(_human_faction).is_empty():
+			_formal_status_label.text = "你已淘汰 · 可切换观察对象继续观战，或退出到菜单"
+		else:
+			_formal_status_label.text = ""
+
+
+func _on_toggle_controller(faction_id: int) -> void:
+	if _main == null or not is_instance_valid(_main) or _main.runtime.ai_state == null:
+		return
+	var current: int = int(_main.runtime.ai_state.controller_kind[faction_id])
+	var target: int = int(FactionAIState.Controller.AI) if current == int(FactionAIState.Controller.HUMAN) else int(FactionAIState.Controller.HUMAN)
+	_main.set_faction_controller(faction_id, target)
+
+
+func _on_observe(faction_id: int) -> void:
+	if _main != null and is_instance_valid(_main):
+		_main.set_observed_faction(faction_id)
 
 
 func _on_mode(faction_id: int, mode_value: int) -> void:
