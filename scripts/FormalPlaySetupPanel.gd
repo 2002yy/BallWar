@@ -41,14 +41,10 @@ func _build() -> void:
 	shade.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(shade)
 
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(center)
-
 	var panel := PanelContainer.new()
 	var view: Vector2 = Vector2(get_window().size)
-	var panel_w: float = minf(600.0, maxf(420.0, view.x - 40.0))
-	var panel_h: float = minf(520.0, maxf(340.0, view.y - 100.0))
+	var panel_w: float = minf(480.0, maxf(360.0, view.x - 40.0))
+	var panel_h: float = minf(420.0, maxf(320.0, view.y - 40.0))
 	panel.custom_minimum_size = Vector2(panel_w, panel_h)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.04, 0.07, 0.09, 0.98)
@@ -60,7 +56,8 @@ func _build() -> void:
 	style.content_margin_top = 14
 	style.content_margin_bottom = 14
 	panel.add_theme_stylebox_override("panel", style)
-	center.add_child(panel)
+	add_child(panel)
+	panel.position = Vector2(20, 20)
 
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(panel_w - 36.0, panel_h - 28.0)
