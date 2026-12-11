@@ -65,6 +65,9 @@ func _test_start_and_permission(t: TestAssert) -> void:
 	_main = _make_main()
 	get_root().add_child(_main)
 	await process_frame
+	var background = _main.get_node_or_null("MainBackground")
+	t.that(background != null and background.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+		"G5B background does not consume board input")
 	var slot_path: String = _main._get_save_path(5)
 	var f: FileAccess = FileAccess.open(slot_path, FileAccess.WRITE)
 	if f != null:

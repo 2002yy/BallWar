@@ -474,6 +474,9 @@ func _create_background() -> void:
 	background.name = "MainBackground"
 	background.color = Color(0.03, 0.07, 0.14)
 	background.size = _view_size
+	# A full-rect Control stops GUI input by default, which also keeps board
+	# clicks from reaching Main._unhandled_input (construction placement).
+	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(background)
 	background.z_index = -100
 
