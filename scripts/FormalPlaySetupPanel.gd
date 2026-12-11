@@ -46,7 +46,7 @@ func _build() -> void:
 	add_child(center)
 
 	var panel := PanelContainer.new()
-	var view: Vector2 = get_viewport().get_visible_rect().size
+	var view: Vector2 = Vector2(get_window().size)
 	var panel_w: float = minf(600.0, maxf(420.0, view.x - 40.0))
 	var panel_h: float = minf(520.0, maxf(340.0, view.y - 100.0))
 	panel.custom_minimum_size = Vector2(panel_w, panel_h)
