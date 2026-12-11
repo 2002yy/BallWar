@@ -24,6 +24,9 @@ func _run() -> void:
 	await _test_full_pending(t)
 	await _test_seven_to_eight_unlock(t)
 	await _test_save_identity(t)
+	await _test_preview_boundary(t)
+	await _test_receipt_live_tick(t)
+	await _test_cancel_on_elimination(t)
 	if _main != null and is_instance_valid(_main):
 		var audio = _main.get("audio_manager")
 		if audio != null and is_instance_valid(audio) and audio.has_method("stop_all"):
@@ -42,7 +45,7 @@ func _start_dev(t: TestAssert) -> void:
 	_main = MainScene.new()
 	_main.name = "Event_Main"
 	_main.selected_grid_size = 20
-	_main.selected_palette_name = "经典"
+	_main.selected_palette_name = "缁忓吀"
 	_main.selected_quality_name = GameConfig.QUALITY_MEDIUM
 	_main.selected_game_mode_name = GameConfig.GAME_MODE_BASIC
 	_main.selected_save_slot = 5
@@ -152,3 +155,66 @@ func _test_save_identity(t: TestAssert) -> void:
 	t.that(_main.runtime.phase_event != null, "E1 restore creates the event controller")
 	t.eq(int(_main.runtime.phase_event.export_state().get("triggered_tick", -1)), 460, "E1 restore keeps the event trigger")
 	t.eq(str(_main.runtime.phase_event.export_state()["factions"]["1"]["status"]), "pending", "E1 restore keeps the pending delivery")
+
+
+func _test_preview_boundary(t: TestAssert) -> void:
+	_main.match_tick = 500
+	_main.runtime.phase_event.reset()
+	t.that(_main.enable_industrialization_event(100, 160), "E1 boundary event enables")
+	_main.runtime.phase_event.tick(99)
+	var state: Dictionary = _main.runtime.phase_event.export_state()
+	t.that(not bool(state.get("announced", false)), "E1 does not announce before the preview tick")
+	_main.runtime.phase_event.tick(100)
+	state = _main.runtime.phase_event.export_state()
+	t.that(bool(state.get("announced", false)), "E1 announces exactly on the preview tick")
+	t.that(not bool(state.get("triggered", false)), "E1 preview alone does not trigger")
+	_main.runtime.phase_event.tick(159)
+	state = _main.runtime.phase_event.export_state()
+	t.that(not bool(state.get("triggered", false)), "E1 stays un-triggered before the apply tick")
+	_main.runtime.phase_event.tick(160)
+	state = _main.runtime.phase_event.export_state()
+	t.that(bool(state.get("triggered", false)), "E1 triggers exactly on the apply tick")
+	t.eq(int(state.get("triggered_tick", -1)), 160, "E1 apply boundary tick is exact")
+
+
+func _test_receipt_live_tick(t: TestAssert) -> void:
+	var chamber = _main.runtime.chambers[2]
+	_main.match_tick = 700
+	_main.runtime.phase_event.reset()
+	t.that(_main.enable_industrialization_event(600, 660), "E1 live-tick event enables")
+	chamber.start_locked(30)
+	_main.runtime.phase_event.tick(660)
+	var state: Dictionary = _main.runtime.phase_event.export_state()
+	t.eq(str(state["factions"]["2"]["status"]), "queued", "E1 live-tick fixture queues")
+	_main.match_tick = 690
+	chamber.set_locked(false)
+	state = _main.runtime.phase_event.export_state()
+	t.eq(str(state["factions"]["2"]["status"]), "added", "E1 live-tick delivery settles")
+	t.eq(int(state["factions"]["2"]["delivered_tick"]), 690, "E1 receipt records the live simulation tick")
+
+
+func _test_cancel_on_elimination(t: TestAssert) -> void:
+	var chamber = _main.runtime.chambers[0]
+	_main.match_tick = 1000
+	_main.runtime.phase_event.reset()
+	t.that(_main.enable_industrialization_event(900, 960), "E1 cancel event enables")
+	chamber.start_locked(30)
+	_main.runtime.phase_event.tick(960)
+	var state: Dictionary = _main.runtime.phase_event.export_state()
+	t.eq(str(state["factions"]["0"]["status"]), "queued", "E1 cancel fixture queues")
+	t.eq(int(chamber.get_queued_modifier_count()), 1, "E1 cancel fixture has one queue item")
+	_main.match_tick = 1000
+	chamber.set_damaged()
+	state = _main.runtime.phase_event.export_state()
+	t.eq(str(state["factions"]["0"]["status"]), "cancelled", "E1 elimination cancels a queued reward synchronously")
+	t.eq(int(state["factions"]["0"]["delivered_tick"]), 1000, "E1 cancellation records the live tick")
+	t.eq(int(chamber.get_queued_modifier_count()), 0, "E1 cancellation clears the queue item")
+	_main.game_elapsed_time = 1000.0 / 60.0
+	_main.runtime.telemetry.tick = 1000
+	var saved: Dictionary = _main._save_game_progress()
+	t.that(bool(saved.get("ok", false)), "E1 cancelled reward saves")
+	var read_result: Dictionary = SaveFlowController._read_save_dictionary(_main._get_save_path(5))
+	var payload: Dictionary = read_result.get("data", {}) if read_result is Dictionary else {}
+	var clean: Dictionary = SaveGameCodec.validate_save_data(payload)
+	t.that(not clean.has("_invalid_reason"), "E1 cancelled reward save validates: %s" % str(clean.get("_invalid_reason", "")))
+

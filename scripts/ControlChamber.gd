@@ -695,9 +695,20 @@ func set_locked(locked: bool) -> void:
 func set_damaged() -> void:
 	if is_damaged:
 		return
+	# G5-E1: a chamber destroyed while an event reward is still queued must
+	# settle that reward in the same transaction. Waiting for the next Main
+	# tick would leave a save with status=queued and no matching queue item.
+	var cancelled_event_sources: Array = []
+	for modifier in chamber_state.queued_round_modifiers:
+		if modifier is Dictionary:
+			var source: String = str((modifier as Dictionary).get("source", ""))
+			if source != "":
+				cancelled_event_sources.append(source)
 	is_damaged = true
 	chamber_state.reset(0)
 	_sync_shadow_fields()
+	for source in cancelled_event_sources:
+		_emit_event_receipt(source, "cancelled", 0)
 	release_ball = null
 	for ball in balls:
 		if ball != null:

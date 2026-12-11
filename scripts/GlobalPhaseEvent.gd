@@ -89,21 +89,34 @@ func _bind_receipt_sinks() -> void:
 			chamber.event_receipt_sink = Callable(self, "_on_receipt")
 
 
+# A receipt is emitted from the child simulation node, which runs after Main
+# advanced `match_tick` for the frame. `_current_tick` is the previous decision
+# boundary, so read the live Main tick here instead of claiming an older one.
+func _receipt_tick() -> int:
+	var tick: int = _current_tick
+	if _main != null and is_instance_valid(_main):
+		var live = _main.get("match_tick")
+		if live is int and int(live) > tick:
+			tick = int(live)
+	return tick
+
+
 func _on_receipt(faction: int, receipt: Dictionary) -> void:
-	if str(receipt.get("source", "")) != "industrialization":
+	if str(receipt.get("source", "")) != EVENT_INDUSTRIALIZATION:
 		return
 	var record: Dictionary = _factions.get(str(faction), {})
 	if record.is_empty():
 		return
+	var tick: int = _receipt_tick()
 	record["status"] = str(receipt.get("status", record.get("status", "")))
-	record["delivered_tick"] = _current_tick
+	record["delivered_tick"] = tick
 	record["actual_amount"] = int(receipt.get("amount", 0))
 	var chamber = _main.runtime.chambers.get(faction) if _main != null else null
 	if chamber != null and is_instance_valid(chamber):
 		record["balls_after"] = int(chamber.balls.size())
 		record["pending_after"] = int(chamber.pending_count)
 	_factions[str(faction)] = record
-	_log.append({"tick": _current_tick, "kind": "receipt", "event": _event_id, "faction": faction, "status": record["status"], "amount": record["actual_amount"]})
+	_log.append({"tick": tick, "kind": "receipt", "event": _event_id, "faction": faction, "status": record["status"], "amount": record["actual_amount"]})
 
 
 func _trigger(match_tick: int) -> void:
