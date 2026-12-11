@@ -254,7 +254,7 @@ func step_tick(delta: float) -> void:
 
 	last_cell = cell
 	var result = battlefield.apply_bullet(cell, faction_id)
-	if result == "HIT_ENEMY_CELL":
+	if result == "HIT_ENEMY_CELL" or result == "HIT_NEUTRAL_CELL":
 		_despawn()
 
 func _stabilize_bounce_direction(raw_direction: Vector2) -> Vector2:
