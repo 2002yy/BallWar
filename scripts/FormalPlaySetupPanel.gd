@@ -59,10 +59,14 @@ func _build() -> void:
 	add_child(panel)
 	panel.position = Vector2(20, 20)
 
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 6)
+	panel.add_child(outer)
+
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(panel_w - 36.0, panel_h - 28.0)
+	scroll.custom_minimum_size = Vector2(panel_w - 36.0, panel_h - 78.0)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	panel.add_child(scroll)
+	outer.add_child(scroll)
 
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 8)
@@ -196,7 +200,7 @@ func _build() -> void:
 	start.text = "开始"
 	start.pressed.connect(_on_start)
 	actions.add_child(start)
-	box.add_child(actions)
+	outer.add_child(actions)
 
 	_overwrite_dialog = ConfirmationDialog.new()
 	_overwrite_dialog.dialog_text = "目标存档槽已有存档，确认覆盖？"
