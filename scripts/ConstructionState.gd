@@ -9,9 +9,17 @@ const CAPACITY: int = 400
 const MATERIAL_REWARD: int = 10
 const MAX_AUXILIARY_ID: int = 8
 
+var max_auxiliary_id: int = MAX_AUXILIARY_ID
 var _balances: Array[int] = [0, 0, 0, 0]
 var _auxiliary_ids: Array[int] = [0, 0, 0, 0]
 var _gate_enabled: Array[bool] = [false, false, false, false]
+
+
+func set_max_auxiliary_id(value: int) -> bool:
+	if value < MAX_AUXILIARY_ID or value > 10:
+		return false
+	max_auxiliary_id = value
+	return true
 
 
 func _valid_faction(faction: int) -> bool:
@@ -75,7 +83,7 @@ func plan_build(faction: int, allowed: bool) -> Dictionary:
 func commit_build(faction: int, entity_id: int) -> bool:
 	if not _valid_faction(faction) or auxiliary_id(faction) != 0:
 		return false
-	if entity_id <= 4 or entity_id > MAX_AUXILIARY_ID or _auxiliary_ids.has(entity_id):
+	if entity_id <= 4 or entity_id > max_auxiliary_id or _auxiliary_ids.has(entity_id):
 		return false
 	if balance(faction) < COST:
 		return false
@@ -109,7 +117,7 @@ func import_state(data: Dictionary) -> bool:
 		if not value is int or int(value) < 0 or int(value) > CAPACITY:
 			return false
 	for value in auxiliary_ids:
-		if not value is int or int(value) < 0 or int(value) > MAX_AUXILIARY_ID:
+		if not value is int or int(value) < 0 or int(value) > max_auxiliary_id:
 			return false
 	for value in gate_enabled:
 		if not value is bool:

@@ -87,6 +87,7 @@ jobs:
               MultiEntitySaveTestRunner.gd
               FacilityTurretTestRunner.gd
               ReserveEconomyTestRunner.gd
+              NeutralTerritoryTestRunner.gd
               IntegrationTestRunner.gd
               LayoutSanityTestRunner.gd
               SettingsAndResultTestRunner.gd

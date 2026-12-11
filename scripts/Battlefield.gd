@@ -9,7 +9,11 @@ const FortressRendererScript = preload("res://scripts/render/FortressRenderer.gd
 var grid_size: int = GameConfig.GRID_SIZE
 var cell_size: int = GameConfig.CELL_SIZE
 var owners: Array = []
+# G5-C2: faction counts stay 0-3; owner=4 is territory-only and tracked by a
+# scalar counter, not by a second owner grid or a fifth faction entry.
 var owner_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
+var neutral_count: int = 0
+const NEUTRAL_OWNER: int = 4
 # Walls are a separate collision layer. They never write owners and never move
 # the score denominator; the match keeps counting the full grid.
 var fortress = null
@@ -134,6 +138,7 @@ func _ready() -> void:
 func reset_quadrants() -> void:
 	owners.clear()
 	owner_counts = {0: 0, 1: 0, 2: 0, 3: 0}
+	neutral_count = 0
 	var half_grid: int = grid_size >> 1
 	for x in range(grid_size):
 		var col: Array = []
@@ -150,14 +155,99 @@ func reset_quadrants() -> void:
 		owners.append(col)
 	_rebuild_cell_texture()
 
-func rebuild_owner_counts() -> void:
+func rebuild_owner_counts() -> bool:
 	owner_counts = {0: 0, 1: 0, 2: 0, 3: 0}
+	neutral_count = 0
+	if owners.size() != grid_size:
+		return false
 	for x in range(grid_size):
+		if not (owners[x] is Array) or owners[x].size() != grid_size:
+			return false
 		for y in range(grid_size):
-			var cell_owner: int = clampi(int(owners[x][y]), 0, 3)
+			var raw = owners[x][y]
+			if not raw is int:
+				return false
+			var cell_owner: int = int(raw)
+			if cell_owner < 0 or cell_owner > NEUTRAL_OWNER:
+				return false
 			owners[x][y] = cell_owner
-			owner_counts[cell_owner] += 1
+			if cell_owner == NEUTRAL_OWNER:
+				neutral_count += 1
+			else:
+				owner_counts[cell_owner] += 1
 	_rebuild_cell_texture()
+	return true
+
+
+func total_cells() -> int:
+	return grid_size * grid_size
+
+
+func count_neutral_cells() -> int:
+	return neutral_count
+
+
+func is_neutral_cell(cell: Vector2i) -> bool:
+	return is_inside(cell) and int(owners[cell.x][cell.y]) == NEUTRAL_OWNER
+
+
+func owner_at(cell: Vector2i) -> int:
+	return int(owners[cell.x][cell.y]) if is_inside(cell) else -1
+
+
+# G5-C1/C2 save seam: accept a full grid only when every cell is a legal owner.
+# Unknown owner values are rejected, never clamped into another faction.
+func set_owner_grid(grid: Array, allow_neutral: bool) -> bool:
+	if grid.size() != grid_size:
+		return false
+	for x in range(grid_size):
+		if not (grid[x] is Array) or grid[x].size() != grid_size:
+			return false
+		for y in range(grid_size):
+			var raw = grid[x][y]
+			if not raw is int:
+				return false
+			var cell_owner: int = int(raw)
+			var max_owner: int = NEUTRAL_OWNER if allow_neutral else 3
+			if cell_owner < 0 or cell_owner > max_owner:
+				return false
+	owners = grid.duplicate(true)
+	return rebuild_owner_counts()
+
+
+# Territory-only region neutralization for the controlled C2 experiment.
+# Validates every target first, deduplicates, commits in stable x/y order, then
+# refreshes rendering/scoring once. Invalid input changes nothing.
+func neutralize_region(cells: Array) -> int:
+	var target: Dictionary = {}
+	for raw in cells:
+		if not raw is Vector2i:
+			return 0
+		var cell: Vector2i = raw
+		if not is_inside(cell):
+			return 0
+		if int(owners[cell.x][cell.y]) == NEUTRAL_OWNER:
+			continue
+		target[cell] = true
+	if target.is_empty():
+		return 0
+	var ordered: Array = target.keys()
+	ordered.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		if a.x == b.x:
+			return a.y < b.y
+		return a.x < b.x
+	)
+	for cell in ordered:
+		var old: int = int(owners[cell.x][cell.y])
+		if old < 0 or old > 3:
+			return 0
+		owners[cell.x][cell.y] = NEUTRAL_OWNER
+		owner_counts[old] -= 1
+		neutral_count += 1
+		_paint_cached_cell(cell, NEUTRAL_OWNER)
+	_request_visual_update()
+	_request_score_emit()
+	return ordered.size()
 
 func world_to_cell(world_position: Vector2) -> Vector2i:
 	var lp: Vector2 = to_local(world_position)
@@ -169,16 +259,21 @@ func is_inside(cell: Vector2i) -> bool:
 func apply_bullet(cell: Vector2i, faction_id: int) -> String:
 	if not is_inside(cell):
 		return "OUTSIDE"
+	if faction_id < 0 or faction_id > 3:
+		return "INVALID_FACTION"
 	var old: int = owners[cell.x][cell.y]
 	if old == faction_id:
 		return "SAME_CELL"
 	owners[cell.x][cell.y] = faction_id
-	owner_counts[old] -= 1
+	if old == NEUTRAL_OWNER:
+		neutral_count -= 1
+	else:
+		owner_counts[old] -= 1
 	owner_counts[faction_id] += 1
 	_paint_cached_cell(cell, faction_id)
 	_request_visual_update()
 	_request_score_emit()
-	return "HIT_ENEMY_CELL"
+	return "HIT_NEUTRAL_CELL" if old == NEUTRAL_OWNER else "HIT_ENEMY_CELL"
 
 
 # Territory-only ownership change for the reserve economy. It never damages a
@@ -191,7 +286,10 @@ func claim_cell(cell: Vector2i, faction_id: int) -> int:
 	if old == faction_id:
 		return 0
 	owners[cell.x][cell.y] = faction_id
-	owner_counts[old] -= 1
+	if old == NEUTRAL_OWNER:
+		neutral_count -= 1
+	else:
+		owner_counts[old] -= 1
 	owner_counts[faction_id] += 1
 	_paint_cached_cell(cell, faction_id)
 	_request_visual_update()
@@ -237,6 +335,10 @@ func _ensure_decor_layer() -> void:
 	add_child(decor_layer)
 
 func _owner_draw_color(owner_id: int) -> Color:
+	if owner_id == NEUTRAL_OWNER:
+		var neutral := Color(0.30, 0.32, 0.36)
+		neutral.a = 0.94
+		return neutral
 	var c: Color = GameConfig.faction_color(owner_id).darkened(0.08)
 	c.a = 0.94
 	return c

@@ -173,6 +173,11 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 	var formal_state = extra_state.get("formal_state", {})
 	if formal_state is Dictionary and not (formal_state as Dictionary).is_empty():
 		core_payload["formal_state"] = (formal_state as Dictionary).duplicate(true)
+	var map_id: String = str(extra_state.get("map_id", MapRules.DEFAULT_MAP))
+	var map_version: int = int(extra_state.get("map_version", MapRules.DEFAULT_VERSION))
+	if MapRules.is_known(map_id):
+		core_payload["map_id"] = map_id
+		core_payload["map_version"] = map_version
 	var global_event = extra_state.get("global_event", {})
 	if global_event is Dictionary and not (global_event as Dictionary).is_empty():
 		core_payload["global_event"] = (global_event as Dictionary).duplicate(true)

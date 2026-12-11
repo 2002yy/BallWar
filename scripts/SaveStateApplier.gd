@@ -1,30 +1,22 @@
 extends RefCounted
 class_name SaveStateApplier
 
-static func apply_owners(battlefield, data: Dictionary, on_scores_changed: Callable = Callable()) -> void:
+static func apply_owners(battlefield, data: Dictionary, on_scores_changed: Callable = Callable(), allow_neutral: bool = false) -> bool:
 	if battlefield == null:
-		return
+		return false
 
 	var owners = data.get("owners", [])
-	if owners is Array and owners.size() == battlefield.grid_size:
-		var loaded_owners: Array = []
-		for x in range(battlefield.grid_size):
-			var col: Array = []
-			var src_col = owners[x]
-			for y in range(battlefield.grid_size):
-				var raw_owner = 0
-				if src_col is Array and y < src_col.size():
-					raw_owner = src_col[y]
-				col.append(clampi(int(raw_owner), 0, 3))
-			loaded_owners.append(col)
-		battlefield.owners = loaded_owners
-		battlefield.rebuild_owner_counts()
-		if battlefield.has_method("flush_visual_update"):
-			battlefield.flush_visual_update()
-		else:
-			battlefield.queue_redraw()
-		if on_scores_changed.is_valid():
-			on_scores_changed.call(battlefield.count_cells_by_team())
+	if not owners is Array or owners.size() != battlefield.grid_size:
+		return false
+	if not battlefield.set_owner_grid(owners, allow_neutral):
+		return false
+	if battlefield.has_method("flush_visual_update"):
+		battlefield.flush_visual_update()
+	else:
+		battlefield.queue_redraw()
+	if on_scores_changed.is_valid():
+		on_scores_changed.call(battlefield.count_cells_by_team())
+	return true
 
 static func apply_factions(chambers: Dictionary, turrets: Dictionary, factions: Array, on_chamber_unlock: Callable, on_button_refresh: Callable) -> void:
 	if factions is Array:
