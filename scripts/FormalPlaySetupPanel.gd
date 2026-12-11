@@ -14,6 +14,7 @@ var _faction_option: OptionButton
 var _grid_option: OptionButton
 var _win_option: OptionButton
 var _minutes_spin: SpinBox
+var _minutes_row: HBoxContainer
 var _slot_option: OptionButton
 var _seed_edit: LineEdit
 var _status: Label
@@ -40,11 +41,15 @@ func _build() -> void:
 	shade.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(shade)
 
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(center)
+
 	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_CENTER)
 	var view: Vector2 = get_viewport().get_visible_rect().size
-	var panel_h: float = minf(620.0, maxf(420.0, view.y - 80.0))
-	panel.custom_minimum_size = Vector2(620, panel_h)
+	var panel_w: float = minf(620.0, maxf(420.0, view.x - 40.0))
+	var panel_h: float = minf(620.0, maxf(360.0, view.y - 40.0))
+	panel.custom_minimum_size = Vector2(panel_w, panel_h)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.04, 0.07, 0.09, 0.98)
 	style.border_color = Color(0.46, 0.78, 0.96, 0.9)
@@ -55,11 +60,10 @@ func _build() -> void:
 	style.content_margin_top = 14
 	style.content_margin_bottom = 14
 	panel.add_theme_stylebox_override("panel", style)
-	add_child(panel)
-	panel.position = Vector2(maxf(20.0, (view.x - 620.0) * 0.5), maxf(20.0, (view.y - panel_h) * 0.5))
+	center.add_child(panel)
 
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(600, panel_h - 28.0)
+	scroll.custom_minimum_size = Vector2(panel_w - 36.0, panel_h - 28.0)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	panel.add_child(scroll)
 
@@ -124,14 +128,14 @@ func _build() -> void:
 	win_row.add_child(_win_option)
 	box.add_child(win_row)
 
-	var minutes_row := HBoxContainer.new()
-	minutes_row.add_child(_label("限时时长"))
+	_minutes_row = HBoxContainer.new()
+	_minutes_row.add_child(_label("限时时长"))
 	_minutes_spin = SpinBox.new()
 	_minutes_spin.min_value = GameConfig.TIMED_MODE_MIN_MINUTES
 	_minutes_spin.max_value = GameConfig.TIMED_MODE_MAX_MINUTES
 	_minutes_spin.value = 15
-	minutes_row.add_child(_minutes_spin)
-	box.add_child(minutes_row)
+	_minutes_row.add_child(_minutes_spin)
+	box.add_child(_minutes_row)
 
 	var seed_row := HBoxContainer.new()
 	seed_row.add_child(_label("种子"))
@@ -232,8 +236,8 @@ func _refresh_visibility() -> void:
 		_win_option.disabled = true
 	else:
 		_win_option.disabled = false
-	_minutes_spin.visible = mode == FormalMatchConfigScript.PLAY_LAB and _win_option.selected == 1
-	_minutes_spin.editable = _minutes_spin.visible
+	_minutes_row.visible = mode == FormalMatchConfigScript.PLAY_LAB and _win_option.selected == 1
+	_minutes_spin.editable = _minutes_row.visible
 
 
 func _random_seed() -> int:
