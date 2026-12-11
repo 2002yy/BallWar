@@ -35,6 +35,14 @@ var construction = null
 # inside DevelopmentState; reserve_economy/construction stay null in this mode.
 var development_lab: bool = false
 var development = null
+# G5-B0 formal match identity. formal_mode selects the formal HUD and permission
+# model; the live controller authority stays in FactionAIState.
+var formal_mode: bool = false
+var formal_config: Dictionary = {}
+var human_faction: int = -1
+var observed_faction: int = 0
+# G5-E1 opt-in global phase event. Null/disabled in classic and formal modes.
+var phase_event = null
 var combat_turrets: Dictionary = {}
 var last_dispatched_turret: Dictionary = {}
 var selected_next_turret: Dictionary = {}
@@ -65,6 +73,11 @@ func reset() -> void:
     construction = null
     development_lab = false
     development = null
+    formal_mode = false
+    formal_config.clear()
+    human_faction = -1
+    observed_faction = 0
+    phase_event = null
     combat_turrets.clear()
     last_dispatched_turret.clear()
     selected_next_turret.clear()

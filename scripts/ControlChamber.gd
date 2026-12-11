@@ -236,12 +236,23 @@ func apply_pending_multiplier(multiplier: int) -> void:
 	_force_visual_redraw()
 
 func add_control_ball_from_event() -> void:
+	grant_event_ball()
+
+
+# G5-E1: return what actually happened so a global phase event can separate
+# "triggered" from "delivered". Locked chambers queue through the existing
+# round-modifier path; full chambers keep the historical pending +10 fallback.
+func grant_event_ball() -> Dictionary:
 	if is_damaged:
-		return
-	if balls.size() < GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER:
-		add_control_ball()
-	else:
+		return {"status": "blocked"}
+	if is_locked:
+		queue_next_round_modifier({"type": "add_ball"})
+		return {"status": "queued"}
+	if balls.size() >= GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER:
 		apply_pending_bonus(10)
+		return {"status": "pending", "amount": 10}
+	add_control_ball()
+	return {"status": "added"}
 
 func apply_jammed(duration: float) -> void:
 	if is_damaged:
@@ -313,7 +324,17 @@ func _apply_queued_round_modifiers() -> void:
 	var had_modifiers: bool = not chamber_state.queued_round_modifiers.is_empty()
 	if not had_modifiers:
 		return
-	chamber_state.apply_queued_modifiers(GameConfig.get_max_pending_count())
+	# G5-E1: queued add-ball rewards are node mutations, not pure ChamberState
+	# math. Consume them first, then let ChamberState apply pending/multiplier.
+	var remaining: Array = []
+	for modifier in chamber_state.queued_round_modifiers:
+		if modifier is Dictionary and str((modifier as Dictionary).get("type", "")) == "add_ball":
+			add_control_ball_from_event()
+		else:
+			remaining.append(modifier)
+	chamber_state.queued_round_modifiers = remaining
+	if not remaining.is_empty():
+		chamber_state.apply_queued_modifiers(GameConfig.get_max_pending_count())
 	pending_count = chamber_state.pending_count
 	queued_round_modifiers = chamber_state.queued_round_modifiers
 	if had_modifiers:
@@ -629,7 +650,8 @@ func set_locked(locked: bool) -> void:
 		chamber_state.is_locked = true
 	else:
 		chamber_state.unlock(1)
-		chamber_state.apply_queued_modifiers(GameConfig.get_max_pending_count())
+		is_locked = false
+		_apply_queued_round_modifiers()
 
 	is_locked = chamber_state.is_locked
 	pending_count = chamber_state.pending_count

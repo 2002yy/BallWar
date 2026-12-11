@@ -27,6 +27,7 @@ const ROTATION_INDEX: Dictionary = {
 var _main = null
 var _mode: String = "ai"
 var _profile: int = 2
+var _event: String = "off"
 var _seed: int = 20001
 var _rotation: int = 0
 var _seconds: int = 900
@@ -41,6 +42,7 @@ var _goal_seconds: Array = []
 var _totals: Array = []
 var _samples: Array = []
 var _events: Array = []
+var _gate_counts: Array = []
 var _fixed_done: Array = [false, false, false, false]
 var _last_health: Array = [0, 0, 0, 0]
 var _last_sample_second: int = -1
@@ -68,6 +70,11 @@ func _initialize() -> void:
 func _run() -> void:
 	_mode = _env_string("A3_MODE", "ai").strip_edges().to_lower()
 	_profile = clampi(_env_int("A3_PROFILE", 2), int(FactionAIState.PROFILE_LEGACY), int(FactionAIState.PROFILE_MAX))
+	_event = _env_string("A3_EVENT", "off").strip_edges().to_lower()
+	if not ["off", "industrialization"].has(_event):
+		printerr("[A3] unsupported event %s" % _event)
+		quit(2)
+		return
 	_seed = _env_int("A3_SEED", 20001)
 	_rotation = _env_int("A3_ROTATION", 0)
 	_seconds = clampi(_env_int("A3_SECONDS", 900), 10, 900)
@@ -108,6 +115,15 @@ func _run() -> void:
 		return
 	_init_totals()
 	_apply_speed()
+	for faction in range(4):
+		var chamber = _main.runtime.chambers.get(faction)
+		if chamber != null and is_instance_valid(chamber):
+			chamber.gate_hit.connect(_on_gate_hit)
+	if _event == "industrialization":
+		if not _main.enable_industrialization_event(15600, 16200):
+			printerr("[A3] event enable failed")
+			quit(2)
+			return
 	var speed_started: int = Time.get_ticks_usec()
 	var last_iteration: int = speed_started
 	var max_ticks: int = _seconds * 60
@@ -160,7 +176,9 @@ func _init_totals() -> void:
 	_goal_seconds.clear()
 	_totals.clear()
 	_last_health = [0, 0, 0, 0]
+	_gate_counts.clear()
 	for faction in range(4):
+		_gate_counts.append({})
 		_mode_seconds.append([0, 0, 0])
 		_goal_seconds.append([0, 0, 0, 0])
 		var slot: int = int(_slot_for_faction[faction])
@@ -190,6 +208,8 @@ func _init_totals() -> void:
 			"max_balls": 0,
 			"max_reserve": 0,
 			"max_materials": 0,
+			"max_active_bullets": 0,
+			"locked_seconds": 0,
 			"first_buy_second": -1,
 			"first_build_second": -1,
 			"first_damage_second": -1,
@@ -295,6 +315,11 @@ func _capture_second(second: int) -> void:
 		totals["max_balls"] = maxi(int(totals["max_balls"]), int(data.get("control_balls", 0)))
 		totals["max_reserve"] = maxi(int(totals["max_reserve"]), int(data.get("reserve", 0)))
 		totals["max_materials"] = maxi(int(totals["max_materials"]), int(data.get("materials", 0)))
+		var active_bullets: int = int(_main.runtime.bullet_pool.get_active_count()) if _main.runtime.bullet_pool != null else 0
+		totals["max_active_bullets"] = maxi(int(totals["max_active_bullets"]), active_bullets)
+		var locked: bool = bool(data.get("is_locked", false))
+		if alive and locked:
+			totals["locked_seconds"] += 1
 		if int(data.get("aux_id", 0)) > 0 and int(totals["first_build_second"]) < 0:
 			totals["first_build_second"] = second
 		totals["final_territory"] = int(data.get("territory_cells", 0))
@@ -310,6 +335,9 @@ func _capture_second(second: int) -> void:
 			"live": int(data.get("live_turrets", 0)),
 			"mode": mode,
 			"goal": goal,
+			"locked": locked,
+			"jammed": bool(data.get("jammed", false)),
+			"active_bullets": active_bullets,
 			"reserve": int(data.get("reserve", 0)),
 			"materials": int(data.get("materials", 0)),
 			"balls": int(data.get("control_balls", 0)),
@@ -403,6 +431,13 @@ func _capture_round() -> void:
 func _mark_first_buy(faction: int, second: int) -> void:
 	if int(_totals[faction]["first_buy_second"]) < 0:
 		_totals[faction]["first_buy_second"] = second
+
+
+func _on_gate_hit(faction_id: int, gate_kind: String, _pending_before: int, _award: int, _ball_id: int) -> void:
+	if faction_id < 0 or faction_id > 3:
+		return
+	var counts: Dictionary = _gate_counts[faction_id]
+	counts[gate_kind] = int(counts.get(gate_kind, 0)) + 1
 
 
 func _capture_costs() -> void:
@@ -520,12 +555,14 @@ func _finish() -> void:
 		totals["final_shots"] = int(snapshot.faction(faction).get("shots_total", totals["final_shots"]))
 		totals["mode_seconds"] = _mode_seconds[faction].duplicate()
 		totals["goal_seconds"] = _goal_seconds[faction].duplicate()
+		totals["gates"] = _gate_counts[faction].duplicate()
 		factions[str(faction)] = totals
 	var result: Dictionary = {
 		"config": {
 			"label": _label,
 			"mode": _mode,
 			"profile": _profile if _mode == "ai" else 0,
+			"event": _event,
 			"seed": _seed,
 			"rotation": _rotation,
 			"seconds": _seconds,
@@ -543,6 +580,7 @@ func _finish() -> void:
 		"factions": factions,
 		"samples": _samples,
 		"events": _events,
+		"phase_event": _main.runtime.phase_event.export_state() if _main.runtime.phase_event != null else {},
 		"build_frame": _build_frame,
 		"perf": {
 			"iteration": _summary(_frame_us),

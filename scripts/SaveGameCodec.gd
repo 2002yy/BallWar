@@ -15,6 +15,8 @@ const PAYLOAD_HASH_KEY: String = "payload_hash"
 const FLOAT_MARKER_KEY: String = "__f64"
 const INT_MARKER_KEY: String = "__i64"
 const INTEGRITY_STATUS_MISSING: String = "missing"
+const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
+const GlobalPhaseEventScript = preload("res://scripts/GlobalPhaseEvent.gd")
 const INTEGRITY_STATUS_VALID: String = "valid"
 const INTEGRITY_STATUS_MISMATCH: String = "mismatch"
 
@@ -966,6 +968,78 @@ static func validate_ai_state_block(clean: Dictionary) -> Dictionary:
 	return {"ok": true}
 
 
+static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
+	if not clean.has("formal_state"):
+		return {"ok": true}
+	var block = clean.get("formal_state")
+	if not block is Dictionary or (block as Dictionary).is_empty():
+		return {"ok": false, "error": "formal_state is not a non-empty dictionary"}
+	var config = block.get("initial_config", null)
+	var check: Dictionary = FormalMatchConfigScript.validate(config)
+	if not bool(check.get("ok", false)):
+		return {"ok": false, "error": str(check.get("error", "formal config"))}
+	var clean_config: Dictionary = check.get("config", {})
+	var play_mode: String = str(block.get("play_mode", ""))
+	if play_mode != str(clean_config.get("play_mode", "")):
+		return {"ok": false, "error": "formal play mode mismatch"}
+	var human: int = int(block.get("human_faction", -1))
+	var observed: int = int(block.get("observed_faction", 0))
+	if observed < 0 or observed > 3:
+		return {"ok": false, "error": "formal observed faction"}
+	if play_mode == FormalMatchConfigScript.PLAY_SPECTATE and human != -1:
+		return {"ok": false, "error": "spectate human faction"}
+	if play_mode == FormalMatchConfigScript.PLAY_COMMAND and human != int(clean_config.get("human_faction", -1)):
+		return {"ok": false, "error": "command human faction mismatch"}
+	if clean.has("ai_state"):
+		var state: Dictionary = clean["ai_state"]
+		var controllers = state.get("controller_kind", [])
+		if controllers is Array and (controllers as Array).size() == 4:
+			var humans: int = 0
+			for value in controllers:
+				if int(value) == int(FactionAIState.Controller.HUMAN):
+					humans += 1
+			if play_mode == FormalMatchConfigScript.PLAY_SPECTATE and humans != 0:
+				return {"ok": false, "error": "spectate live state has a human"}
+			if play_mode == FormalMatchConfigScript.PLAY_COMMAND:
+				if humans != 1 or int(controllers[human]) != int(FactionAIState.Controller.HUMAN):
+					return {"ok": false, "error": "command live state needs one human"}
+	return {"ok": true}
+
+
+static func validate_global_event_block(clean: Dictionary) -> Dictionary:
+	if not clean.has("global_event"):
+		return {"ok": true}
+	var block = clean.get("global_event")
+	if not block is Dictionary or (block as Dictionary).is_empty():
+		return {"ok": false, "error": "global event is not a non-empty dictionary"}
+	var version = block.get("version", null)
+	if not version is int or int(version) != 1:
+		return {"ok": false, "error": "global event version"}
+	var enabled = block.get("enabled", null)
+	if not enabled is bool:
+		return {"ok": false, "error": "global event enabled flag"}
+	var preview = block.get("preview_tick", null)
+	var apply = block.get("apply_tick", null)
+	if not preview is int or not apply is int or int(preview) < 0 or int(apply) <= int(preview):
+		return {"ok": false, "error": "global event ticks"}
+	if str(block.get("event_id", "")) != GlobalPhaseEventScript.EVENT_INDUSTRIALIZATION:
+		return {"ok": false, "error": "global event id"}
+	var announced = block.get("announced", null)
+	var triggered = block.get("triggered", null)
+	if not announced is bool or not triggered is bool:
+		return {"ok": false, "error": "global event flags"}
+	var factions = block.get("factions", null)
+	if not factions is Dictionary:
+		return {"ok": false, "error": "global event factions"}
+	for key in (factions as Dictionary).keys():
+		if not (factions as Dictionary)[key] is Dictionary:
+			return {"ok": false, "error": "global event faction record"}
+	var log = block.get("log", null)
+	if not log is Array:
+		return {"ok": false, "error": "global event log"}
+	return {"ok": true}
+
+
 static func validate_save_data(data: Dictionary) -> Dictionary:
 	var clean: Dictionary = extract_core_payload(data)
 
@@ -1006,6 +1080,14 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	var ai_check: Dictionary = validate_ai_state_block(clean)
 	if not bool(ai_check.get("ok", false)):
 		clean["_invalid_reason"] = "存档 AI 状态损坏：%s" % str(ai_check.get("error", "unknown"))
+		return clean
+	var formal_check: Dictionary = validate_formal_state_block(clean)
+	if not bool(formal_check.get("ok", false)):
+		clean["_invalid_reason"] = "存档正式对局状态损坏：%s" % str(formal_check.get("error", "unknown"))
+		return clean
+	var event_check: Dictionary = validate_global_event_block(clean)
+	if not bool(event_check.get("ok", false)):
+		clean["_invalid_reason"] = "存档阶段事件损坏：%s" % str(event_check.get("error", "unknown"))
 		return clean
 	if clean.has("lab_time_limit_seconds"):
 		var lab_seconds = clean.get("lab_time_limit_seconds")

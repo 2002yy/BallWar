@@ -2,6 +2,7 @@ extends RefCounted
 class_name SaveFlowController
 
 const StartMenuUi = preload("res://scripts/StartMenu.gd")
+const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 
 const SAVE_INTEGRITY_STATUS_MESSAGE: String = "\u68c0\u6d4b\u5230\u5b58\u6863\u5b8c\u6574\u6027\u4e0d\u4e00\u81f4\uff0c\u5df2\u6309\u4fee\u590d\u6a21\u5f0f\u8bfb\u53d6"
 const SAVE_INTEGRITY_WARNING_MESSAGE: String = "\u5b58\u6863\u53ef\u80fd\u88ab\u4fee\u6539\u6216\u5df2\u635f\u574f\uff0c\u5f53\u524d\u4ee5\u5bb9\u9519\u6a21\u5f0f\u7ee7\u7eed"
@@ -347,6 +348,14 @@ static func build_save_slot_summaries(save_slot_count: int, loader: Callable) ->
 				var elapsed: float = maxf(0.0, float(clean.get("game_elapsed_time", 0.0)))
 				var ver_display: String = version if version != "" else "?"
 				title = "%s\uFF5C%d\u00D7%d\uFF5C%s" % [mode_name, grid_size, grid_size, quality_name]
+				var formal = clean.get("formal_state", {})
+				if formal is Dictionary and not (formal as Dictionary).is_empty():
+					var play_mode: String = str((formal as Dictionary).get("play_mode", ""))
+					var human_faction: int = int((formal as Dictionary).get("human_faction", -1))
+					var formal_label: String = FormalMatchConfigScript.play_mode_label(play_mode)
+					if human_faction >= 0:
+						formal_label += "·" + FormalMatchConfigScript.faction_name(human_faction)
+					title = "%s\uFF5C%s\uFF5C%d\u00D7%d" % [formal_label, mode_name, grid_size, grid_size]
 				detail = "\u8fdb\u5ea6 %s\uFF5C\u7248\u672c %s" % [RuntimeHudController.format_time_text(elapsed), ver_display]
 
 		result.append({

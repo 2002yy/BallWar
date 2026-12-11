@@ -1,0 +1,151 @@
+extends RefCounted
+class_name FormalMatchConfig
+
+# G5-B0: the persisted identity of a formal match. This is the *initial*
+# configuration, not the live controller state. FactionAIState remains the
+# authority for who currently controls a faction.
+
+const PLAY_SPECTATE: String = "spectate"
+const PLAY_COMMAND: String = "command"
+const PLAY_LAB: String = "lab"
+const PLAY_CLASSIC: String = "classic"
+const PLAY_MODES: Array[String] = [PLAY_SPECTATE, PLAY_COMMAND, PLAY_LAB, PLAY_CLASSIC]
+
+const WIN_ELIMINATION: String = "elimination"
+const WIN_TIME_LIMIT: String = "time_limit"
+const WIN_CONDITIONS: Array[String] = [WIN_ELIMINATION, WIN_TIME_LIMIT]
+
+const DEFAULT_SEED: int = 12345
+const DEFAULT_GRID: int = 40
+const ALLOWED_GRIDS: Array[int] = [20, 30, 40, 50, 60]
+const DEFAULT_PROFILE: int = 2
+
+static func make(
+	play_mode: String,
+	human_faction: int,
+	initial_controllers: Array,
+	initial_personalities: Array,
+	seed_value: int,
+	grid_size: int,
+	win_condition: String = WIN_ELIMINATION,
+	time_limit_minutes: int = 15,
+	observed_faction: int = 0,
+	ai_profile: int = DEFAULT_PROFILE,
+	save_slot: int = 1
+) -> Dictionary:
+	return {
+		"play_mode": play_mode,
+		"human_faction": human_faction,
+		"observed_faction": observed_faction,
+		"initial_controllers": initial_controllers.duplicate(),
+		"initial_personalities": initial_personalities.duplicate(),
+		"seed": int(seed_value),
+		"grid_size": int(grid_size),
+		"win_condition": win_condition,
+		"time_limit_minutes": int(time_limit_minutes),
+		"ai_profile": int(ai_profile),
+		"map_id": MatchConfig.CLASSIC_MAP_ID,
+		"save_slot": int(save_slot),
+	}
+
+
+static func validate(config) -> Dictionary:
+	if not config is Dictionary:
+		return {"ok": false, "error": "formal config is not a dictionary", "config": {}}
+	var play_mode: String = str(config.get("play_mode", ""))
+	if not PLAY_MODES.has(play_mode) or play_mode == PLAY_CLASSIC:
+		return {"ok": false, "error": "formal play mode", "config": {}}
+	var controllers = config.get("initial_controllers", null)
+	var personalities = config.get("initial_personalities", null)
+	if not controllers is Array or (controllers as Array).size() != 4:
+		return {"ok": false, "error": "formal initial controllers", "config": {}}
+	if not personalities is Array or (personalities as Array).size() != 4:
+		return {"ok": false, "error": "formal initial personalities", "config": {}}
+	for value in controllers:
+		if not value is int or int(value) < int(FactionAIState.Controller.SCRIPT) or int(value) > int(FactionAIState.Controller.AI):
+			return {"ok": false, "error": "formal controller value", "config": {}}
+	for value in personalities:
+		if not value is int or int(value) < 0 or int(value) > int(FactionAIState.Personality.DEFENSE):
+			return {"ok": false, "error": "formal personality value", "config": {}}
+	var human_faction: int = int(config.get("human_faction", -1))
+	var observed_faction: int = int(config.get("observed_faction", -1))
+	if observed_faction < 0 or observed_faction > 3:
+		return {"ok": false, "error": "formal observed faction", "config": {}}
+	var humans: int = 0
+	for index in range(4):
+		if int(controllers[index]) == int(FactionAIState.Controller.HUMAN):
+			humans += 1
+			if play_mode != PLAY_LAB and human_faction >= 0 and human_faction != index:
+				return {"ok": false, "error": "formal human faction mismatch", "config": {}}
+	if play_mode == PLAY_SPECTATE:
+		if humans != 0 or human_faction != -1:
+			return {"ok": false, "error": "spectate must be four AI", "config": {}}
+		for value in controllers:
+			if int(value) != int(FactionAIState.Controller.AI):
+				return {"ok": false, "error": "spectate must be four AI", "config": {}}
+	elif play_mode == PLAY_COMMAND:
+		if humans != 1 or human_faction < 0 or human_faction > 3:
+			return {"ok": false, "error": "command needs exactly one human", "config": {}}
+		if int(controllers[human_faction]) != int(FactionAIState.Controller.HUMAN):
+			return {"ok": false, "error": "command human faction", "config": {}}
+	elif play_mode == PLAY_LAB:
+		if humans == 1 and human_faction < 0:
+			return {"ok": false, "error": "lab human faction missing", "config": {}}
+		if humans > 0 and human_faction >= 0 and int(controllers[human_faction]) != int(FactionAIState.Controller.HUMAN):
+			return {"ok": false, "error": "lab human faction mismatch", "config": {}}
+		if humans == 0:
+			human_faction = -1
+		var any_live: bool = false
+		for value in controllers:
+			if int(value) != int(FactionAIState.Controller.SCRIPT):
+				any_live = true
+				break
+		if not any_live:
+			return {"ok": false, "error": "lab needs an AI or human controller", "config": {}}
+	var seed_value = config.get("seed", DEFAULT_SEED)
+	if not seed_value is int:
+		return {"ok": false, "error": "formal seed", "config": {}}
+	var grid_size: int = int(config.get("grid_size", DEFAULT_GRID))
+	if not ALLOWED_GRIDS.has(grid_size):
+		return {"ok": false, "error": "formal grid", "config": {}}
+	var win_condition: String = str(config.get("win_condition", WIN_ELIMINATION))
+	if not WIN_CONDITIONS.has(win_condition):
+		return {"ok": false, "error": "formal win condition", "config": {}}
+	var minutes: int = clampi(int(config.get("time_limit_minutes", GameConfig.DEFAULT_TIMED_MODE_MINUTES)),
+		GameConfig.TIMED_MODE_MIN_MINUTES, GameConfig.TIMED_MODE_MAX_MINUTES)
+	if win_condition == WIN_TIME_LIMIT and minutes < GameConfig.TIMED_MODE_MIN_MINUTES:
+		return {"ok": false, "error": "formal time limit", "config": {}}
+	var profile: int = int(config.get("ai_profile", DEFAULT_PROFILE))
+	if profile < int(FactionAIState.PROFILE_LEGACY) or profile > int(FactionAIState.PROFILE_MAX):
+		return {"ok": false, "error": "formal AI profile", "config": {}}
+	var map_id: String = str(config.get("map_id", MatchConfig.CLASSIC_MAP_ID))
+	if map_id != MatchConfig.CLASSIC_MAP_ID:
+		return {"ok": false, "error": "formal map", "config": {}}
+	var slot: int = int(config.get("save_slot", 1))
+	if slot < 1 or slot > 5:
+		return {"ok": false, "error": "formal save slot", "config": {}}
+	return {
+		"ok": true,
+		"error": "",
+		"config": make(
+			play_mode, human_faction, controllers, personalities, int(seed_value), grid_size,
+			win_condition, minutes, observed_faction, profile, slot
+		),
+	}
+
+
+static func play_mode_label(play_mode: String) -> String:
+	match play_mode:
+		PLAY_SPECTATE:
+			return "战争观战"
+		PLAY_COMMAND:
+			return "策略指挥"
+		PLAY_LAB:
+			return "战争实验室"
+		PLAY_CLASSIC:
+			return "经典战争"
+	return "未知"
+
+
+static func faction_name(faction_id: int) -> String:
+	return GameConfig.faction_nickname(faction_id)
