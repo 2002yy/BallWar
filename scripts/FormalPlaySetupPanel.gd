@@ -42,7 +42,9 @@ func _build() -> void:
 
 	var panel := PanelContainer.new()
 	panel.set_anchors_preset(Control.PRESET_CENTER)
-	panel.custom_minimum_size = Vector2(620, 0)
+	var view: Vector2 = get_viewport().get_visible_rect().size
+	var panel_h: float = minf(620.0, maxf(420.0, view.y - 80.0))
+	panel.custom_minimum_size = Vector2(620, panel_h)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.04, 0.07, 0.09, 0.98)
 	style.border_color = Color(0.46, 0.78, 0.96, 0.9)
@@ -54,11 +56,16 @@ func _build() -> void:
 	style.content_margin_bottom = 14
 	panel.add_theme_stylebox_override("panel", style)
 	add_child(panel)
-	panel.position = Vector2(250, 90)
+	panel.position = Vector2(maxf(20.0, (view.x - 620.0) * 0.5), maxf(20.0, (view.y - panel_h) * 0.5))
+
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(600, panel_h - 28.0)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
 
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 8)
-	panel.add_child(box)
+	scroll.add_child(box)
 
 	var title := Label.new()
 	title.text = "领土战争 · 创建对局"
