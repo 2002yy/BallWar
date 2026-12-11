@@ -170,6 +170,12 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 	var ai_state = extra_state.get("ai_state", null)
 	if ai_state != null and ai_state.has_method("export_state"):
 		core_payload["ai_state"] = ai_state.export_state()
+	var formal_state = extra_state.get("formal_state", {})
+	if formal_state is Dictionary and not (formal_state as Dictionary).is_empty():
+		core_payload["formal_state"] = (formal_state as Dictionary).duplicate(true)
+	var global_event = extra_state.get("global_event", {})
+	if global_event is Dictionary and not (global_event as Dictionary).is_empty():
+		core_payload["global_event"] = (global_event as Dictionary).duplicate(true)
 	var reserve_lab: bool = bool(extra_state.get("reserve_lab", false))
 	var economy = extra_state.get("reserve_economy", null)
 	if reserve_lab and economy != null and not development_lab:

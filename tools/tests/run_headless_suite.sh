@@ -174,6 +174,8 @@ DEFAULT_RUNNERS=(
 	DevelopmentTestRunner
 	BattleTelemetryTestRunner
 	FactionAITestRunner
+	FormalMatchTestRunner
+	GlobalPhaseEventTestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner
