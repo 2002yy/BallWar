@@ -2744,6 +2744,8 @@ func set_observed_faction(faction_id: int) -> bool:
 func enable_industrialization_event(preview_tick: int = 15600, apply_tick: int = 16200) -> bool:
 	if runtime.formal_mode:
 		return false
+	if runtime.central_collapse != null:
+		return false
 	if runtime.phase_event == null:
 		return false
 	return runtime.phase_event.enable_industrialization(preview_tick, apply_tick)
@@ -2758,6 +2760,11 @@ func enable_central_collapse_event(
 	width: int = 0
 ) -> bool:
 	if runtime.battlefield == null or not is_instance_valid(runtime.battlefield):
+		return false
+	# One-shot experiment: never replace or re-arm a live event.
+	if runtime.central_collapse != null:
+		return false
+	if runtime.phase_event != null and runtime.phase_event.is_active():
 		return false
 	if runtime.map_id != MapRules.CLASSIC_PLAINS:
 		return false
@@ -2776,6 +2783,9 @@ func enable_central_collapse_event(
 
 func _tick_central_collapse(match_tick: int) -> void:
 	var result: Dictionary = runtime.central_collapse.tick(match_tick, runtime.battlefield)
+	if bool(result.get("failed", false)):
+		push_error("[CentralCollapse] failed: %s" % str(result.get("error", "unknown")))
+		return
 	if bool(result.get("preview", false)):
 		_show_center_banner(
 			"中央崩塌预警",
@@ -3153,14 +3163,14 @@ func _restore_global_event(data) -> bool:
 	return runtime.phase_event.import_state(data)
 
 
-func _restore_central_collapse(data) -> bool:
+func _restore_central_collapse(data, match_tick: int = -1) -> bool:
 	if data == null or not data is Dictionary or (data as Dictionary).is_empty():
 		runtime.central_collapse = null
 		return true
 	if runtime.map_id != MapRules.CLASSIC_PLAINS or runtime.territory_rule != MapRules.TERRITORY_NEUTRAL_EXPERIMENT:
 		return false
 	var event = CentralCollapseEventScript.new()
-	if not event.import_state(data, int(runtime.battlefield.grid_size)):
+	if not event.import_state(data, int(runtime.battlefield.grid_size), match_tick):
 		return false
 	runtime.central_collapse = event
 	return true
@@ -3743,7 +3753,7 @@ func _apply_saved_state(restore_input) -> bool:
 		return false
 	if not _restore_global_event(restore_data.get("global_event", null)):
 		return false
-	if not _restore_central_collapse(restore_data.get("central_collapse", null)):
+	if not _restore_central_collapse(restore_data.get("central_collapse", null), int(restore_data.get("match_tick", -1))):
 		return false
 	SaveStateApplier.apply_factions(
 		runtime.chambers,

@@ -27,7 +27,9 @@ func _run() -> void:
 	print("[CentralCollapseTest] geometry, transaction, boundary, restore")
 	_test_geometry(t)
 	await _test_transaction(t)
+	await _test_mutual_exclusion(t)
 	await _start(t)
+	await _test_pause_and_step(t)
 	await _test_preview_and_apply(t)
 	await _test_save_restore(t)
 	await _dispose_async()
@@ -87,6 +89,12 @@ func _test_transaction(t: TestAssert) -> void:
 	var again: Dictionary = event.tick(APPLY_TICK + 500, field)
 	t.that(not bool(again.get("applied", false)), "E2 a second tick never neutralizes again")
 	t.eq(field.count_neutral_cells(), 144, "E2 no second neutralization")
+	var noop_event = CentralCollapseEventScript.new()
+	noop_event.enable(GRID, PREVIEW_TICK, APPLY_TICK, 4)
+	var noop_result: Dictionary = noop_event.tick(APPLY_TICK, field)
+	t.that(bool(noop_result.get("applied", false)), "E2 an already-neutral cross is a legal application")
+	t.eq(int(noop_result.get("changed", -1)), 0, "E2 zero changed cells is a success")
+	t.that(bool(noop_event.is_triggered()), "E2 a zero-change event records triggered")
 
 	# Atomic failure: an illegal owner aborts the whole transaction.
 	var broken := Battlefield.new()
@@ -98,7 +106,8 @@ func _test_transaction(t: TestAssert) -> void:
 	var broken_event = CentralCollapseEventScript.new()
 	broken_event.enable(GRID, PREVIEW_TICK, APPLY_TICK, 4)
 	var broken_result: Dictionary = broken_event.tick(APPLY_TICK, broken)
-	t.eq(int(broken_result.get("changed", -1)), 0, "E2 an illegal owner aborts the transaction")
+	t.that(bool(broken_result.get("failed", false)), "E2 an illegal owner aborts the transaction")
+	t.that(not broken_result.has("changed"), "E2 a failed transaction records no changed count")
 	var broken_after: Dictionary = broken.count_cells_by_team()
 	var unchanged: bool = true
 	for faction_id in range(4):
@@ -108,6 +117,56 @@ func _test_transaction(t: TestAssert) -> void:
 	t.eq(broken.count_neutral_cells(), 0, "E2 an aborted transaction creates no neutral cells")
 	broken.queue_free()
 	field.queue_free()
+	await process_frame
+
+
+func _test_mutual_exclusion(t: TestAssert) -> void:
+	var lab = MainScene.new()
+	lab.name = "E2MutualCollapse"
+	lab.selected_grid_size = 20
+	lab.selected_palette_name = "经典"
+	lab.selected_quality_name = GameConfig.QUALITY_MEDIUM
+	lab.selected_game_mode_name = GameConfig.GAME_MODE_BASIC
+	get_root().add_child(lab)
+	await process_frame
+	t.that(lab.start_development_lab(20, 50, 100), "E2 mutual-exclusion lab starts")
+	lab.runtime.territory_rule = MapRules.TERRITORY_NEUTRAL_EXPERIMENT
+	t.that(lab.enable_central_collapse_event(60, 120), "E2 lab can enable the collapse")
+	t.that(not lab.enable_industrialization_event(), "E2 central collapse blocks industrialization")
+	await _dispose_node(lab)
+
+	var lab2 = MainScene.new()
+	lab2.name = "E2MutualIndustry"
+	lab2.selected_grid_size = 20
+	lab2.selected_palette_name = "经典"
+	lab2.selected_quality_name = GameConfig.QUALITY_MEDIUM
+	lab2.selected_game_mode_name = GameConfig.GAME_MODE_BASIC
+	get_root().add_child(lab2)
+	await process_frame
+	t.that(lab2.start_development_lab(20, 50, 100), "E2 reverse-exclusion lab starts")
+	lab2.runtime.territory_rule = MapRules.TERRITORY_NEUTRAL_EXPERIMENT
+	t.that(lab2.enable_industrialization_event(), "E2 lab can enable industrialization")
+	t.that(not lab2.enable_central_collapse_event(60, 120), "E2 industrialization blocks the central collapse")
+	await _dispose_node(lab2)
+
+
+func _test_pause_and_step(t: TestAssert) -> void:
+	var tick_before: int = _main.match_tick
+	paused = true
+	for index in range(5):
+		await process_frame
+	t.eq(_main.match_tick, tick_before, "E2 pause does not advance the tick")
+	t.that(not bool(_main.runtime.central_collapse.is_triggered()), "E2 pause does not trigger the collapse")
+	var stepper := MatchClock.new(self)
+	stepper.request_step()
+	var guard: int = 0
+	while guard < 600 and _main.match_tick == tick_before and paused:
+		guard += 1
+		await process_frame
+	t.eq(_main.match_tick, tick_before + 1, "E2 single step advances exactly one tick")
+	t.that(not bool(_main.runtime.central_collapse.is_triggered()), "E2 a single step does not trigger before its tick")
+	stepper.cancel_step()
+	paused = false
 	await process_frame
 
 
@@ -132,6 +191,10 @@ func _start(t: TestAssert) -> void:
 	t.eq(_main.runtime.territory_rule, MapRules.TERRITORY_NEUTRAL_EXPERIMENT, "E2 match carries the neutral territory rule")
 	t.that(_main.runtime.battlefield.fortress == null, "E2 classic plains has no wall layer")
 	t.that(_main.enable_central_collapse_event(PREVIEW_TICK, APPLY_TICK), "E2 event enables in the formal match")
+	var first_event = _main.runtime.central_collapse
+	t.that(not _main.enable_central_collapse_event(PREVIEW_TICK + 10, APPLY_TICK + 10),
+		"E2 a second enable call is rejected")
+	t.that(_main.runtime.central_collapse == first_event, "E2 the original event object is not replaced")
 
 
 func _test_preview_and_apply(t: TestAssert) -> void:
@@ -192,6 +255,35 @@ func _test_save_restore(t: TestAssert) -> void:
 	t.that(str(early_clean.get("_invalid_reason", "")).contains("central collapse"),
 		"E2 an applied tick before the trigger is rejected")
 
+	var zero_change: Dictionary = payload.duplicate(true)
+	zero_change["match_tick"] = APPLY_TICK + 10
+	zero_change["central_collapse"]["triggered"] = true
+	zero_change["central_collapse"]["announced"] = true
+	zero_change["central_collapse"]["applied_tick"] = APPLY_TICK
+	zero_change["central_collapse"]["changed_cells"] = 0
+	var zero_clean: Dictionary = SaveGameCodec.validate_save_data(zero_change)
+	t.that(not zero_clean.has("_invalid_reason"), "E2 a triggered zero-change save is accepted: %s" % str(zero_clean.get("_invalid_reason", "")))
+
+	var missed_preview: Dictionary = payload.duplicate(true)
+	missed_preview["match_tick"] = PREVIEW_TICK + 5
+	missed_preview["central_collapse"]["announced"] = false
+	missed_preview["central_collapse"]["triggered"] = false
+	missed_preview["central_collapse"]["applied_tick"] = -1
+	missed_preview["central_collapse"]["changed_cells"] = 0
+	var missed_clean: Dictionary = SaveGameCodec.validate_save_data(missed_preview)
+	t.that(missed_clean.has("_invalid_reason"), "E2 a save past the preview without announcement is rejected")
+
+	var future_apply: Dictionary = payload.duplicate(true)
+	future_apply["match_tick"] = APPLY_TICK + 10
+	future_apply["central_collapse"]["applied_tick"] = APPLY_TICK + 100
+	var future_clean: Dictionary = SaveGameCodec.validate_save_data(future_apply)
+	t.that(future_clean.has("_invalid_reason"), "E2 an application after the save tick is rejected")
+
+	var failed_state: Dictionary = payload.duplicate(true)
+	failed_state["central_collapse"]["failed"] = true
+	var failed_clean: Dictionary = SaveGameCodec.validate_save_data(failed_state)
+	t.that(failed_clean.has("_invalid_reason"), "E2 a failed event state is rejected")
+
 
 func _counts_equal(a: Dictionary, b: Dictionary) -> bool:
 	for faction_id in range(4):
@@ -237,6 +329,18 @@ func _save_and_restore(t: TestAssert, label: String) -> Dictionary:
 func _read_payload() -> Dictionary:
 	var read_result: Dictionary = SaveFlowController._read_save_dictionary(_main._get_save_path(5))
 	return read_result.get("data", {}) if read_result is Dictionary else {}
+
+
+func _dispose_node(node) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	var audio = node.get("audio_manager")
+	if audio != null and is_instance_valid(audio) and audio.has_method("stop_all"):
+		audio.stop_all()
+	await create_timer(0.1).timeout
+	if node.get_parent() != null:
+		node.get_parent().remove_child(node)
+	node.free()
 
 
 func _dispose_async() -> void:

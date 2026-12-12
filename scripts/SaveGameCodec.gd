@@ -17,6 +17,7 @@ const INT_MARKER_KEY: String = "__i64"
 const INTEGRITY_STATUS_MISSING: String = "missing"
 const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 const FortressLayoutsScript = preload("res://scripts/FortressLayouts.gd")
+const CentralCollapseEventScript = preload("res://scripts/CentralCollapseEvent.gd")
 const GlobalPhaseEventScript = preload("res://scripts/GlobalPhaseEvent.gd")
 const INTEGRITY_STATUS_VALID: String = "valid"
 const INTEGRITY_STATUS_MISMATCH: String = "mismatch"
@@ -1140,31 +1141,10 @@ static func validate_central_collapse_block(clean: Dictionary) -> Dictionary:
 	if str(block.get("event_id", "")) != "central_cross_collapse":
 		return {"ok": false, "error": "central collapse event id"}
 	var grid_size: int = int(clean.get("grid_size", 40))
-	var width = block.get("width")
-	if not width is int or int(width) < 2 or int(width) >= grid_size or int(width) % 2 != 0:
-		return {"ok": false, "error": "central collapse width"}
-	var preview = block.get("preview_tick")
-	var apply = block.get("apply_tick")
-	if not preview is int or not apply is int or int(preview) < 0 or int(apply) <= int(preview):
-		return {"ok": false, "error": "central collapse ticks"}
-	if not block.get("announced") is bool or not block.get("triggered") is bool:
-		return {"ok": false, "error": "central collapse flags"}
-	var triggered: bool = bool(block.get("triggered"))
-	var applied_tick = block.get("applied_tick")
-	var changed = block.get("changed_cells")
-	var excluded = block.get("excluded_cells")
-	var region = block.get("region_cells")
-	if not applied_tick is int or not changed is int or not excluded is int or not region is int:
-		return {"ok": false, "error": "central collapse counters"}
-	var area: int = 2 * int(width) * grid_size - int(width) * int(width)
-	if int(region) != area or int(excluded) != 0:
-		return {"ok": false, "error": "central collapse region"}
-	if triggered:
-		if int(applied_tick) < int(apply) or int(changed) <= 0 or int(changed) > area:
-			return {"ok": false, "error": "central collapse applied state"}
-	else:
-		if int(applied_tick) != -1 or int(changed) != 0:
-			return {"ok": false, "error": "central collapse unapplied state"}
+	var match_tick: int = int(clean.get("match_tick", -1))
+	var state_check: Dictionary = CentralCollapseEventScript.validate_state(block, grid_size, match_tick)
+	if not bool(state_check.get("ok", false)):
+		return state_check
 	return {"ok": true}
 
 
