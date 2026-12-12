@@ -92,6 +92,7 @@ jobs:
               BorderFortressTestRunner.gd
               MapSelectionTestRunner.gd
               CentralCollapseTestRunner.gd
+              GravityFieldTestRunner.gd
               IntegrationTestRunner.gd
               LayoutSanityTestRunner.gd
               SettingsAndResultTestRunner.gd

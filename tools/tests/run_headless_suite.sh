@@ -181,6 +181,7 @@ DEFAULT_RUNNERS=(
 	BorderFortressTestRunner
 	MapSelectionTestRunner
 	CentralCollapseTestRunner
+	GravityFieldTestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner
