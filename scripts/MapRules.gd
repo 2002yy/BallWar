@@ -82,10 +82,8 @@ static func auxiliary_max_id(map_id: String) -> int:
 # may opt in explicitly. C3/C4 flip their own flag when complete.
 static func is_formal_available(map_id: String) -> bool:
 	match map_id:
-		CLASSIC_PLAINS, BORDER_FACILITY:
+		CLASSIC_PLAINS, BORDER_FACILITY, BORDER_FORTRESS:
 			return true
-		BORDER_FORTRESS:
-			return false
 	return false
 
 

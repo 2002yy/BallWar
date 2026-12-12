@@ -89,6 +89,7 @@ jobs:
               ReserveEconomyTestRunner.gd
               NeutralTerritoryTestRunner.gd
               BorderFacilityTestRunner.gd
+              BorderFortressTestRunner.gd
               IntegrationTestRunner.gd
               LayoutSanityTestRunner.gd
               SettingsAndResultTestRunner.gd

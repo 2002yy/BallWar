@@ -1697,17 +1697,53 @@ func _construction_local_position(cell: Vector2i) -> Vector2:
 	return (Vector2(cell) + Vector2(0.5, 0.5)) * float(runtime.battlefield.cell_size)
 
 
+const SWEEP_HALF_ANGLE: float = PI * 50.0 / 180.0
+const SWEEP_SAMPLES: int = 21
+
+
+func _construction_sweep_angles(aim: float) -> Array[float]:
+	var angles: Array[float] = []
+	for index in range(SWEEP_SAMPLES):
+		var t: float = float(index) / float(SWEEP_SAMPLES - 1)
+		angles.append(aim - SWEEP_HALF_ANGLE + 2.0 * SWEEP_HALF_ANGLE * t)
+	return angles
+
+
 func _construction_muzzle_outside(local_position: Vector2) -> bool:
 	var field: Battlefield = runtime.battlefield
 	var map_size: float = float(field.grid_size * field.cell_size)
 	var map_center := Vector2.ONE * map_size * 0.5
 	var aim: float = (map_center - local_position).angle()
 	var muzzle_distance: float = GameConfig.TURRET_RADIUS + 17.0
-	for angle in [aim - deg_to_rad(50.0), aim + deg_to_rad(50.0)]:
+	# The turret swings through the whole +-50 degree arc, so the endpoint test
+	# alone could accept a site whose interior samples leave the board.
+	for angle in _construction_sweep_angles(aim):
 		var spawn: Vector2 = local_position + Vector2.RIGHT.rotated(angle) * muzzle_distance
 		if spawn.x < 0.0 or spawn.y < 0.0 or spawn.x > map_size or spawn.y > map_size:
 			return true
 	return false
+
+
+func _construction_sweep_clear_for(terrain, map_size: float, local_position: Vector2, radius: float) -> bool:
+	if terrain == null:
+		return true
+	var aim: float = (Vector2.ONE * map_size * 0.5 - local_position).angle()
+	var muzzle_distance: float = radius + 17.0
+	# Sample the swept fan, not only its two ends: several radial steps cover
+	# the area between the turret body and the muzzle arc.
+	for angle in _construction_sweep_angles(aim):
+		var direction := Vector2.RIGHT.rotated(angle)
+		for step in [0.5, 0.75, 1.0]:
+			var point: Vector2 = local_position + direction * muzzle_distance * float(step)
+			if not terrain.has_turret_clearance(point, radius):
+				return false
+	return true
+
+
+func _construction_sweep_clear(field: Battlefield, local_position: Vector2, radius: float) -> bool:
+	if field == null or field.fortress == null:
+		return true
+	return _construction_sweep_clear_for(field.fortress, float(field.grid_size * field.cell_size), local_position, radius)
 
 
 func _construction_site_issue(faction_id: int, cell: Vector2i) -> String:
@@ -1718,11 +1754,14 @@ func _construction_site_issue(faction_id: int, cell: Vector2i) -> String:
 		return "战场外"
 	if int(field.owners[cell.x][cell.y]) != faction_id:
 		return "非己方领土"
-	if field.fortress != null:
-		return "模式冲突"
 	var local_position := _construction_local_position(cell)
 	var map_size: float = float(field.grid_size * field.cell_size)
 	var radius: float = GameConfig.TURRET_RADIUS
+	if field.fortress != null:
+		if not field.fortress.has_turret_clearance(local_position, radius):
+			return "墙体冲突"
+		if not _construction_sweep_clear(field, local_position, radius):
+			return "炮口墙体冲突"
 	if local_position.x - radius < 0.0 or local_position.y - radius < 0.0 \
 		or local_position.x + radius > map_size or local_position.y + radius > map_size:
 		return "炮体越界"
@@ -1950,10 +1989,6 @@ func _lucky_blast_candidates(faction_id: int) -> Array:
 	var started: int = Time.get_ticks_usec()
 	var out: Array = []
 	if runtime.battlefield == null:
-		last_blast_query_us = Time.get_ticks_usec() - started
-		return out
-	# G4-B does not combine with walls or facilities.
-	if runtime.battlefield.fortress != null:
 		last_blast_query_us = Time.get_ticks_usec() - started
 		return out
 	var field = runtime.battlefield
@@ -2639,6 +2674,32 @@ func _formal_banner_subtitle(config: Dictionary) -> String:
 
 
 func _setup_formal_map_entities(config: Dictionary) -> bool:
+	if not runtime.map_fortress_layout.is_empty():
+		var field = runtime.battlefield
+		if field == null or not is_instance_valid(field):
+			return false
+		var specs: Array = FortressLayoutsScript.specs(runtime.map_fortress_layout, field.grid_size)
+		if specs.is_empty():
+			return false
+		var permanent_specs: Array = []
+		for raw in specs:
+			if not raw is Dictionary:
+				return false
+			var spec: Dictionary = (raw as Dictionary).duplicate(true)
+			spec["breakable"] = false
+			permanent_specs.append(spec)
+		var terrain := FortressTerrain.new(field.grid_size, field.cell_size, false, [], permanent_specs)
+		if not terrain.is_valid_layout():
+			return false
+		for turret in runtime.combat_turrets.values():
+			if turret == null or not is_instance_valid(turret):
+				continue
+			if not terrain.has_turret_clearance(field.to_local(turret.global_position), GameConfig.TURRET_RADIUS):
+				return false
+		if not field.attach_fortress(terrain):
+			return false
+		runtime.fortress_lab = true
+		return true
 	if not runtime.map_has_facilities:
 		return true
 	var layout: String = runtime.map_facility_layout.to_lower()
@@ -2979,6 +3040,7 @@ func _apply_map_identity(config: Dictionary) -> bool:
 	runtime.map_allows_neutral = MapRules.territory_allows_neutral(territory_raw)
 	runtime.map_facility_layout = MapRules.facility_layout(map_id)
 	runtime.map_has_facilities = not runtime.map_facility_layout.is_empty()
+	runtime.map_fortress_layout = MapRules.fortress_layout(map_id)
 	# C3: the facility map reserves IDs 5/6 for neutral facilities and lets
 	# auxiliary builds use 7-10. Classic keeps the historical 5-8 range.
 	if runtime.development != null and runtime.development.construction != null:
@@ -3153,7 +3215,8 @@ func _restore_extra_entities(data: Dictionary) -> bool:
 	var construction_mode: bool = mode == "construction"
 	var development_mode: bool = construction_mode and economy_mode == "development"
 	var wants_multi: bool = mode in ["multi_turret", "fortress_multi", "facility_multi", "construction"]
-	var wants_fortress: bool = mode in ["fortress", "fortress_multi"]
+	var wants_fortress: bool = mode in ["fortress", "fortress_multi"] \
+		or (construction_mode and MapRules.fortress_layout(str(data.get("map_id", MapRules.DEFAULT_MAP))) != "")
 	if data.has("development_state") and not development_mode:
 		return false
 	if development_mode and data.has("construction_state"):
@@ -3169,6 +3232,17 @@ func _restore_extra_entities(data: Dictionary) -> bool:
 	if wants_fortress:
 		if not data.has("fortress") or not _restore_fortress(data):
 			return false
+		# Restored entities must also respect the wall layer. The codec already
+		# rejects body/wall overlap; this keeps the restore entry consistent even
+		# when called from a controlled fixture.
+		if runtime.battlefield.fortress != null:
+			for turret in runtime.combat_turrets.values():
+				if turret == null or not is_instance_valid(turret):
+					continue
+				if not runtime.battlefield.fortress.has_turret_clearance(
+					runtime.battlefield.to_local(turret.global_position), GameConfig.TURRET_RADIUS
+				):
+					return false
 	elif data.has("fortress"):
 		# A classic/multi save with a fortress block is inconsistent: the mode
 		# and the payload disagree about which rules this match is running.
@@ -3304,6 +3378,28 @@ func _restore_fortress(data: Dictionary) -> bool:
 			"size": Vector2i(int(size[0]), int(size[1])),
 			"breakable": bool(raw.get("breakable", false)),
 		})
+	# Formal fortress maps take the layout from MapRules, not from the payload.
+	# A save may only contribute wall health; a different layout, a breakable
+	# wall or a re-shaped rectangle is rejected instead of silently rebuilt.
+	var formal_layout: String = ""
+	if str(data.get("entity_mode", "")) == "construction":
+		formal_layout = MapRules.fortress_layout(str(data.get("map_id", MapRules.DEFAULT_MAP)))
+	if not formal_layout.is_empty():
+		var canonical: Array = FortressLayoutsScript.specs(formal_layout, runtime.battlefield.grid_size)
+		if canonical.size() != specs.size():
+			return false
+		var verified: Array = []
+		for index in range(canonical.size()):
+			var expected: Dictionary = canonical[index]
+			var actual: Dictionary = specs[index]
+			var expected_origin: Vector2i = expected["origin"]
+			var expected_size: Vector2i = expected["size"]
+			if (actual["origin"] as Vector2i) != expected_origin or (actual["size"] as Vector2i) != expected_size:
+				return false
+			if bool(actual["breakable"]):
+				return false
+			verified.append({"origin": expected_origin, "size": expected_size, "breakable": false})
+		specs = verified
 	var terrain := FortressTerrain.new(runtime.battlefield.grid_size, runtime.battlefield.cell_size, false, [], specs)
 	if not terrain.is_valid_layout():
 		return false
