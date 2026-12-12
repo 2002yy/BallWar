@@ -209,7 +209,7 @@ func import_state(data: Dictionary) -> bool:
 		if not value is int or int(value) < 0 or int(value) > ConstructionState.CAPACITY:
 			return false
 	for value in auxiliary_ids:
-		if not value is int or int(value) < 0 or int(value) > ConstructionState.MAX_AUXILIARY_ID:
+		if not value is int or int(value) < 0 or int(value) > construction.max_auxiliary_id:
 			return false
 	if not bool(ReserveEconomy.parse_signed_state(raw_blast).get("ok", false)):
 		return false

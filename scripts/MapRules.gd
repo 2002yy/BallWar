@@ -72,6 +72,8 @@ static func entity_capacity(map_id: String) -> int:
 # C1/C2 keep the legacy four auxiliary slots. C3 raises this to 10 (7-10) once
 # neutral facilities reserve IDs 5/6.
 static func auxiliary_max_id(map_id: String) -> int:
+	if map_id == BORDER_FACILITY:
+		return 10
 	return mini(8, entity_capacity(map_id))
 
 
@@ -80,9 +82,9 @@ static func auxiliary_max_id(map_id: String) -> int:
 # may opt in explicitly. C3/C4 flip their own flag when complete.
 static func is_formal_available(map_id: String) -> bool:
 	match map_id:
-		CLASSIC_PLAINS:
+		CLASSIC_PLAINS, BORDER_FACILITY:
 			return true
-		BORDER_FACILITY, BORDER_FORTRESS:
+		BORDER_FORTRESS:
 			return false
 	return false
 
