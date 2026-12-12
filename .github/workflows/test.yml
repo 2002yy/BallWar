@@ -88,6 +88,7 @@ jobs:
               FacilityTurretTestRunner.gd
               ReserveEconomyTestRunner.gd
               NeutralTerritoryTestRunner.gd
+              BorderFacilityTestRunner.gd
               IntegrationTestRunner.gd
               LayoutSanityTestRunner.gd
               SettingsAndResultTestRunner.gd

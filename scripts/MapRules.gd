@@ -72,6 +72,8 @@ static func entity_capacity(map_id: String) -> int:
 # C1/C2 keep the legacy four auxiliary slots. C3 raises this to 10 (7-10) once
 # neutral facilities reserve IDs 5/6.
 static func auxiliary_max_id(map_id: String) -> int:
+	if map_id == BORDER_FACILITY:
+		return 10
 	return mini(8, entity_capacity(map_id))
 
 
@@ -80,9 +82,9 @@ static func auxiliary_max_id(map_id: String) -> int:
 # may opt in explicitly. C3/C4 flip their own flag when complete.
 static func is_formal_available(map_id: String) -> bool:
 	match map_id:
-		CLASSIC_PLAINS:
+		CLASSIC_PLAINS, BORDER_FACILITY:
 			return true
-		BORDER_FACILITY, BORDER_FORTRESS:
+		BORDER_FORTRESS:
 			return false
 	return false
 
@@ -210,6 +212,27 @@ static func allows_neutral(map_id: String) -> bool:
 
 static func facility_layout(map_id: String) -> String:
 	return str(definition(map_id).get("facility_layout", ""))
+
+
+# Facility slots 5 and 6 are placed by the map layout, not by the save. Both
+# the codec and the restore path call this so a payload cannot move a facility
+# to a cell the map never offered.
+static func facility_points(map_id: String, grid_size: int) -> Array:
+	var layout: String = facility_layout(map_id).to_lower()
+	if layout.is_empty():
+		return []
+	return facility_points_for_layout(grid_size, layout)
+
+
+static func facility_points_for_layout(grid_size: int, layout: String) -> Array:
+	var g: float = float(grid_size)
+	var q: float = g * 0.25 + 0.5
+	var r: float = g - q
+	var h: float = g * 0.5
+	var h2: float = g - h
+	if layout == "tb":
+		return [Vector2(h, q), Vector2(h2, r)]
+	return [Vector2(q, h), Vector2(r, h2)]
 
 
 static func fortress_layout(map_id: String) -> String:

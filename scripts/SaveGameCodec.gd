@@ -443,6 +443,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 	var facility_mode: bool = mode == "facility_multi"
 	var construction_mode: bool = mode == "construction"
 	var development_mode: bool = construction_mode and str(clean.get("economy_mode", "")) == "development"
+	var facility_map: bool = construction_mode and MapRules.facility_layout(_save_map_id(clean)) != ""
 	var wants_multi: bool = mode in ["multi_turret", "fortress_multi", "facility_multi", "construction"]
 	var wants_fortress: bool = mode in ["fortress", "fortress_multi"]
 	var has_fortress: bool = clean.has("fortress")
@@ -453,7 +454,9 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 	var cell_size: int = Battlefield.cell_size_for_grid(grid_size)
 	var board_size: float = float(grid_size * cell_size)
 	var construction_aux_max: int = ceili(float(GameConfig.get_turret_max_health(grid_size)) / 2.0)
+	var facility_max: int = GameConfig.get_turret_max_health(grid_size)
 	var aux_max: int = MapRules.auxiliary_max_id(str(clean.get("map_id", MapRules.DEFAULT_MAP)))
+	var facility_points: Array = MapRules.facility_points(_save_map_id(clean), grid_size) if facility_map else []
 	var seen_ids: Dictionary = {}
 	var entity_faction: Dictionary = {}
 	var entity_destroyed: Dictionary = {}
@@ -462,7 +465,9 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 		var expected_entities: int = 6 if facility_mode else 8
 		var entities = clean.get("combat_entities", [])
 		if construction_mode:
-			if not entities is Array or entities.size() < 4 or entities.size() > 8:
+			var min_entities: int = 6 if facility_map else 4
+			var max_entities: int = 10 if facility_map else 8
+			if not entities is Array or entities.size() < min_entities or entities.size() > max_entities:
 				return {"ok": false, "error": "construction entity list size"}
 		elif not entities is Array or entities.size() != expected_entities:
 			return {"ok": false, "error": "combat entity list size"}
@@ -484,7 +489,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				return {"ok": false, "error": "duplicate combat entity id"}
 			seen_ids[entity_id] = true
 			max_id = maxi(max_id, int(entity_id))
-			if not faction_id is int or faction_id < (-1 if facility_mode else 0) or faction_id > 3:
+			if not faction_id is int or faction_id < (-1 if (facility_mode or facility_map) else 0) or faction_id > 3:
 				return {"ok": false, "error": "combat entity faction"}
 			if not position is Array or position.size() != 2 or not is_finite(float(position[0])) or not is_finite(float(position[1])):
 				return {"ok": false, "error": "combat entity position"}
@@ -527,22 +532,52 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 			if facility_mode and int(entity_id) > 6:
 				return {"ok": false, "error": "facility entity id"}
 			if construction_mode and int(entity_id) > 4:
-				if int(entity_id) > aux_max or int(faction_id) < 0:
-					return {"ok": false, "error": "construction auxiliary id"}
-				auxiliary_counts[int(faction_id)] += 1
-				if auxiliary_counts[int(faction_id)] > 1:
-					return {"ok": false, "error": "construction auxiliary count"}
-				if int(max_health) != construction_aux_max:
-					return {"ok": false, "error": "construction auxiliary max health"}
-				var aux_burst_remaining = row.get("turret_burst_remaining", 0)
-				var aux_burst_total = row.get("turret_burst_total", 0)
-				var aux_burst_locked = row.get("turret_burst_locked", false)
-				if not aux_burst_remaining is int or int(aux_burst_remaining) < 0 \
-					or not aux_burst_total is int or int(aux_burst_total) < 0 \
-					or not aux_burst_locked is bool:
-					return {"ok": false, "error": "construction auxiliary queue shape"}
-				if destroyed and (int(aux_burst_remaining) != 0 or int(aux_burst_total) != 0 or bool(aux_burst_locked)):
-					return {"ok": false, "error": "destroyed construction auxiliary queue"}
+				if facility_map and int(entity_id) <= 6:
+					# G4-A lifecycle, not a full-health snapshot: a neutral
+					# facility waits at full HP with no queue; an owned facility
+					# may be damaged and firing; a destroyed one keeps its stable
+					# id/owner with an empty queue and never comes back.
+					if int(max_health) != facility_max:
+						return {"ok": false, "error": "construction facility max health"}
+					var expected_point: Vector2 = facility_points[int(entity_id) - 5] * float(cell_size)
+					var saved_point := Vector2(float(position[0]), float(position[1]))
+					if saved_point.distance_to(expected_point) > 0.01:
+						return {"ok": false, "error": "construction facility position"}
+					var facility_burst_remaining = row.get("turret_burst_remaining", 0)
+					var facility_burst_total = row.get("turret_burst_total", 0)
+					var facility_burst_locked = row.get("turret_burst_locked", false)
+					if not facility_burst_remaining is int or int(facility_burst_remaining) < 0 or int(facility_burst_remaining) > GameConfig.get_max_pending_count():
+						return {"ok": false, "error": "construction facility burst remaining"}
+					if not facility_burst_total is int or int(facility_burst_total) < 0 or int(facility_burst_total) > GameConfig.get_max_pending_count():
+						return {"ok": false, "error": "construction facility burst total"}
+					if not facility_burst_locked is bool:
+						return {"ok": false, "error": "construction facility burst lock flag"}
+					var queue_empty: bool = int(facility_burst_remaining) == 0 and int(facility_burst_total) == 0 and not bool(facility_burst_locked)
+					if int(faction_id) == -1:
+						if destroyed or int(health) != facility_max:
+							return {"ok": false, "error": "neutral construction facility must be alive at full health"}
+						if not queue_empty:
+							return {"ok": false, "error": "neutral construction facility must not keep a fire queue"}
+					elif destroyed and not queue_empty:
+						return {"ok": false, "error": "destroyed construction facility must not keep a fire queue"}
+				else:
+					var aux_min_id: int = 6 if facility_map else 4
+					if int(entity_id) <= aux_min_id or int(entity_id) > aux_max or int(faction_id) < 0:
+						return {"ok": false, "error": "construction auxiliary id"}
+					auxiliary_counts[int(faction_id)] += 1
+					if auxiliary_counts[int(faction_id)] > 1:
+						return {"ok": false, "error": "construction auxiliary count"}
+					if int(max_health) != construction_aux_max:
+						return {"ok": false, "error": "construction auxiliary max health"}
+					var aux_burst_remaining = row.get("turret_burst_remaining", 0)
+					var aux_burst_total = row.get("turret_burst_total", 0)
+					var aux_burst_locked = row.get("turret_burst_locked", false)
+					if not aux_burst_remaining is int or int(aux_burst_remaining) < 0 \
+						or not aux_burst_total is int or int(aux_burst_total) < 0 \
+						or not aux_burst_locked is bool:
+						return {"ok": false, "error": "construction auxiliary queue shape"}
+					if destroyed and (int(aux_burst_remaining) != 0 or int(aux_burst_total) != 0 or bool(aux_burst_locked)):
+						return {"ok": false, "error": "destroyed construction auxiliary queue"}
 			entity_faction[int(entity_id)] = int(faction_id)
 			entity_destroyed[int(entity_id)] = destroyed
 			if int(faction_id) < 0:
@@ -553,8 +588,9 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 					faction_has_live[int(faction_id)] = true
 			entity_positions.append([Vector2(float(position[0]), float(position[1])), int(faction_id), int(entity_id)])
 		if construction_mode:
+			var max_faction_entities: int = 4 if facility_map else 2
 			for faction_id in range(4):
-				if faction_counts[faction_id] < 1 or faction_counts[faction_id] > 2:
+				if faction_counts[faction_id] < 1 or faction_counts[faction_id] > max_faction_entities:
 					return {"ok": false, "error": "construction faction entity count"}
 			if int(max_id) != entities.size():
 				return {"ok": false, "error": "construction entity ids not contiguous"}
@@ -564,6 +600,10 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 			for primary_id in range(1, 5):
 				if not seen_ids.has(primary_id):
 					return {"ok": false, "error": "missing primary entity"}
+			if facility_map:
+				for facility_id in [5, 6]:
+					if not seen_ids.has(facility_id):
+						return {"ok": false, "error": "missing facility entity"}
 		elif facility_mode:
 			for faction_id in range(4):
 				if faction_counts[faction_id] < 1 or faction_counts[faction_id] > 3:
@@ -780,7 +820,9 @@ static func _validate_development_state_block(clean: Dictionary, entity_faction:
 	var block = clean.get("development_state", null)
 	if not block is Dictionary:
 		return {"ok": false, "error": "development_state missing"}
-	var aux_max: int = MapRules.auxiliary_max_id(str(clean.get("map_id", MapRules.DEFAULT_MAP)))
+	var aux_max: int = MapRules.auxiliary_max_id(_save_map_id(clean))
+	var facility_map: bool = MapRules.facility_layout(_save_map_id(clean)) != ""
+	var aux_min_id: int = 6 if facility_map else 4
 	var modes = block.get("modes", [])
 	var reserve_balances = block.get("reserve_balances", [])
 	var material_balances = block.get("material_balances", [])
@@ -815,6 +857,8 @@ static func _validate_development_state_block(clean: Dictionary, entity_faction:
 		var aux_id = auxiliary_ids[faction_id]
 		if not aux_id is int or int(aux_id) < 0 or int(aux_id) > aux_max:
 			return {"ok": false, "error": "development auxiliary id"}
+		if int(aux_id) > 0 and int(aux_id) <= aux_min_id:
+			return {"ok": false, "error": "development auxiliary id range"}
 		var mode_value: int = int(modes[faction_id])
 		if int(aux_id) > 0:
 			if int(aux_id) <= 4:
@@ -828,6 +872,8 @@ static func _validate_development_state_block(clean: Dictionary, entity_faction:
 				return {"ok": false, "error": "built faction still construction"}
 	for entity_id in entity_faction.keys():
 		if int(entity_id) > 4 and not referenced.has(int(entity_id)):
+			if facility_map and int(entity_id) <= 6:
+				continue
 			return {"ok": false, "error": "development orphan auxiliary"}
 	return _validate_destroyed_linked_lock(clean, entity_destroyed)
 

@@ -177,6 +177,7 @@ DEFAULT_RUNNERS=(
 	FormalMatchTestRunner
 	GlobalPhaseEventTestRunner
 	NeutralTerritoryTestRunner
+	BorderFacilityTestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner

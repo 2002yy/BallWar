@@ -46,6 +46,8 @@ var map_version: int = MapRules.DEFAULT_VERSION
 var map_entity_capacity: int = 8
 var map_allows_neutral: bool = false
 var territory_rule: String = MapRules.TERRITORY_CLASSIC
+var map_has_facilities: bool = false
+var map_facility_layout: String = ""
 var human_faction: int = -1
 var observed_faction: int = 0
 var formal_slot_was_occupied: bool = false
@@ -90,6 +92,8 @@ func reset() -> void:
     map_entity_capacity = 8
     map_allows_neutral = false
     territory_rule = MapRules.TERRITORY_CLASSIC
+    map_has_facilities = false
+    map_facility_layout = ""
     human_faction = -1
     observed_faction = 0
     formal_slot_was_occupied = false
