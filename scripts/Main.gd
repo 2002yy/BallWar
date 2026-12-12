@@ -157,6 +157,7 @@ const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 const GlobalPhaseEventScript = preload("res://scripts/GlobalPhaseEvent.gd")
 const CentralCollapseEventScript = preload("res://scripts/CentralCollapseEvent.gd")
 const GravityFieldScript = preload("res://scripts/GravityField.gd")
+const WarReviewRecorderScript = preload("res://scripts/WarReviewRecorder.gd")
 
 var runtime = GameRuntimeContextScript.new()
 var current_score_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
@@ -176,6 +177,8 @@ var game_elapsed_time: float = 0.0
 # G5-A1 authority tick: one unit per completed normal simulation step. It is
 # independent of the debug speed panel, wall clock, FPS and render frames.
 var match_tick: int = 0
+# G5-D1: true while restoring, so imported history is not recorded twice.
+var _war_review_suppress: bool = false
 # G5-A2: last decision round, for logs and tests. No node references.
 var last_ai_round: Dictionary = {}
 # G5-A3 experiment timing, in microseconds. Presentation only; never saved.
@@ -340,7 +343,14 @@ func _physics_process(_delta: float) -> void:
 	_observe_battle_tick()
 	if not _restore_barrier_active and not is_game_over and not get_tree().paused:
 		if runtime.phase_event != null:
+			var phase_flags_before: Array = _phase_event_flags() if runtime.war_review != null else []
 			runtime.phase_event.tick(match_tick)
+			if runtime.war_review != null:
+				var phase_flags_after: Array = _phase_event_flags()
+				if not bool(phase_flags_before[0]) and bool(phase_flags_after[0]):
+					_war_review_record("event_preview", -1, "industrialization", 0, {"event": "industrialization"})
+				if not bool(phase_flags_before[1]) and bool(phase_flags_after[1]):
+					_war_review_record("event_apply", -1, "industrialization", 0, {"event": "industrialization"})
 		if runtime.central_collapse != null:
 			_tick_central_collapse(match_tick)
 		if runtime.gravity_field != null:
@@ -363,6 +373,8 @@ func _physics_process(_delta: float) -> void:
 		return
 	game_elapsed_time += MatchClock.STEP_SECONDS
 	match_tick += 1
+	if runtime.war_review != null and match_tick % WarReviewRecorderScript.SUMMARY_INTERVAL_TICKS == 0:
+		_war_review_summary(match_tick)
 	if dev_speed != null:
 		dev_speed.clock.ticks += 1
 	for chamber in runtime.chambers.values():
@@ -847,6 +859,9 @@ func _on_neutral_claim_requested(turret, faction_id: int) -> void:
 		field.apply_bullet(cell, faction_id)
 	_refresh_lab_route(faction_id)
 	_refresh_add_ball_button(faction_id)
+	_war_review_record("facility_claim", faction_id, "entity=%d" % entity_id, entity_id, {
+		"facility": true, "previous_owner": -1,
+	})
 	_show_center_banner(
 		"%s夺取中立炮塔" % GameConfig.faction_name(faction_id),
 		"设施加入本阵营轮转；本批火力不变",
@@ -1923,6 +1938,9 @@ func _try_build_auxiliary(faction_id: int, cell: Vector2i, actor: int = 0) -> bo
 		# Built (or otherwise resolved): the cached site probe no longer applies.
 		runtime.telemetry.set_buildable(faction_id, int(BattleTelemetry.Buildable.UNKNOWN))
 	_refresh_add_ball_button(faction_id)
+	_war_review_record("build", faction_id, "aux=%d cell=%d,%d" % [
+		entity_id, cell.x, cell.y
+	], entity_id, {"cell": [cell.x, cell.y], "cost": ConstructionState.COST})
 	return true
 
 
@@ -1954,6 +1972,9 @@ func _buy_add_ball(faction_id: int, actor: int = 0) -> bool:
 	)
 	if bought:
 		_refresh_add_ball_button(faction_id)
+		_war_review_record("buy_ball", faction_id, "cost=%d balls=%d" % [
+			economy.add_ball_cost(), chamber.balls.size()
+		], 0, {"cost": economy.add_ball_cost(), "balls": chamber.balls.size()})
 		_show_center_banner(
 			"购买加球",
 			"储备 -%d；控制球 %d/%d" % [economy.add_ball_cost(), chamber.balls.size(), GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER],
@@ -1982,6 +2003,9 @@ func _buy_lucky_blast(faction_id: int, actor: int = 0) -> int:
 	)
 	if changed > 0:
 		_refresh_add_ball_button(faction_id)
+		_war_review_record("buy_blast", faction_id, "cost=%d cells=%d" % [
+			economy.lucky_blast_cost(), changed
+		], 0, {"cost": economy.lucky_blast_cost(), "changed_cells": changed})
 		_show_center_banner(
 			"幸运爆炸",
 			"夺取 %d 格领土" % changed,
@@ -2041,7 +2065,16 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 	# there is no chamber or representative to update for faction -1.
 	if faction_id < 0:
 		return
+	var entity_id: int = 0
+	if source != null and is_instance_valid(source) and runtime.turret_roster != null:
+		entity_id = int(runtime.turret_roster.id_of(source))
 	var eliminated: bool = runtime.turret_roster == null or runtime.turret_roster.live_ids(faction_id).is_empty()
+	_war_review_record("turret_destroyed", faction_id, "entity=%d" % entity_id, entity_id, {
+		"primary": runtime.turrets.get(faction_id) == source,
+		"eliminated": eliminated,
+	})
+	if eliminated:
+		_war_review_record("elimination", faction_id, "entity=%d" % entity_id, entity_id, {})
 	if runtime.chambers.has(faction_id):
 		var chamber: ControlChamber = runtime.chambers[faction_id]
 		if eliminated:
@@ -2079,8 +2112,12 @@ func _check_winner() -> void:
 	if not result.ended:
 		return
 	if result.draw:
+		_war_review_record("end", -1, "draw", 0, {"draw": true, "sub_text": result.sub_text})
 		_finish_as_draw(result.sub_text)
 	else:
+		_war_review_record("end", int(result.winner), "winner", 0, {
+			"draw": false, "sub_text": result.sub_text,
+		})
 		_finish_with_winner(result.winner, result.sub_text)
 
 func _finish_with_winner(faction_id: int, sub_text: String) -> void:
@@ -2794,6 +2831,9 @@ func _tick_central_collapse(match_tick: int) -> void:
 		push_error("[CentralCollapse] failed: %s" % str(result.get("error", "unknown")))
 		return
 	if bool(result.get("preview", false)):
+		_war_review_record("event_preview", -1, "central_collapse", 0, {
+			"event": "central_collapse", "apply_tick": int(runtime.central_collapse.apply_tick()),
+		})
 		_show_center_banner(
 			"中央崩塌预警",
 			"10 秒后地图中央十字区域中立化",
@@ -2803,6 +2843,10 @@ func _tick_central_collapse(match_tick: int) -> void:
 	if bool(result.get("applied", false)):
 		var changed: int = int(result.get("changed", 0))
 		var width: int = int(result.get("width", 0))
+		_war_review_record("event_apply", -1, "central_collapse changed=%d" % changed, 0, {
+			"event": "central_collapse", "changed": changed, "width": width,
+			"region_cells": int(result.get("region_cells", 0)),
+		})
 		print("[CentralCollapse] tick=%d width=%d region=%d changed=%d" % [
 			match_tick, width, int(result.get("region_cells", 0)), changed,
 		])
@@ -2864,6 +2908,9 @@ func enable_gravity_lens_event(
 func _tick_gravity_lens(match_tick: int) -> void:
 	var result: Dictionary = runtime.gravity_field.tick_window(match_tick)
 	if bool(result.get("preview", false)):
+		_war_review_record("event_preview", -1, "gravity_lens", 0, {
+			"event": "gravity_lens", "apply_tick": int(runtime.gravity_field.apply_tick),
+		})
 		_show_center_banner(
 			"引力透镜预警",
 			"10 秒后中央引力区开始弯曲弹道",
@@ -2872,6 +2919,9 @@ func _tick_gravity_lens(match_tick: int) -> void:
 		)
 	if bool(result.get("started", false)):
 		runtime.bullet_pool.set_gravity_field(runtime.gravity_field)
+		_war_review_record("event_apply", -1, "gravity_lens start", 0, {
+			"event": "gravity_lens", "phase": "start",
+		})
 		_show_center_banner(
 			"引力透镜",
 			"中央区域开始弯曲普通炮弹",
@@ -2880,12 +2930,74 @@ func _tick_gravity_lens(match_tick: int) -> void:
 		)
 	if bool(result.get("ended", false)):
 		runtime.bullet_pool.set_gravity_field(null)
+		_war_review_record("event_apply", -1, "gravity_lens end", 0, {
+			"event": "gravity_lens", "phase": "end",
+		})
 		_show_center_banner(
 			"引力透镜结束",
 			"炮弹保留当前运动方向",
 			Color(0.48, 0.78, 1.0),
 			true
 		)
+
+
+# G5-D1 controlled entry. The recorder is read-only: it observes successful
+# transactions and never owns state or draws random numbers. Default off.
+func enable_war_review() -> bool:
+	if runtime.war_review != null:
+		return false
+	runtime.war_review = WarReviewRecorderScript.new()
+	return true
+
+
+func _war_review_record(kind: String, faction: int, detail: String = "", entity_id: int = 0, payload: Dictionary = {}) -> void:
+	if runtime.war_review == null or _war_review_suppress:
+		return
+	runtime.war_review.record(match_tick, kind, faction, detail, entity_id, payload)
+
+
+func _war_review_summary(tick: int) -> void:
+	if runtime.war_review == null or _war_review_suppress or runtime.battlefield == null:
+		return
+	var counts: Dictionary = runtime.battlefield.count_cells_by_team()
+	var health_total: int = 0
+	var live_turrets: int = 0
+	var leader: int = -1
+	var best: int = -1
+	var source: Dictionary = runtime.combat_turrets if not runtime.combat_turrets.is_empty() else runtime.turrets
+	for turret in source.values():
+		if turret != null and is_instance_valid(turret):
+			health_total += int(turret.health)
+			if not bool(turret.is_destroyed):
+				live_turrets += 1
+	for faction in range(4):
+		var territory: int = int(counts.get(faction, 0))
+		if territory > best:
+			best = territory
+			leader = faction
+	var active_bullets: int = int(runtime.bullet_pool.get_active_count()) if runtime.bullet_pool != null else 0
+	runtime.war_review.append_summary(tick, counts, health_total, live_turrets, leader, active_bullets)
+
+
+func _phase_event_flags() -> Array:
+	if runtime.phase_event == null:
+		return [false, false]
+	var state: Dictionary = runtime.phase_event.export_state()
+	return [bool(state.get("announced", false)), bool(state.get("triggered", false))]
+
+
+func _restore_war_review(data, match_tick_value: int = -1) -> bool:
+	if data == null or not data is Dictionary or (data as Dictionary).is_empty():
+		# Old saves have no ledger. Do not invent a past that was never recorded.
+		runtime.war_review = null
+		return true
+	var recorder = WarReviewRecorderScript.new()
+	if not recorder.import_state(data, match_tick_value):
+		return false
+	_war_review_suppress = true
+	runtime.war_review = recorder
+	_war_review_suppress = false
+	return true
 
 
 func restart_formal_match() -> bool:
@@ -3312,6 +3424,7 @@ func _save_game_progress() -> Dictionary:
 		"global_event": runtime.phase_event.export_state() if runtime.phase_event != null and runtime.phase_event.is_active() else {},
 		"central_collapse": runtime.central_collapse.export_state() if runtime.central_collapse != null else {},
 		"gravity_lens": runtime.gravity_field.export_state() if runtime.gravity_field != null else {},
+		"war_review": runtime.war_review.export_state() if runtime.war_review != null else {},
 		"combat_turrets": runtime.combat_turrets,
 		"turret_roster": runtime.turret_roster,
 		"representative_turrets": runtime.turrets,
@@ -3869,6 +3982,8 @@ func _apply_saved_state(restore_input) -> bool:
 	if not _restore_central_collapse(central_block, int(restore_data.get("match_tick", -1))):
 		return false
 	if not _restore_gravity_lens(gravity_block, int(restore_data.get("match_tick", -1))):
+		return false
+	if not _restore_war_review(restore_data.get("war_review", null), int(restore_data.get("match_tick", -1))):
 		return false
 	SaveStateApplier.apply_factions(
 		runtime.chambers,

@@ -188,6 +188,9 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 	var gravity_lens = extra_state.get("gravity_lens", {})
 	if gravity_lens is Dictionary and not (gravity_lens as Dictionary).is_empty():
 		core_payload["gravity_lens"] = (gravity_lens as Dictionary).duplicate(true)
+	var war_review = extra_state.get("war_review", {})
+	if war_review is Dictionary and not (war_review as Dictionary).is_empty():
+		core_payload["war_review"] = (war_review as Dictionary).duplicate(true)
 	var reserve_lab: bool = bool(extra_state.get("reserve_lab", false))
 	var economy = extra_state.get("reserve_economy", null)
 	if reserve_lab and economy != null and not development_lab:

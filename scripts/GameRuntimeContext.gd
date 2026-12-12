@@ -60,6 +60,8 @@ var phase_event = null
 var central_collapse = null
 # G5-E3-B opt-in gravity lens. Null unless explicitly enabled.
 var gravity_field = null
+# G5-D1 opt-in read-only war review ledger. Null unless explicitly enabled.
+var war_review = null
 var combat_turrets: Dictionary = {}
 var last_dispatched_turret: Dictionary = {}
 var selected_next_turret: Dictionary = {}
@@ -108,6 +110,7 @@ func reset() -> void:
     phase_event = null
     central_collapse = null
     gravity_field = null
+    war_review = null
     combat_turrets.clear()
     last_dispatched_turret.clear()
     selected_next_turret.clear()
