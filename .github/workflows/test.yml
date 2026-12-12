@@ -93,6 +93,7 @@ jobs:
               MapSelectionTestRunner.gd
               CentralCollapseTestRunner.gd
               GravityFieldTestRunner.gd
+              GravityBulletTestRunner.gd
               IntegrationTestRunner.gd
               LayoutSanityTestRunner.gd
               SettingsAndResultTestRunner.gd

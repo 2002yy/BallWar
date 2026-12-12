@@ -182,6 +182,7 @@ DEFAULT_RUNNERS=(
 	MapSelectionTestRunner
 	CentralCollapseTestRunner
 	GravityFieldTestRunner
+	GravityBulletTestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner

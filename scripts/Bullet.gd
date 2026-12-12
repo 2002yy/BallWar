@@ -26,6 +26,7 @@ var is_active: bool = false
 var simple_draw: bool = false
 var reduce_visual_effects: bool = false
 var turret_hit_check_timer: float = 0.0
+var gravity_field = null
 var trail_sample_timer: float = 0.0
 var last_trail_position: Vector2 = Vector2.INF
 
@@ -184,6 +185,12 @@ func step_tick(delta: float) -> void:
 	var map_size: float = _cached_map_size
 	if map_size <= 0.0 and battlefield != null:
 		map_size = float(battlefield.grid_size) * float(battlefield.cell_size)
+	# G5-E3-B: optional gravity lens. It only bends the heading before movement;
+	# speed, wall order, capture, turret hits and lifetime stay unchanged.
+	if gravity_field != null and bool(gravity_field.active):
+		direction = gravity_field.turn_direction(
+			direction, battlefield.to_local(global_position), delta, spawn_serial
+		)
 	var start_local: Vector2 = battlefield.to_local(global_position)
 	var next_position = global_position + direction * speed * delta
 	var local_position = battlefield.to_local(next_position)

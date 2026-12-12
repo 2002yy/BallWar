@@ -19,6 +19,7 @@ const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 const FortressLayoutsScript = preload("res://scripts/FortressLayouts.gd")
 const CentralCollapseEventScript = preload("res://scripts/CentralCollapseEvent.gd")
 const GlobalPhaseEventScript = preload("res://scripts/GlobalPhaseEvent.gd")
+const GravityFieldScript = preload("res://scripts/GravityField.gd")
 const INTEGRITY_STATUS_VALID: String = "valid"
 const INTEGRITY_STATUS_MISMATCH: String = "mismatch"
 
@@ -1136,16 +1137,35 @@ static func validate_central_collapse_block(clean: Dictionary) -> Dictionary:
 		return {"ok": false, "error": "central collapse map"}
 	if str(clean.get("territory_rule", MapRules.TERRITORY_CLASSIC)) != MapRules.TERRITORY_NEUTRAL_EXPERIMENT:
 		return {"ok": false, "error": "central collapse territory rule"}
-	if int(block.get("version", -1)) != 1:
-		return {"ok": false, "error": "central collapse version"}
-	if str(block.get("event_id", "")) != "central_cross_collapse":
-		return {"ok": false, "error": "central collapse event id"}
+	var gravity_block = clean.get("gravity_lens", {})
+	if gravity_block is Dictionary and not (gravity_block as Dictionary).is_empty():
+		return {"ok": false, "error": "central collapse cannot combine with the gravity lens"}
+	var global_event = clean.get("global_event", {})
+	if global_event is Dictionary and not (global_event as Dictionary).is_empty():
+		return {"ok": false, "error": "central collapse cannot combine with the industrial event"}
 	var grid_size: int = int(clean.get("grid_size", 40))
 	var match_tick: int = int(clean.get("match_tick", -1))
 	var state_check: Dictionary = CentralCollapseEventScript.validate_state(block, grid_size, match_tick)
 	if not bool(state_check.get("ok", false)):
 		return state_check
 	return {"ok": true}
+
+
+static func validate_gravity_lens_block(clean: Dictionary) -> Dictionary:
+	if not clean.has("gravity_lens"):
+		return {"ok": true}
+	var block = clean.get("gravity_lens")
+	if not block is Dictionary or (block as Dictionary).is_empty():
+		return {"ok": false, "error": "gravity lens is not a non-empty dictionary"}
+	if str(clean.get("map_id", MapRules.DEFAULT_MAP)) != MapRules.CLASSIC_PLAINS:
+		return {"ok": false, "error": "gravity lens map"}
+	var central_block = clean.get("central_collapse", {})
+	if central_block is Dictionary and not (central_block as Dictionary).is_empty():
+		return {"ok": false, "error": "gravity lens cannot combine with the central collapse"}
+	var global_event = clean.get("global_event", {})
+	if global_event is Dictionary and not (global_event as Dictionary).is_empty():
+		return {"ok": false, "error": "gravity lens cannot combine with the industrial event"}
+	return GravityFieldScript.validate_state(block, int(clean.get("match_tick", -1)))
 
 
 static func validate_global_event_block(clean: Dictionary) -> Dictionary:
@@ -1306,6 +1326,10 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	var event_check: Dictionary = validate_global_event_block(clean)
 	if not bool(event_check.get("ok", false)):
 		clean["_invalid_reason"] = "存档阶段事件损坏：%s" % str(event_check.get("error", "unknown"))
+		return clean
+	var gravity_check: Dictionary = validate_gravity_lens_block(clean)
+	if not bool(gravity_check.get("ok", false)):
+		clean["_invalid_reason"] = "存档引力透镜损坏：%s" % str(gravity_check.get("error", "unknown"))
 		return clean
 	if clean.has("map_id") or clean.has("map_version"):
 		var identity: Dictionary = MapRules.parse_save_identity(clean)

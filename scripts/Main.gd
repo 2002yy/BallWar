@@ -156,6 +156,7 @@ const FormalPlaySetupPanelScript = preload("res://scripts/FormalPlaySetupPanel.g
 const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 const GlobalPhaseEventScript = preload("res://scripts/GlobalPhaseEvent.gd")
 const CentralCollapseEventScript = preload("res://scripts/CentralCollapseEvent.gd")
+const GravityFieldScript = preload("res://scripts/GravityField.gd")
 
 var runtime = GameRuntimeContextScript.new()
 var current_score_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
@@ -342,6 +343,8 @@ func _physics_process(_delta: float) -> void:
 			runtime.phase_event.tick(match_tick)
 		if runtime.central_collapse != null:
 			_tick_central_collapse(match_tick)
+		if runtime.gravity_field != null:
+			_tick_gravity_lens(match_tick)
 	_run_ai_decision_round()
 	if dev_speed != null:
 		dev_speed.before_simulation_step()
@@ -2746,6 +2749,8 @@ func enable_industrialization_event(preview_tick: int = 15600, apply_tick: int =
 		return false
 	if runtime.central_collapse != null:
 		return false
+	if runtime.gravity_field != null:
+		return false
 	if runtime.phase_event == null:
 		return false
 	return runtime.phase_event.enable_industrialization(preview_tick, apply_tick)
@@ -2763,6 +2768,8 @@ func enable_central_collapse_event(
 		return false
 	# One-shot experiment: never replace or re-arm a live event.
 	if runtime.central_collapse != null:
+		return false
+	if runtime.gravity_field != null:
 		return false
 	if runtime.phase_event != null and runtime.phase_event.is_active():
 		return false
@@ -2803,6 +2810,78 @@ func _tick_central_collapse(match_tick: int) -> void:
 			"中央十字崩塌",
 			"中央 %d 格宽区域中立化 · 实际 %d 格" % [width, changed],
 			Color(1.0, 0.62, 0.30),
+			true
+		)
+
+
+# G5-E3-B controlled entry. The gravity lens is an optional experiment: it is
+# attached only inside its window and never changes the default Bullet path.
+func enable_gravity_lens_event(
+	preview_tick: int = 21000,
+	apply_tick: int = 21600,
+	end_tick: int = 24300,
+	turn_rate: float = 1.0,
+	outer_ratio: float = 0.30,
+	core_cells: float = 1.0,
+	falloff: float = 0.25,
+	model_id: String = GravityFieldScript.MODEL_ONE_WAY
+) -> bool:
+	if runtime.battlefield == null or not is_instance_valid(runtime.battlefield):
+		return false
+	if runtime.gravity_field != null:
+		return false
+	if runtime.central_collapse != null:
+		return false
+	if runtime.phase_event != null and runtime.phase_event.is_active():
+		return false
+	if runtime.map_id != MapRules.CLASSIC_PLAINS:
+		return false
+	if runtime.battlefield.fortress != null or runtime.map_has_facilities:
+		return false
+	if not is_finite(turn_rate) or turn_rate <= 0.0:
+		return false
+	if not is_finite(outer_ratio) or outer_ratio <= 0.0 or outer_ratio >= 1.0:
+		return false
+	if not is_finite(core_cells) or core_cells <= 0.0:
+		return false
+	if not is_finite(falloff) or falloff < 0.0 or falloff >= 1.0:
+		return false
+	var field = GravityFieldScript.new()
+	var map_size: float = float(runtime.battlefield.grid_size * runtime.battlefield.cell_size)
+	var center := Vector2.ONE * map_size * 0.5
+	var outer: float = map_size * outer_ratio
+	var core: float = float(runtime.battlefield.cell_size) * core_cells
+	if not field.setup(center, outer, core, turn_rate, falloff, model_id):
+		return false
+	if not field.configure_window(preview_tick, apply_tick, end_tick):
+		return false
+	runtime.gravity_field = field
+	return true
+
+
+func _tick_gravity_lens(match_tick: int) -> void:
+	var result: Dictionary = runtime.gravity_field.tick_window(match_tick)
+	if bool(result.get("preview", false)):
+		_show_center_banner(
+			"引力透镜预警",
+			"10 秒后中央引力区开始弯曲弹道",
+			Color(0.48, 0.78, 1.0),
+			true
+		)
+	if bool(result.get("started", false)):
+		runtime.bullet_pool.set_gravity_field(runtime.gravity_field)
+		_show_center_banner(
+			"引力透镜",
+			"中央区域开始弯曲普通炮弹",
+			Color(0.48, 0.78, 1.0),
+			true
+		)
+	if bool(result.get("ended", false)):
+		runtime.bullet_pool.set_gravity_field(null)
+		_show_center_banner(
+			"引力透镜结束",
+			"炮弹保留当前运动方向",
+			Color(0.48, 0.78, 1.0),
 			true
 		)
 
@@ -3176,6 +3255,28 @@ func _restore_central_collapse(data, match_tick: int = -1) -> bool:
 	return true
 
 
+func _restore_gravity_lens(data, match_tick: int = -1) -> bool:
+	if data == null or not data is Dictionary or (data as Dictionary).is_empty():
+		runtime.gravity_field = null
+		if runtime.bullet_pool != null:
+			runtime.bullet_pool.set_gravity_field(null)
+		return true
+	if runtime.map_id != MapRules.CLASSIC_PLAINS:
+		return false
+	var field = GravityFieldScript.new()
+	if not field.import_state(data, match_tick):
+		return false
+	if not field.validate_geometry(
+		float(runtime.battlefield.grid_size * runtime.battlefield.cell_size),
+		float(runtime.battlefield.cell_size)
+	):
+		return false
+	runtime.gravity_field = field
+	if runtime.bullet_pool != null:
+		runtime.bullet_pool.set_gravity_field(field if field.active else null)
+	return true
+
+
 func _save_game_progress() -> Dictionary:
 	if _restore_barrier_active or bullet_restore_queue.pending_count() > 0:
 		# 恢复未完成时存档只会写出半个战场，不能覆盖已有的有效存档。
@@ -3208,6 +3309,7 @@ func _save_game_progress() -> Dictionary:
 		"territory_rule": runtime.territory_rule,
 		"global_event": runtime.phase_event.export_state() if runtime.phase_event != null and runtime.phase_event.is_active() else {},
 		"central_collapse": runtime.central_collapse.export_state() if runtime.central_collapse != null else {},
+		"gravity_lens": runtime.gravity_field.export_state() if runtime.gravity_field != null else {},
 		"combat_turrets": runtime.combat_turrets,
 		"turret_roster": runtime.turret_roster,
 		"representative_turrets": runtime.turrets,
@@ -3756,7 +3858,15 @@ func _apply_saved_state(restore_input) -> bool:
 		return false
 	if not _restore_global_event(restore_data.get("global_event", null)):
 		return false
-	if not _restore_central_collapse(restore_data.get("central_collapse", null), int(restore_data.get("match_tick", -1))):
+	var central_block = restore_data.get("central_collapse", null)
+	var gravity_block = restore_data.get("gravity_lens", null)
+	var has_central: bool = central_block is Dictionary and not (central_block as Dictionary).is_empty()
+	var has_gravity: bool = gravity_block is Dictionary and not (gravity_block as Dictionary).is_empty()
+	if has_central and has_gravity:
+		return false
+	if not _restore_central_collapse(central_block, int(restore_data.get("match_tick", -1))):
+		return false
+	if not _restore_gravity_lens(gravity_block, int(restore_data.get("match_tick", -1))):
 		return false
 	SaveStateApplier.apply_factions(
 		runtime.chambers,

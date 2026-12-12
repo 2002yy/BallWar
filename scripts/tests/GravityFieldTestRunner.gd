@@ -30,6 +30,7 @@ func _run() -> void:
 	_test_zero_and_non_unit(t)
 	_test_rates(t)
 	_test_gameplay_metrics(t)
+	_test_window_validation(t)
 	_test_perf(t)
 	t.report("GravityFieldTest")
 	quit(0 if t.failures.is_empty() else 1)
@@ -175,6 +176,32 @@ func _test_gameplay_metrics(t: TestAssert) -> void:
 	var full: Dictionary = _swarm_metrics(GravityFieldScript.MODEL_RADIAL_FULL, 2.0)
 	t.that(int(one_way["exits"]) >= int(full["exits"]), "the one-way model lets at least as many bullets leave as the full model")
 	t.that(float(full["mean_turn"]) >= float(one_way["mean_turn"]), "the full model executes at least as much total turning")
+
+
+func _test_window_validation(t: TestAssert) -> void:
+	var field := _field(GravityFieldScript.MODEL_ONE_WAY, 1.0)
+	t.that(field.configure_window(100, 200, 300), "E3-B window configures")
+	var preview: Dictionary = field.tick_window(100)
+	t.that(bool(preview.get("preview", false)), "E3-B window announces the preview")
+	var started: Dictionary = field.tick_window(200)
+	t.that(bool(started.get("started", false)), "E3-B window starts at the apply tick")
+	t.that(bool(field.active), "E3-B field is active after the start tick")
+	var exported: Dictionary = field.export_state()
+	var restored := GravityFieldScript.new()
+	t.that(restored.import_state(exported, 250), "E3-B active window imports at an in-window tick")
+	t.that(bool(restored.active), "E3-B import keeps the active state")
+	var early := GravityFieldScript.new()
+	t.that(not early.import_state(exported, 150), "E3-B an active field cannot be restored before its start")
+	var string_radius: Dictionary = exported.duplicate(true)
+	string_radius["outer_radius"] = "300"
+	t.that(not restored.import_state(string_radius, 250), "E3-B string parameters are rejected")
+	var float_tick: Dictionary = exported.duplicate(true)
+	float_tick["apply_tick"] = 200.0
+	t.that(not restored.import_state(float_tick, 250), "E3-B float ticks are rejected")
+	var ended_early: Dictionary = exported.duplicate(true)
+	ended_early["active"] = false
+	ended_early["ended"] = true
+	t.that(not restored.import_state(ended_early, 250), "E3-B an ended field before its end tick is rejected")
 
 
 func _test_perf(t: TestAssert) -> void:
