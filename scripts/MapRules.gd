@@ -214,5 +214,26 @@ static func facility_layout(map_id: String) -> String:
 	return str(definition(map_id).get("facility_layout", ""))
 
 
+# Facility slots 5 and 6 are placed by the map layout, not by the save. Both
+# the codec and the restore path call this so a payload cannot move a facility
+# to a cell the map never offered.
+static func facility_points(map_id: String, grid_size: int) -> Array:
+	var layout: String = facility_layout(map_id).to_lower()
+	if layout.is_empty():
+		return []
+	return facility_points_for_layout(grid_size, layout)
+
+
+static func facility_points_for_layout(grid_size: int, layout: String) -> Array:
+	var g: float = float(grid_size)
+	var q: float = g * 0.25 + 0.5
+	var r: float = g - q
+	var h: float = g * 0.5
+	var h2: float = g - h
+	if layout == "tb":
+		return [Vector2(h, q), Vector2(h2, r)]
+	return [Vector2(q, h), Vector2(r, h2)]
+
+
 static func fortress_layout(map_id: String) -> String:
 	return str(definition(map_id).get("fortress_layout", ""))

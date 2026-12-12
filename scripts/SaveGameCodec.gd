@@ -456,6 +456,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 	var construction_aux_max: int = ceili(float(GameConfig.get_turret_max_health(grid_size)) / 2.0)
 	var facility_max: int = GameConfig.get_turret_max_health(grid_size)
 	var aux_max: int = MapRules.auxiliary_max_id(str(clean.get("map_id", MapRules.DEFAULT_MAP)))
+	var facility_points: Array = MapRules.facility_points(_save_map_id(clean), grid_size) if facility_map else []
 	var seen_ids: Dictionary = {}
 	var entity_faction: Dictionary = {}
 	var entity_destroyed: Dictionary = {}
@@ -532,8 +533,16 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				return {"ok": false, "error": "facility entity id"}
 			if construction_mode and int(entity_id) > 4:
 				if facility_map and int(entity_id) <= 6:
-					if destroyed or int(health) != facility_max:
-						return {"ok": false, "error": "construction facility must be alive at full health"}
+					# G4-A lifecycle, not a full-health snapshot: a neutral
+					# facility waits at full HP with no queue; an owned facility
+					# may be damaged and firing; a destroyed one keeps its stable
+					# id/owner with an empty queue and never comes back.
+					if int(max_health) != facility_max:
+						return {"ok": false, "error": "construction facility max health"}
+					var expected_point: Vector2 = facility_points[int(entity_id) - 5] * float(cell_size)
+					var saved_point := Vector2(float(position[0]), float(position[1]))
+					if saved_point.distance_to(expected_point) > 0.01:
+						return {"ok": false, "error": "construction facility position"}
 					var facility_burst_remaining = row.get("turret_burst_remaining", 0)
 					var facility_burst_total = row.get("turret_burst_total", 0)
 					var facility_burst_locked = row.get("turret_burst_locked", false)
@@ -543,8 +552,14 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 						return {"ok": false, "error": "construction facility burst total"}
 					if not facility_burst_locked is bool:
 						return {"ok": false, "error": "construction facility burst lock flag"}
-					if int(faction_id) == -1 and (int(facility_burst_remaining) != 0 or int(facility_burst_total) != 0 or bool(facility_burst_locked)):
-						return {"ok": false, "error": "neutral construction facility must not keep a fire queue"}
+					var queue_empty: bool = int(facility_burst_remaining) == 0 and int(facility_burst_total) == 0 and not bool(facility_burst_locked)
+					if int(faction_id) == -1:
+						if destroyed or int(health) != facility_max:
+							return {"ok": false, "error": "neutral construction facility must be alive at full health"}
+						if not queue_empty:
+							return {"ok": false, "error": "neutral construction facility must not keep a fire queue"}
+					elif destroyed and not queue_empty:
+						return {"ok": false, "error": "destroyed construction facility must not keep a fire queue"}
 				else:
 					var aux_min_id: int = 6 if facility_map else 4
 					if int(entity_id) <= aux_min_id or int(entity_id) > aux_max or int(faction_id) < 0:

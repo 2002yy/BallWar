@@ -776,14 +776,7 @@ func start_facility_lab(grid_size: int, layout: String = "lr") -> bool:
 # equidistant from both adjacent factions. "lr" and "tb" are 180-degree
 # symmetric, so the two pairs of adjacent factions each get one facility.
 func _facility_points(grid_size: int, layout: String) -> Array:
-	var g: float = float(grid_size)
-	var q: float = g * 0.25 + 0.5
-	var r: float = g - q
-	var h: float = g * 0.5
-	var h2: float = g - h
-	if layout == "tb":
-		return [Vector2(h, q), Vector2(h2, r)]
-	return [Vector2(q, h), Vector2(r, h2)]
+	return MapRules.facility_points_for_layout(grid_size, layout.to_lower())
 
 
 func _create_facility_turret(local_position: Vector2) -> bool:
@@ -3384,12 +3377,22 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 			return false
 		if construction_mode and entity_id > 4:
 			if has_facilities and entity_id <= 6:
-				if faction_id != -1:
-					pass
+				# G4-A lifecycle: neutral = full HP/alive/no queue; owned = may
+				# be damaged and firing; destroyed = zero HP, empty queue, stable
+				# id and owner. A facility never revives or turns neutral again.
 				var facility_destroyed: bool = bool(row.get("turret_destroyed", false))
 				var facility_health: int = int(row.get("turret_health", -1))
 				var facility_max: int = int(row.get("max_health", -1))
-				if facility_destroyed or facility_max <= 0 or facility_health != facility_max or facility_max != GameConfig.get_turret_max_health(runtime.battlefield.grid_size):
+				var turret_max: int = GameConfig.get_turret_max_health(runtime.battlefield.grid_size)
+				if facility_max != turret_max or facility_health < 0 or facility_health > facility_max:
+					return false
+				var facility_layout_points: Array = MapRules.facility_points(
+					str(data.get("map_id", MapRules.DEFAULT_MAP)), runtime.battlefield.grid_size
+				)
+				if facility_layout_points.size() != 2:
+					return false
+				var expected_point: Vector2 = facility_layout_points[entity_id - 5] * float(runtime.battlefield.cell_size)
+				if local_position.distance_to(expected_point) > 0.01:
 					return false
 				var facility_burst_remaining = row.get("turret_burst_remaining", 0)
 				var facility_burst_total = row.get("turret_burst_total", 0)
@@ -3400,7 +3403,12 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 					return false
 				if not facility_burst_locked is bool:
 					return false
-				if faction_id == -1 and (int(facility_burst_remaining) != 0 or int(facility_burst_total) != 0 or bool(facility_burst_locked)):
+				var facility_queue_empty: bool = int(facility_burst_remaining) == 0 \
+					and int(facility_burst_total) == 0 and not bool(facility_burst_locked)
+				if faction_id == -1:
+					if facility_destroyed or facility_health != facility_max or not facility_queue_empty:
+						return false
+				elif facility_destroyed and not facility_queue_empty:
 					return false
 			else:
 				var aux_min_id: int = 6 if has_facilities else 4
