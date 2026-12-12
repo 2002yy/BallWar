@@ -195,13 +195,22 @@ func _test_window_validation(t: TestAssert) -> void:
 	var string_radius: Dictionary = exported.duplicate(true)
 	string_radius["outer_radius"] = "300"
 	t.that(not restored.import_state(string_radius, 250), "E3-B string parameters are rejected")
+	var infinite_radius: Dictionary = exported.duplicate(true)
+	infinite_radius["outer_radius"] = INF
+	t.that(not restored.import_state(infinite_radius, 250), "E3-B non-finite parameters are rejected")
 	var float_tick: Dictionary = exported.duplicate(true)
 	float_tick["apply_tick"] = 200.0
 	t.that(not restored.import_state(float_tick, 250), "E3-B float ticks are rejected")
+	var end_boundary = GravityFieldScript.new()
+	t.that(end_boundary.import_state(exported, 300), "E3-B an active field at the end boundary is accepted")
 	var ended_early: Dictionary = exported.duplicate(true)
 	ended_early["active"] = false
 	ended_early["ended"] = true
 	t.that(not restored.import_state(ended_early, 250), "E3-B an ended field before its end tick is rejected")
+	t.that(field.validate_geometry(600.0, 24.0), "E3-B field geometry matches a 600px map")
+	var off_center := GravityFieldScript.new()
+	off_center.setup(Vector2(100.0, 300.0), 300.0, 13.0, 1.0)
+	t.that(not off_center.validate_geometry(600.0, 24.0), "E3-B an off-centre field is rejected")
 
 
 func _test_perf(t: TestAssert) -> void:

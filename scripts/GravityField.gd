@@ -218,6 +218,8 @@ static func validate_state(data, match_tick: int = -1) -> Dictionary:
 	var core: float = float(data.get("core_radius"))
 	var rate: float = float(data.get("turn_rate"))
 	var falloff: float = float(data.get("falloff_ratio"))
+	if not is_finite(outer) or not is_finite(core) or not is_finite(rate) or not is_finite(falloff):
+		return {"ok": false, "error": "gravity field non-finite parameter"}
 	if outer <= 0.0 or core < 0.0 or core >= outer or rate < 0.0 or falloff < 0.0 or falloff >= 1.0:
 		return {"ok": false, "error": "gravity field parameter range"}
 	for key in ["preview_tick", "apply_tick", "end_tick"]:
@@ -248,7 +250,7 @@ static func validate_state(data, match_tick: int = -1) -> Dictionary:
 		if match_tick >= 0 and match_tick < end:
 			return {"ok": false, "error": "gravity field ended before its tick"}
 	elif active_value:
-		if match_tick >= 0 and (match_tick < apply or match_tick >= end):
+		if match_tick >= 0 and (match_tick < apply or match_tick > end):
 			return {"ok": false, "error": "gravity field active outside its window"}
 	else:
 		if match_tick >= 0 and match_tick > apply:
@@ -261,8 +263,19 @@ static func validate_state(data, match_tick: int = -1) -> Dictionary:
 	return {"ok": true}
 
 
-func export_state() -> Dictionary:
-	return {
+func validate_geometry(map_size: float, cell_size: float) -> bool:
+	if not is_finite(map_size) or not is_finite(cell_size) or map_size <= 0.0 or cell_size <= 0.0:
+		return false
+	if center.distance_to(Vector2.ONE * map_size * 0.5) > 0.001:
+		return false
+	if not is_finite(outer_radius) or outer_radius <= 0.0 or outer_radius > map_size * 0.75:
+		return false
+	if not is_finite(core_radius) or core_radius < 0.0 or core_radius >= outer_radius or core_radius > cell_size * 4.0:
+		return false
+	return true
+
+
+func export_state() -> Dictionary:	return {
 		"version": VERSION,
 		"field_id": field_id,
 		"model": model,

@@ -37,6 +37,19 @@ var _label: String = "a3"
 var _shot_dir: String = ""
 var _neutral: bool = false
 var _collapse: bool = false
+var _gravity: bool = false
+var _gravity_entered: Dictionary = {}
+var _gravity_deflected: Dictionary = {}
+var _gravity_last_dir: Dictionary = {}
+var _gravity_in_field_time: Dictionary = {}
+var _gravity_total_turn: float = 0.0
+var _gravity_peak: int = 0
+var _gravity_recycled_start: int = 0
+var _gravity_recycled_end: int = 0
+var _gravity_expired_start: int = 0
+var _gravity_expired_end: int = 0
+var _gravity_end_captured: bool = false
+var _pre_event_hashes: Array[int] = []
 var _collapse_preview: int = 21000
 var _collapse_apply: int = 21600
 var _collapse_before: Dictionary = {}
@@ -97,6 +110,7 @@ func _run() -> void:
 	_shot_dir = _env_string("A3_SHOT_DIR", "")
 	_neutral = _env_int("A3_NEUTRAL", 0) == 1
 	_collapse = _env_int("A3_CENTRAL_COLLAPSE", 0) == 1
+	_gravity = _env_int("A3_GRAVITY", 0) == 1
 	_collapse_preview = _env_int("A3_COLLAPSE_PREVIEW", 21000)
 	_collapse_apply = _env_int("A3_COLLAPSE_APPLY", 21600)
 	if _shot_dir != "":
@@ -141,6 +155,11 @@ func _run() -> void:
 			printerr("[A3] central collapse enable failed")
 			quit(2)
 			return
+	if _gravity:
+		if not _main.enable_gravity_lens_event(21000, 21600, 24300, 1.0):
+			printerr("[A3] gravity lens enable failed")
+			quit(2)
+			return
 	for faction in range(4):
 		var chamber = _main.runtime.chambers.get(faction)
 		if chamber != null and is_instance_valid(chamber):
@@ -163,6 +182,9 @@ func _run() -> void:
 		_process_us.append(int(Performance.get_monitor(Performance.TIME_PROCESS) * 1000000.0))
 		var tick: int = int(_main.match_tick)
 		_update_collapse(tick)
+		_update_gravity(tick)
+		if _gravity and tick < 21600:
+			_pre_event_hashes.append(_state_hash())
 		if tick > 0 and tick % 60 == 0 and int(tick / 60) != _last_sample_second:
 			if _mode == "fixed":
 				_run_fixed(tick)
@@ -372,6 +394,74 @@ func _capture_second(second: int) -> void:
 			"balls": int(data.get("control_balls", 0)),
 			"aux": int(data.get("aux_id", 0)),
 		})
+
+
+func _state_hash() -> int:
+	var field = _main.runtime.battlefield
+	var parts: Array = [field.owners, field.owner_counts, int(field.neutral_count)]
+	for faction in range(4):
+		var turret = _main.runtime.turrets.get(faction)
+		if turret != null and is_instance_valid(turret):
+			parts.append([
+				int(turret.health), bool(turret.is_destroyed), float(turret.rotation),
+				float(turret.sweep_phase), int(turret.burst_remaining), int(turret.burst_total),
+			])
+		var chamber = _main.runtime.chambers.get(faction)
+		if chamber != null and is_instance_valid(chamber):
+			parts.append([chamber.balls.size(), bool(chamber.is_locked), int(chamber.locked_remaining)])
+	for bullet in _main.runtime.bullet_pool.get_active_bullets():
+		if bullet == null or not is_instance_valid(bullet) or not bool(bullet.is_active):
+			continue
+		parts.append([
+			int(bullet.spawn_serial), bullet.global_position, bullet.direction, float(bullet.age),
+			int(bullet.last_cell.x), int(bullet.last_cell.y),
+		])
+	return hash(parts)
+
+
+func _update_gravity(tick: int) -> void:
+	if not _gravity or _main == null:
+		return
+	var field = _main.runtime.gravity_field
+	if field == null:
+		return
+	if tick == 21600:
+		_gravity_recycled_start = int(_main.runtime.bullet_pool.recycled_bullets_total)
+		_gravity_expired_start = int(_main.runtime.bullet_pool.expired_bullets_total)
+	if tick >= 24300 and not _gravity_end_captured:
+		_gravity_end_captured = true
+		_gravity_recycled_end = int(_main.runtime.bullet_pool.recycled_bullets_total)
+		_gravity_expired_end = int(_main.runtime.bullet_pool.expired_bullets_total)
+	if not bool(field.active):
+		return
+	_gravity_peak = maxi(_gravity_peak, _main.runtime.bullet_pool.get_active_count())
+	var outer: float = float(field.outer_radius)
+	var center: Vector2 = field.center
+	for bullet in _main.runtime.bullet_pool.get_active_bullets():
+		if bullet == null or not is_instance_valid(bullet) or not bool(bullet.is_active):
+			continue
+		var serial: int = int(bullet.spawn_serial)
+		var local: Vector2 = _main.runtime.battlefield.to_local(bullet.global_position)
+		if local.distance_to(center) < outer:
+			_gravity_entered[serial] = true
+			_gravity_in_field_time[serial] = float(_gravity_in_field_time.get(serial, 0.0)) + 1.0 / 60.0
+		var direction: Vector2 = bullet.direction
+		if _gravity_last_dir.has(serial):
+			var last: Vector2 = _gravity_last_dir[serial]
+			var turned: float = absf(last.angle_to(direction))
+			if turned > 0.0001:
+				_gravity_deflected[serial] = true
+				_gravity_total_turn += turned
+		_gravity_last_dir[serial] = direction
+
+
+func _mean(values: Dictionary) -> float:
+	if values.is_empty():
+		return 0.0
+	var total: float = 0.0
+	for value in values.values():
+		total += float(value)
+	return total / float(values.size())
 
 
 func _instant_loss() -> Dictionary:
@@ -674,6 +764,9 @@ func _finish() -> void:
 		totals["goal_seconds"] = _goal_seconds[faction].duplicate()
 		totals["gates"] = _gate_counts[faction].duplicate()
 		factions[str(faction)] = totals
+	var total_shots: int = 0
+	for faction in range(4):
+		total_shots += int((factions[str(faction)] as Dictionary).get("final_shots", 0))
 	var result: Dictionary = {
 		"config": {
 			"label": _label,
@@ -712,6 +805,18 @@ func _finish() -> void:
 			"reclaim": _reclaim_by_faction.duplicate(),
 			"samples": _collapse_samples,
 		} if _collapse else {},
+		"gravity": {
+			"enabled": _gravity,
+			"total_shots": total_shots,
+			"entered": _gravity_entered.size(),
+			"deflected": _gravity_deflected.size(),
+			"total_turn": _gravity_total_turn,
+			"mean_in_field_time": _mean(_gravity_in_field_time),
+			"peak_active": _gravity_peak,
+			"recycled": _gravity_recycled_end - _gravity_recycled_start,
+			"expired": _gravity_expired_end - _gravity_expired_start,
+			"pre_event_hashes": _pre_event_hashes,
+		} if _gravity else {},
 		"build_frame": _build_frame,
 		"perf": {
 			"iteration": _summary(_frame_us),
