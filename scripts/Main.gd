@@ -4054,6 +4054,10 @@ func _apply_saved_state(restore_input) -> bool:
 		return false
 	if not _restore_central_collapse(central_block, int(restore_data.get("match_tick", -1))):
 		return false
+	if runtime.formal_mode \
+		and str(runtime.formal_config.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD)) == FormalMatchConfigScript.RULE_DYNAMIC \
+		and runtime.central_collapse == null:
+		return false
 	if not _restore_gravity_lens(gravity_block, int(restore_data.get("match_tick", -1))):
 		return false
 	if not _restore_war_review(restore_data.get("war_review", null), int(restore_data.get("match_tick", -1))):
