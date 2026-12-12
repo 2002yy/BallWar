@@ -188,6 +188,14 @@ func _pending_simulation_state() -> Dictionary:
 
 
 # 从模拟字段重建完整展示 payload；存档不依赖 Color 等美术实现。
+func cancel_pending_event() -> void:
+	# A match can end while the roulette is still presenting. Clear both the
+	# presentation flag and the pending payload so the end-state save is valid.
+	is_presenting_event = false
+	_pending_payload.clear()
+	_presentation_time_left = 0.0
+
+
 func _rebuild_pending_payload(saved: Dictionary) -> Dictionary:
 	var faction_id: int = int(saved.get("faction_id", -1))
 	var final_effect: String = str(saved.get("final_effect", ""))

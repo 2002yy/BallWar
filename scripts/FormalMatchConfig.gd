@@ -20,6 +20,14 @@ const DEFAULT_GRID: int = 40
 const ALLOWED_GRIDS: Array[int] = [20, 30, 40, 50, 60]
 const DEFAULT_PROFILE: int = 2
 
+const RULE_STANDARD: String = "standard"
+const RULE_DYNAMIC: String = "dynamic"
+const RULE_PRESETS: Array[String] = [RULE_STANDARD, RULE_DYNAMIC]
+const EVENT_CENTRAL_COLLAPSE: String = "central_collapse"
+const EVENT_VERSION_CENTRAL: int = 1
+const CENTRAL_PREVIEW_TICK: int = 21000
+const CENTRAL_APPLY_TICK: int = 21600
+
 static func make(
 	play_mode: String,
 	human_faction: int,
@@ -35,7 +43,13 @@ static func make(
 	overwrite_confirmed: bool = false,
 	map_id: String = MapRules.DEFAULT_MAP,
 	map_version: int = MapRules.DEFAULT_VERSION,
-	territory_rule: String = MapRules.TERRITORY_CLASSIC
+	territory_rule: String = MapRules.TERRITORY_CLASSIC,
+	rule_preset: String = RULE_STANDARD,
+	event_id: String = "",
+	event_version: int = EVENT_VERSION_CENTRAL,
+	event_preview_tick: int = CENTRAL_PREVIEW_TICK,
+	event_apply_tick: int = CENTRAL_APPLY_TICK,
+	event_width: int = 0
 ) -> Dictionary:
 	return {
 		"play_mode": play_mode,
@@ -51,6 +65,12 @@ static func make(
 		"map_id": str(map_id),
 		"map_version": int(map_version),
 		"territory_rule": str(territory_rule),
+		"rule_preset": str(rule_preset),
+		"event_id": str(event_id),
+		"event_version": int(event_version),
+		"event_preview_tick": int(event_preview_tick),
+		"event_apply_tick": int(event_apply_tick),
+		"event_width": int(event_width),
 		"save_slot": int(save_slot),
 		"overwrite_confirmed": bool(overwrite_confirmed),
 	}
@@ -167,6 +187,41 @@ static func validate(config) -> Dictionary:
 	var territory_rule: String = str(territory_raw)
 	if not MapRules.territory_rule_known(territory_rule):
 		return {"ok": false, "error": "formal territory rule", "config": {}}
+	var rule_raw = config.get("rule_preset", RULE_STANDARD)
+	if not rule_raw is String:
+		return {"ok": false, "error": "formal rule preset type", "config": {}}
+	var rule_preset: String = str(rule_raw)
+	if not RULE_PRESETS.has(rule_preset):
+		return {"ok": false, "error": "formal rule preset", "config": {}}
+	var event_raw = config.get("event_id", "")
+	if not event_raw is String:
+		return {"ok": false, "error": "formal event id type", "config": {}}
+	var event_id: String = str(event_raw)
+	var event_version_raw = config.get("event_version", EVENT_VERSION_CENTRAL)
+	var preview_raw = config.get("event_preview_tick", CENTRAL_PREVIEW_TICK)
+	var apply_raw = config.get("event_apply_tick", CENTRAL_APPLY_TICK)
+	var width_raw = config.get("event_width", 0)
+	if not event_version_raw is int or not preview_raw is int or not apply_raw is int or not width_raw is int:
+		return {"ok": false, "error": "formal event config types", "config": {}}
+	var event_version: int = int(event_version_raw)
+	var preview_tick: int = int(preview_raw)
+	var apply_tick: int = int(apply_raw)
+	var event_width: int = int(width_raw)
+	if rule_preset == RULE_STANDARD:
+		if event_id != "":
+			return {"ok": false, "error": "standard war cannot select an event", "config": {}}
+	else:
+		# G5-E4-A: the first dynamic preset is classic plains + central collapse.
+		if map_id != MapRules.CLASSIC_PLAINS:
+			return {"ok": false, "error": "dynamic war is only verified on classic plains", "config": {}}
+		if territory_rule != MapRules.TERRITORY_NEUTRAL_EXPERIMENT:
+			return {"ok": false, "error": "dynamic war needs the neutral territory rule", "config": {}}
+		if event_id != EVENT_CENTRAL_COLLAPSE or event_version != EVENT_VERSION_CENTRAL:
+			return {"ok": false, "error": "dynamic war event identity", "config": {}}
+		if preview_tick < 0 or apply_tick <= preview_tick:
+			return {"ok": false, "error": "dynamic war event window", "config": {}}
+		if event_width != 0 and event_width != 6:
+			return {"ok": false, "error": "dynamic war event width", "config": {}}
 	var slot_raw = config.get("save_slot", 1)
 	if not slot_raw is int:
 		return {"ok": false, "error": "formal save slot type", "config": {}}
@@ -182,7 +237,8 @@ static func validate(config) -> Dictionary:
 		"config": make(
 			play_mode, human_faction, controllers, personalities, int(seed_value), grid_size,
 			win_condition, minutes, observed_faction, profile, slot, bool(overwrite),
-			map_id, map_version, territory_rule
+			map_id, map_version, territory_rule, rule_preset, event_id, event_version,
+			preview_tick, apply_tick, event_width
 		),
 	}
 
@@ -198,6 +254,12 @@ static func play_mode_label(play_mode: String) -> String:
 		PLAY_CLASSIC:
 			return "经典战争"
 	return "未知"
+
+
+static func rule_label(rule_preset: String) -> String:
+	if rule_preset == RULE_DYNAMIC:
+		return "动态战争"
+	return "标准战争"
 
 
 static func faction_name(faction_id: int) -> String:

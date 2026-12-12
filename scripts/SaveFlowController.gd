@@ -569,6 +569,7 @@ static func _write_json_atomically(save_path: String, data: Dictionary) -> Dicti
 			"ok": false,
 			"error_message": "\u4e34\u65f6\u5b58\u6863\u9a8c\u8bc1\u5931\u8d25",
 			"temp_path": temp_path,
+			"verify_error": str(verify_result.get("error_message", "")),
 		}
 
 	if had_existing and not _copy_file(save_path, backup_path):
