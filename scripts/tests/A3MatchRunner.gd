@@ -14,6 +14,7 @@ extends SceneTree
 # personality visits every position across the four paired configurations.
 
 const MainScene = preload("res://scripts/Main.gd")
+const CentralCollapseEventScript = preload("res://scripts/CentralCollapseEvent.gd")
 const GRID_SIZE: int = 40
 const SLOT_STRATEGIES: Array[String] = ["P", "R1", "R2", "D"]
 const SLOT_PERSONALITIES: Array[int] = [0, 1, 2, 3]
@@ -34,6 +35,18 @@ var _seconds: int = 900
 var _speed: int = 5
 var _label: String = "a3"
 var _shot_dir: String = ""
+var _neutral: bool = false
+var _collapse: bool = false
+var _collapse_preview: int = 21000
+var _collapse_apply: int = 21600
+var _collapse_before: Dictionary = {}
+var _collapse_after: Dictionary = {}
+var _collapse_applied_tick: int = -1
+var _collapse_changed: int = -1
+var _collapse_cells: Dictionary = {}
+var _collapse_owner: Dictionary = {}
+var _reclaim_by_faction: Array[int] = [0, 0, 0, 0]
+var _collapse_samples: Array = []
 var _faction_for_slot: Array = []
 var _slot_for_faction: Array = [-1, -1, -1, -1]
 
@@ -81,6 +94,10 @@ func _run() -> void:
 	_speed = clampi(_env_int("A3_SPEED", 5), 1, 20)
 	_label = _env_string("A3_LABEL", "a3")
 	_shot_dir = _env_string("A3_SHOT_DIR", "")
+	_neutral = _env_int("A3_NEUTRAL", 0) == 1
+	_collapse = _env_int("A3_CENTRAL_COLLAPSE", 0) == 1
+	_collapse_preview = _env_int("A3_COLLAPSE_PREVIEW", 21000)
+	_collapse_apply = _env_int("A3_COLLAPSE_APPLY", 21600)
 	if _shot_dir != "":
 		DirAccess.make_dir_recursive_absolute(_shot_dir)
 	_build_slot_map()
@@ -115,6 +132,14 @@ func _run() -> void:
 		return
 	_init_totals()
 	_apply_speed()
+	if _neutral:
+		_main.runtime.territory_rule = MapRules.TERRITORY_NEUTRAL_EXPERIMENT
+		_main.runtime.map_allows_neutral = true
+	if _collapse:
+		if not _neutral or not _main.enable_central_collapse_event(_collapse_preview, _collapse_apply):
+			printerr("[A3] central collapse enable failed")
+			quit(2)
+			return
 	for faction in range(4):
 		var chamber = _main.runtime.chambers.get(faction)
 		if chamber != null and is_instance_valid(chamber):
@@ -136,10 +161,13 @@ func _run() -> void:
 		_physics_us.append(int(Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000000.0))
 		_process_us.append(int(Performance.get_monitor(Performance.TIME_PROCESS) * 1000000.0))
 		var tick: int = int(_main.match_tick)
+		_update_collapse(tick)
 		if tick > 0 and tick % 60 == 0 and int(tick / 60) != _last_sample_second:
 			if _mode == "fixed":
 				_run_fixed(tick)
 			_capture_second(int(tick / 60))
+			if _collapse and _collapse_applied_tick >= 0 and (int(tick / 60) % 30 == 0 or int(tick / 60) in [359, 360, 390, 420, 480]):
+				_capture_collapse_sample(int(tick / 60))
 		_capture_round()
 		_capture_costs()
 		await _maybe_capture_milestones()
@@ -343,6 +371,93 @@ func _capture_second(second: int) -> void:
 			"balls": int(data.get("control_balls", 0)),
 			"aux": int(data.get("aux_id", 0)),
 		})
+
+
+func _instant_loss() -> Dictionary:
+	var out: Dictionary = {}
+	for faction in range(4):
+		out[str(faction)] = int(_collapse_before.get(faction, 0)) - int(_collapse_after.get(faction, 0))
+	return out
+
+
+func _update_collapse(tick: int) -> void:
+	if not _collapse or _main == null:
+		return
+	var field = _main.runtime.central_collapse
+	if field == null:
+		return
+	if _collapse_before.is_empty() and tick >= _collapse_apply - 1:
+		_collapse_before = _main.runtime.battlefield.count_cells_by_team().duplicate()
+	if _collapse_after.is_empty() and bool(field.is_triggered()):
+		_collapse_after = _main.runtime.battlefield.count_cells_by_team().duplicate()
+		_collapse_applied_tick = int(field.applied_tick())
+		_collapse_changed = int(field.changed_cells())
+		for cell in CentralCollapseEventScript.cross_cells(
+			int(_main.runtime.battlefield.grid_size), int(field.width())
+		):
+			_collapse_cells[cell] = true
+			_collapse_owner[cell] = 4
+	if _collapse_applied_tick < 0:
+		return
+	for cell in _collapse_cells.keys():
+		var owner: int = int(_main.runtime.battlefield.owner_at(cell))
+		if int(_collapse_owner.get(cell, 4)) == 4 and owner >= 0 and owner <= 3:
+			_reclaim_by_faction[owner] += 1
+		_collapse_owner[cell] = owner
+
+
+func _capture_collapse_sample(second: int) -> void:
+	var counts: Dictionary = _main.runtime.battlefield.count_cells_by_team()
+	_collapse_samples.append({
+		"second": second,
+		"neutral": int(_main.runtime.battlefield.count_neutral_cells()),
+		"reclaim": _reclaim_by_faction.duplicate(),
+		"territory": counts.duplicate(),
+		"connected": _connected_cells_all(),
+	})
+
+
+func _connected_cells_all() -> Dictionary:
+	var out: Dictionary = {}
+	for faction in range(4):
+		out[str(faction)] = _connected_cells(faction)
+	return out
+
+
+func _connected_cells(faction: int) -> int:
+	var field = _main.runtime.battlefield
+	if field == null:
+		return 0
+	var primary = _main.runtime.turrets.get(faction)
+	var start := Vector2i(-1, -1)
+	if primary != null and is_instance_valid(primary):
+		start = field.world_to_cell(primary.global_position)
+	if start.x < 0 or field.owner_at(start) != faction:
+		start = Vector2i(-1, -1)
+		for x in range(field.grid_size):
+			for y in range(field.grid_size):
+				if int(field.owners[x][y]) == faction:
+					start = Vector2i(x, y)
+					break
+			if start.x >= 0:
+				break
+	if start.x < 0:
+		return 0
+	var seen: Dictionary = {start: true}
+	var stack: Array[Vector2i] = [start]
+	var count: int = 0
+	while not stack.is_empty():
+		var cell: Vector2i = stack.pop_back()
+		count += 1
+		for delta in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var next: Vector2i = cell + delta
+			if not field.is_inside(next) or seen.has(next):
+				continue
+			if int(field.owners[next.x][next.y]) != faction:
+				continue
+			seen[next] = true
+			stack.append(next)
+	return count
 
 
 func _capture_round() -> void:
@@ -581,6 +696,19 @@ func _finish() -> void:
 		"samples": _samples,
 		"events": _events,
 		"phase_event": _main.runtime.phase_event.export_state() if _main.runtime.phase_event != null else {},
+		"collapse": {
+			"enabled": _collapse,
+			"neutral": _neutral,
+			"preview": _collapse_preview,
+			"apply": _collapse_apply,
+			"applied_tick": _collapse_applied_tick,
+			"changed": _collapse_changed,
+			"before": _collapse_before,
+			"after": _collapse_after,
+			"instant_loss": _instant_loss(),
+			"reclaim": _reclaim_by_faction.duplicate(),
+			"samples": _collapse_samples,
+		} if _collapse else {},
 		"build_frame": _build_frame,
 		"perf": {
 			"iteration": _summary(_frame_us),

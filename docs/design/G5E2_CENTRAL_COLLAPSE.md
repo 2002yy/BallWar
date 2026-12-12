@@ -88,3 +88,14 @@ owner 网格仍由现有 `owners` 字段保存。恢复时：
 - 动态宽度或按阵营调整形状；
 - 事件组合（设施/堡垒/工业化/引力）；
 - LLM 决策或 AI 权重重训。
+
+## 7. 工程收口（2026-12-12）
+
+- 一次性：重复调用启用入口返回 false；已存在事件不被替换。
+- 合法零格变化：目标已全部中立时 `changed=0` 且 `triggered=true`，该状态允许存档。
+- 事务失败：非法 owner 或返回格数不符时置 `failed=true`，不写 `triggered`，不再重试；`failed` 状态禁止存档。
+- `SaveGameCodec` 与 `CentralCollapseEvent.import_state` 共用 `validate_state()`，统一宽度、面积、`excluded_cells=0`、announced/triggered/applied_tick 与存档 tick 的关系。
+- 时间契约：存档 tick 超过预告 tick 时必须已 announced；triggered 必须 announced 且 `applied_tick ∈ [apply_tick, save_tick]`；未触发时 `applied_tick=-1`、`changed=0` 且存档 tick 不得超过 apply。
+- 暂停、单步、恢复屏障：事件只在非暂停、非游戏结束、非恢复屏障的物理步触发；单步只推进一个 tick。
+- 与工业化互斥：任一方启用后另一方返回 false。
+- 宽度注释与测试一致：60 格地图对应 10 格，不是 8 格。
