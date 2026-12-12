@@ -273,10 +273,14 @@ func _test_pure_validation(t: TestAssert) -> void:
 
 func _test_tick_authority(t: TestAssert) -> void:
 	await _start(t, 20)
+	# Sample on the physics boundary: a render frame is not one simulation step,
+	# so comparing tick deltas across process frames is phase-sensitive. Both the
+	# baseline and the endpoint are read right after a physics step begins.
+	await physics_frame
 	var tick_a: int = _main.match_tick
 	var frames_a: int = Engine.get_physics_frames()
 	for i in range(20):
-		await process_frame
+		await physics_frame
 	var tick_b: int = _main.match_tick
 	var frames_b: int = Engine.get_physics_frames()
 	t.eq(tick_b - tick_a, frames_b - frames_a, "G5A1 tick advances once per simulation step")
@@ -306,10 +310,11 @@ func _test_tick_authority(t: TestAssert) -> void:
 	# Speed changes the wall-clock rate, not the tick per step.
 	var clock := MatchClock.new(self)
 	clock.set_speed(5)
+	await physics_frame
 	var fast_tick: int = _main.match_tick
 	var fast_frames: int = Engine.get_physics_frames()
 	for i in range(20):
-		await process_frame
+		await physics_frame
 	t.eq(_main.match_tick - fast_tick, Engine.get_physics_frames() - fast_frames, "G5A1 5x speed keeps one tick per step")
 	clock.set_speed(1)
 	await _flush(2)

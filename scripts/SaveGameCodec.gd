@@ -16,6 +16,7 @@ const FLOAT_MARKER_KEY: String = "__f64"
 const INT_MARKER_KEY: String = "__i64"
 const INTEGRITY_STATUS_MISSING: String = "missing"
 const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
+const FortressLayoutsScript = preload("res://scripts/FortressLayouts.gd")
 const GlobalPhaseEventScript = preload("res://scripts/GlobalPhaseEvent.gd")
 const INTEGRITY_STATUS_VALID: String = "valid"
 const INTEGRITY_STATUS_MISMATCH: String = "mismatch"
@@ -770,12 +771,36 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				float(origin[0]) * float(cell_size), float(origin[1]) * float(cell_size),
 				float(size[0]) * float(cell_size), float(size[1]) * float(cell_size)
 			))
+		# A formal fortress map owns its wall layout. The save may carry wall
+		# health, but not a different layout, a breakable wall or a re-shaped
+		# rectangle. Legacy fortress experiments keep the permissive rules.
+		var formal_layout: String = ""
+		if construction_mode:
+			formal_layout = MapRules.fortress_layout(_save_map_id(clean))
+		if not formal_layout.is_empty():
+			var canonical: Array = FortressLayoutsScript.specs(formal_layout, grid_size)
+			if canonical.size() != specs.size():
+				return {"ok": false, "error": "formal fortress layout mismatch"}
+			for index in range(canonical.size()):
+				var expected: Dictionary = canonical[index]
+				var actual = specs[index]
+				var actual_origin = actual.get("origin", [])
+				var actual_size = actual.get("size", [])
+				var expected_origin: Vector2i = expected["origin"]
+				var expected_size: Vector2i = expected["size"]
+				if int(actual_origin[0]) != expected_origin.x or int(actual_origin[1]) != expected_origin.y \
+					or int(actual_size[0]) != expected_size.x or int(actual_size[1]) != expected_size.y:
+					return {"ok": false, "error": "formal fortress wall position"}
+				if bool(actual.get("breakable", true)):
+					return {"ok": false, "error": "formal fortress wall must be permanent"}
 		for index in range(health.size()):
 			var hp = health[index]
 			if not hp is int or hp < 0 or hp > FortressTerrain.WALL_HEALTH:
 				return {"ok": false, "error": "fortress wall hp"}
 			if not bool(specs[index].get("breakable", false)) and int(hp) != FortressTerrain.WALL_HEALTH:
 				return {"ok": false, "error": "permanent wall hp"}
+			if not formal_layout.is_empty() and int(hp) != FortressTerrain.WALL_HEALTH:
+				return {"ok": false, "error": "formal fortress wall hp"}
 
 	for entry in entity_positions:
 		var position: Vector2 = entry[0]
