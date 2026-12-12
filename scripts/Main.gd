@@ -1718,11 +1718,19 @@ func _construction_site_issue(faction_id: int, cell: Vector2i) -> String:
 		return "战场外"
 	if int(field.owners[cell.x][cell.y]) != faction_id:
 		return "非己方领土"
-	if field.fortress != null:
-		return "模式冲突"
 	var local_position := _construction_local_position(cell)
 	var map_size: float = float(field.grid_size * field.cell_size)
 	var radius: float = GameConfig.TURRET_RADIUS
+	if field.fortress != null:
+		if not field.fortress.has_turret_clearance(local_position, radius):
+			return "墙体冲突"
+		var map_center_wall := Vector2.ONE * map_size * 0.5
+		var aim_wall: float = (map_center_wall - local_position).angle()
+		var muzzle_distance_wall: float = radius + 17.0
+		for angle in [aim_wall - deg_to_rad(50.0), aim_wall + deg_to_rad(50.0)]:
+			var spawn: Vector2 = local_position + Vector2.RIGHT.rotated(angle) * muzzle_distance_wall
+			if not field.fortress.has_turret_clearance(spawn, radius):
+				return "炮口墙体冲突"
 	if local_position.x - radius < 0.0 or local_position.y - radius < 0.0 \
 		or local_position.x + radius > map_size or local_position.y + radius > map_size:
 		return "炮体越界"
@@ -1950,10 +1958,6 @@ func _lucky_blast_candidates(faction_id: int) -> Array:
 	var started: int = Time.get_ticks_usec()
 	var out: Array = []
 	if runtime.battlefield == null:
-		last_blast_query_us = Time.get_ticks_usec() - started
-		return out
-	# G4-B does not combine with walls or facilities.
-	if runtime.battlefield.fortress != null:
 		last_blast_query_us = Time.get_ticks_usec() - started
 		return out
 	var field = runtime.battlefield
@@ -2639,6 +2643,32 @@ func _formal_banner_subtitle(config: Dictionary) -> String:
 
 
 func _setup_formal_map_entities(config: Dictionary) -> bool:
+	if not runtime.map_fortress_layout.is_empty():
+		var field = runtime.battlefield
+		if field == null or not is_instance_valid(field):
+			return false
+		var specs: Array = FortressLayoutsScript.specs(runtime.map_fortress_layout, field.grid_size)
+		if specs.is_empty():
+			return false
+		var permanent_specs: Array = []
+		for raw in specs:
+			if not raw is Dictionary:
+				return false
+			var spec: Dictionary = (raw as Dictionary).duplicate(true)
+			spec["breakable"] = false
+			permanent_specs.append(spec)
+		var terrain := FortressTerrain.new(field.grid_size, field.cell_size, false, [], permanent_specs)
+		if not terrain.is_valid_layout():
+			return false
+		for turret in runtime.combat_turrets.values():
+			if turret == null or not is_instance_valid(turret):
+				continue
+			if not terrain.has_turret_clearance(field.to_local(turret.global_position), GameConfig.TURRET_RADIUS):
+				return false
+		if not field.attach_fortress(terrain):
+			return false
+		runtime.fortress_lab = true
+		return true
 	if not runtime.map_has_facilities:
 		return true
 	var layout: String = runtime.map_facility_layout.to_lower()
@@ -2979,6 +3009,7 @@ func _apply_map_identity(config: Dictionary) -> bool:
 	runtime.map_allows_neutral = MapRules.territory_allows_neutral(territory_raw)
 	runtime.map_facility_layout = MapRules.facility_layout(map_id)
 	runtime.map_has_facilities = not runtime.map_facility_layout.is_empty()
+	runtime.map_fortress_layout = MapRules.fortress_layout(map_id)
 	# C3: the facility map reserves IDs 5/6 for neutral facilities and lets
 	# auxiliary builds use 7-10. Classic keeps the historical 5-8 range.
 	if runtime.development != null and runtime.development.construction != null:
@@ -3153,7 +3184,8 @@ func _restore_extra_entities(data: Dictionary) -> bool:
 	var construction_mode: bool = mode == "construction"
 	var development_mode: bool = construction_mode and economy_mode == "development"
 	var wants_multi: bool = mode in ["multi_turret", "fortress_multi", "facility_multi", "construction"]
-	var wants_fortress: bool = mode in ["fortress", "fortress_multi"]
+	var wants_fortress: bool = mode in ["fortress", "fortress_multi"] \
+		or (construction_mode and MapRules.fortress_layout(str(data.get("map_id", MapRules.DEFAULT_MAP))) != "")
 	if data.has("development_state") and not development_mode:
 		return false
 	if development_mode and data.has("construction_state"):

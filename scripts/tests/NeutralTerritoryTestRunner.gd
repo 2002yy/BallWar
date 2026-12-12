@@ -1,4 +1,4 @@
-extends SceneTree
+﻿extends SceneTree
 
 # G5-C1/C2: map identity seam and real neutral territory (owner=4).
 
@@ -37,7 +37,7 @@ func _test_map_identity(t: TestAssert) -> void:
 	t.that(not MapRules.territory_allows_neutral(MapRules.TERRITORY_CLASSIC), "C1 classic territory rule rejects gray cells")
 	t.that(MapRules.is_formal_available(MapRules.CLASSIC_PLAINS), "C1 classic map is formal-available")
 	t.that(MapRules.is_formal_available(MapRules.BORDER_FACILITY), "C3 facility map is formal-available")
-	t.that(not MapRules.is_formal_available(MapRules.BORDER_FORTRESS), "C4 fortress map is not formal-available yet")
+	t.that(MapRules.is_formal_available(MapRules.BORDER_FORTRESS), "C4 fortress map is formal-available")
 
 	var default_cfg := FormalMatchConfigScript.make("command", 0, [1, 2, 2, 2], [0, 1, 2, 3], 20001, 20, "elimination", 15, 0, 2, 5, true)
 	var default_check: Dictionary = FormalMatchConfigScript.validate(default_cfg)
@@ -173,9 +173,6 @@ func _test_match_neutral_and_save(t: TestAssert) -> void:
 		"command", 0, [1, 2, 2, 2], [0, 1, 2, 3], 20001, 20,
 		"elimination", 15, 0, 2, 5, true, MapRules.BORDER_FACILITY, 1, MapRules.TERRITORY_NEUTRAL_EXPERIMENT
 	)
-	var fortress_cfg: Dictionary = config.duplicate(true)
-	fortress_cfg["map_id"] = MapRules.BORDER_FORTRESS
-	t.that(not _main.start_formal_match(fortress_cfg), "C4 incomplete fortress map is rejected at formal entry")
 	t.that(_main.start_formal_match(config), "C3 formal border facility match starts")
 	await create_timer(0.3).timeout
 	var field = _main.runtime.battlefield
@@ -242,3 +239,4 @@ func _dispose_async() -> void:
 			_main.get_parent().remove_child(_main)
 		_main.free()
 		_main = null
+

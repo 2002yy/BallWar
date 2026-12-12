@@ -178,6 +178,7 @@ DEFAULT_RUNNERS=(
 	GlobalPhaseEventTestRunner
 	NeutralTerritoryTestRunner
 	BorderFacilityTestRunner
+	BorderFortressTestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner

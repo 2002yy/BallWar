@@ -445,7 +445,8 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 	var development_mode: bool = construction_mode and str(clean.get("economy_mode", "")) == "development"
 	var facility_map: bool = construction_mode and MapRules.facility_layout(_save_map_id(clean)) != ""
 	var wants_multi: bool = mode in ["multi_turret", "fortress_multi", "facility_multi", "construction"]
-	var wants_fortress: bool = mode in ["fortress", "fortress_multi"]
+	var wants_fortress: bool = mode in ["fortress", "fortress_multi"] \
+		or (construction_mode and MapRules.fortress_layout(_save_map_id(clean)) != "")
 	var has_fortress: bool = clean.has("fortress")
 	if wants_fortress != has_fortress:
 		return {"ok": false, "error": "entity mode/fortress mismatch"}
