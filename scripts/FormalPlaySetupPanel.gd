@@ -7,11 +7,16 @@ class_name FormalPlaySetupPanel
 
 const ACCENT := Color(0.46, 0.78, 0.96)
 const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
+const MapPreviewScript = preload("res://scripts/MapPreview.gd")
 
 var _main = null
 var _mode_option: OptionButton
 var _faction_option: OptionButton
 var _grid_option: OptionButton
+var _map_option: OptionButton
+var _map_preview = null
+var _map_rules_label: Label
+var _map_ids: Array[String] = []
 var _win_option: OptionButton
 var _minutes_spin: SpinBox
 var _minutes_row: HBoxContainer
@@ -32,6 +37,24 @@ func setup(main) -> void:
 	layer = 120
 	_build()
 	_refresh_visibility()
+	_refresh_map_preview()
+
+
+func _on_map_selected(index: int) -> void:
+	if index < 0 or index >= _map_ids.size():
+		return
+	_refresh_map_preview()
+
+
+func _refresh_map_preview() -> void:
+	if _map_option == null or _grid_option == null:
+		return
+	var map_id: String = _map_ids[_map_option.selected] if not _map_ids.is_empty() else MapRules.CLASSIC_PLAINS
+	var grid: int = _grid_option.get_selected_id()
+	if _map_preview != null:
+		_map_preview.set_map(map_id, grid)
+	if _map_rules_label != null:
+		_map_rules_label.text = "%s\n%s" % [MapRules.display_name(map_id), MapRules.rules_summary(map_id)]
 
 
 func _build() -> void:
@@ -104,11 +127,30 @@ func _build() -> void:
 
 	var map_row := HBoxContainer.new()
 	map_row.add_child(_label("战场"))
-	var map_label := Label.new()
-	map_label.text = "经典平原"
-	map_label.add_theme_color_override("font_color", Color(0.80, 0.90, 0.96))
-	map_row.add_child(map_label)
+	_map_option = OptionButton.new()
+	_map_ids = MapRules.formal_map_ids()
+	for index in range(_map_ids.size()):
+		_map_option.add_item(MapRules.display_name(_map_ids[index]), index)
+	_map_option.select(0)
+	_map_option.item_selected.connect(_on_map_selected)
+	map_row.add_child(_map_option)
 	box.add_child(map_row)
+
+	var preview_row := HBoxContainer.new()
+	preview_row.add_theme_constant_override("separation", 10)
+	_map_preview = MapPreviewScript.new()
+	_map_preview.custom_minimum_size = Vector2(190, 190)
+	preview_row.add_child(_map_preview)
+	var rules_box := VBoxContainer.new()
+	rules_box.custom_minimum_size = Vector2(210, 0)
+	rules_box.add_theme_constant_override("separation", 4)
+	_map_rules_label = Label.new()
+	_map_rules_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_map_rules_label.add_theme_font_size_override("font_size", 12)
+	_map_rules_label.add_theme_color_override("font_color", Color(0.72, 0.86, 0.94))
+	rules_box.add_child(_map_rules_label)
+	preview_row.add_child(rules_box)
+	box.add_child(preview_row)
 
 	var grid_row := HBoxContainer.new()
 	grid_row.add_child(_label("地图尺寸"))
@@ -116,6 +158,7 @@ func _build() -> void:
 	for grid in FormalMatchConfigScript.ALLOWED_GRIDS:
 		_grid_option.add_item("%d×%d" % [grid, grid], grid)
 	_grid_option.select(2)
+	_grid_option.item_selected.connect(func(_index): _refresh_map_preview())
 	grid_row.add_child(_grid_option)
 	box.add_child(grid_row)
 
@@ -274,6 +317,7 @@ func _on_start() -> void:
 		_status.text = "种子必须是整数"
 		return
 	var slot: int = _slot_option.get_selected_id()
+	var map_id: String = _map_ids[_map_option.selected] if not _map_ids.is_empty() else MapRules.CLASSIC_PLAINS
 	var config := FormalMatchConfigScript.make(
 		mode,
 		human_faction,
@@ -286,7 +330,10 @@ func _on_start() -> void:
 		observed,
 		int(FactionAIState.PROFILE_VERSION),
 		slot,
-		_overwrite_confirmed
+		_overwrite_confirmed,
+		map_id,
+		MapRules.DEFAULT_VERSION,
+		MapRules.TERRITORY_CLASSIC
 	)
 	if _main._has_save_file(slot) and not _overwrite_confirmed:
 		_pending_config = config

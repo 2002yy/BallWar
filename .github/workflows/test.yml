@@ -90,6 +90,7 @@ jobs:
               NeutralTerritoryTestRunner.gd
               BorderFacilityTestRunner.gd
               BorderFortressTestRunner.gd
+              MapSelectionTestRunner.gd
               IntegrationTestRunner.gd
               LayoutSanityTestRunner.gd
               SettingsAndResultTestRunner.gd

@@ -212,6 +212,25 @@ static func facility_layout(map_id: String) -> String:
 	return str(definition(map_id).get("facility_layout", ""))
 
 
+# C5: the only maps the normal setup UI may offer. Experimental maps and future
+# drafts stay out until their own acceptance closes.
+static func formal_map_ids() -> Array[String]:
+	var out: Array[String] = []
+	for map_id in [CLASSIC_PLAINS, BORDER_FACILITY, BORDER_FORTRESS]:
+		if is_formal_available(map_id):
+			out.append(map_id)
+	return out
+
+
+static func rules_summary(map_id: String) -> String:
+	match map_id:
+		BORDER_FACILITY:
+			return "4 主炮 + 2 中立设施（LR）+ 每方 1 座辅助塔；容量 10"
+		BORDER_FORTRESS:
+			return "4 主炮 + B1 永久反射墙 + 每方 1 座辅助塔；容量 8"
+		_:
+			return "4 主炮 + 每方 1 座辅助塔；无中立设施与墙体；容量 8"
+
 # Facility slots 5 and 6 are placed by the map layout, not by the save. Both
 # the codec and the restore path call this so a payload cannot move a facility
 # to a cell the map never offered.

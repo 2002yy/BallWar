@@ -1,0 +1,154 @@
+extends SceneTree
+
+# G5-C5: the normal setup entry offers only the accepted formal maps and keeps
+# the chosen map identity through creation and save.
+
+const TestAssert = preload("res://scripts/tests/TestAssert.gd")
+const MainScene = preload("res://scripts/Main.gd")
+const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
+const SaveGameCodec = preload("res://scripts/SaveGameCodec.gd")
+const SaveFlowController = preload("res://scripts/SaveFlowController.gd")
+
+var _main: Node2D = null
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	var t: TestAssert = TestAssert.new()
+	print("[MapSelectionTest] formal map list, setup panel, three map identities")
+	_test_map_rules(t)
+	await _start_main(t)
+	await _test_setup_panel(t)
+	await _test_classic(t)
+	await _test_facility(t)
+	await _test_fortress(t)
+	await _dispose_async()
+	t.report("MapSelectionTest")
+	quit(0 if t.failures.is_empty() else 1)
+
+
+func _test_map_rules(t: TestAssert) -> void:
+	var ids: Array[String] = MapRules.formal_map_ids()
+	t.eq(ids.size(), 3, "C5 exactly three formal maps")
+	t.that(ids.has(MapRules.CLASSIC_PLAINS), "C5 classic plains is formal")
+	t.that(ids.has(MapRules.BORDER_FACILITY), "C5 border facility is formal")
+	t.that(ids.has(MapRules.BORDER_FORTRESS), "C5 border fortress is formal")
+	for map_id in ids:
+		t.that(MapRules.is_formal_available(map_id), "C5 %s passes the formal gate" % map_id)
+		t.that(not MapRules.rules_summary(map_id).is_empty(), "C5 %s has a rules summary" % map_id)
+	t.that(str(MapRules.rules_summary(MapRules.BORDER_FACILITY)).contains("中立设施"), "C5 facility summary mentions neutral facilities")
+	t.that(str(MapRules.rules_summary(MapRules.BORDER_FORTRESS)).contains("B1"), "C5 fortress summary mentions B1")
+	t.that(not str(MapRules.rules_summary(MapRules.CLASSIC_PLAINS)).contains("2 中立设施"), "C5 classic summary has no neutral facilities")
+
+
+func _start_main(t: TestAssert) -> void:
+	GameConfig.reset_runtime_defaults()
+	_main = MainScene.new()
+	_main.name = "MapSelection"
+	_main.selected_grid_size = 20
+	_main.selected_palette_name = "经典"
+	_main.selected_quality_name = GameConfig.QUALITY_MEDIUM
+	_main.selected_game_mode_name = GameConfig.GAME_MODE_BASIC
+	_main.selected_save_slot = 5
+	get_root().add_child(_main)
+	await process_frame
+	t.that(_main != null, "C5 main is created")
+
+
+func _test_setup_panel(t: TestAssert) -> void:
+	_main._show_formal_setup()
+	await process_frame
+	var panel = _main._formal_setup_panel
+	t.that(panel != null and is_instance_valid(panel), "C5 setup panel opens")
+	if panel == null:
+		return
+	var option = panel._map_option
+	t.that(option != null, "C5 setup panel has a map selector")
+	t.eq(option.item_count, 3, "C5 setup panel lists three maps")
+	for index in range(3):
+		option.select(index)
+		panel._on_map_selected(index)
+		await process_frame
+		var map_id: String = MapRules.formal_map_ids()[index]
+		t.eq(str(panel._map_preview.map_id), map_id, "C5 preview follows selection %s" % map_id)
+		t.that(str(panel._map_rules_label.text).contains(MapRules.display_name(map_id)),
+			"C5 rules label names %s" % map_id)
+	_main._close_formal_setup()
+	await process_frame
+
+
+func _config(map_id: String) -> Dictionary:
+	return FormalMatchConfigScript.make(
+		"command", 0, [1, 2, 2, 2], [0, 1, 2, 3], 20001, 20,
+		"elimination", 15, 0, 2, 5, true,
+		map_id, MapRules.DEFAULT_VERSION, MapRules.TERRITORY_CLASSIC
+	)
+
+
+func _start_map(t: TestAssert, map_id: String) -> bool:
+	var started: bool = _main.start_formal_match(_config(map_id))
+	t.that(started, "C5 %s formal match starts" % map_id)
+	if not started:
+		return false
+	await create_timer(0.4).timeout
+	t.eq(_main.runtime.map_id, map_id, "C5 runtime keeps map %s" % map_id)
+	return true
+
+
+func _save_map(t: TestAssert, map_id: String) -> void:
+	_main.match_tick = maxi(int(_main.match_tick), 30)
+	_main.game_elapsed_time = maxf(float(_main.game_elapsed_time), 0.5)
+	_main.runtime.telemetry.tick = _main.match_tick
+	var saved: Dictionary = _main._save_game_progress()
+	t.that(bool(saved.get("ok", false)), "C5 %s save succeeds: %s" % [map_id, str(saved.get("error_message", ""))])
+	var read_result: Dictionary = SaveFlowController._read_save_dictionary(_main._get_save_path(5))
+	var payload: Dictionary = read_result.get("data", {}) if read_result is Dictionary else {}
+	t.eq(str(payload.get("map_id", "")), map_id, "C5 %s save carries the map id" % map_id)
+	var clean: Dictionary = SaveGameCodec.validate_save_data(payload)
+	t.that(not clean.has("_invalid_reason"), "C5 %s save validates: %s" % [map_id, str(clean.get("_invalid_reason", ""))])
+
+
+func _test_classic(t: TestAssert) -> void:
+	if not await _start_map(t, MapRules.CLASSIC_PLAINS):
+		return
+	t.eq(_main.runtime.combat_turrets.size(), 4, "C5 classic starts with four primaries")
+	t.that(_main.runtime.battlefield.fortress == null, "C5 classic has no wall layer")
+	t.that(not _main.runtime.map_has_facilities, "C5 classic has no facilities")
+	t.eq(_main.runtime.development.construction.max_auxiliary_id, 8, "C5 classic capacity is eight")
+	await _save_map(t, MapRules.CLASSIC_PLAINS)
+
+
+func _test_facility(t: TestAssert) -> void:
+	if not await _start_map(t, MapRules.BORDER_FACILITY):
+		return
+	t.eq(_main.runtime.combat_turrets.size(), 6, "C5 facility starts with six entities")
+	t.that(_main.runtime.map_has_facilities, "C5 facility map enables facilities")
+	t.that(_main.runtime.combat_turrets.has(5) and _main.runtime.combat_turrets.has(6), "C5 facility ids are 5 and 6")
+	t.eq(int(_main.runtime.combat_turrets[5].faction_id), -1, "C5 facility 5 starts neutral")
+	t.eq(_main.runtime.development.construction.max_auxiliary_id, 10, "C5 facility capacity is ten")
+	await _save_map(t, MapRules.BORDER_FACILITY)
+
+
+func _test_fortress(t: TestAssert) -> void:
+	if not await _start_map(t, MapRules.BORDER_FORTRESS):
+		return
+	t.eq(_main.runtime.combat_turrets.size(), 4, "C5 fortress starts with four primaries")
+	t.that(_main.runtime.battlefield.fortress != null, "C5 fortress attaches its wall layer")
+	t.eq(_main.runtime.battlefield.fortress.wall_count(), 4, "C5 B1 has four walls")
+	t.eq(_main.runtime.development.construction.max_auxiliary_id, 8, "C5 fortress capacity is eight")
+	await _save_map(t, MapRules.BORDER_FORTRESS)
+
+
+func _dispose_async() -> void:
+	if _main != null and is_instance_valid(_main):
+		var audio = _main.get("audio_manager")
+		if audio != null and is_instance_valid(audio) and audio.has_method("stop_all"):
+			audio.stop_all()
+		await create_timer(0.1).timeout
+		if _main.get_parent() != null:
+			_main.get_parent().remove_child(_main)
+		_main.free()
+		_main = null
