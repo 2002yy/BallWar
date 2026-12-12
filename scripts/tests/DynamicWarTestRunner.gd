@@ -30,6 +30,8 @@ func _run() -> void:
 	await _test_command_start(t)
 	await _test_short_match(t)
 	await _dispose_async(_main)
+	_main = null
+	await create_timer(0.2).timeout
 	t.report("DynamicWarTest")
 	quit(0 if t.failures.is_empty() else 1)
 
