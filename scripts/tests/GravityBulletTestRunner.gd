@@ -54,6 +54,11 @@ func _start(t: TestAssert) -> void:
 	)
 	t.that(_main.start_formal_match(config), "E3-B formal classic match starts")
 	await create_timer(0.3).timeout
+	t.that(not _main.enable_gravity_lens_event(PREVIEW_TICK, APPLY_TICK, END_TICK, 1.0, 0.80),
+		"E3-C entry rejects an outer ratio above the shared cap")
+	t.that(not _main.enable_gravity_lens_event(PREVIEW_TICK, APPLY_TICK, END_TICK, 1.0, 0.30, 5.0),
+		"E3-C entry rejects core cells above the shared cap")
+	t.that(_main.runtime.gravity_field == null, "E3-C rejected entries leave no field behind")
 	t.that(_main.enable_gravity_lens_event(PREVIEW_TICK, APPLY_TICK, END_TICK, 1.0), "E3-B lens enables")
 	t.that(await _wait_ticks(APPLY_TICK + 5), "E3-B match reached the active window")
 
@@ -85,6 +90,7 @@ func _resume_manual() -> void:
 
 func _test_off_field(t: TestAssert) -> void:
 	await _pause_manual()
+	_main.runtime.bullet_pool.set_gravity_diagnostics(true)
 	var field = _main.runtime.gravity_field
 	var start: Vector2 = _main.runtime.battlefield.to_global(field.center + Vector2(field.outer_radius * 1.2, 0.0))
 	var bullet = _spawn(start, Vector2.RIGHT)
@@ -95,11 +101,14 @@ func _test_off_field(t: TestAssert) -> void:
 	var before: Vector2 = bullet.direction
 	bullet.step_tick(DT)
 	t.that(bullet.direction.distance_to(before) <= 0.0001, "E3-B off-field direction is unchanged")
+	t.that(not bool(bullet.gravity_diag_entered) and absf(float(bullet.gravity_diag_turn_total)) <= 0.000001,
+		"E3-C diagnostics stay empty outside the field")
 	await _resume_manual()
 
 
 func _test_entry_bend_and_speed(t: TestAssert) -> void:
 	await _pause_manual()
+	_main.runtime.bullet_pool.set_gravity_diagnostics(true)
 	var field = _main.runtime.gravity_field
 	var start: Vector2 = _main.runtime.battlefield.to_global(field.center + Vector2(-field.outer_radius * 0.5, 0.0))
 	var bullet = _spawn(start, Vector2.UP)
@@ -113,6 +122,9 @@ func _test_entry_bend_and_speed(t: TestAssert) -> void:
 	var turned: float = absf(before_dir.angle_to(bullet.direction))
 	t.that(turned > 0.0001, "E3-B in-field bullet bends toward the centre")
 	t.that(turned <= field.turn_rate * DT + 0.0001, "E3-B single-step bend stays under the turn cap")
+	t.that(bool(bullet.gravity_diag_entered), "E3-C diagnostics mark the bullet as inside the field")
+	t.that(absf(float(bullet.gravity_diag_turn_total) - turned) <= 0.0001,
+		"E3-C diagnostics record the exact gravity turn, not a sampled difference")
 	var moved: float = (bullet.global_position - before_pos).length()
 	t.that(absf(moved - GameConfig.BULLET_SPEED * DT) <= 0.01, "E3-B speed stays constant")
 	await _resume_manual()

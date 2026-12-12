@@ -25,6 +25,7 @@ var tracked_turrets: Dictionary = {}
 var tracked_queue_by_entity: Dictionary = {}
 var tracked_queue_total: int = 0
 var gravity_field = null
+var gravity_diagnostics: bool = false
 var bullet_trail_segments: Dictionary = {}
 var trail_segments_total: int = 0
 var perf_elapsed: float = 0.0
@@ -113,6 +114,13 @@ func set_gravity_field(field) -> void:
 	for bullet in active_bullets:
 		if bullet != null and is_instance_valid(bullet):
 			bullet.gravity_field = field
+
+
+func set_gravity_diagnostics(enabled: bool) -> void:
+	gravity_diagnostics = enabled
+	for bullet in active_bullets:
+		if bullet != null and is_instance_valid(bullet):
+			bullet.gravity_diag_enabled = enabled
 
 
 func spawn_bullet(faction_id: int, pos: Vector2, dir: Vector2, battlefield, target_turrets: Dictionary = {}):
@@ -497,6 +505,7 @@ func _obtain_bullet_with_visual_profile():
 
 func _finalize_spawned_bullet(bullet, assign_new_serial: bool = true):
 	bullet.gravity_field = gravity_field
+	bullet.gravity_diag_enabled = gravity_diagnostics
 	var bullet_id: int = bullet.get_instance_id()
 	active_bullet_indices[bullet_id] = active_bullets.size()
 	active_bullets.append(bullet)

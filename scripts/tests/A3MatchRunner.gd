@@ -40,10 +40,23 @@ var _collapse: bool = false
 var _gravity: bool = false
 var _gravity_entered: Dictionary = {}
 var _gravity_deflected: Dictionary = {}
-var _gravity_last_dir: Dictionary = {}
+var _gravity_turn_by_serial: Dictionary = {}
 var _gravity_in_field_time: Dictionary = {}
+var _gravity_window_serials: Dictionary = {}
+var _gravity_window_start_serials: Dictionary = {}
+var _gravity_window_new_serials: Dictionary = {}
+var _gravity_window_start_captured: bool = false
 var _gravity_total_turn: float = 0.0
 var _gravity_peak: int = 0
+var _gravity_territory_start: Dictionary = {}
+var _gravity_territory_end: Dictionary = {}
+var _gravity_turret_health: Dictionary = {}
+var _gravity_turret_hits: int = 0
+var _gravity_turret_damage: int = 0
+var _gravity_outer_ratio: float = 0.30
+var _gravity_core_cells: float = 1.0
+var _gravity_turn_rate: float = 1.0
+var _gravity_falloff: float = 0.25
 var _gravity_recycled_start: int = 0
 var _gravity_recycled_end: int = 0
 var _gravity_expired_start: int = 0
@@ -112,6 +125,10 @@ func _run() -> void:
 	_neutral = _env_int("A3_NEUTRAL", 0) == 1
 	_collapse = _env_int("A3_CENTRAL_COLLAPSE", 0) == 1
 	_gravity = _env_int("A3_GRAVITY", 0) == 1
+	_gravity_outer_ratio = _env_float("A3_GRAVITY_OUTER", 0.30)
+	_gravity_core_cells = _env_float("A3_GRAVITY_CORE", 1.0)
+	_gravity_turn_rate = _env_float("A3_GRAVITY_RATE", 1.0)
+	_gravity_falloff = _env_float("A3_GRAVITY_FALLOFF", 0.25)
 	_state_hash_enabled = _env_int("A3_STATE_HASH", 0) == 1
 	_collapse_preview = _env_int("A3_COLLAPSE_PREVIEW", 21000)
 	_collapse_apply = _env_int("A3_COLLAPSE_APPLY", 21600)
@@ -158,10 +175,14 @@ func _run() -> void:
 			quit(2)
 			return
 	if _gravity:
-		if not _main.enable_gravity_lens_event(21000, 21600, 24300, 1.0):
+		if not _main.enable_gravity_lens_event(
+			21000, 21600, 24300, _gravity_turn_rate, _gravity_outer_ratio,
+			_gravity_core_cells, _gravity_falloff
+		):
 			printerr("[A3] gravity lens enable failed")
 			quit(2)
 			return
+		_main.runtime.bullet_pool.set_gravity_diagnostics(true)
 	for faction in range(4):
 		var chamber = _main.runtime.chambers.get(faction)
 		if chamber != null and is_instance_valid(chamber):
@@ -206,6 +227,13 @@ func _env_int(name: String, fallback: int) -> int:
 	var text: String = OS.get_environment(name).strip_edges()
 	if text.is_valid_int():
 		return int(text)
+	return fallback
+
+
+func _env_float(name: String, fallback: float) -> float:
+	var text: String = OS.get_environment(name).strip_edges()
+	if text.is_valid_float():
+		return float(text)
 	return fallback
 
 
@@ -399,26 +427,89 @@ func _capture_second(second: int) -> void:
 
 
 func _state_hash() -> int:
+	# Mirrors the determinism probe's field set (owners, every turret, chambers
+	# and balls, ordered bullets, event controller, RNG streams, spawn serial,
+	# economy, active events). It is still not the full engine state: rendering,
+	# audio and presentation timers are deliberately excluded.
 	var field = _main.runtime.battlefield
 	var parts: Array = [field.owners, field.owner_counts, int(field.neutral_count)]
-	for faction in range(4):
-		var turret = _main.runtime.turrets.get(faction)
-		if turret != null and is_instance_valid(turret):
-			parts.append([
-				int(turret.health), bool(turret.is_destroyed), float(turret.rotation),
-				float(turret.sweep_phase), int(turret.burst_remaining), int(turret.burst_total),
-			])
-		var chamber = _main.runtime.chambers.get(faction)
-		if chamber != null and is_instance_valid(chamber):
-			parts.append([chamber.balls.size(), bool(chamber.is_locked), int(chamber.locked_remaining)])
-	for bullet in _main.runtime.bullet_pool.get_active_bullets():
-		if bullet == null or not is_instance_valid(bullet) or not bool(bullet.is_active):
+	var is_multi: bool = bool(_main.runtime.multi_turret_lab)
+	var turret_source: Dictionary = _main.runtime.combat_turrets if is_multi else _main.runtime.turrets
+	var turret_ids: Array = turret_source.keys()
+	turret_ids.sort()
+	for raw_id in turret_ids:
+		var turret = turret_source[raw_id]
+		if turret == null or not is_instance_valid(turret):
+			parts.append([int(raw_id), "gone"])
 			continue
 		parts.append([
-			int(bullet.spawn_serial), bullet.global_position, bullet.direction, float(bullet.age),
-			int(bullet.last_cell.x), int(bullet.last_cell.y),
+			int(raw_id), int(turret.faction_id), int(turret.health), bool(turret.is_destroyed),
+			float(turret.rotation), float(turret.sweep_phase), int(turret.burst_remaining),
+			int(turret.burst_total), float(turret.burst_timer), int(turret.burst_index),
+			float(turret.burst_origin_angle), bool(turret.burst_locked),
+			turret.global_position,
 		])
+	var chamber_ids: Array = _main.runtime.chambers.keys()
+	chamber_ids.sort()
+	for fid in chamber_ids:
+		var chamber = _main.runtime.chambers[fid]
+		if chamber == null or not is_instance_valid(chamber):
+			parts.append([int(fid), "gone"])
+			continue
+		var ball_parts: Array = []
+		for index in range(chamber.balls.size()):
+			var ball = chamber.balls[index]
+			if not is_instance_valid(ball):
+				ball_parts.append([index, "gone"])
+				continue
+			ball_parts.append([
+				index, ball.position, ball.velocity, float(ball.radius),
+				float(chamber.get_ball_stay_time(ball)),
+				chamber.stuck_states.get(ball.get_instance_id(), {}),
+			])
+		parts.append([
+			int(fid), int(chamber.pending_count), int(chamber.locked_remaining),
+			bool(chamber.is_locked), bool(chamber.is_damaged), chamber.balls.size(),
+			float(chamber.jammed_time_left), ball_parts,
+		])
+	var ordered_bullets: Array = []
+	if _main.runtime.bullet_pool != null and is_instance_valid(_main.runtime.bullet_pool):
+		var pool_obj = _main.runtime.bullet_pool
+		if "step_order" in pool_obj:
+			for candidate in pool_obj.step_order:
+				if candidate != null and is_instance_valid(candidate) and candidate.is_active:
+					ordered_bullets.append(candidate)
+		else:
+			ordered_bullets = pool_obj.get_active_bullets()
+		parts.append(int(pool_obj.next_spawn_serial))
+	for bullet in ordered_bullets:
+		parts.append([
+			int(bullet.faction_id), int(bullet.spawn_serial), bullet.global_position,
+			bullet.direction, float(bullet.age), float(bullet.speed),
+			int(bullet.last_cell.x), int(bullet.last_cell.y), float(bullet.turret_hit_check_timer),
+		])
+	var controller = _main.runtime.event_controller
+	if controller != null and is_instance_valid(controller):
+		parts.append([
+			bool(controller.event_roulette_enabled), float(controller.next_event_time_left),
+			int(controller.last_event_faction), str(controller.last_event_effect),
+			int(controller.reroll_count), bool(controller.is_presenting_event),
+			float(controller._presentation_time_left), controller._pending_payload,
+		])
+	if _main.runtime.match_random != null:
+		parts.append(_main.runtime.match_random.simulation_states())
+	if _main.runtime.development != null:
+		parts.append(_main.runtime.development.export_state())
+	if _main.runtime.reserve_economy != null:
+		parts.append(_main.runtime.reserve_economy.export_state())
+	if _main.runtime.phase_event != null:
+		parts.append(_main.runtime.phase_event.export_state())
+	if _main.runtime.central_collapse != null and _main.runtime.central_collapse.is_triggered():
+		parts.append(_main.runtime.central_collapse.export_state())
+	if _main.runtime.gravity_field != null and bool(_main.runtime.gravity_field.active):
+		parts.append(_main.runtime.gravity_field.export_state())
 	return hash(parts)
+
 
 
 func _update_gravity(tick: int) -> void:
@@ -430,31 +521,97 @@ func _update_gravity(tick: int) -> void:
 	if tick == 21600:
 		_gravity_recycled_start = int(_main.runtime.bullet_pool.recycled_bullets_total)
 		_gravity_expired_start = int(_main.runtime.bullet_pool.expired_bullets_total)
+		_gravity_territory_start = _json_counts(_main.runtime.battlefield.count_cells_by_team())
+		_gravity_turret_health.clear()
+		for entity_id in _main.runtime.combat_turrets.keys():
+			var turret = _main.runtime.combat_turrets[entity_id]
+			if turret != null and is_instance_valid(turret):
+				_gravity_turret_health[int(entity_id)] = int(turret.health)
 	if tick >= 24300 and not _gravity_end_captured:
 		_gravity_end_captured = true
 		_gravity_recycled_end = int(_main.runtime.bullet_pool.recycled_bullets_total)
 		_gravity_expired_end = int(_main.runtime.bullet_pool.expired_bullets_total)
+		_gravity_territory_end = _json_counts(_main.runtime.battlefield.count_cells_by_team())
 	if not bool(field.active):
 		return
 	_gravity_peak = maxi(_gravity_peak, _main.runtime.bullet_pool.get_active_count())
-	var outer: float = float(field.outer_radius)
-	var center: Vector2 = field.center
+	for entity_id in _main.runtime.combat_turrets.keys():
+		var turret = _main.runtime.combat_turrets[entity_id]
+		if turret == null or not is_instance_valid(turret):
+			continue
+		var entity_key: int = int(entity_id)
+		var health_now: int = int(turret.health)
+		if _gravity_turret_health.has(entity_key):
+			var health_before: int = int(_gravity_turret_health[entity_key])
+			if health_now < health_before:
+				_gravity_turret_hits += 1
+				_gravity_turret_damage += health_before - health_now
+		_gravity_turret_health[entity_key] = health_now
 	for bullet in _main.runtime.bullet_pool.get_active_bullets():
 		if bullet == null or not is_instance_valid(bullet) or not bool(bullet.is_active):
 			continue
 		var serial: int = int(bullet.spawn_serial)
-		var local: Vector2 = _main.runtime.battlefield.to_local(bullet.global_position)
-		if local.distance_to(center) < outer:
+		# Denominator: every unique bullet that existed at any point inside the
+		# live window (already in flight at apply, or spawned during it).
+		_gravity_window_serials[serial] = true
+		if not _gravity_window_start_captured:
+			_gravity_window_start_serials[serial] = true
+		elif not _gravity_window_start_serials.has(serial):
+			_gravity_window_new_serials[serial] = true
+		# Diagnostics are written inside Bullet.step_tick around the exact gravity
+		# call, so ordinary wall bounces cannot be counted as gravity turns.
+		if bool(bullet.gravity_diag_entered):
 			_gravity_entered[serial] = true
-			_gravity_in_field_time[serial] = float(_gravity_in_field_time.get(serial, 0.0)) + 1.0 / 60.0
-			var direction: Vector2 = bullet.direction
-			if _gravity_last_dir.has(serial):
-				var last: Vector2 = _gravity_last_dir[serial]
-				var turned: float = absf(last.angle_to(direction))
-				if turned > 0.0001:
-					_gravity_deflected[serial] = true
-					_gravity_total_turn += turned
-			_gravity_last_dir[serial] = direction
+			var field_time: float = float(bullet.gravity_diag_in_field_time)
+			if field_time > float(_gravity_in_field_time.get(serial, 0.0)):
+				_gravity_in_field_time[serial] = field_time
+			var turned: float = float(bullet.gravity_diag_turn_total)
+			if turned > float(_gravity_turn_by_serial.get(serial, 0.0)):
+				_gravity_turn_by_serial[serial] = turned
+			if turned > 0.000001:
+				_gravity_deflected[serial] = true
+	_gravity_window_start_captured = true
+
+
+func _json_counts(counts: Dictionary) -> Dictionary:
+	var out: Dictionary = {}
+	for faction in range(4):
+		out[str(faction)] = int(counts.get(faction, 0))
+	return out
+
+
+func _gravity_territory_delta() -> Dictionary:
+	var out: Dictionary = {}
+	for faction in range(4):
+		var key := str(faction)
+		out[key] = int(_gravity_territory_end.get(key, 0)) - int(_gravity_territory_start.get(key, 0))
+	return out
+
+
+func _gravity_turn_sum() -> float:
+	var total: float = 0.0
+	for value in _gravity_turn_by_serial.values():
+		total += float(value)
+	return total
+
+
+func _gravity_window_counts() -> Dictionary:
+	var eligible: int = _gravity_window_serials.size()
+	var entered: int = 0
+	var deflected: int = 0
+	for serial in _gravity_window_serials.keys():
+		if _gravity_entered.has(serial):
+			entered += 1
+		if _gravity_deflected.has(serial):
+			deflected += 1
+	return {
+		"eligible": eligible,
+		"entered": entered,
+		"deflected": deflected,
+		"coverage": (float(entered) / float(eligible)) if eligible > 0 else 0.0,
+		"deflection_rate": (float(deflected) / float(entered)) if entered > 0 else 0.0,
+	}
+
 
 
 func _mean(values: Dictionary) -> float:
@@ -771,6 +928,8 @@ func _finish() -> void:
 	var total_shots: int = 0
 	for faction in range(4):
 		total_shots += int((factions[str(faction)] as Dictionary).get("final_shots", 0))
+	if _gravity and _gravity_territory_end.is_empty() and _main.runtime.battlefield != null:
+		_gravity_territory_end = _json_counts(_main.runtime.battlefield.count_cells_by_team())
 	var result: Dictionary = {
 		"config": {
 			"label": _label,
@@ -811,16 +970,35 @@ func _finish() -> void:
 		} if _collapse else {},
 		"gravity": {
 			"enabled": _gravity,
-			"total_shots": total_shots,
-			"entered": _gravity_entered.size(),
-			"deflected": _gravity_deflected.size(),
-			"total_turn": _gravity_total_turn,
+			"outer_ratio": _gravity_outer_ratio,
+			"core_cells": _gravity_core_cells,
+			"turn_rate": _gravity_turn_rate,
+			"falloff": _gravity_falloff,
+			"whole_match_shots": total_shots,
+			"window_seconds": 45.0,
+			"window_start_active": _gravity_window_start_serials.size(),
+			"window_new_serials": _gravity_window_new_serials.size(),
+			"window_eligible": _gravity_window_counts().get("eligible", 0),
+			"window_entered": _gravity_window_counts().get("entered", 0),
+			"window_deflected": _gravity_window_counts().get("deflected", 0),
+			"window_coverage": _gravity_window_counts().get("coverage", 0.0),
+			"window_deflection_rate": _gravity_window_counts().get("deflection_rate", 0.0),
+			"whole_match_shot_ratio": (
+				float(_gravity_window_counts().get("entered", 0)) / float(total_shots)
+			) if total_shots > 0 else 0.0,
+			"total_turn": _gravity_turn_sum(),
 			"mean_in_field_time": _mean(_gravity_in_field_time),
 			"peak_active": _gravity_peak,
 			"recycled": _gravity_recycled_end - _gravity_recycled_start,
 			"expired": _gravity_expired_end - _gravity_expired_start,
+			"territory_start": _gravity_territory_start,
+			"territory_end": _gravity_territory_end,
+			"territory_delta": _gravity_territory_delta(),
+			"turret_health_drops": _gravity_turret_hits,
+			"turret_damage": _gravity_turret_damage,
 		} if _gravity else {},
 		"pre_event_hashes": _pre_event_hashes if _state_hash_enabled else [],
+		"pre_event_hash_scope": "owners+turrets+chambers+balls+ordered_bullets+event_controller+rng+spawn_serial+economy+events" if _state_hash_enabled else "",
 		"build_frame": _build_frame,
 		"perf": {
 			"iteration": _summary(_frame_us),

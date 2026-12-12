@@ -2840,9 +2840,9 @@ func enable_gravity_lens_event(
 		return false
 	if not is_finite(turn_rate) or turn_rate <= 0.0:
 		return false
-	if not is_finite(outer_ratio) or outer_ratio <= 0.0 or outer_ratio >= 1.0:
+	if not is_finite(outer_ratio) or outer_ratio <= 0.0 or outer_ratio > GravityFieldScript.MAX_OUTER_RATIO:
 		return false
-	if not is_finite(core_cells) or core_cells <= 0.0:
+	if not is_finite(core_cells) or core_cells <= 0.0 or core_cells > GravityFieldScript.MAX_CORE_CELLS:
 		return false
 	if not is_finite(falloff) or falloff < 0.0 or falloff >= 1.0:
 		return false
@@ -2852,6 +2852,8 @@ func enable_gravity_lens_event(
 	var outer: float = map_size * outer_ratio
 	var core: float = float(runtime.battlefield.cell_size) * core_cells
 	if not field.setup(center, outer, core, turn_rate, falloff, model_id):
+		return false
+	if not field.validate_geometry(map_size, float(runtime.battlefield.cell_size)):
 		return false
 	if not field.configure_window(preview_tick, apply_tick, end_tick):
 		return false

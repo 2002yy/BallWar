@@ -14,6 +14,11 @@ const MODEL_IDS: Array[String] = [MODEL_RADIAL_FULL, MODEL_ONE_WAY]
 const DEFAULT_OUTER_RATIO: float = 0.30
 const DEFAULT_FALLOFF_RATIO: float = 0.25
 const DEFAULT_CORE_CELLS: float = 1.0
+# One shared upper bound for the live entry point, the save codec and restore.
+# A field larger than three quarters of the map would cover the corner turrets,
+# and a core wider than four cells is no longer a small dead zone.
+const MAX_OUTER_RATIO: float = 0.75
+const MAX_CORE_CELLS: float = 4.0
 const UNIT_EPSILON: float = 0.0001
 
 var center: Vector2 = Vector2.ZERO
@@ -268,9 +273,9 @@ func validate_geometry(map_size: float, cell_size: float) -> bool:
 		return false
 	if center.distance_to(Vector2.ONE * map_size * 0.5) > 0.001:
 		return false
-	if not is_finite(outer_radius) or outer_radius <= 0.0 or outer_radius > map_size * 0.75:
+	if not is_finite(outer_radius) or outer_radius <= 0.0 or outer_radius > map_size * MAX_OUTER_RATIO:
 		return false
-	if not is_finite(core_radius) or core_radius < 0.0 or core_radius >= outer_radius or core_radius > cell_size * 4.0:
+	if not is_finite(core_radius) or core_radius < 0.0 or core_radius >= outer_radius or core_radius > cell_size * MAX_CORE_CELLS:
 		return false
 	return true
 

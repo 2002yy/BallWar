@@ -211,6 +211,15 @@ func _test_window_validation(t: TestAssert) -> void:
 	var off_center := GravityFieldScript.new()
 	off_center.setup(Vector2(100.0, 300.0), 300.0, 13.0, 1.0)
 	t.that(not off_center.validate_geometry(600.0, 24.0), "E3-B an off-centre field is rejected")
+	var too_wide := GravityFieldScript.new()
+	too_wide.setup(CENTER, 600.0 * (GravityFieldScript.MAX_OUTER_RATIO + 0.05), 13.0, 1.0)
+	t.that(not too_wide.validate_geometry(600.0, 24.0), "E3-C outer radius above the shared cap is rejected")
+	var at_cap := GravityFieldScript.new()
+	at_cap.setup(CENTER, 600.0 * GravityFieldScript.MAX_OUTER_RATIO, 13.0, 1.0)
+	t.that(at_cap.validate_geometry(600.0, 24.0), "E3-C outer radius at the shared cap is accepted")
+	var too_core := GravityFieldScript.new()
+	too_core.setup(CENTER, 300.0, 24.0 * (GravityFieldScript.MAX_CORE_CELLS + 0.5), 1.0)
+	t.that(not too_core.validate_geometry(600.0, 24.0), "E3-C core radius above the shared cell cap is rejected")
 
 
 func _test_perf(t: TestAssert) -> void:
