@@ -380,7 +380,7 @@ func _process(delta: float) -> void:
 	hud_meta_update_timer -= delta
 	if hud_meta_update_timer <= 0.0:
 		hud_meta_update_timer = HUD_META_UPDATE_INTERVAL
-		RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time)
+		RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _runtime_grid_size() * _runtime_grid_size())
 
 	UIAnimationController.animate_menu_and_title(
 		ui_time,
@@ -1684,9 +1684,9 @@ func _construction_build_block(faction_id: int) -> String:
 		return "materials"
 	if runtime.turret_roster == null or runtime.turret_roster.live_ids(faction_id).is_empty():
 		return "eliminated"
-	if runtime.combat_turrets.size() >= ConstructionState.MAX_AUXILIARY_ID:
+	if runtime.combat_turrets.size() >= state.max_auxiliary_id:
 		return "entity_cap"
-	if runtime.turret_roster.next_id() > ConstructionState.MAX_AUXILIARY_ID:
+	if runtime.turret_roster.next_id() > state.max_auxiliary_id:
 		return "entity_cap"
 	return ""
 
@@ -1833,7 +1833,7 @@ func _try_build_auxiliary(faction_id: int, cell: Vector2i, actor: int = 0) -> bo
 	if runtime.match_random == null:
 		return false
 	var candidate_id: int = runtime.turret_roster.next_id()
-	if candidate_id <= 4 or candidate_id > ConstructionState.MAX_AUXILIARY_ID:
+	if candidate_id <= 4 or candidate_id > state.max_auxiliary_id:
 		return false
 	var turret := Turret.new()
 	turret.aim_at_center = true
@@ -2086,9 +2086,10 @@ func _on_scores_changed(counts: Dictionary) -> void:
 		_ui_runtime_ref("top_bar_state_labels", {}),
 		turret_states,
 		is_mobile_layout,
-		runtime.multi_turret_lab
+		runtime.multi_turret_lab,
+		_runtime_grid_size() * _runtime_grid_size()
 	)
-	RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time)
+	RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _runtime_grid_size() * _runtime_grid_size())
 
 func _show_center_banner(title_text: String, sub_text: String, accent: Color, auto_hide: bool) -> void:
 	_set_hud_ref(
@@ -2580,7 +2581,7 @@ func start_ai_lab(
 
 # G5-B0: formal match entry. The initial config is an input; FactionAIState is
 # the live controller authority after the match starts.
-func start_formal_match(config: Dictionary) -> bool:
+func start_formal_match(config: Dictionary, experimental_map: bool = false) -> bool:
 	if _restore_barrier_active:
 		return false
 	var check: Dictionary = FormalMatchConfigScript.validate(config)
@@ -2588,6 +2589,9 @@ func start_formal_match(config: Dictionary) -> bool:
 		push_warning("[Formal] invalid config: %s" % str(check.get("error", "unknown")))
 		return false
 	var clean: Dictionary = check.get("config", {})
+	if not MapRules.is_formal_available(str(clean.get("map_id", MapRules.DEFAULT_MAP))) and not experimental_map:
+		push_warning("[Formal] map is not available for formal play: %s" % str(clean.get("map_id", "")))
+		return false
 	var grid: int = int(clean.get("grid_size", 40))
 	var win_condition: String = str(clean.get("win_condition", FormalMatchConfigScript.WIN_ELIMINATION))
 	selected_grid_size = grid
@@ -2601,6 +2605,8 @@ func start_formal_match(config: Dictionary) -> bool:
 		return false
 	runtime.formal_mode = true
 	runtime.formal_config = clean.duplicate(true)
+	if not _apply_map_identity(clean):
+		return false
 	runtime.human_faction = int(clean.get("human_faction", -1))
 	runtime.observed_faction = int(clean.get("observed_faction", 0))
 	runtime.formal_slot_was_occupied = slot_was_occupied
@@ -2931,9 +2937,38 @@ func _formal_save_state() -> Dictionary:
 		"play_mode": str(runtime.formal_config.get("play_mode", "")),
 		"human_faction": int(runtime.human_faction),
 		"observed_faction": int(runtime.observed_faction),
+		"map_id": runtime.map_id,
+		"map_version": runtime.map_version,
+		"territory_rule": runtime.territory_rule,
 		"initial_config": runtime.formal_config.duplicate(true),
 		"formal_match_started": true,
 	}
+
+
+func _apply_map_identity(config: Dictionary) -> bool:
+	var map_id: String = str(config.get("map_id", MapRules.DEFAULT_MAP))
+	var version: int = int(config.get("map_version", MapRules.DEFAULT_VERSION))
+	var definition: Dictionary = MapRules.resolve(map_id, version)
+	if definition.is_empty():
+		return false
+	runtime.map_id = map_id
+	runtime.map_version = version
+	runtime.map_entity_capacity = int(definition.get("entity_capacity", 8))
+	var territory_raw: String = str(config.get("territory_rule", MapRules.TERRITORY_CLASSIC))
+	if not MapRules.territory_rule_known(territory_raw):
+		return false
+	runtime.territory_rule = territory_raw
+	runtime.map_allows_neutral = MapRules.territory_allows_neutral(territory_raw)
+	# C1/C2 keep the legacy four auxiliary slots. C3 raises the auxiliary range
+	# to 7-10 when neutral facilities reserve 5/6.
+	if runtime.development != null and runtime.development.construction != null:
+		runtime.development.construction.set_max_auxiliary_id(ConstructionState.MAX_AUXILIARY_ID)
+	return true
+
+
+func _map_aux_max_for_save(data: Dictionary) -> int:
+	var map_id: String = str(data.get("map_id", MapRules.DEFAULT_MAP))
+	return MapRules.auxiliary_max_id(map_id)
 
 
 func _restore_formal_state(data) -> bool:
@@ -2945,6 +2980,12 @@ func _restore_formal_state(data) -> bool:
 	if not bool(check.get("ok", false)):
 		return false
 	var clean: Dictionary = check.get("config", {})
+	if state.has("map_id") and str(state.get("map_id", "")) != str(clean.get("map_id", "")):
+		return false
+	if state.has("map_version") and int(state.get("map_version", -1)) != int(clean.get("map_version", -1)):
+		return false
+	if state.has("territory_rule") and str(state.get("territory_rule", "")) != str(clean.get("territory_rule", "")):
+		return false
 	var play_mode: String = str(state.get("play_mode", clean.get("play_mode", "")))
 	if play_mode != str(clean.get("play_mode", "")):
 		return false
@@ -2956,6 +2997,8 @@ func _restore_formal_state(data) -> bool:
 		return false
 	runtime.formal_mode = true
 	runtime.formal_config = clean.duplicate(true)
+	if not _apply_map_identity(clean):
+		return false
 	runtime.human_faction = human
 	runtime.observed_faction = observed
 	runtime.formal_slot_was_occupied = true
@@ -3001,6 +3044,9 @@ func _save_game_progress() -> Dictionary:
 		"battle_telemetry": runtime.telemetry,
 		"ai_state": runtime.ai_state,
 		"formal_state": _formal_save_state(),
+		"map_id": runtime.map_id,
+		"map_version": runtime.map_version,
+		"territory_rule": runtime.territory_rule,
 		"global_event": runtime.phase_event.export_state() if runtime.phase_event != null and runtime.phase_event.is_active() else {},
 		"combat_turrets": runtime.combat_turrets,
 		"turret_roster": runtime.turret_roster,
@@ -3256,6 +3302,7 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 	var mode: String = str(data.get("entity_mode", ""))
 	var facility_mode: bool = mode == "facility_multi"
 	var construction_mode: bool = mode == "construction"
+	var aux_max: int = _map_aux_max_for_save(data)
 	var rows = data.get("combat_entities", [])
 	if construction_mode:
 		if not rows is Array or rows.size() < 4 or rows.size() > 8:
@@ -3303,7 +3350,7 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 		if facility_mode and entity_id > 6:
 			return false
 		if construction_mode and entity_id > 4:
-			if entity_id > ConstructionState.MAX_AUXILIARY_ID or faction_id < 0:
+			if entity_id > aux_max or faction_id < 0:
 				return false
 			auxiliary_counts[faction_id] += 1
 			if auxiliary_counts[faction_id] > 1:
@@ -3351,7 +3398,7 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 			return false
 	var next_entity_id: int = int(data.get("next_entity_id", max_id + 1))
 	if construction_mode:
-		if next_entity_id != max_id + 1 or next_entity_id > ConstructionState.MAX_AUXILIARY_ID + 1:
+		if next_entity_id != max_id + 1 or next_entity_id > aux_max + 1:
 			return false
 	elif next_entity_id <= max_id or next_entity_id > TurretRoster.MAX_ENTITY_ID + 1:
 		return false
@@ -3450,7 +3497,12 @@ func _apply_saved_state(restore_input) -> bool:
 		win_check_timer = float(restore_data.get("win_check_timer", win_check_timer))
 	elif not win_timer_text.is_empty():
 		win_check_timer = SaveGameCodec.text_to_float(win_timer_text, win_check_timer)
-	SaveStateApplier.apply_owners(runtime.battlefield, restore_data, Callable(self, "_on_scores_changed"))
+	var restore_version: String = str(restore_data.get("save_version", ""))
+	var legacy_missing_owners: bool = not restore_version.begins_with("2.2")
+	var territory_parse: Dictionary = MapRules.parse_territory_rule(restore_data)
+	var restore_allows_neutral: bool = bool(territory_parse.get("ok", false)) and MapRules.territory_allows_neutral(str(territory_parse.get("territory_rule", MapRules.TERRITORY_CLASSIC)))
+	if not SaveStateApplier.apply_owners(runtime.battlefield, restore_data, Callable(self, "_on_scores_changed"), restore_allows_neutral, legacy_missing_owners):
+		return false
 	# G5-A1: the observation window is AI input, so it is restored with the same
 	# strictness as economy state. Legacy saves start a fresh window at the
 	# restore tick instead of fabricating the missing 30 seconds.

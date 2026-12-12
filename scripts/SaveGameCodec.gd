@@ -453,6 +453,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 	var cell_size: int = Battlefield.cell_size_for_grid(grid_size)
 	var board_size: float = float(grid_size * cell_size)
 	var construction_aux_max: int = ceili(float(GameConfig.get_turret_max_health(grid_size)) / 2.0)
+	var aux_max: int = MapRules.auxiliary_max_id(str(clean.get("map_id", MapRules.DEFAULT_MAP)))
 	var seen_ids: Dictionary = {}
 	var entity_faction: Dictionary = {}
 	var entity_destroyed: Dictionary = {}
@@ -526,7 +527,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 			if facility_mode and int(entity_id) > 6:
 				return {"ok": false, "error": "facility entity id"}
 			if construction_mode and int(entity_id) > 4:
-				if int(entity_id) > ConstructionState.MAX_AUXILIARY_ID or int(faction_id) < 0:
+				if int(entity_id) > aux_max or int(faction_id) < 0:
 					return {"ok": false, "error": "construction auxiliary id"}
 				auxiliary_counts[int(faction_id)] += 1
 				if auxiliary_counts[int(faction_id)] > 1:
@@ -582,7 +583,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 					return {"ok": false, "error": "missing primary entity"}
 		var next_id = clean.get("next_entity_id", max_id + 1)
 		if construction_mode:
-			if not next_id is int or int(next_id) != int(max_id) + 1 or int(next_id) > ConstructionState.MAX_AUXILIARY_ID + 1:
+			if not next_id is int or int(next_id) != int(max_id) + 1 or int(next_id) > aux_max + 1:
 				return {"ok": false, "error": "construction next entity id"}
 		elif not next_id is int or next_id <= max_id or next_id > TurretRoster.MAX_ENTITY_ID + 1:
 			return {"ok": false, "error": "next entity id"}
@@ -779,6 +780,7 @@ static func _validate_development_state_block(clean: Dictionary, entity_faction:
 	var block = clean.get("development_state", null)
 	if not block is Dictionary:
 		return {"ok": false, "error": "development_state missing"}
+	var aux_max: int = MapRules.auxiliary_max_id(str(clean.get("map_id", MapRules.DEFAULT_MAP)))
 	var modes = block.get("modes", [])
 	var reserve_balances = block.get("reserve_balances", [])
 	var material_balances = block.get("material_balances", [])
@@ -811,7 +813,7 @@ static func _validate_development_state_block(clean: Dictionary, entity_faction:
 	var referenced: Dictionary = {}
 	for faction_id in range(4):
 		var aux_id = auxiliary_ids[faction_id]
-		if not aux_id is int or int(aux_id) < 0 or int(aux_id) > ConstructionState.MAX_AUXILIARY_ID:
+		if not aux_id is int or int(aux_id) < 0 or int(aux_id) > aux_max:
 			return {"ok": false, "error": "development auxiliary id"}
 		var mode_value: int = int(modes[faction_id])
 		if int(aux_id) > 0:
@@ -979,6 +981,12 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 	if not bool(check.get("ok", false)):
 		return {"ok": false, "error": str(check.get("error", "formal config"))}
 	var clean_config: Dictionary = check.get("config", {})
+	var identity: Dictionary = MapRules.parse_save_identity(clean)
+	if not bool(identity.get("ok", false)):
+		return {"ok": false, "error": str(identity.get("error", "map identity"))}
+	var territory: Dictionary = MapRules.parse_territory_rule(clean)
+	if not bool(territory.get("ok", false)):
+		return {"ok": false, "error": str(territory.get("error", "territory rule"))}
 	var play_raw = block.get("play_mode", "")
 	if not play_raw is String:
 		return {"ok": false, "error": "formal play mode type"}
@@ -1141,6 +1149,20 @@ static func validate_global_event_block(clean: Dictionary) -> Dictionary:
 	return {"ok": true}
 
 
+static func _save_map_id(clean: Dictionary) -> String:
+	var identity: Dictionary = MapRules.parse_save_identity(clean)
+	if not bool(identity.get("ok", false)):
+		return MapRules.DEFAULT_MAP
+	return str(identity.get("map_id", MapRules.DEFAULT_MAP))
+
+
+static func _save_territory_rule(clean: Dictionary) -> String:
+	var parsed: Dictionary = MapRules.parse_territory_rule(clean)
+	if not bool(parsed.get("ok", false)):
+		return MapRules.TERRITORY_CLASSIC
+	return str(parsed.get("territory_rule", MapRules.TERRITORY_CLASSIC))
+
+
 static func validate_save_data(data: Dictionary) -> Dictionary:
 	var clean: Dictionary = extract_core_payload(data)
 
@@ -1190,6 +1212,15 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	if not bool(event_check.get("ok", false)):
 		clean["_invalid_reason"] = "存档阶段事件损坏：%s" % str(event_check.get("error", "unknown"))
 		return clean
+	if clean.has("map_id") or clean.has("map_version"):
+		var identity: Dictionary = MapRules.parse_save_identity(clean)
+		if not bool(identity.get("ok", false)):
+			clean["_invalid_reason"] = "存档地图身份损坏：%s" % str(identity.get("error", "unknown"))
+			return clean
+	var territory_check: Dictionary = MapRules.parse_territory_rule(clean)
+	if not bool(territory_check.get("ok", false)):
+		clean["_invalid_reason"] = "存档领土规则损坏：%s" % str(territory_check.get("error", "unknown"))
+		return clean
 	if clean.has("lab_time_limit_seconds"):
 		var lab_seconds = clean.get("lab_time_limit_seconds")
 		if not (lab_seconds is int or lab_seconds is float) or not is_finite(float(lab_seconds)) or float(lab_seconds) <= 0.0:
@@ -1208,14 +1239,44 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 
 	var owners = clean.get("owners", [])
 	var grid_size: int = int(clean["grid_size"])
-	var owners_ok: bool = owners is Array and owners.size() == grid_size
-	if owners_ok:
+	if not clean.has("owners"):
+		# Only explicitly old schemas may omit the owner grid. Modern saves
+		# must carry it; otherwise a corrupt payload would silently restore the
+		# default quadrants.
+		if is_modern:
+			clean["_invalid_reason"] = "现代存档缺少领土网格"
+			return clean
+	else:
+		var owners_ok: bool = owners is Array and owners.size() == grid_size
+		if owners_ok:
+			for x in range(grid_size):
+				if not (owners[x] is Array) or owners[x].size() != grid_size:
+					owners_ok = false
+					break
+		if not owners_ok:
+			clean["_invalid_reason"] = "存档领土网格损坏"
+			return clean
+		var allow_neutral: bool = MapRules.territory_allows_neutral(_save_territory_rule(clean))
+		var max_owner: int = 4 if allow_neutral else 3
+		var faction_counts: Array[int] = [0, 0, 0, 0]
+		var neutral_cells: int = 0
 		for x in range(grid_size):
-			if not (owners[x] is Array) or owners[x].size() < grid_size:
-				owners_ok = false
-				break
-	if not owners_ok:
-		clean.erase("owners")
+			for y in range(grid_size):
+				var raw_owner = owners[x][y]
+				if not raw_owner is int:
+					clean["_invalid_reason"] = "存档领土归属类型损坏"
+					return clean
+				var owner_value: int = int(raw_owner)
+				if owner_value < 0 or owner_value > max_owner:
+					clean["_invalid_reason"] = "存档领土归属非法：%d" % owner_value
+					return clean
+				if owner_value == 4:
+					neutral_cells += 1
+				else:
+					faction_counts[owner_value] += 1
+		if neutral_cells + faction_counts[0] + faction_counts[1] + faction_counts[2] + faction_counts[3] != grid_size * grid_size:
+			clean["_invalid_reason"] = "存档领土计数与地图面积不一致"
+			return clean
 
 	var bullets = clean.get("bullets", [])
 	if bullets is Array:

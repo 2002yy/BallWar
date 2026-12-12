@@ -32,7 +32,10 @@ static func make(
 	observed_faction: int = 0,
 	ai_profile: int = DEFAULT_PROFILE,
 	save_slot: int = 1,
-	overwrite_confirmed: bool = false
+	overwrite_confirmed: bool = false,
+	map_id: String = MapRules.DEFAULT_MAP,
+	map_version: int = MapRules.DEFAULT_VERSION,
+	territory_rule: String = MapRules.TERRITORY_CLASSIC
 ) -> Dictionary:
 	return {
 		"play_mode": play_mode,
@@ -45,7 +48,9 @@ static func make(
 		"win_condition": win_condition,
 		"time_limit_minutes": int(time_limit_minutes),
 		"ai_profile": int(ai_profile),
-		"map_id": MatchConfig.CLASSIC_MAP_ID,
+		"map_id": str(map_id),
+		"map_version": int(map_version),
+		"territory_rule": str(territory_rule),
 		"save_slot": int(save_slot),
 		"overwrite_confirmed": bool(overwrite_confirmed),
 	}
@@ -145,12 +150,23 @@ static func validate(config) -> Dictionary:
 	var profile: int = int(profile_raw)
 	if profile < int(FactionAIState.PROFILE_LEGACY) or profile > int(FactionAIState.PROFILE_MAX):
 		return {"ok": false, "error": "formal AI profile", "config": {}}
-	var map_raw = config.get("map_id", MatchConfig.CLASSIC_MAP_ID)
+	var map_raw = config.get("map_id", MapRules.DEFAULT_MAP)
 	if not map_raw is String:
 		return {"ok": false, "error": "formal map type", "config": {}}
 	var map_id: String = str(map_raw)
-	if map_id != MatchConfig.CLASSIC_MAP_ID:
-		return {"ok": false, "error": "formal map", "config": {}}
+	var version_raw = config.get("map_version", MapRules.DEFAULT_VERSION)
+	if not version_raw is int:
+		return {"ok": false, "error": "formal map version type", "config": {}}
+	var map_version: int = int(version_raw)
+	var map_definition: Dictionary = MapRules.resolve(map_id, map_version)
+	if map_definition.is_empty():
+		return {"ok": false, "error": "formal map identity", "config": {}}
+	var territory_raw = config.get("territory_rule", MapRules.TERRITORY_CLASSIC)
+	if not territory_raw is String:
+		return {"ok": false, "error": "formal territory rule type", "config": {}}
+	var territory_rule: String = str(territory_raw)
+	if not MapRules.territory_rule_known(territory_rule):
+		return {"ok": false, "error": "formal territory rule", "config": {}}
 	var slot_raw = config.get("save_slot", 1)
 	if not slot_raw is int:
 		return {"ok": false, "error": "formal save slot type", "config": {}}
@@ -165,7 +181,8 @@ static func validate(config) -> Dictionary:
 		"error": "",
 		"config": make(
 			play_mode, human_faction, controllers, personalities, int(seed_value), grid_size,
-			win_condition, minutes, observed_faction, profile, slot, bool(overwrite)
+			win_condition, minutes, observed_faction, profile, slot, bool(overwrite),
+			map_id, map_version, territory_rule
 		),
 	}
 

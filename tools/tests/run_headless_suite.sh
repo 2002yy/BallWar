@@ -176,6 +176,7 @@ DEFAULT_RUNNERS=(
 	FactionAITestRunner
 	FormalMatchTestRunner
 	GlobalPhaseEventTestRunner
+	NeutralTerritoryTestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner

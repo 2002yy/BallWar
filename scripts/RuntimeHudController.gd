@@ -119,17 +119,27 @@ static func get_perf_debug_text(bullet_container, battlefield, selected_grid_siz
 		trail_degrade_reason,
 	]
 
-static func update_meta(timer_label, stage_label, leader_label, current_score_counts: Dictionary, game_elapsed_time: float) -> void:
+static func territory_ratio(count: int, total_cells: int, faction_total: int = 0) -> float:
+	# Neutral territory is not a fifth faction: the denominator must stay the
+	# full map area, not the sum of the four faction counts.
+	var denominator: int = total_cells if total_cells > 0 else faction_total
+	if denominator <= 0:
+		return 0.0
+	return clampf(float(count) / float(denominator), 0.0, 1.0)
+
+
+static func update_meta(timer_label, stage_label, leader_label, current_score_counts: Dictionary, game_elapsed_time: float, total_cells: int = 0) -> void:
 	if timer_label != null and is_instance_valid(timer_label):
 		timer_label.text = format_time_text(game_elapsed_time)
 	if stage_label != null and is_instance_valid(stage_label):
 		stage_label.text = current_stage_name(game_elapsed_time)
 	if leader_label != null and is_instance_valid(leader_label):
-		var total: int = 0
+		var total: int = total_cells if total_cells > 0 else 0
 		var best_count: int = -1
 		for faction_id in [GameConfig.Faction.BLUE, GameConfig.Faction.RED, GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]:
 			var c: int = int(current_score_counts.get(faction_id, 0))
-			total += c
+			if total_cells <= 0:
+				total += c
 			best_count = maxi(best_count, c)
 
 		var leaders: Array = []
@@ -139,7 +149,7 @@ static func update_meta(timer_label, stage_label, leader_label, current_score_co
 
 		var percent: int = 0
 		if total > 0:
-			percent = int(round(float(best_count) * 100.0 / float(total)))
+			percent = int(round(territory_ratio(best_count, total_cells, total) * 100.0))
 
 		if leaders.size() == 1:
 			var leader_id: int = int(leaders[0])
@@ -157,7 +167,8 @@ static func update_top_bar(
 	top_bar_state_labels: Dictionary,
 	turret_states: Dictionary,
 	is_mobile_layout: bool,
-	show_lab_route: bool = false
+	show_lab_route: bool = false,
+	total_cells: int = 0
 ) -> void:
 	# O2 double-layer faction card. Layer 1: identity + territory share.
 	# Layer 2: a real proportional bar + turret state.
@@ -174,9 +185,10 @@ static func update_top_bar(
 
 	var factions: Array = [GameConfig.Faction.BLUE, GameConfig.Faction.RED,
 		GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]
-	var total: int = 0
-	for faction_id in factions:
-		total += int(counts.get(faction_id, 0))
+	var total: int = total_cells if total_cells > 0 else 0
+	if total_cells <= 0:
+		for faction_id in factions:
+			total += int(counts.get(faction_id, 0))
 	if total <= 0:
 		total = 1
 
@@ -184,7 +196,7 @@ static func update_top_bar(
 		var segment: Panel = top_bar_segments.get(faction_id, null) as Panel
 		if segment == null:
 			continue
-		var ratio: float = clampf(float(counts.get(faction_id, 0)) / float(total), 0.0, 1.0)
+		var ratio: float = territory_ratio(int(counts.get(faction_id, 0)), total_cells, total)
 		var pct: float = ratio * 100.0
 		var eliminated: bool = bool(turret_states.get(faction_id, false))
 
