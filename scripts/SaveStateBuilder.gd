@@ -182,6 +182,9 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 	var global_event = extra_state.get("global_event", {})
 	if global_event is Dictionary and not (global_event as Dictionary).is_empty():
 		core_payload["global_event"] = (global_event as Dictionary).duplicate(true)
+	var central_collapse = extra_state.get("central_collapse", {})
+	if central_collapse is Dictionary and not (central_collapse as Dictionary).is_empty():
+		core_payload["central_collapse"] = (central_collapse as Dictionary).duplicate(true)
 	var reserve_lab: bool = bool(extra_state.get("reserve_lab", false))
 	var economy = extra_state.get("reserve_economy", null)
 	if reserve_lab and economy != null and not development_lab:

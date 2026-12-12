@@ -180,6 +180,7 @@ DEFAULT_RUNNERS=(
 	BorderFacilityTestRunner
 	BorderFortressTestRunner
 	MapSelectionTestRunner
+	CentralCollapseTestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner

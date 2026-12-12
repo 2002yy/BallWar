@@ -56,6 +56,8 @@ var formal_overwrite_confirmed: bool = false
 var formal_save_written: bool = false
 # G5-E1 opt-in global phase event. Null/disabled in classic and formal modes.
 var phase_event = null
+# G5-E2-A opt-in central cross collapse experiment. Null unless explicitly enabled.
+var central_collapse = null
 var combat_turrets: Dictionary = {}
 var last_dispatched_turret: Dictionary = {}
 var selected_next_turret: Dictionary = {}
@@ -102,6 +104,7 @@ func reset() -> void:
     formal_overwrite_confirmed = false
     formal_save_written = false
     phase_event = null
+    central_collapse = null
     combat_turrets.clear()
     last_dispatched_turret.clear()
     selected_next_turret.clear()

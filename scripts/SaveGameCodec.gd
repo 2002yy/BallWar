@@ -1125,6 +1125,49 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 	return {"ok": true}
 
 
+static func validate_central_collapse_block(clean: Dictionary) -> Dictionary:
+	if not clean.has("central_collapse"):
+		return {"ok": true}
+	var block = clean.get("central_collapse")
+	if not block is Dictionary or (block as Dictionary).is_empty():
+		return {"ok": false, "error": "central collapse is not a non-empty dictionary"}
+	if str(clean.get("map_id", MapRules.DEFAULT_MAP)) != MapRules.CLASSIC_PLAINS:
+		return {"ok": false, "error": "central collapse map"}
+	if str(clean.get("territory_rule", MapRules.TERRITORY_CLASSIC)) != MapRules.TERRITORY_NEUTRAL_EXPERIMENT:
+		return {"ok": false, "error": "central collapse territory rule"}
+	if int(block.get("version", -1)) != 1:
+		return {"ok": false, "error": "central collapse version"}
+	if str(block.get("event_id", "")) != "central_cross_collapse":
+		return {"ok": false, "error": "central collapse event id"}
+	var grid_size: int = int(clean.get("grid_size", 40))
+	var width = block.get("width")
+	if not width is int or int(width) < 2 or int(width) >= grid_size or int(width) % 2 != 0:
+		return {"ok": false, "error": "central collapse width"}
+	var preview = block.get("preview_tick")
+	var apply = block.get("apply_tick")
+	if not preview is int or not apply is int or int(preview) < 0 or int(apply) <= int(preview):
+		return {"ok": false, "error": "central collapse ticks"}
+	if not block.get("announced") is bool or not block.get("triggered") is bool:
+		return {"ok": false, "error": "central collapse flags"}
+	var triggered: bool = bool(block.get("triggered"))
+	var applied_tick = block.get("applied_tick")
+	var changed = block.get("changed_cells")
+	var excluded = block.get("excluded_cells")
+	var region = block.get("region_cells")
+	if not applied_tick is int or not changed is int or not excluded is int or not region is int:
+		return {"ok": false, "error": "central collapse counters"}
+	var area: int = 2 * int(width) * grid_size - int(width) * int(width)
+	if int(region) != area or int(excluded) != 0:
+		return {"ok": false, "error": "central collapse region"}
+	if triggered:
+		if int(applied_tick) < int(apply) or int(changed) <= 0 or int(changed) > area:
+			return {"ok": false, "error": "central collapse applied state"}
+	else:
+		if int(applied_tick) != -1 or int(changed) != 0:
+			return {"ok": false, "error": "central collapse unapplied state"}
+	return {"ok": true}
+
+
 static func validate_global_event_block(clean: Dictionary) -> Dictionary:
 	if not clean.has("global_event"):
 		return {"ok": true}
@@ -1292,6 +1335,10 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	var territory_check: Dictionary = MapRules.parse_territory_rule(clean)
 	if not bool(territory_check.get("ok", false)):
 		clean["_invalid_reason"] = "存档领土规则损坏：%s" % str(territory_check.get("error", "unknown"))
+		return clean
+	var central_check: Dictionary = validate_central_collapse_block(clean)
+	if not bool(central_check.get("ok", false)):
+		clean["_invalid_reason"] = "存档中央崩塌损坏：%s" % str(central_check.get("error", "unknown"))
 		return clean
 	if clean.has("lab_time_limit_seconds"):
 		var lab_seconds = clean.get("lab_time_limit_seconds")
