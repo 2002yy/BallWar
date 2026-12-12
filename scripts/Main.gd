@@ -155,6 +155,7 @@ const EventRouletteScene = preload("res://scenes/ui/EventRouletteView.tscn")
 const FormalPlaySetupPanelScript = preload("res://scripts/FormalPlaySetupPanel.gd")
 const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 const GlobalPhaseEventScript = preload("res://scripts/GlobalPhaseEvent.gd")
+const CentralCollapseEventScript = preload("res://scripts/CentralCollapseEvent.gd")
 
 var runtime = GameRuntimeContextScript.new()
 var current_score_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
@@ -339,6 +340,8 @@ func _physics_process(_delta: float) -> void:
 	if not _restore_barrier_active and not is_game_over and not get_tree().paused:
 		if runtime.phase_event != null:
 			runtime.phase_event.tick(match_tick)
+		if runtime.central_collapse != null:
+			_tick_central_collapse(match_tick)
 	_run_ai_decision_round()
 	if dev_speed != null:
 		dev_speed.before_simulation_step()
@@ -2741,9 +2744,67 @@ func set_observed_faction(faction_id: int) -> bool:
 func enable_industrialization_event(preview_tick: int = 15600, apply_tick: int = 16200) -> bool:
 	if runtime.formal_mode:
 		return false
+	if runtime.central_collapse != null:
+		return false
 	if runtime.phase_event == null:
 		return false
 	return runtime.phase_event.enable_industrialization(preview_tick, apply_tick)
+
+
+# G5-E2-A controlled entry. It is intentionally narrower than the industrial
+# event: classic plains, the neutral-territory experiment, no fortress, no
+# facilities. Normal menus never call it.
+func enable_central_collapse_event(
+	preview_tick: int = CentralCollapseEventScript.PREVIEW_TICK,
+	apply_tick: int = CentralCollapseEventScript.APPLY_TICK,
+	width: int = 0
+) -> bool:
+	if runtime.battlefield == null or not is_instance_valid(runtime.battlefield):
+		return false
+	# One-shot experiment: never replace or re-arm a live event.
+	if runtime.central_collapse != null:
+		return false
+	if runtime.phase_event != null and runtime.phase_event.is_active():
+		return false
+	if runtime.map_id != MapRules.CLASSIC_PLAINS:
+		return false
+	if runtime.territory_rule != MapRules.TERRITORY_NEUTRAL_EXPERIMENT:
+		return false
+	if runtime.battlefield.fortress != null or runtime.map_has_facilities:
+		return false
+	var grid_size: int = int(runtime.battlefield.grid_size)
+	var event_width: int = width if width > 0 else CentralCollapseEventScript.width_for_grid(grid_size)
+	var event = CentralCollapseEventScript.new()
+	if not event.enable(grid_size, preview_tick, apply_tick, event_width):
+		return false
+	runtime.central_collapse = event
+	return true
+
+
+func _tick_central_collapse(match_tick: int) -> void:
+	var result: Dictionary = runtime.central_collapse.tick(match_tick, runtime.battlefield)
+	if bool(result.get("failed", false)):
+		push_error("[CentralCollapse] failed: %s" % str(result.get("error", "unknown")))
+		return
+	if bool(result.get("preview", false)):
+		_show_center_banner(
+			"中央崩塌预警",
+			"10 秒后地图中央十字区域中立化",
+			Color(1.0, 0.62, 0.30),
+			true
+		)
+	if bool(result.get("applied", false)):
+		var changed: int = int(result.get("changed", 0))
+		var width: int = int(result.get("width", 0))
+		print("[CentralCollapse] tick=%d width=%d region=%d changed=%d" % [
+			match_tick, width, int(result.get("region_cells", 0)), changed,
+		])
+		_show_center_banner(
+			"中央十字崩塌",
+			"中央 %d 格宽区域中立化 · 实际 %d 格" % [width, changed],
+			Color(1.0, 0.62, 0.30),
+			true
+		)
 
 
 func restart_formal_match() -> bool:
@@ -3102,10 +3163,26 @@ func _restore_global_event(data) -> bool:
 	return runtime.phase_event.import_state(data)
 
 
+func _restore_central_collapse(data, match_tick: int = -1) -> bool:
+	if data == null or not data is Dictionary or (data as Dictionary).is_empty():
+		runtime.central_collapse = null
+		return true
+	if runtime.map_id != MapRules.CLASSIC_PLAINS or runtime.territory_rule != MapRules.TERRITORY_NEUTRAL_EXPERIMENT:
+		return false
+	var event = CentralCollapseEventScript.new()
+	if not event.import_state(data, int(runtime.battlefield.grid_size), match_tick):
+		return false
+	runtime.central_collapse = event
+	return true
+
+
 func _save_game_progress() -> Dictionary:
 	if _restore_barrier_active or bullet_restore_queue.pending_count() > 0:
 		# 恢复未完成时存档只会写出半个战场，不能覆盖已有的有效存档。
 		return {"ok": false, "error_message": "恢复尚未完成，暂不能保存"}
+	if runtime.central_collapse != null and runtime.central_collapse.has_failed():
+		# A failed neutralization transaction must never replace a valid save.
+		return {"ok": false, "error_message": "中央崩塌状态失败，不能覆盖存档"}
 	if runtime.formal_mode and runtime.formal_slot_was_occupied \
 		and not runtime.formal_overwrite_confirmed and not runtime.formal_save_written:
 		return {"ok": false, "error_message": "目标存档槽已有存档，请确认覆盖或选择空槽"}
@@ -3130,6 +3207,7 @@ func _save_game_progress() -> Dictionary:
 		"map_version": runtime.map_version,
 		"territory_rule": runtime.territory_rule,
 		"global_event": runtime.phase_event.export_state() if runtime.phase_event != null and runtime.phase_event.is_active() else {},
+		"central_collapse": runtime.central_collapse.export_state() if runtime.central_collapse != null else {},
 		"combat_turrets": runtime.combat_turrets,
 		"turret_roster": runtime.turret_roster,
 		"representative_turrets": runtime.turrets,
@@ -3677,6 +3755,8 @@ func _apply_saved_state(restore_input) -> bool:
 	if not _restore_formal_state(restore_data.get("formal_state", null)):
 		return false
 	if not _restore_global_event(restore_data.get("global_event", null)):
+		return false
+	if not _restore_central_collapse(restore_data.get("central_collapse", null), int(restore_data.get("match_tick", -1))):
 		return false
 	SaveStateApplier.apply_factions(
 		runtime.chambers,
