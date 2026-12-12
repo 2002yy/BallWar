@@ -179,6 +179,7 @@ DEFAULT_RUNNERS=(
 	NeutralTerritoryTestRunner
 	BorderFacilityTestRunner
 	BorderFortressTestRunner
+	MapSelectionTestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner
