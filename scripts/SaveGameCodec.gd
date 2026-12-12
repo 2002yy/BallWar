@@ -20,6 +20,7 @@ const FortressLayoutsScript = preload("res://scripts/FortressLayouts.gd")
 const CentralCollapseEventScript = preload("res://scripts/CentralCollapseEvent.gd")
 const GlobalPhaseEventScript = preload("res://scripts/GlobalPhaseEvent.gd")
 const GravityFieldScript = preload("res://scripts/GravityField.gd")
+const WarReviewRecorderScript = preload("res://scripts/WarReviewRecorder.gd")
 const INTEGRITY_STATUS_VALID: String = "valid"
 const INTEGRITY_STATUS_MISMATCH: String = "mismatch"
 
@@ -1168,6 +1169,18 @@ static func validate_gravity_lens_block(clean: Dictionary) -> Dictionary:
 	return GravityFieldScript.validate_state(block, int(clean.get("match_tick", -1)))
 
 
+static func validate_war_review_block(clean: Dictionary) -> Dictionary:
+	if not clean.has("war_review"):
+		return {"ok": true}
+	var block = clean.get("war_review")
+	if not block is Dictionary:
+		return {"ok": false, "error": "war review is not a dictionary"}
+	if (block as Dictionary).is_empty():
+		# Recorder disabled: an empty block is a valid "no history" state.
+		return {"ok": true}
+	return WarReviewRecorderScript.validate_state(block)
+
+
 static func validate_global_event_block(clean: Dictionary) -> Dictionary:
 	if not clean.has("global_event"):
 		return {"ok": true}
@@ -1330,6 +1343,10 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	var gravity_check: Dictionary = validate_gravity_lens_block(clean)
 	if not bool(gravity_check.get("ok", false)):
 		clean["_invalid_reason"] = "存档引力透镜损坏：%s" % str(gravity_check.get("error", "unknown"))
+		return clean
+	var war_review_check: Dictionary = validate_war_review_block(clean)
+	if not bool(war_review_check.get("ok", false)):
+		clean["_invalid_reason"] = "存档战报损坏：%s" % str(war_review_check.get("error", "unknown"))
 		return clean
 	if clean.has("map_id") or clean.has("map_version"):
 		var identity: Dictionary = MapRules.parse_save_identity(clean)

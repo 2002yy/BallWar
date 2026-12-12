@@ -94,6 +94,7 @@ jobs:
               CentralCollapseTestRunner.gd
               GravityFieldTestRunner.gd
               GravityBulletTestRunner.gd
+              WarReviewTestRunner.gd
               IntegrationTestRunner.gd
               LayoutSanityTestRunner.gd
               SettingsAndResultTestRunner.gd
