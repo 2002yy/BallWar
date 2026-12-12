@@ -183,6 +183,7 @@ DEFAULT_RUNNERS=(
 	CentralCollapseTestRunner
 	GravityFieldTestRunner
 	GravityBulletTestRunner
+	WarReviewTestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner
