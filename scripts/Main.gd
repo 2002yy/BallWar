@@ -3180,6 +3180,9 @@ func _save_game_progress() -> Dictionary:
 	if _restore_barrier_active or bullet_restore_queue.pending_count() > 0:
 		# 恢复未完成时存档只会写出半个战场，不能覆盖已有的有效存档。
 		return {"ok": false, "error_message": "恢复尚未完成，暂不能保存"}
+	if runtime.central_collapse != null and runtime.central_collapse.has_failed():
+		# A failed neutralization transaction must never replace a valid save.
+		return {"ok": false, "error_message": "中央崩塌状态失败，不能覆盖存档"}
 	if runtime.formal_mode and runtime.formal_slot_was_occupied \
 		and not runtime.formal_overwrite_confirmed and not runtime.formal_save_written:
 		return {"ok": false, "error_message": "目标存档槽已有存档，请确认覆盖或选择空槽"}

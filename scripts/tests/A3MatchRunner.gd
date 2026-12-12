@@ -43,6 +43,7 @@ var _collapse_before: Dictionary = {}
 var _collapse_after: Dictionary = {}
 var _collapse_applied_tick: int = -1
 var _collapse_changed: int = -1
+var _collapse_loss: Array[int] = [0, 0, 0, 0]
 var _collapse_cells: Dictionary = {}
 var _collapse_owner: Dictionary = {}
 var _reclaim_by_faction: Array[int] = [0, 0, 0, 0]
@@ -392,6 +393,7 @@ func _update_collapse(tick: int) -> void:
 		_collapse_after = _main.runtime.battlefield.count_cells_by_team().duplicate()
 		_collapse_applied_tick = int(field.applied_tick())
 		_collapse_changed = int(field.changed_cells())
+		_collapse_loss = field.loss()
 		for cell in CentralCollapseEventScript.cross_cells(
 			int(_main.runtime.battlefield.grid_size), int(field.width())
 		):
@@ -703,6 +705,7 @@ func _finish() -> void:
 			"apply": _collapse_apply,
 			"applied_tick": _collapse_applied_tick,
 			"changed": _collapse_changed,
+			"exact_loss": _collapse_loss.duplicate(),
 			"before": _collapse_before,
 			"after": _collapse_after,
 			"instant_loss": _instant_loss(),

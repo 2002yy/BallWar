@@ -22,6 +22,7 @@ var _triggered: bool = false
 var _failed: bool = false
 var _applied_tick: int = -1
 var _changed_cells: int = 0
+var _loss: Array[int] = [0, 0, 0, 0]
 var _excluded_cells: int = 0
 var _region_cells: int = 0
 
@@ -79,6 +80,7 @@ func enable(grid_size: int, preview_tick: int, apply_tick: int, width: int) -> b
 	_failed = false
 	_applied_tick = -1
 	_changed_cells = 0
+	_loss = [0, 0, 0, 0]
 	_excluded_cells = 0
 	_region_cells = cross_area(grid_size, width)
 	return true
@@ -106,6 +108,14 @@ func apply_tick() -> int:
 
 func changed_cells() -> int:
 	return _changed_cells
+
+
+func loss() -> Array[int]:
+	return _loss.duplicate()
+
+
+func has_failed() -> bool:
+	return _failed
 
 
 func applied_tick() -> int:
@@ -140,6 +150,7 @@ func tick(match_tick: int, battlefield) -> Dictionary:
 			result["error"] = "empty cross region"
 			return result
 		var pending: int = 0
+		var loss: Array[int] = [0, 0, 0, 0]
 		for cell in cells:
 			var owner: int = int(battlefield.owner_at(cell))
 			if owner < 0 or owner > 4:
@@ -149,6 +160,7 @@ func tick(match_tick: int, battlefield) -> Dictionary:
 				return result
 			if owner != 4:
 				pending += 1
+				loss[owner] += 1
 		var changed: int = 0
 		if pending > 0:
 			# One atomic transaction: neutralize_region validates every cell
@@ -162,8 +174,10 @@ func tick(match_tick: int, battlefield) -> Dictionary:
 		_triggered = true
 		_applied_tick = match_tick
 		_changed_cells = changed
+		_loss = loss
 		result["applied"] = true
 		result["changed"] = changed
+		result["loss"] = loss.duplicate()
 		result["width"] = _width
 		result["region_cells"] = _region_cells
 	return result
@@ -181,6 +195,7 @@ func export_state() -> Dictionary:
 		"failed": _failed,
 		"applied_tick": _applied_tick,
 		"changed_cells": _changed_cells,
+		"loss": _loss.duplicate(),
 		"excluded_cells": _excluded_cells,
 		"region_cells": _region_cells,
 	}
@@ -191,7 +206,7 @@ func export_state() -> Dictionary:
 static func validate_state(data, grid_size: int, match_tick: int = -1) -> Dictionary:
 	if not data is Dictionary:
 		return {"ok": false, "error": "central collapse shape"}
-	if int(data.get("version", -1)) != VERSION:
+	if int(data.get("version", -1)) != VERSION or typeof(data.get("version")) != TYPE_INT:
 		return {"ok": false, "error": "central collapse version"}
 	if str(data.get("event_id", "")) != EVENT_ID:
 		return {"ok": false, "error": "central collapse event id"}
@@ -217,20 +232,30 @@ static func validate_state(data, grid_size: int, match_tick: int = -1) -> Dictio
 	var area: int = cross_area(grid_size, int(width))
 	if int(region) != area or int(excluded) != 0:
 		return {"ok": false, "error": "central collapse region"}
+	var loss = data.get("loss")
+	if not loss is Array or (loss as Array).size() != 4:
+		return {"ok": false, "error": "central collapse loss shape"}
+	var loss_total: int = 0
+	for value in loss:
+		if not value is int or int(value) < 0:
+			return {"ok": false, "error": "central collapse loss value"}
+		loss_total += int(value)
 	if triggered:
 		if not announced:
 			return {"ok": false, "error": "central collapse triggered before preview"}
 		if int(applied_tick) < int(apply) or int(changed) < 0 or int(changed) > area:
 			return {"ok": false, "error": "central collapse applied state"}
-		if match_tick >= 0 and int(applied_tick) > match_tick:
+		if int(applied_tick) > match_tick and match_tick >= 0:
 			return {"ok": false, "error": "central collapse applied after the save"}
+		if loss_total != int(changed):
+			return {"ok": false, "error": "central collapse loss total"}
 	else:
-		if int(applied_tick) != -1 or int(changed) != 0:
+		if int(applied_tick) != -1 or int(changed) != 0 or loss_total != 0:
 			return {"ok": false, "error": "central collapse unapplied state"}
-		if match_tick >= 0 and match_tick >= int(apply):
+		if match_tick >= 0 and match_tick > int(apply):
 			return {"ok": false, "error": "central collapse missed trigger"}
 	if match_tick >= 0:
-		if match_tick >= int(preview) and not announced:
+		if match_tick > int(preview) and not announced:
 			return {"ok": false, "error": "central collapse missed preview"}
 		if match_tick < int(preview) and announced:
 			return {"ok": false, "error": "central collapse preview before its tick"}
@@ -250,6 +275,9 @@ func import_state(data: Dictionary, grid_size: int, match_tick: int = -1) -> boo
 	_failed = false
 	_applied_tick = int(data.get("applied_tick"))
 	_changed_cells = int(data.get("changed_cells"))
+	_loss.clear()
+	for value in data.get("loss"):
+		_loss.append(int(value))
 	_excluded_cells = int(data.get("excluded_cells"))
 	_region_cells = int(data.get("region_cells"))
 	return true

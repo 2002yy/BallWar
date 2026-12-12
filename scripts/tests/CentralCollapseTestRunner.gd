@@ -86,6 +86,12 @@ func _test_transaction(t: TestAssert) -> void:
 	t.eq(field.count_neutral_cells(), 144, "E2 owner grid has 144 neutral cells")
 	t.eq(int(event.changed_cells()), 144, "E2 event records the changed count")
 	t.eq(int(event.applied_tick()), APPLY_TICK, "E2 event records the applied tick")
+	var loss: Array[int] = event.loss()
+	var loss_total: int = 0
+	for value in loss:
+		t.gte(int(value), 0, "E2 per-faction loss is non-negative")
+		loss_total += int(value)
+	t.eq(loss_total, 144, "E2 exact in-transaction loss sums to the changed cells")
 	var again: Dictionary = event.tick(APPLY_TICK + 500, field)
 	t.that(not bool(again.get("applied", false)), "E2 a second tick never neutralizes again")
 	t.eq(field.count_neutral_cells(), 144, "E2 no second neutralization")
@@ -261,6 +267,7 @@ func _test_save_restore(t: TestAssert) -> void:
 	zero_change["central_collapse"]["announced"] = true
 	zero_change["central_collapse"]["applied_tick"] = APPLY_TICK
 	zero_change["central_collapse"]["changed_cells"] = 0
+	zero_change["central_collapse"]["loss"] = [0, 0, 0, 0]
 	var zero_clean: Dictionary = SaveGameCodec.validate_save_data(zero_change)
 	t.that(not zero_clean.has("_invalid_reason"), "E2 a triggered zero-change save is accepted: %s" % str(zero_clean.get("_invalid_reason", "")))
 
@@ -283,6 +290,31 @@ func _test_save_restore(t: TestAssert) -> void:
 	failed_state["central_collapse"]["failed"] = true
 	var failed_clean: Dictionary = SaveGameCodec.validate_save_data(failed_state)
 	t.that(failed_clean.has("_invalid_reason"), "E2 a failed event state is rejected")
+
+	var pending_block: Dictionary = (payload.get("central_collapse", {}) as Dictionary).duplicate(true)
+	pending_block["triggered"] = false
+	pending_block["announced"] = false
+	pending_block["applied_tick"] = -1
+	pending_block["changed_cells"] = 0
+	pending_block["loss"] = [0, 0, 0, 0]
+	var preview_boundary: Dictionary = CentralCollapseEventScript.validate_state(pending_block, GRID, PREVIEW_TICK)
+	t.that(bool(preview_boundary.get("ok", false)), "E2 a save exactly at the preview boundary is accepted: %s" % str(preview_boundary.get("error", "")))
+	pending_block["announced"] = true
+	var apply_boundary: Dictionary = CentralCollapseEventScript.validate_state(pending_block, GRID, APPLY_TICK)
+	t.that(bool(apply_boundary.get("ok", false)), "E2 a save exactly at the apply boundary is accepted: %s" % str(apply_boundary.get("error", "")))
+	var past_apply: Dictionary = CentralCollapseEventScript.validate_state(pending_block, GRID, APPLY_TICK + 1)
+	t.that(not bool(past_apply.get("ok", true)), "E2 a pending save past the apply tick is rejected")
+
+	var bad_loss: Dictionary = payload.duplicate(true)
+	bad_loss["central_collapse"]["loss"] = [1, 1, 1, 0]
+	var bad_loss_clean: Dictionary = SaveGameCodec.validate_save_data(bad_loss)
+	t.that(bad_loss_clean.has("_invalid_reason"), "E2 a loss total that disagrees with changed cells is rejected")
+
+	var event = _main.runtime.central_collapse
+	event._failed = true
+	var blocked: Dictionary = _main._save_game_progress()
+	t.that(not bool(blocked.get("ok", true)), "E2 a failed event cannot overwrite a valid save")
+	event._failed = false
 
 
 func _counts_equal(a: Dictionary, b: Dictionary) -> bool:
