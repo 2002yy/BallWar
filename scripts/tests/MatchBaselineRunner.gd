@@ -208,6 +208,11 @@ func _run() -> void:
 		# 让循环里第一次记录正好落在 start_tick。
 		_tick = maxi(0, _start_tick - 1)
 		_resumed = true
+	if _env_int("BALLWAR_WAR_REVIEW", 0) == 1 and _main.runtime.war_review == null:
+		if not _main.enable_war_review():
+			printerr("[Probe] war review recorder failed to enable")
+			quit(2)
+			return
 
 	if _main.runtime == null or _main.runtime.battlefield == null:
 		print("[Probe] ERROR: battlefield was not created")
@@ -259,6 +264,12 @@ func _run() -> void:
 		return
 	_print_summary()
 	_write_audio_report()
+	if _main.runtime.war_review != null:
+		print("[Probe] WAR_REVIEW records=%d summaries=%d compacted=%d" % [
+			_main.runtime.war_review.records.size(),
+			_main.runtime.war_review.summary_count(),
+			_main.runtime.war_review.compacted_count(),
+		])
 	if not _resumed and _fixture_kind != "" and not _fixture_applied:
 		printerr("[Probe] FAIL: fixture %s never applied before the run ended" % _fixture_kind)
 		quit(7)

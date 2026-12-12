@@ -95,6 +95,12 @@ jobs:
               GravityFieldTestRunner.gd
               GravityBulletTestRunner.gd
               WarReviewTestRunner.gd
+              ConstructionTestRunner.gd
+              DevelopmentTestRunner.gd
+              BattleTelemetryTestRunner.gd
+              FactionAITestRunner.gd
+              FormalMatchTestRunner.gd
+              GlobalPhaseEventTestRunner.gd
               IntegrationTestRunner.gd
               LayoutSanityTestRunner.gd
               SettingsAndResultTestRunner.gd

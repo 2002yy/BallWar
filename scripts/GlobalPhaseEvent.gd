@@ -57,6 +57,28 @@ func is_enabled() -> bool:
 	return _enabled
 
 
+func is_announced() -> bool:
+	return _announced
+
+
+func is_triggered() -> bool:
+	return _triggered
+
+
+func triggered_tick() -> int:
+	return _triggered_tick
+
+
+func faction_status(faction: int) -> String:
+	var record: Dictionary = _factions.get(str(faction), {})
+	return str(record.get("status", ""))
+
+
+func faction_delivered_tick(faction: int) -> int:
+	var record: Dictionary = _factions.get(str(faction), {})
+	return int(record.get("delivered_tick", -1))
+
+
 func is_active() -> bool:
 	return _enabled or _triggered or _announced
 

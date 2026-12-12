@@ -1178,7 +1178,7 @@ static func validate_war_review_block(clean: Dictionary) -> Dictionary:
 	if (block as Dictionary).is_empty():
 		# Recorder disabled: an empty block is a valid "no history" state.
 		return {"ok": true}
-	return WarReviewRecorderScript.validate_state(block)
+	return WarReviewRecorderScript.validate_state(block, int(clean.get("match_tick", -1)))
 
 
 static func validate_global_event_block(clean: Dictionary) -> Dictionary:

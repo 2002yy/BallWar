@@ -351,6 +351,7 @@ func _physics_process(_delta: float) -> void:
 					_war_review_record("event_preview", -1, "industrialization", 0, {"event": "industrialization"})
 				if not bool(phase_flags_before[1]) and bool(phase_flags_after[1]):
 					_war_review_record("event_apply", -1, "industrialization", 0, {"event": "industrialization"})
+				_war_review_industrialization_rewards(match_tick)
 		if runtime.central_collapse != null:
 			_tick_central_collapse(match_tick)
 		if runtime.gravity_field != null:
@@ -373,8 +374,6 @@ func _physics_process(_delta: float) -> void:
 		return
 	game_elapsed_time += MatchClock.STEP_SECONDS
 	match_tick += 1
-	if runtime.war_review != null and match_tick % WarReviewRecorderScript.SUMMARY_INTERVAL_TICKS == 0:
-		_war_review_summary(match_tick)
 	if dev_speed != null:
 		dev_speed.clock.ticks += 1
 	for chamber in runtime.chambers.values():
@@ -2494,6 +2493,9 @@ func is_simulation_frozen() -> bool:
 # alter child order. Consumers get BattleSnapshot copies, never live nodes.
 
 func _observe_battle_tick() -> void:
+	if runtime.war_review != null and match_tick > 0 \
+		and match_tick % WarReviewRecorderScript.SUMMARY_INTERVAL_TICKS == 0:
+		_war_review_summary(match_tick)
 	if runtime.telemetry == null:
 		return
 	runtime.telemetry.note_tick(match_tick)
@@ -2846,6 +2848,7 @@ func _tick_central_collapse(match_tick: int) -> void:
 		_war_review_record("event_apply", -1, "central_collapse changed=%d" % changed, 0, {
 			"event": "central_collapse", "changed": changed, "width": width,
 			"region_cells": int(result.get("region_cells", 0)),
+			"loss": runtime.central_collapse.loss(),
 		})
 		print("[CentralCollapse] tick=%d width=%d region=%d changed=%d" % [
 			match_tick, width, int(result.get("region_cells", 0)), changed,
@@ -2959,31 +2962,81 @@ func _war_review_record(kind: String, faction: int, detail: String = "", entity_
 func _war_review_summary(tick: int) -> void:
 	if runtime.war_review == null or _war_review_suppress or runtime.battlefield == null:
 		return
+	if _restore_barrier_active:
+		return
 	var counts: Dictionary = runtime.battlefield.count_cells_by_team()
-	var health_total: int = 0
-	var live_turrets: int = 0
-	var leader: int = -1
-	var best: int = -1
+	var total_cells: int = int(runtime.battlefield.grid_size) * int(runtime.battlefield.grid_size)
 	var source: Dictionary = runtime.combat_turrets if not runtime.combat_turrets.is_empty() else runtime.turrets
+	var faction_records: Dictionary = {}
+	var neutral_facilities: int = 0
 	for turret in source.values():
-		if turret != null and is_instance_valid(turret):
+		if turret != null and is_instance_valid(turret) and bool(turret.facility) and turret.is_neutral():
+			neutral_facilities += 1
+	for faction in range(4):
+		var health_total: int = 0
+		var live_turrets: int = 0
+		for turret in source.values():
+			if turret == null or not is_instance_valid(turret) or int(turret.faction_id) != faction:
+				continue
 			health_total += int(turret.health)
 			if not bool(turret.is_destroyed):
 				live_turrets += 1
+		var eliminated: bool = false
+		var chamber = runtime.chambers.get(faction)
+		if chamber != null and is_instance_valid(chamber) and bool(chamber.is_damaged):
+			eliminated = true
+		faction_records[str(faction)] = {
+			"territory": int(counts.get(faction, 0)),
+			"health": health_total,
+			"live": live_turrets,
+			"eliminated": eliminated,
+		}
+	var neutral_territory: int = int(runtime.battlefield.count_neutral_cells()) \
+		if runtime.battlefield.has_method("count_neutral_cells") else maxi(0, total_cells - _territory_sum(counts))
+	var leader: int = -1
+	var best: int = -1
+	var tied: bool = false
 	for faction in range(4):
-		var territory: int = int(counts.get(faction, 0))
+		var territory: int = int(faction_records[str(faction)].get("territory", 0))
 		if territory > best:
 			best = territory
 			leader = faction
+			tied = false
+		elif territory == best:
+			tied = true
+	if tied or best <= 0:
+		leader = -1
 	var active_bullets: int = int(runtime.bullet_pool.get_active_count()) if runtime.bullet_pool != null else 0
-	runtime.war_review.append_summary(tick, counts, health_total, live_turrets, leader, active_bullets)
+	runtime.war_review.append_summary(tick, faction_records, neutral_territory, neutral_facilities, leader, active_bullets)
+
+
+func _territory_sum(counts: Dictionary) -> int:
+	var total: int = 0
+	for faction in range(4):
+		total += int(counts.get(faction, 0))
+	return total
 
 
 func _phase_event_flags() -> Array:
 	if runtime.phase_event == null:
 		return [false, false]
-	var state: Dictionary = runtime.phase_event.export_state()
-	return [bool(state.get("announced", false)), bool(state.get("triggered", false))]
+	return [bool(runtime.phase_event.is_announced()), bool(runtime.phase_event.is_triggered())]
+
+
+func _war_review_industrialization_rewards(tick: int) -> void:
+	if runtime.phase_event == null:
+		return
+	for faction in range(4):
+		var status: String = str(runtime.phase_event.faction_status(faction))
+		var delivered_tick: int = int(runtime.phase_event.faction_delivered_tick(faction))
+		if status == "queued":
+			_war_review_record("event_reward", faction, "queued", 0, {
+				"event": "industrialization", "status": "queued", "faction": faction,
+			})
+		if delivered_tick == tick and status in ["added", "pending", "cancelled"]:
+			_war_review_record("event_reward", faction, status, 0, {
+				"event": "industrialization", "status": status, "faction": faction,
+			})
 
 
 func _restore_war_review(data, match_tick_value: int = -1) -> bool:
