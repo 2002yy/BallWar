@@ -26,6 +26,15 @@ var is_active: bool = false
 var simple_draw: bool = false
 var reduce_visual_effects: bool = false
 var turret_hit_check_timer: float = 0.0
+var gravity_field = null
+# G5-E3-C diagnostics. Off by default; enabling it only writes these counters
+# and never changes the direction, speed, collision order or lifetime.
+var gravity_diag_enabled: bool = false
+var gravity_diag_entered: bool = false
+var gravity_diag_turn_total: float = 0.0
+var gravity_diag_turn_steps: int = 0
+var gravity_diag_in_field_time: float = 0.0
+var gravity_diag_last_turn: float = 0.0
 var trail_sample_timer: float = 0.0
 var last_trail_position: Vector2 = Vector2.INF
 
@@ -46,6 +55,11 @@ func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, n
 	speed = GameConfig.BULLET_SPEED
 	last_cell = Vector2i(-999, -999)
 	age = 0.0
+	gravity_diag_entered = false
+	gravity_diag_turn_total = 0.0
+	gravity_diag_turn_steps = 0
+	gravity_diag_in_field_time = 0.0
+	gravity_diag_last_turn = 0.0
 	spawn_serial = 0
 	spawn_frame = Engine.get_physics_frames()
 	if roll_hit_timer:
@@ -184,6 +198,24 @@ func step_tick(delta: float) -> void:
 	var map_size: float = _cached_map_size
 	if map_size <= 0.0 and battlefield != null:
 		map_size = float(battlefield.grid_size) * float(battlefield.cell_size)
+	# G5-E3-B: optional gravity lens. It only bends the heading before movement;
+	# speed, wall order, capture, turret hits and lifetime stay unchanged.
+	if gravity_field != null and bool(gravity_field.active):
+		var gravity_local: Vector2 = battlefield.to_local(global_position)
+		var direction_before: Vector2 = direction
+		direction = gravity_field.turn_direction(
+			direction, gravity_local, delta, spawn_serial
+		)
+		if gravity_diag_enabled:
+			var outer: float = float(gravity_field.outer_radius)
+			if gravity_local.distance_squared_to(gravity_field.center) < outer * outer:
+				gravity_diag_entered = true
+				gravity_diag_in_field_time += delta
+				var executed_turn: float = absf(direction_before.angle_to(direction))
+				if executed_turn > 0.000001:
+					gravity_diag_turn_total += executed_turn
+					gravity_diag_turn_steps += 1
+					gravity_diag_last_turn = executed_turn
 	var start_local: Vector2 = battlefield.to_local(global_position)
 	var next_position = global_position + direction * speed * delta
 	var local_position = battlefield.to_local(next_position)

@@ -155,6 +155,19 @@ func _test_mutual_exclusion(t: TestAssert) -> void:
 	t.that(not lab2.enable_central_collapse_event(60, 120), "E2 industrialization blocks the central collapse")
 	await _dispose_node(lab2)
 
+	var lab3 = MainScene.new()
+	lab3.name = "E2MutualGravity"
+	lab3.selected_grid_size = 20
+	lab3.selected_palette_name = "经典"
+	lab3.selected_quality_name = GameConfig.QUALITY_MEDIUM
+	lab3.selected_game_mode_name = GameConfig.GAME_MODE_BASIC
+	get_root().add_child(lab3)
+	await process_frame
+	t.that(lab3.start_development_lab(20, 50, 100), "E2 gravity-exclusion lab starts")
+	t.that(lab3.enable_gravity_lens_event(60, 120, 180), "E2 lab can enable the gravity lens")
+	t.that(not lab3.enable_central_collapse_event(60, 120), "E2 gravity lens blocks the central collapse")
+	await _dispose_node(lab3)
+
 
 func _test_pause_and_step(t: TestAssert) -> void:
 	var tick_before: int = _main.match_tick
@@ -201,6 +214,7 @@ func _start(t: TestAssert) -> void:
 	t.that(not _main.enable_central_collapse_event(PREVIEW_TICK + 10, APPLY_TICK + 10),
 		"E2 a second enable call is rejected")
 	t.that(_main.runtime.central_collapse == first_event, "E2 the original event object is not replaced")
+	t.that(not _main.enable_gravity_lens_event(60, 120, 180), "E2 central collapse blocks the gravity lens")
 
 
 func _test_preview_and_apply(t: TestAssert) -> void:
@@ -290,6 +304,11 @@ func _test_save_restore(t: TestAssert) -> void:
 	failed_state["central_collapse"]["failed"] = true
 	var failed_clean: Dictionary = SaveGameCodec.validate_save_data(failed_state)
 	t.that(failed_clean.has("_invalid_reason"), "E2 a failed event state is rejected")
+
+	var both_events: Dictionary = payload.duplicate(true)
+	both_events["gravity_lens"] = {"event_id": "radial_inbound_v2"}
+	var both_clean: Dictionary = SaveGameCodec.validate_save_data(both_events)
+	t.that(both_clean.has("_invalid_reason"), "E2 central collapse cannot combine with the gravity lens")
 
 	var pending_block: Dictionary = (payload.get("central_collapse", {}) as Dictionary).duplicate(true)
 	pending_block["triggered"] = false
