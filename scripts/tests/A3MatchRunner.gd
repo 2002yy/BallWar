@@ -50,6 +50,7 @@ var _gravity_expired_start: int = 0
 var _gravity_expired_end: int = 0
 var _gravity_end_captured: bool = false
 var _pre_event_hashes: Array[int] = []
+var _state_hash_enabled: bool = false
 var _collapse_preview: int = 21000
 var _collapse_apply: int = 21600
 var _collapse_before: Dictionary = {}
@@ -111,6 +112,7 @@ func _run() -> void:
 	_neutral = _env_int("A3_NEUTRAL", 0) == 1
 	_collapse = _env_int("A3_CENTRAL_COLLAPSE", 0) == 1
 	_gravity = _env_int("A3_GRAVITY", 0) == 1
+	_state_hash_enabled = _env_int("A3_STATE_HASH", 0) == 1
 	_collapse_preview = _env_int("A3_COLLAPSE_PREVIEW", 21000)
 	_collapse_apply = _env_int("A3_COLLAPSE_APPLY", 21600)
 	if _shot_dir != "":
@@ -183,7 +185,7 @@ func _run() -> void:
 		var tick: int = int(_main.match_tick)
 		_update_collapse(tick)
 		_update_gravity(tick)
-		if _gravity and tick < 21600:
+		if _state_hash_enabled and tick < 21600:
 			_pre_event_hashes.append(_state_hash())
 		if tick > 0 and tick % 60 == 0 and int(tick / 60) != _last_sample_second:
 			if _mode == "fixed":
@@ -445,14 +447,14 @@ func _update_gravity(tick: int) -> void:
 		if local.distance_to(center) < outer:
 			_gravity_entered[serial] = true
 			_gravity_in_field_time[serial] = float(_gravity_in_field_time.get(serial, 0.0)) + 1.0 / 60.0
-		var direction: Vector2 = bullet.direction
-		if _gravity_last_dir.has(serial):
-			var last: Vector2 = _gravity_last_dir[serial]
-			var turned: float = absf(last.angle_to(direction))
-			if turned > 0.0001:
-				_gravity_deflected[serial] = true
-				_gravity_total_turn += turned
-		_gravity_last_dir[serial] = direction
+			var direction: Vector2 = bullet.direction
+			if _gravity_last_dir.has(serial):
+				var last: Vector2 = _gravity_last_dir[serial]
+				var turned: float = absf(last.angle_to(direction))
+				if turned > 0.0001:
+					_gravity_deflected[serial] = true
+					_gravity_total_turn += turned
+			_gravity_last_dir[serial] = direction
 
 
 func _mean(values: Dictionary) -> float:
@@ -661,6 +663,8 @@ func _capture_costs() -> void:
 func _maybe_capture_milestones() -> void:
 	if _shot_dir == "":
 		return
+	if _gravity and int(_main.match_tick) >= 21630 and int(_main.match_tick) <= 21720:
+		await _capture_shot("gravity_window")
 	if int(_main.match_tick) >= 5 * 60:
 		await _capture_shot("early")
 	for event in _events:
@@ -815,8 +819,8 @@ func _finish() -> void:
 			"peak_active": _gravity_peak,
 			"recycled": _gravity_recycled_end - _gravity_recycled_start,
 			"expired": _gravity_expired_end - _gravity_expired_start,
-			"pre_event_hashes": _pre_event_hashes,
 		} if _gravity else {},
+		"pre_event_hashes": _pre_event_hashes if _state_hash_enabled else [],
 		"build_frame": _build_frame,
 		"perf": {
 			"iteration": _summary(_frame_us),

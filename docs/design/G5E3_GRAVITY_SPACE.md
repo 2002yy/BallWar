@@ -337,3 +337,12 @@ territory capture
 受控真实炮弹测试 `GravityBulletTestRunner`：27 checks PASS，覆盖场外无影响、入场偏转、单步转向上限、恒定速度、领土占领消耗、炮台命中、到期关闭后方向不变。跨进程 `gravity_lens_cross_process.gd`：保存时场生效，冷启动后炮弹继续偏转 0.483 rad，结束 tick 后方向稳定。真实窗口曲线弹道截图：`_G0_acceptance/g5e3b_shots/`。
 
 两对自然开关实验尚未运行；本轮不扩大强度矩阵，不实现其它场形态。
+
+### 11.1 E3-B 工程收口
+
+- `validate_state()` 增加 NaN/INF 检查，与 `setup()` 一致；字符串参数与 float tick 仍拒绝。
+- 允许恰好到达 `end_tick`、尚未执行关闭调度的合法存档（active 在 `[apply, end]` 内）；结束后 `ended` 只在 `>= end` 时接受。
+- 恢复时校验场中心、外半径、核心半径与地图实际尺寸的关系；偏离地图中心或超出地图范围的场拒绝恢复。
+- 中央崩塌、引力透镜、工业化在启用入口、Codec、恢复入口三处两两互斥。
+- 真实活动炮弹连续/冷启动哈希对照：`gravity_hash_probe.gd` 在 20×20、40 发炮弹、场生效时保存于 tick 300，冷启动后 301–500 的逐 tick 活动炮弹哈希与连续运行 **200/200 一致**。
+- 默认关闭时经典 10800 tick `SIMULATION HASHES MATCH`。
