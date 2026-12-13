@@ -1092,10 +1092,11 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 	var rule_preset: String = str(clean_config.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD))
 	var formal_event_id: String = str(clean_config.get("event_id", ""))
 	if rule_preset == FormalMatchConfigScript.RULE_DYNAMIC:
-		# Same identity/version/window/width contract as the restore path.
-		var live_state = clean.get("central_collapse", {}) \
-			if formal_event_id == FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE \
-			else clean.get("global_event", {})
+		var live_state = clean.get("gravity_lens", {}) \
+			if formal_event_id == FormalMatchConfigScript.EVENT_GRAVITY_LENS \
+			else (clean.get("global_event", {}) \
+				if formal_event_id == FormalMatchConfigScript.EVENT_INDUSTRIALIZATION \
+				else clean.get("central_collapse", {}))
 		var event_check: Dictionary = FormalMatchConfigScript.check_live_event_state(
 			clean_config, live_state, int(clean.get("grid_size", -1))
 		)
@@ -1103,12 +1104,55 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 			return {"ok": false, "error": str(event_check.get("error", "dynamic war event"))}
 		if formal_event_id == FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE:
 			var extra_global = clean.get("global_event", {})
-			if extra_global is Dictionary and not (extra_global as Dictionary).is_empty():
-				return {"ok": false, "error": "central collapse cannot carry the industrial event"}
-		else:
+			var extra_gravity = clean.get("gravity_lens", {})
+			if (extra_global is Dictionary and not (extra_global as Dictionary).is_empty()) \
+				or (extra_gravity is Dictionary and not (extra_gravity as Dictionary).is_empty()):
+				return {"ok": false, "error": "central collapse cannot carry another event"}
+		elif formal_event_id == FormalMatchConfigScript.EVENT_INDUSTRIALIZATION:
 			var extra_central = clean.get("central_collapse", {})
-			if extra_central is Dictionary and not (extra_central as Dictionary).is_empty():
-				return {"ok": false, "error": "industrialization cannot carry the central collapse"}
+			var extra_gravity_2 = clean.get("gravity_lens", {})
+			if (extra_central is Dictionary and not (extra_central as Dictionary).is_empty()) \
+				or (extra_gravity_2 is Dictionary and not (extra_gravity_2 as Dictionary).is_empty()):
+				return {"ok": false, "error": "industrialization cannot carry another event"}
+		elif formal_event_id == FormalMatchConfigScript.EVENT_GRAVITY_LENS:
+			var extra_central_2 = clean.get("central_collapse", {})
+			var extra_global_2 = clean.get("global_event", {})
+			if (extra_central_2 is Dictionary and not (extra_central_2 as Dictionary).is_empty()) \
+				or (extra_global_2 is Dictionary and not (extra_global_2 as Dictionary).is_empty()):
+				return {"ok": false, "error": "gravity lens cannot carry another event"}
+		var event_check: Dictionary = FormalMatchConfigScript.check_live_event_state(
+			clean_config, live_state, int(clean.get("grid_size", -1))
+		)
+		if not bool(event_check.get("ok", false)):
+			return {"ok": false, "error": str(event_check.get("error", "dynamic war event"))}
+		var live_state = clean.get("gravity_lens", {}) \
+			if formal_event_id == FormalMatchConfigScript.EVENT_GRAVITY_LENS \
+			else (clean.get("global_event", {}) \
+				if formal_event_id == FormalMatchConfigScript.EVENT_INDUSTRIALIZATION \
+				else clean.get("central_collapse", {}))
+		var event_check: Dictionary = FormalMatchConfigScript.check_live_event_state(
+			clean_config, live_state, int(clean.get("grid_size", -1))
+		)
+		if not bool(event_check.get("ok", false)):
+			return {"ok": false, "error": str(event_check.get("error", "dynamic war event"))}
+		if formal_event_id == FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE:
+			var extra_global = clean.get("global_event", {})
+			var extra_gravity = clean.get("gravity_lens", {})
+			if (extra_global is Dictionary and not (extra_global as Dictionary).is_empty()) \
+				or (extra_gravity is Dictionary and not (extra_gravity as Dictionary).is_empty()):
+				return {"ok": false, "error": "central collapse cannot carry another event"}
+		elif formal_event_id == FormalMatchConfigScript.EVENT_INDUSTRIALIZATION:
+			var extra_central = clean.get("central_collapse", {})
+			var extra_gravity_2 = clean.get("gravity_lens", {})
+			if (extra_central is Dictionary and not (extra_central as Dictionary).is_empty()) \
+				or (extra_gravity_2 is Dictionary and not (extra_gravity_2 as Dictionary).is_empty()):
+				return {"ok": false, "error": "industrialization cannot carry another event"}
+		elif formal_event_id == FormalMatchConfigScript.EVENT_GRAVITY_LENS:
+			var extra_central_2 = clean.get("central_collapse", {})
+			var extra_global_2 = clean.get("global_event", {})
+			if (extra_central_2 is Dictionary and not (extra_central_2 as Dictionary).is_empty()) \
+				or (extra_global_2 is Dictionary and not (extra_global_2 as Dictionary).is_empty()):
+				return {"ok": false, "error": "gravity lens cannot carry another event"}
 	var expected_mode: String = GameConfig.GAME_MODE_TIMED if str(clean_config.get("win_condition", "")) == FormalMatchConfigScript.WIN_TIME_LIMIT else GameConfig.GAME_MODE_BASIC
 	if str(clean.get("game_mode_name", "")) != expected_mode:
 		return {"ok": false, "error": "formal win condition mismatch"}

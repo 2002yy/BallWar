@@ -34,6 +34,16 @@ const EVENT_INDUSTRIALIZATION: String = "industrialization"
 const EVENT_VERSION_INDUSTRIALIZATION: int = 1
 const INDUSTRIALIZATION_PREVIEW_TICK: int = 15600
 const INDUSTRIALIZATION_APPLY_TICK: int = 16200
+const EVENT_GRAVITY_LENS: String = "gravity_lens"
+const EVENT_VERSION_GRAVITY: int = 2
+const GRAVITY_PREVIEW_TICK: int = 21000
+const GRAVITY_APPLY_TICK: int = 21600
+const GRAVITY_END_TICK: int = 24300
+const GRAVITY_OUTER_RATIO: float = 0.45
+const GRAVITY_TURN_RATE: float = 1.0
+const GRAVITY_CORE_CELLS: float = 1.0
+const GRAVITY_FALLOFF: float = 0.25
+const GRAVITY_MODEL: String = "radial_inbound_v2"
 
 # G5-E4-A v1 freezes the timing. Free timing stays in the controlled lab entry.
 static func event_runtime_id(event_id: String) -> String:
@@ -42,6 +52,8 @@ static func event_runtime_id(event_id: String) -> String:
 			return CentralCollapseEvent.EVENT_ID
 		EVENT_INDUSTRIALIZATION:
 			return GlobalPhaseEvent.EVENT_INDUSTRIALIZATION
+		EVENT_GRAVITY_LENS:
+			return GravityField.MODEL_ONE_WAY
 	return ""
 
 
@@ -66,6 +78,8 @@ static func check_live_event_state(initial_config: Dictionary, state, grid_size:
 			return _check_central_state(initial_config, state, grid_size)
 		EVENT_INDUSTRIALIZATION:
 			return _check_industrialization_state(initial_config, state)
+		EVENT_GRAVITY_LENS:
+			return _check_gravity_state(initial_config, state)
 	return {"ok": false, "error": "dynamic war event identity"}
 
 
@@ -101,6 +115,26 @@ static func _check_industrialization_state(initial_config: Dictionary, state) ->
 	if int(block.get("preview_tick", -1)) != int(initial_config.get("event_preview_tick", -2)) \
 		or int(block.get("apply_tick", -1)) != int(initial_config.get("event_apply_tick", -2)):
 		return {"ok": false, "error": "industrialization event window"}
+static func _check_gravity_state(initial_config: Dictionary, state) -> Dictionary:
+	if not state is Dictionary or (state as Dictionary).is_empty():
+		return {"ok": false, "error": "gravity lens needs its live state"}
+	var block: Dictionary = state
+	if str(block.get("field_id", "")) != event_runtime_id(EVENT_GRAVITY_LENS) \
+		or str(block.get("model", "")) != str(initial_config.get("event_model", GRAVITY_MODEL)):
+		return {"ok": false, "error": "gravity lens event identity"}
+	if not block.get("version") is int \
+		or int(block.get("version")) != int(initial_config.get("event_version", -1)):
+		return {"ok": false, "error": "gravity lens event version"}
+	if int(block.get("preview_tick", -1)) != int(initial_config.get("event_preview_tick", -2)) \
+		or int(block.get("apply_tick", -1)) != int(initial_config.get("event_apply_tick", -2)) \
+		or int(block.get("end_tick", -1)) != int(initial_config.get("event_end_tick", -2)):
+		return {"ok": false, "error": "gravity lens event window"}
+	if not block.get("turn_rate") is float \
+		or not is_equal_approx(float(block.get("turn_rate")), float(initial_config.get("event_turn_rate", -1.0))):
+		return {"ok": false, "error": "gravity lens turn rate"}
+	if not block.get("falloff_ratio") is float \
+		or not is_equal_approx(float(block.get("falloff_ratio")), float(initial_config.get("event_falloff", -1.0))):
+		return {"ok": false, "error": "gravity lens falloff"}
 	return {"ok": true}
 
 
@@ -125,7 +159,13 @@ static func make(
 	event_version: int = EVENT_VERSION_CENTRAL,
 	event_preview_tick: int = CENTRAL_PREVIEW_TICK,
 	event_apply_tick: int = CENTRAL_APPLY_TICK,
-	event_width: int = 0
+	event_width: int = 0,
+	event_end_tick: int = 0,
+	event_outer_ratio: float = GRAVITY_OUTER_RATIO,
+	event_turn_rate: float = GRAVITY_TURN_RATE,
+	event_core_cells: float = GRAVITY_CORE_CELLS,
+	event_falloff: float = GRAVITY_FALLOFF,
+	event_model: String = GRAVITY_MODEL
 ) -> Dictionary:
 	return {
 		"play_mode": play_mode,
@@ -147,6 +187,12 @@ static func make(
 		"event_preview_tick": int(event_preview_tick),
 		"event_apply_tick": int(event_apply_tick),
 		"event_width": int(event_width),
+		"event_end_tick": int(event_end_tick),
+		"event_outer_ratio": float(event_outer_ratio),
+		"event_turn_rate": float(event_turn_rate),
+		"event_core_cells": float(event_core_cells),
+		"event_falloff": float(event_falloff),
+		"event_model": str(event_model),
 		"save_slot": int(save_slot),
 		"overwrite_confirmed": bool(overwrite_confirmed),
 	}
@@ -277,12 +323,26 @@ static func validate(config) -> Dictionary:
 	var preview_raw = config.get("event_preview_tick", CENTRAL_PREVIEW_TICK)
 	var apply_raw = config.get("event_apply_tick", CENTRAL_APPLY_TICK)
 	var width_raw = config.get("event_width", 0)
-	if not event_version_raw is int or not preview_raw is int or not apply_raw is int or not width_raw is int:
+	var end_raw = config.get("event_end_tick", 0)
+	var outer_raw = config.get("event_outer_ratio", GRAVITY_OUTER_RATIO)
+	var turn_raw = config.get("event_turn_rate", GRAVITY_TURN_RATE)
+	var core_raw = config.get("event_core_cells", GRAVITY_CORE_CELLS)
+	var falloff_raw = config.get("event_falloff", GRAVITY_FALLOFF)
+	var model_raw = config.get("event_model", GRAVITY_MODEL)
+	if not event_version_raw is int or not preview_raw is int or not apply_raw is int or not width_raw is int \
+		or not end_raw is int or not outer_raw is float or not turn_raw is float \
+		or not core_raw is float or not falloff_raw is float or not model_raw is String:
 		return {"ok": false, "error": "formal event config types", "config": {}}
 	var event_version: int = int(event_version_raw)
 	var preview_tick: int = int(preview_raw)
 	var apply_tick: int = int(apply_raw)
 	var event_width: int = int(width_raw)
+	var end_tick: int = int(end_raw)
+	var outer_ratio: float = float(outer_raw)
+	var turn_rate: float = float(turn_raw)
+	var core_cells: float = float(core_raw)
+	var falloff: float = float(falloff_raw)
+	var model: String = str(model_raw)
 	if rule_preset == RULE_STANDARD:
 		if event_id != "":
 			return {"ok": false, "error": "standard war cannot select an event", "config": {}}
@@ -302,6 +362,8 @@ static func validate(config) -> Dictionary:
 				var expected_width: int = event_width_for_grid(grid_size)
 				if expected_width <= 0 or (event_width != 0 and event_width != expected_width):
 					return {"ok": false, "error": "dynamic war event width", "config": {}}
+				if end_tick != 0:
+					return {"ok": false, "error": "central collapse has no end window", "config": {}}
 			EVENT_INDUSTRIALIZATION:
 				if event_version != EVENT_VERSION_INDUSTRIALIZATION:
 					return {"ok": false, "error": "dynamic war event identity", "config": {}}
@@ -309,8 +371,24 @@ static func validate(config) -> Dictionary:
 					return {"ok": false, "error": "industrialization needs the classic territory rule", "config": {}}
 				if preview_tick != INDUSTRIALIZATION_PREVIEW_TICK or apply_tick != INDUSTRIALIZATION_APPLY_TICK:
 					return {"ok": false, "error": "dynamic war event window", "config": {}}
+				if event_width != 0 or end_tick != 0:
+					return {"ok": false, "error": "industrialization has no width or end window", "config": {}}
+			EVENT_GRAVITY_LENS:
+				if event_version != EVENT_VERSION_GRAVITY:
+					return {"ok": false, "error": "dynamic war event identity", "config": {}}
+				if territory_rule != MapRules.TERRITORY_CLASSIC:
+					return {"ok": false, "error": "gravity lens needs the classic territory rule", "config": {}}
+				if preview_tick != GRAVITY_PREVIEW_TICK or apply_tick != GRAVITY_APPLY_TICK \
+					or end_tick != GRAVITY_END_TICK:
+					return {"ok": false, "error": "dynamic war event window", "config": {}}
 				if event_width != 0:
-					return {"ok": false, "error": "industrialization has no width", "config": {}}
+					return {"ok": false, "error": "gravity lens has no collapse width", "config": {}}
+				if not is_equal_approx(outer_ratio, GRAVITY_OUTER_RATIO) \
+					or not is_equal_approx(turn_rate, GRAVITY_TURN_RATE) \
+					or not is_equal_approx(core_cells, GRAVITY_CORE_CELLS) \
+					or not is_equal_approx(falloff, GRAVITY_FALLOFF) \
+					or model != GRAVITY_MODEL:
+					return {"ok": false, "error": "gravity lens frozen parameters", "config": {}}
 			_:
 				return {"ok": false, "error": "dynamic war event identity", "config": {}}
 	var slot_raw = config.get("save_slot", 1)
@@ -329,7 +407,8 @@ static func validate(config) -> Dictionary:
 			play_mode, human_faction, controllers, personalities, int(seed_value), grid_size,
 			win_condition, minutes, observed_faction, profile, slot, bool(overwrite),
 			map_id, map_version, territory_rule, rule_preset, event_id, event_version,
-			preview_tick, apply_tick, event_width
+			preview_tick, apply_tick, event_width,
+			end_tick, outer_ratio, turn_rate, core_cells, falloff, model
 		),
 	}
 
