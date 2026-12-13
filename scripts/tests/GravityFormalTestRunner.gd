@@ -31,6 +31,7 @@ func _run() -> void:
 	_test_banners(t)
 	await _test_restart(t)
 	await _test_window(t)
+	_test_exact_end_tick(t)
 	await _test_natural_end(t)
 	await _test_pre_window_ends(t)
 	await _dispose_async(_main)
@@ -220,6 +221,43 @@ func _test_window(t: TestAssert) -> void:
 	t.eq(_end_reason(recorder), "war_end", "E-B2 the end reason is the war end")
 	t.eq(_count_end_reason(recorder, "natural"), 0, "E-B2 no natural end is invented")
 
+	# The early termination has to survive a real save/restore round trip: the
+	# Codec used to accept it but the restore path rejected it as a missed start.
+	var saved_terminated: Dictionary = _main._save_game_progress()
+	t.that(bool(saved_terminated.get("ok", false)), "E-B2 the terminated save succeeds")
+	var terminated_payload: Dictionary = _read_payload()
+	var terminated_valid: Dictionary = SaveGameCodec.validate_save_data(terminated_payload)
+	t.that(not terminated_valid.has("_invalid_reason"),
+		"E-B2 the Codec accepts an early-terminated save: %s"
+			% str(terminated_valid.get("_invalid_reason", "")))
+	if not terminated_payload.is_empty():
+		t.that(bool(terminated_payload.get("gravity_lens", {}).get("terminated_early", false)),
+			"E-B2 the terminated save keeps the flag")
+		var shifted: Dictionary = terminated_payload.duplicate(true)
+		shifted["gravity_lens"]["terminated_tick"] = int(shifted["gravity_lens"]["terminated_tick"]) - 30
+		t.that(SaveGameCodec.validate_save_data(shifted).has("_invalid_reason"),
+			"E-B2 the Codec rejects a termination tick that is not the save tick")
+		var no_window: Dictionary = terminated_payload.duplicate(true)
+		no_window["gravity_lens"]["preview_tick"] = -1
+		no_window["gravity_lens"]["apply_tick"] = -1
+		no_window["gravity_lens"]["end_tick"] = -1
+		t.that(SaveGameCodec.validate_save_data(no_window).has("_invalid_reason"),
+			"E-B2 the Codec rejects a termination without a window")
+	_main._continue_saved_game()
+	await _wait_restore()
+	field = _main.runtime.gravity_field
+	t.that(field != null and bool(field.terminated_early),
+		"E-B2 the restored field keeps the early termination")
+	t.that(field != null and not bool(field.active) and not bool(field.ended),
+		"E-B2 the restored field is neither active nor naturally ended")
+	t.that(_main.runtime.bullet_pool.gravity_field == null,
+		"E-B2 the restore does not re-enable the ended field")
+	recorder = _main.runtime.war_review
+	t.eq(_count_phase(recorder, "event_apply", "end"), 1,
+		"E-B2 the restore does not record a second end")
+	t.eq(_count_end_reason(recorder, "natural"), 0,
+		"E-B2 the restore does not invent a natural end")
+
 
 func _test_banners(t: TestAssert) -> void:
 	var gravity := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_GRAVITY_LENS}
@@ -246,6 +284,60 @@ func _test_natural_end(t: TestAssert) -> void:
 	var recorder = _main.runtime.war_review
 	t.eq(_count_phase(recorder, "event_apply", "end"), 1, "E-B2 the natural end is recorded once")
 	t.eq(_end_reason(recorder), "natural", "E-B2 the natural end reason is natural")
+
+	# A natural end inside a running war must also survive save/restore.
+	var saved_natural: Dictionary = _main._save_game_progress()
+	t.that(bool(saved_natural.get("ok", false)), "E-B2 the natural-end save succeeds")
+	var natural_payload: Dictionary = _read_payload()
+	var natural_valid: Dictionary = SaveGameCodec.validate_save_data(natural_payload)
+	t.that(not natural_valid.has("_invalid_reason"),
+		"E-B2 the Codec accepts a naturally ended save: %s"
+			% str(natural_valid.get("_invalid_reason", "")))
+	_main._continue_saved_game()
+	await _wait_restore()
+	field = _main.runtime.gravity_field
+	t.that(field != null and bool(field.ended) and not bool(field.active),
+		"E-B2 the restored natural end stays ended")
+	t.that(_main.runtime.bullet_pool.gravity_field == null,
+		"E-B2 the restored natural end is not re-enabled")
+	recorder = _main.runtime.war_review
+	t.eq(_count_phase(recorder, "event_apply", "end"), 1,
+		"E-B2 the restore does not record a second natural end")
+
+
+func _test_exact_end_tick(t: TestAssert) -> void:
+	# The scheduler must finish on the exact 405 s tick, not only one tick later.
+	var field = GravityFieldScript.new()
+	t.that(field.setup(Vector2(240.0, 240.0), 216.0, 12.0, 1.0), "E-B2 the probe field is assembled")
+	t.that(field.configure_window(PREVIEW, APPLY, END), "E-B2 the probe window is accepted")
+	field.tick_window(PREVIEW)
+	field.tick_window(APPLY)
+	field.tick_window(END - 1)
+	t.that(bool(field.active), "E-B2 the field is still active one tick before 405 s")
+	var result: Dictionary = field.tick_window(END)
+	t.that(bool(result.get("ended", false)), "E-B2 the scheduler completes on the exact 405 s tick")
+	t.that(bool(field.ended) and not bool(field.active) and not bool(field.terminated_early),
+		"E-B2 the exact boundary is a natural end")
+	var exact_state: Dictionary = field.export_state()
+	t.that(bool(GravityFieldScript.validate_state(exact_state, END).get("ok", false)),
+		"E-B2 the exact-boundary state validates at its own tick")
+	# A save that already passed 405 s cannot claim the war ended early.
+	var late_claim: Dictionary = exact_state.duplicate(true)
+	late_claim["ended"] = false
+	late_claim["terminated_early"] = true
+	late_claim["terminated_tick"] = END - 60
+	t.that(not bool(GravityFieldScript.validate_state(late_claim, END + 30).get("ok", true)),
+		"E-B2 a save past 405 s cannot claim an early termination")
+	# And an early termination is never valid without a window to end.
+	var no_window: Dictionary = exact_state.duplicate(true)
+	no_window["ended"] = false
+	no_window["terminated_early"] = true
+	no_window["terminated_tick"] = END - 60
+	no_window["preview_tick"] = -1
+	no_window["apply_tick"] = -1
+	no_window["end_tick"] = -1
+	t.that(not bool(GravityFieldScript.validate_state(no_window, -1).get("ok", true)),
+		"E-B2 a termination without a window is rejected")
 
 
 func _test_pre_window_ends(t: TestAssert) -> void:
