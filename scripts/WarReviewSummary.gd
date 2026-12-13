@@ -21,7 +21,6 @@ static func build(records: Array, meta: Dictionary = {}) -> Dictionary:
 			"live": 0,
 			"eliminated": false,
 			"eliminated_second": -1,
-			"leader_seconds": 0,
 			"balls_bought": 0,
 			"balls_spent": 0,
 			"blasts": 0,
@@ -43,8 +42,6 @@ static func build(records: Array, meta: Dictionary = {}) -> Dictionary:
 	var recording_started_second: int = -1
 	var last_second: int = 0
 	var summary_count: int = 0
-	var last_leader: int = -1
-	var last_leader_second: int = -1
 
 	for raw in records:
 		if not raw is Dictionary:
@@ -88,12 +85,6 @@ static func build(records: Array, meta: Dictionary = {}) -> Dictionary:
 				# Elimination recorded as a key fact is sticky; a later summary cannot undo it.
 				factions[index]["eliminated"] = bool(value.get("eliminated", false)) \
 					or bool(factions[index]["eliminated"])
-			var leader: int = int(payload.get("leader", -1))
-			if last_leader >= 0 and last_leader < FACTION_COUNT and last_leader_second >= 0:
-				factions[last_leader]["leader_seconds"] = int(factions[last_leader]["leader_seconds"]) \
-					+ maxi(0, second - last_leader_second)
-			last_leader = leader
-			last_leader_second = second
 			continue
 
 		timeline.append({
@@ -150,11 +141,6 @@ static func build(records: Array, meta: Dictionary = {}) -> Dictionary:
 					"sub_text": str(payload.get("sub_text", "")),
 				}
 
-	if last_leader >= 0 and last_leader < FACTION_COUNT and last_leader_second >= 0:
-		var end_second: int = maxi(last_second, int(meta.get("match_tick", 0)) / 60)
-		factions[last_leader]["leader_seconds"] = int(factions[last_leader]["leader_seconds"]) \
-			+ maxi(0, end_second - last_leader_second)
-
 	var has_history: bool = not records.is_empty()
 	if not has_history:
 		warnings.append("no_history")
@@ -165,6 +151,11 @@ static func build(records: Array, meta: Dictionary = {}) -> Dictionary:
 	if int(meta.get("compacted", 0)) > 0:
 		warnings.append("summaries_compacted")
 
+	var first_summary_second: int = int(summary_points[0].get("second", 0)) if not summary_points.is_empty() else -1
+	var last_summary_second: int = int(summary_points[summary_points.size() - 1].get("second", 0)) if not summary_points.is_empty() else -1
+	for index in range(FACTION_COUNT):
+		var series: Array = factions[index]["series"]
+		factions[index]["sampled"] = not series.is_empty()
 	return {
 		"has_history": has_history,
 		"record_count": records.size(),
@@ -172,6 +163,9 @@ static func build(records: Array, meta: Dictionary = {}) -> Dictionary:
 		"started_second": started_second,
 		"recording_started_second": recording_started_second,
 		"duration_seconds": maxi(last_second, int(meta.get("match_tick", 0)) / 60),
+		"first_summary_second": first_summary_second,
+		"last_summary_second": last_summary_second,
+		"partial_history": recording_started_second > 0 or first_summary_second > 0,
 		"compacted": int(meta.get("compacted", 0)),
 		"factions": factions,
 		"neutral_series": neutral_series,

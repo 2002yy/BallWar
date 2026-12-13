@@ -12,6 +12,7 @@ const PLATE_MARGIN: float = 40.0
 const PLATE_W: float = 1040.0
 const PLATE_H: float = 664.0
 const CHART_HEIGHT: float = 240.0
+const SUMMARY_GAP_SECONDS: int = 45
 
 var _summary: Dictionary = {}
 var _meta: Dictionary = {}
@@ -20,6 +21,7 @@ var _canvas: Control = null
 var _dim: ColorRect = null
 var _root_panel: Panel = null
 var _chart: Control = null
+var _close_button: Button = null
 
 
 class Chart extends Control:
@@ -46,44 +48,56 @@ class Chart extends Control:
 				HORIZONTAL_ALIGNMENT_LEFT, 36.0, 10, Color(0.55, 0.68, 0.80))
 			second += tick_seconds
 		var points: Array = summary.get("summary_points", [])
-		if points.size() < 1:
+		if points.is_empty():
 			draw_string(font, Vector2(plot.position.x + 16.0, plot.position.y + plot.size.y * 0.5),
 				"本局没有摘要采样，无法绘制领土曲线。", HORIZONTAL_ALIGNMENT_LEFT, plot.size.x - 32.0, 14,
 				Color(0.72, 0.82, 0.90))
 			return
 		var neutral: Array = summary.get("neutral_series", [])
-		if neutral.size() >= 2:
-			_draw_dashed_series(neutral, plot, duration, Color(0.55, 0.60, 0.66, 0.85))
+		_draw_dashed_series(neutral, plot, duration, Color(0.55, 0.60, 0.66, 0.85))
 		var factions: Array = summary.get("factions", [])
 		for faction in range(factions.size()):
 			var entry: Dictionary = factions[faction]
 			var series: Array = entry.get("series", [])
-			if series.size() < 2:
+			if series.is_empty():
 				continue
-			var color: Color = GameConfig.faction_color(int(entry.get("faction", faction)))
-			_draw_series(series, plot, duration, color, 2.0)
-			var last: Dictionary = series[series.size() - 1]
-			var last_x: float = plot.position.x + plot.size.x * float(last.get("second", 0)) / float(duration)
-			var last_y: float = plot.position.y + plot.size.y * (1.0 - clampf(float(last.get("share", 0.0)), 0.0, 1.0))
-			draw_circle(Vector2(last_x, last_y), 3.0, color)
+			_draw_series(series, plot, duration, GameConfig.faction_color(int(entry.get("faction", faction))))
 
-	func _draw_series(series: Array, plot: Rect2, duration: int, color: Color, width: float) -> void:
-		var points: PackedVector2Array = PackedVector2Array()
-		for raw in series:
-			var point: Dictionary = raw
-			points.append(_to_plot(point, plot, duration))
-		if points.size() >= 2:
-			draw_polyline(points, color, width, true)
+	func _draw_series(series: Array, plot: Rect2, duration: int, color: Color) -> void:
+		for segment in _segments(series):
+			var points: PackedVector2Array = PackedVector2Array()
+			for raw in segment:
+				points.append(_to_plot(raw, plot, duration))
+			if points.size() >= 2:
+				draw_polyline(points, color, 2.0, true)
+			if not points.is_empty():
+				# A single sample is a real point, not an empty chart.
+				draw_circle(points[points.size() - 1], 3.0, color)
 
 	func _draw_dashed_series(series: Array, plot: Rect2, duration: int, color: Color) -> void:
-		var previous: Vector2 = Vector2.ZERO
-		var has_previous: bool = false
+		for segment in _segments(series):
+			for index in range(1, segment.size()):
+				var from: Vector2 = _to_plot(segment[index - 1], plot, duration)
+				var to: Vector2 = _to_plot(segment[index], plot, duration)
+				_draw_dashed_segment(from, to, color)
+			if segment.size() == 1:
+				draw_circle(_to_plot(segment[0], plot, duration), 2.0, color)
+
+	func _segments(series: Array) -> Array:
+		var out: Array = []
+		var current: Array = []
+		var previous_second: int = -100000
 		for raw in series:
-			var point: Vector2 = _to_plot(raw, plot, duration)
-			if has_previous:
-				_draw_dashed_segment(previous, point, color)
-			previous = point
-			has_previous = true
+			var point: Dictionary = raw
+			var second: int = int(point.get("second", 0))
+			if not current.is_empty() and second - previous_second > SUMMARY_GAP_SECONDS:
+				out.append(current)
+				current = []
+			current.append(point)
+			previous_second = second
+		if not current.is_empty():
+			out.append(current)
+		return out
 
 	func _draw_dashed_segment(from: Vector2, to: Vector2, color: Color) -> void:
 		var distance: float = from.distance_to(to)
@@ -140,9 +154,8 @@ func _build() -> void:
 		_empty_state()
 		return
 	_add_chart()
-	_add_faction_cards()
+	_add_right_column()
 	_add_timeline()
-	_add_event_results()
 	_add_notes()
 
 
@@ -165,11 +178,12 @@ func _add_header() -> void:
 	title.size = Vector2(320.0, 36.0)
 	_root_panel.add_child(title)
 
-	var meta_text: String = "%s · %s · 种子 %s · 时长 %s" % [
+	var meta_text: String = "%s · %s · 种子 %s · 时长 %s · %s" % [
 		str(_meta.get("play_mode_label", "正式对局")),
 		str(_meta.get("map_label", "经典平原")),
 		str(_meta.get("seed", "")),
 		_clock(int(_summary.get("duration_seconds", 0))),
+		_sample_text(),
 	]
 	var subtitle := _label(meta_text, 12, Color(0.58, 0.72, 0.84))
 	subtitle.position = Vector2(24.0, 48.0)
@@ -178,33 +192,40 @@ func _add_header() -> void:
 	var end_text: String = _end_text()
 	if end_text != "":
 		var end_label := _label(end_text, 12, Color(0.94, 0.80, 0.46))
-		end_label.position = Vector2(24.0, 64.0)
+		end_label.position = Vector2(24.0, 66.0)
 		end_label.size = Vector2(600.0, 20.0)
 		_root_panel.add_child(end_label)
 
-	var close := Button.new()
-	close.text = "关闭"
-	close.focus_mode = Control.FOCUS_ALL
-	close.add_theme_stylebox_override("normal", _button_style(Color(0.10, 0.16, 0.22)))
-	close.add_theme_stylebox_override("hover", _button_style(Color(0.16, 0.26, 0.36)))
-	close.add_theme_stylebox_override("pressed", _button_style(Color(0.10, 0.18, 0.26)))
-	close.add_theme_color_override("font_color", Color(0.90, 0.95, 1.0))
-	close.add_theme_font_size_override("font_size", 14)
-	close.position = Vector2(PLATE_W - 104.0, 14.0)
-	close.size = Vector2(80.0, 32.0)
-	close.pressed.connect(_request_close)
-	_root_panel.add_child(close)
+	_close_button = Button.new()
+	_close_button.text = "关闭"
+	_close_button.focus_mode = Control.FOCUS_ALL
+	_close_button.add_theme_stylebox_override("normal", _button_style(Color(0.10, 0.16, 0.22)))
+	_close_button.add_theme_stylebox_override("hover", _button_style(Color(0.16, 0.26, 0.36)))
+	_close_button.add_theme_stylebox_override("pressed", _button_style(Color(0.10, 0.18, 0.26)))
+	_close_button.add_theme_color_override("font_color", Color(0.90, 0.95, 1.0))
+	_close_button.add_theme_font_size_override("font_size", 14)
+	_close_button.position = Vector2(PLATE_W - 104.0, 14.0)
+	_close_button.size = Vector2(80.0, 32.0)
+	_close_button.pressed.connect(_request_close)
+	_root_panel.add_child(_close_button)
+
+
+func _sample_text() -> String:
+	var last: int = int(_summary.get("last_summary_second", -1))
+	if last < 0:
+		return "尚无采样"
+	return "最近采样 %s" % _clock(last)
+
+
+func _request_close() -> void:
+	if _on_close.is_valid():
+		_on_close.call()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		_request_close()
 		accept_event()
-
-
-func _request_close() -> void:
-	if _on_close.is_valid():
-		_on_close.call()
 
 
 func _empty_state() -> void:
@@ -222,15 +243,18 @@ func _add_chart() -> void:
 	var factions: Array = _summary.get("factions", [])
 	for faction in range(factions.size()):
 		var entry: Dictionary = factions[faction]
-		var name: String = "%s %.0f%%" % [
+		var share_text: String = "未采样"
+		if bool(entry.get("sampled", false)):
+			share_text = "%.0f%%" % (float(entry.get("share", 0.0)) * 100.0)
+		var name: String = "%s %s" % [
 			GameConfig.faction_nickname(int(entry.get("faction", faction))),
-			float(entry.get("share", 0.0)) * 100.0,
+			share_text,
 		]
 		var label := _label(name, 12, GameConfig.faction_color(int(entry.get("faction", faction))))
 		label.position = Vector2(legend_x, 88.0)
-		label.size = Vector2(76.0, 18.0)
+		label.size = Vector2(84.0, 18.0)
 		_root_panel.add_child(label)
-		legend_x += 78.0
+		legend_x += 86.0
 	var neutral_share: float = 0.0
 	var neutral: Array = _summary.get("neutral_series", [])
 	if not neutral.is_empty():
@@ -248,64 +272,145 @@ func _add_chart() -> void:
 	_root_panel.add_child(_chart)
 
 
-func _add_faction_cards() -> void:
-	var card_x: float = maxf(420.0, PLATE_W - 320.0)
-	var card_w: float = 296.0
-	var card_y: float = 102.0
-	_section("阵营", Vector2(card_x, 78.0))
+func _add_right_column() -> void:
+	var scroll := ScrollContainer.new()
+	scroll.name = "FactionScroll"
+	scroll.position = Vector2(PLATE_W - 320.0, 78.0)
+	scroll.size = Vector2(296.0, PLATE_H - 78.0 - 36.0)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_root_panel.add_child(scroll)
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.add_theme_constant_override("separation", 6)
+	scroll.add_child(column)
+
+	var section := _label("阵营", 13, Color(0.62, 0.82, 0.92))
+	column.add_child(section)
 	var factions: Array = _summary.get("factions", [])
 	for faction in range(factions.size()):
-		var entry: Dictionary = factions[faction]
-		var color: Color = GameConfig.faction_color(int(entry.get("faction", faction)))
-		var card := Panel.new()
-		card.add_theme_stylebox_override("panel", _card_style(color))
-		card.position = Vector2(card_x, card_y)
-		card.size = Vector2(card_w, 96.0)
-		_root_panel.add_child(card)
+		column.add_child(_faction_card(factions[faction]))
+	column.add_child(_label("全局事件", 13, Color(0.62, 0.82, 0.92)))
+	for line in _event_lines():
+		var label := _label(str(line[0]), 11, line[1])
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.custom_minimum_size = Vector2(276.0, 0.0)
+		column.add_child(label)
 
-		var name := _label(GameConfig.faction_nickname(int(entry.get("faction", faction))), 15, color)
-		name.position = Vector2(12.0, 6.0)
-		name.size = Vector2(120.0, 20.0)
-		card.add_child(name)
 
-		var share: float = float(entry.get("share", 0.0)) * 100.0
-		var share_label := _label("%.1f%%" % share, 15, Color(0.92, 0.96, 1.0))
-		share_label.position = Vector2(card_w - 74.0, 6.0)
-		share_label.size = Vector2(62.0, 20.0)
-		share_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		card.add_child(share_label)
+func _faction_card(entry: Dictionary) -> Control:
+	var color: Color = GameConfig.faction_color(int(entry.get("faction", 0)))
+	var card := Panel.new()
+	card.add_theme_stylebox_override("panel", _card_style(color))
+	card.custom_minimum_size = Vector2(276.0, 100.0)
+	var name := _label(GameConfig.faction_nickname(int(entry.get("faction", 0))), 15, color)
+	name.position = Vector2(12.0, 6.0)
+	name.size = Vector2(120.0, 20.0)
+	card.add_child(name)
 
-		var eliminated: bool = bool(entry.get("eliminated", false))
-		var status: String = ""
-		if eliminated:
-			status = "已淘汰 %s" % _clock(int(entry.get("eliminated_second", -1)))
-		else:
-			status = "存活 · 炮台生命 %d · 存活炮台 %d" % [
-				int(entry.get("health", 0)), int(entry.get("live", 0)),
-			]
-		var status_label := _label(status, 11, Color(0.86, 0.55, 0.50) if bool(entry.get("eliminated", false)) else Color(0.62, 0.78, 0.88))
-		status_label.position = Vector2(12.0, 28.0)
-		status_label.size = Vector2(card_w - 24.0, 18.0)
-		card.add_child(status_label)
+	var sampled: bool = bool(entry.get("sampled", false))
+	var share_text: String = "%.1f%%" % (float(entry.get("share", 0.0)) * 100.0) if sampled else "未采样"
+	var share_label := _label(share_text, 15, Color(0.92, 0.96, 1.0))
+	share_label.position = Vector2(200.0, 6.0)
+	share_label.size = Vector2(62.0, 20.0)
+	share_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	card.add_child(share_label)
 
-		var invest: String = "加球 %d（-%d） · 爆炸 %d（%d 格） · 建设 %d · 设施 %d · 损毁炮台 %d" % [
-			int(entry.get("balls_bought", 0)), int(entry.get("balls_spent", 0)),
-			int(entry.get("blasts", 0)), int(entry.get("blast_cells", 0)),
-			int(entry.get("builds", 0)), int(entry.get("facilities", 0)),
-			int(entry.get("turrets_lost", 0)),
+	var eliminated: bool = bool(entry.get("eliminated", false))
+	var status: String = ""
+	if eliminated:
+		var eliminated_second: int = int(entry.get("eliminated_second", -1))
+		status = "已淘汰 %s" % _clock(eliminated_second) if eliminated_second >= 0 else "已淘汰 · 时间未记录"
+	elif sampled:
+		status = "存活 · 炮台生命 %d · 存活炮台 %d" % [
+			int(entry.get("health", 0)), int(entry.get("live", 0)),
 		]
-		var invest_label := _label(invest, 10, Color(0.70, 0.82, 0.90))
-		invest_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		invest_label.position = Vector2(12.0, 48.0)
-		invest_label.size = Vector2(card_w - 24.0, 44.0)
-		card.add_child(invest_label)
-		card_y += 104.0
+	else:
+		status = "状态未记录"
+	var status_label := _label(status, 11,
+		Color(0.86, 0.55, 0.50) if eliminated else Color(0.62, 0.78, 0.88))
+	status_label.position = Vector2(12.0, 28.0)
+	status_label.size = Vector2(252.0, 18.0)
+	card.add_child(status_label)
+
+	var prefix: String = "记录起点后 · " if bool(_summary.get("partial_history", false)) else ""
+	var invest_a: String = "%s加球 %d（-%d） · 爆炸 %d（-%d / %d 格）" % [
+		prefix,
+		int(entry.get("balls_bought", 0)), int(entry.get("balls_spent", 0)),
+		int(entry.get("blasts", 0)), int(entry.get("blast_spent", 0)), int(entry.get("blast_cells", 0)),
+	]
+	var invest_a_label := _label(invest_a, 10, Color(0.70, 0.82, 0.90))
+	invest_a_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	invest_a_label.position = Vector2(12.0, 48.0)
+	invest_a_label.size = Vector2(252.0, 24.0)
+	card.add_child(invest_a_label)
+
+	var invest_b: String = "建设 %d（-%d） · 设施 %d · 损毁炮台 %d" % [
+		int(entry.get("builds", 0)), int(entry.get("build_spent", 0)),
+		int(entry.get("facilities", 0)), int(entry.get("turrets_lost", 0)),
+	]
+	var invest_b_label := _label(invest_b, 10, Color(0.70, 0.82, 0.90))
+	invest_b_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	invest_b_label.position = Vector2(12.0, 72.0)
+	invest_b_label.size = Vector2(252.0, 22.0)
+	card.add_child(invest_b_label)
+	return card
+
+
+func _event_lines() -> Array:
+	var lines: Array = []
+	var events: Array = _summary.get("events", [])
+	for raw in events:
+		var entry: Dictionary = raw
+		var kind: String = str(entry.get("kind", ""))
+		var event_name: String = SummaryScript.event_label(str(entry.get("event", "")))
+		var payload: Dictionary = entry.get("payload", {})
+		if kind == "event_preview":
+			lines.append(["%s  %s 预告" % [_clock(int(entry.get("second", 0))), event_name],
+				Color(0.96, 0.78, 0.42)])
+		elif kind == "event_apply":
+			var phase: String = str(payload.get("phase", ""))
+			var text: String = ""
+			if phase == "start":
+				text = "%s  %s 开始" % [_clock(int(entry.get("second", 0))), event_name]
+			elif phase == "end":
+				text = "%s  %s 结束" % [_clock(int(entry.get("second", 0))), event_name]
+			else:
+				text = "%s  %s 生效" % [_clock(int(entry.get("second", 0))), event_name]
+				if payload.has("changed"):
+					text += " · 中立化 %d 格" % int(payload.get("changed", 0))
+				var loss_text: String = _loss_text(payload.get("loss", []))
+				if loss_text != "":
+					text += "\n    %s" % loss_text
+			lines.append([text, Color(0.96, 0.78, 0.42)])
+		elif kind == "event_reward":
+			var faction: int = int(entry.get("faction", -1))
+			var who: String = GameConfig.faction_nickname(faction) if faction >= 0 else "系统"
+			var status: String = str(entry.get("status", ""))
+			var amount: int = int(payload.get("amount", 0))
+			var tail: String = _status_label(status)
+			if amount > 0 and status == "added":
+				tail += " +%d" % amount
+			lines.append(["%s  %s %s · %s" % [_clock(int(entry.get("second", 0))), who, event_name, tail],
+				Color(0.72, 0.84, 0.92)])
+	if lines.is_empty():
+		lines.append(["本局没有全局事件记录。", Color(0.66, 0.78, 0.88)])
+	return lines
+
+
+func _loss_text(loss) -> String:
+	if not loss is Array or (loss as Array).size() != 4:
+		return ""
+	var parts: Array = []
+	for faction in range(4):
+		var value: int = int((loss as Array)[faction])
+		if value > 0:
+			parts.append("%s -%d" % [GameConfig.faction_nickname(faction), value])
+	return " · ".join(parts)
 
 
 func _add_timeline() -> void:
-	var bottom: float = PLATE_H - 40.0
 	var list_top: float = 402.0
-	var list_height: float = maxf(90.0, bottom - list_top - 40.0)
+	var list_height: float = maxf(90.0, PLATE_H - list_top - 40.0)
 	var list_width: float = maxf(320.0, PLATE_W - 372.0)
 	_section("关键事件", Vector2(24.0, 366.0))
 	var scroll := ScrollContainer.new()
@@ -341,62 +446,13 @@ func _add_timeline() -> void:
 		column.add_child(row)
 
 
-func _add_event_results() -> void:
-	var card_x: float = maxf(420.0, PLATE_W - 320.0)
-	var card_w: float = 296.0
-	var y: float = 102.0 + 104.0 * 4.0 + 8.0
-	_section("全局事件", Vector2(card_x, y))
-	y += 22.0
-	var events: Array = _summary.get("events", [])
-	var lines: Array = []
-	for raw in events:
-		var entry: Dictionary = raw
-		var kind: String = str(entry.get("kind", ""))
-		var event_name: String = SummaryScript.event_label(str(entry.get("event", "")))
-		if kind == "event_preview":
-			lines.append([_clock(int(entry.get("second", 0))), "%s 预告" % event_name, Color(0.96, 0.78, 0.42)])
-		elif kind == "event_apply":
-			var payload: Dictionary = entry.get("payload", {})
-			var result: String = ""
-			if payload.has("changed"):
-				result = " · 中立化 %d 格" % int(payload.get("changed", 0))
-			elif str(payload.get("phase", "")) == "start":
-				result = " · 生效"
-			elif str(payload.get("phase", "")) == "end":
-				result = " · 结束"
-			lines.append([_clock(int(entry.get("second", 0))), "%s 生效%s" % [event_name, result], Color(0.96, 0.78, 0.42)])
-		elif kind == "event_reward":
-			var faction: int = int(entry.get("faction", -1))
-			var who: String = GameConfig.faction_nickname(faction) if faction >= 0 else "系统"
-			lines.append([_clock(int(entry.get("second", 0))),
-				"%s %s · %s" % [who, event_name, _status_label(str(entry.get("status", "")))],
-				Color(0.72, 0.84, 0.92)])
-	if lines.is_empty():
-		lines.append(["", "本局没有全局事件记录。", Color(0.66, 0.78, 0.88)])
-	var max_lines: int = 4
-	for index in range(mini(lines.size(), max_lines)):
-		var line: Array = lines[index]
-		var text: String = ("%s  %s" % [line[0], line[1]]) if line[0] != "" else str(line[1])
-		var label := _label(text, 11, line[2])
-		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		label.position = Vector2(card_x, y)
-		label.size = Vector2(card_w, 26.0)
-		_root_panel.add_child(label)
-		y += 26.0
-	if lines.size() > max_lines:
-		var more := _label("另有 %d 条事件记录" % (lines.size() - max_lines), 10, Color(0.62, 0.74, 0.84))
-		more.position = Vector2(card_x, y)
-		more.size = Vector2(card_w, 18.0)
-		_root_panel.add_child(more)
-
-
 func _add_notes() -> void:
 	var notes: Array = []
 	var warnings: Array = _summary.get("warnings", [])
 	if warnings.has("recording_started_late"):
 		notes.append("记录从 %s 开始，此前没有历史。" % _clock(int(_summary.get("recording_started_second", 0))))
 	if warnings.has("summaries_compacted"):
-		notes.append("有 %d 条普通摘要被压缩，曲线可能缺少部分采样；关键事件完整保留。" % int(_summary.get("compacted", 0)))
+		notes.append("有 %d 条普通摘要被压缩，曲线在缺口处断开；关键事件完整保留。" % int(_summary.get("compacted", 0)))
 	if warnings.has("no_summary"):
 		notes.append("本局没有摘要采样，只有关键事件。")
 	notes.append("只读页面：打开、关闭或切换都不会改变对局。曲线来自战报摘要，不推断因果。")

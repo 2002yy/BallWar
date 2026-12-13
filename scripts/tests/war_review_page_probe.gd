@@ -73,6 +73,11 @@ func _run() -> void:
 			_main.open_war_review()
 			await create_timer(0.3).timeout
 			await _shot("d2_review_mid")
+			DisplayServer.window_set_size(Vector2i(761, 517))
+			await create_timer(0.4).timeout
+			await _shot("d2_review_small")
+			DisplayServer.window_set_size(Vector2i(1120, 720))
+			await create_timer(0.4).timeout
 			_main.close_war_review()
 			await create_timer(0.1).timeout
 			_main._toggle_pause()

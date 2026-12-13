@@ -79,6 +79,11 @@ func faction_delivered_tick(faction: int) -> int:
 	return int(record.get("delivered_tick", -1))
 
 
+func faction_actual_amount(faction: int) -> int:
+	var record: Dictionary = _factions.get(str(faction), {})
+	return int(record.get("actual_amount", 0))
+
+
 func is_active() -> bool:
 	return _enabled or _triggered or _announced
 
