@@ -95,6 +95,7 @@ jobs:
               GravityFieldTestRunner.gd
               GravityBulletTestRunner.gd
               WarReviewTestRunner.gd
+              WarReviewPageTestRunner.gd
               DynamicWarTestRunner.gd
               ConstructionTestRunner.gd
               DevelopmentTestRunner.gd

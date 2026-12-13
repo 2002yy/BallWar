@@ -16,6 +16,7 @@ var _refresh_timer: float = 0.0
 var _formal_mode: bool = false
 var _human_faction: int = -1
 var _formal_status_label: Label = null
+var _war_review_button: Button = null
 
 const MODE_LABELS: Array[String] = ["生产", "储备", "建设"]
 const GOAL_LABELS: Array[String] = ["生产", "投资加球", "准备爆炸", "建设炮台"]
@@ -29,6 +30,11 @@ func setup(main, formal_mode: bool = false, human_faction: int = -1) -> void:
 	_human_faction = human_faction
 	layer = 85
 	_build()
+
+
+func set_war_review_available(available: bool) -> void:
+	if _war_review_button != null and is_instance_valid(_war_review_button):
+		_war_review_button.visible = bool(available)
 
 
 func _build() -> void:
@@ -58,7 +64,19 @@ func _build() -> void:
 		title.text = "综合发展实验"
 	title.add_theme_font_size_override("font_size", 16)
 	title.add_theme_color_override("font_color", Color(0.78, 0.90, 0.98))
-	box.add_child(title)
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 6)
+	header.add_child(title)
+	var header_spacer := Control.new()
+	header_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(header_spacer)
+	_war_review_button = Button.new()
+	_war_review_button.text = "战报"
+	_war_review_button.add_theme_font_size_override("font_size", 11)
+	_war_review_button.visible = _formal_mode and _main.has_method("has_war_review") and _main.has_war_review()
+	_war_review_button.pressed.connect(Callable(_main, "open_war_review"))
+	header.add_child(_war_review_button)
+	box.add_child(header)
 
 	var hint := Label.new()
 	if _formal_mode:
