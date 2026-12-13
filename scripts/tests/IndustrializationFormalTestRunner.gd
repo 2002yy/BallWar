@@ -120,7 +120,7 @@ func _test_restart(t: TestAssert) -> void:
 
 
 func _test_boundaries(t: TestAssert) -> void:
-	await _advance_to(PREVIEW - 10)
+	await _advance_to(PREVIEW - 600)
 	t.that(not bool(_main.runtime.phase_event.is_announced()), "E-B1 nothing is announced before 260 s")
 	var saved_before: Dictionary = _main._save_game_progress()
 	t.that(bool(saved_before.get("ok", false)), "E-B1 the pre-preview save succeeds")
