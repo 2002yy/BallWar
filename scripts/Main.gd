@@ -3430,13 +3430,10 @@ func _restore_central_collapse(data, match_tick: int = -1) -> bool:
 		return false
 	if runtime.formal_mode \
 		and str(runtime.formal_config.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD)) == FormalMatchConfigScript.RULE_DYNAMIC:
-		var expected_preview: int = int(runtime.formal_config.get("event_preview_tick", FormalMatchConfigScript.CENTRAL_PREVIEW_TICK))
-		var expected_apply: int = int(runtime.formal_config.get("event_apply_tick", FormalMatchConfigScript.CENTRAL_APPLY_TICK))
-		var configured_width: int = int(runtime.formal_config.get("event_width", 0))
-		var expected_width: int = configured_width if configured_width > 0 \
-			else CentralCollapseEventScript.width_for_grid(int(runtime.battlefield.grid_size))
-		if event.preview_tick() != expected_preview or event.apply_tick() != expected_apply \
-			or event.width() != expected_width:
+		var event_check: Dictionary = FormalMatchConfigScript.check_live_event_state(
+			runtime.formal_config, data, int(runtime.battlefield.grid_size)
+		)
+		if not bool(event_check.get("ok", false)):
 			return false
 	runtime.central_collapse = event
 	return true

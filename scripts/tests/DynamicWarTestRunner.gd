@@ -23,6 +23,7 @@ func _run() -> void:
 	var t: TestAssert = TestAssert.new()
 	print("[DynamicWarTest] config, start, event arming, restart, save identity")
 	_test_config(t)
+	_test_event_contract(t)
 	await _test_dynamic_start(t)
 	await _test_restart(t)
 	await _test_save_identity(t)
@@ -88,14 +89,78 @@ func _test_config(t: TestAssert) -> void:
 	wrong_event["event_id"] = "gravity_lens"
 	t.that(not bool(FormalMatchConfigScript.validate(wrong_event).get("ok", true)),
 		"E4 dynamic war rejects an unknown event")
+	var wrong_version := dynamic.duplicate(true)
+	wrong_version["event_version"] = 2
+	t.that(not bool(FormalMatchConfigScript.validate(wrong_version).get("ok", true)),
+		"E4 dynamic war rejects an unknown event version")
+	var early_apply := dynamic.duplicate(true)
+	early_apply["event_apply_tick"] = 600
+	t.that(not bool(FormalMatchConfigScript.validate(early_apply).get("ok", true)),
+		"E4 dynamic war freezes the 360 second trigger")
+	var shifted_window := dynamic.duplicate(true)
+	shifted_window["event_preview_tick"] = 600
+	shifted_window["event_apply_tick"] = 660
+	t.that(not bool(FormalMatchConfigScript.validate(shifted_window).get("ok", true)),
+		"E4 dynamic war freezes the 350 second preview")
 	var wrong_width := dynamic.duplicate(true)
 	wrong_width["event_width"] = 7
 	t.that(not bool(FormalMatchConfigScript.validate(wrong_width).get("ok", true)),
 		"E4 dynamic war rejects an unsupported width")
+	var frozen_widths: Dictionary = {20: 4, 30: 4, 40: 6, 50: 8, 60: 10}
+	for grid in frozen_widths:
+		t.eq(FormalMatchConfigScript.event_width_for_grid(int(grid)), int(frozen_widths[grid]),
+			"E4 %dx%d collapse width is frozen" % [int(grid), int(grid)])
+	for grid in [20, 30, 40, 50, 60]:
+		var expected_width: int = FormalMatchConfigScript.event_width_for_grid(grid)
+		var auto_width := _dynamic_config(grid)
+		t.that(bool(FormalMatchConfigScript.validate(auto_width).get("ok", false)),
+			"E4 %dx%d dynamic war derives its collapse width" % [grid, grid])
+		var explicit_width := _dynamic_config(grid)
+		explicit_width["event_width"] = expected_width
+		t.that(bool(FormalMatchConfigScript.validate(explicit_width).get("ok", false)),
+			"E4 %dx%d dynamic war accepts the derived width %d" % [grid, grid, expected_width])
+		var off_width := _dynamic_config(grid)
+		off_width["event_width"] = 4 if expected_width != 4 else 6
+		t.that(not bool(FormalMatchConfigScript.validate(off_width).get("ok", true)),
+			"E4 %dx%d dynamic war rejects a foreign width" % [grid, grid])
 	var standard_event := standard.duplicate(true)
 	standard_event["event_id"] = FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE
 	t.that(not bool(FormalMatchConfigScript.validate(standard_event).get("ok", true)),
 		"E4 standard war cannot select an event")
+
+
+func _test_event_contract(t: TestAssert) -> void:
+	t.eq(FormalMatchConfigScript.event_runtime_id(FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE),
+		CentralCollapseEvent.EVENT_ID, "E4 the formal event id maps to the live block id")
+	t.eq(FormalMatchConfigScript.event_runtime_id("gravity_lens"), "",
+		"E4 an unknown formal event id has no live mapping")
+	var config: Dictionary = FormalMatchConfigScript.validate(_dynamic_config()).get("config", {})
+	var block := {
+		"version": FormalMatchConfigScript.EVENT_VERSION_CENTRAL,
+		"event_id": CentralCollapseEvent.EVENT_ID,
+		"width": 6,
+		"preview_tick": FormalMatchConfigScript.CENTRAL_PREVIEW_TICK,
+		"apply_tick": FormalMatchConfigScript.CENTRAL_APPLY_TICK,
+	}
+	t.that(bool(FormalMatchConfigScript.check_live_event_state(config, block, GRID).get("ok", false)),
+		"E4 the live block matches the frozen contract")
+	for key in ["event_id", "version", "preview_tick", "apply_tick", "width"]:
+		var tampered: Dictionary = block.duplicate(true)
+		match key:
+			"event_id":
+				tampered["event_id"] = FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE
+			"version":
+				tampered["version"] = 2
+			"preview_tick":
+				tampered["preview_tick"] = 600
+			"apply_tick":
+				tampered["apply_tick"] = 660
+			"width":
+				tampered["width"] = 4
+		t.that(not bool(FormalMatchConfigScript.check_live_event_state(config, tampered, GRID).get("ok", true)),
+			"E4 the shared check rejects a tampered %s" % key)
+	t.that(not bool(FormalMatchConfigScript.check_live_event_state(config, {}, GRID).get("ok", true)),
+		"E4 the shared check rejects a missing live block")
 
 
 func _test_dynamic_start(t: TestAssert) -> void:
@@ -160,6 +225,26 @@ func _test_save_identity(t: TestAssert) -> void:
 	var missing_check: Dictionary = SaveGameCodec.validate_save_data(missing_event)
 	t.that(missing_check.has("_invalid_reason"), "E4 a dynamic save without the event block is rejected")
 
+	var foreign_width := payload.duplicate(true)
+	foreign_width["central_collapse"] = {
+		"version": FormalMatchConfigScript.EVENT_VERSION_CENTRAL,
+		"event_id": CentralCollapseEvent.EVENT_ID,
+		"width": 4,
+		"preview_tick": FormalMatchConfigScript.CENTRAL_PREVIEW_TICK,
+		"apply_tick": FormalMatchConfigScript.CENTRAL_APPLY_TICK,
+		"announced": false,
+		"triggered": false,
+		"failed": false,
+		"applied_tick": -1,
+		"changed_cells": 0,
+		"loss": [0, 0, 0, 0],
+		"excluded_cells": 0,
+		"region_cells": 304,
+	}
+	var foreign_clean: Dictionary = SaveGameCodec.validate_save_data(foreign_width)
+	t.that(str(foreign_clean.get("_invalid_reason", "")).contains("width"),
+		"E4 the Codec rejects a dynamic save with a foreign collapse width: %s" % str(foreign_clean.get("_invalid_reason", "")))
+
 	var bad_map := payload.duplicate(true)
 	bad_map["formal_state"]["initial_config"]["map_id"] = MapRules.BORDER_FACILITY
 	bad_map["map_id"] = MapRules.BORDER_FACILITY
@@ -174,6 +259,11 @@ func _test_standard_start(t: TestAssert) -> void:
 	await process_frame
 	t.that(_main.start_formal_match(_standard_config()), "E4 standard formal match starts")
 	t.that(_main.runtime.central_collapse == null, "E4 standard war has no global event")
+	t.that(_main.runtime.gravity_field == null, "E4 standard war has no gravity lens")
+	t.that(_main.runtime.phase_event == null or not _main.runtime.phase_event.is_active(),
+		"E4 standard war has no active lab event")
+	t.that(not _main.enable_industrialization_event(60, 120),
+		"E4 the normal formal entry cannot arm the lab event")
 	t.eq(str(_main.runtime.formal_config.get("rule_preset", "")),
 		FormalMatchConfigScript.RULE_STANDARD, "E4 standard runtime carries the standard rule")
 

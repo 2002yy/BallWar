@@ -28,7 +28,7 @@ var _region_cells: int = 0
 
 
 # About 15% of the side, rounded to the nearest legal even width. Ties round
-# away from zero, so 20 -> 4, 30 -> 4, 40 -> 6, 50 -> 8, 60 -> 8.
+# away from zero, so 20 -> 4, 30 -> 4, 40 -> 6, 50 -> 8, 60 -> 10.
 static func width_for_grid(grid_size: int) -> int:
 	if grid_size < 4 or grid_size % 2 != 0:
 		return 0

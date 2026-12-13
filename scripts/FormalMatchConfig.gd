@@ -23,10 +23,55 @@ const DEFAULT_PROFILE: int = 2
 const RULE_STANDARD: String = "standard"
 const RULE_DYNAMIC: String = "dynamic"
 const RULE_PRESETS: Array[String] = [RULE_STANDARD, RULE_DYNAMIC]
+# The formal config keeps a stable short id; the live event block keeps its own
+# id. event_runtime_id() is the single mapping between them, so the Codec and
+# the restore path never grow a second, independent identity check.
 const EVENT_CENTRAL_COLLAPSE: String = "central_collapse"
 const EVENT_VERSION_CENTRAL: int = 1
 const CENTRAL_PREVIEW_TICK: int = 21000
 const CENTRAL_APPLY_TICK: int = 21600
+
+# G5-E4-A v1 freezes the timing. Free timing stays in the controlled lab entry.
+static func event_runtime_id(event_id: String) -> String:
+	match event_id:
+		EVENT_CENTRAL_COLLAPSE:
+			return CentralCollapseEvent.EVENT_ID
+	return ""
+
+
+static func event_width_for_grid(grid_size: int) -> int:
+	return CentralCollapseEvent.width_for_grid(grid_size)
+
+
+# 0 means "derive from the map"; an explicit width must match the derived one.
+static func expected_event_width(config: Dictionary, grid_size: int) -> int:
+	var width: int = int(config.get("event_width", 0))
+	if width > 0:
+		return width
+	return event_width_for_grid(grid_size)
+
+
+# Shared by SaveGameCodec.validate_formal_state_block() and
+# Main._restore_central_collapse(): the live block must keep the identity,
+# version, window and width frozen in the initial config.
+static func check_live_event_state(initial_config: Dictionary, state, grid_size: int) -> Dictionary:
+	if not state is Dictionary or (state as Dictionary).is_empty():
+		return {"ok": false, "error": "dynamic war needs its central collapse state"}
+	var block: Dictionary = state
+	var runtime_id: String = event_runtime_id(str(initial_config.get("event_id", "")))
+	if runtime_id == "" or str(block.get("event_id", "")) != runtime_id:
+		return {"ok": false, "error": "dynamic war event identity"}
+	if not block.get("version") is int \
+		or int(block.get("version")) != int(initial_config.get("event_version", -1)):
+		return {"ok": false, "error": "dynamic war event version"}
+	if int(block.get("preview_tick", -1)) != int(initial_config.get("event_preview_tick", -2)) \
+		or int(block.get("apply_tick", -1)) != int(initial_config.get("event_apply_tick", -2)):
+		return {"ok": false, "error": "dynamic war event window"}
+	var expected_width: int = expected_event_width(initial_config, grid_size)
+	if expected_width <= 0 or int(block.get("width", -1)) != expected_width:
+		return {"ok": false, "error": "dynamic war event width"}
+	return {"ok": true}
+
 
 static func make(
 	play_mode: String,
@@ -218,9 +263,11 @@ static func validate(config) -> Dictionary:
 			return {"ok": false, "error": "dynamic war needs the neutral territory rule", "config": {}}
 		if event_id != EVENT_CENTRAL_COLLAPSE or event_version != EVENT_VERSION_CENTRAL:
 			return {"ok": false, "error": "dynamic war event identity", "config": {}}
-		if preview_tick < 0 or apply_tick <= preview_tick:
+		# v1 freezes 350 s preview / 360 s trigger; the lab entry keeps free timing.
+		if preview_tick != CENTRAL_PREVIEW_TICK or apply_tick != CENTRAL_APPLY_TICK:
 			return {"ok": false, "error": "dynamic war event window", "config": {}}
-		if event_width != 0 and event_width != 6:
+		var expected_width: int = event_width_for_grid(grid_size)
+		if expected_width <= 0 or (event_width != 0 and event_width != expected_width):
 			return {"ok": false, "error": "dynamic war event width", "config": {}}
 	var slot_raw = config.get("save_slot", 1)
 	if not slot_raw is int:

@@ -1091,12 +1091,12 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 		return {"ok": false, "error": "formal seed mismatch"}
 	var rule_preset: String = str(clean_config.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD))
 	if rule_preset == FormalMatchConfigScript.RULE_DYNAMIC:
-		var central_block = clean.get("central_collapse", {})
-		if not central_block is Dictionary or (central_block as Dictionary).is_empty():
-			return {"ok": false, "error": "dynamic war needs its central collapse state"}
-		if int((central_block as Dictionary).get("preview_tick", -1)) != int(clean_config.get("event_preview_tick", -2)) \
-			or int((central_block as Dictionary).get("apply_tick", -1)) != int(clean_config.get("event_apply_tick", -2)):
-			return {"ok": false, "error": "dynamic war event window mismatch"}
+		# Same identity/version/window/width contract as the restore path.
+		var event_check: Dictionary = FormalMatchConfigScript.check_live_event_state(
+			clean_config, clean.get("central_collapse", {}), int(clean.get("grid_size", -1))
+		)
+		if not bool(event_check.get("ok", false)):
+			return {"ok": false, "error": str(event_check.get("error", "dynamic war event"))}
 	var expected_mode: String = GameConfig.GAME_MODE_TIMED if str(clean_config.get("win_condition", "")) == FormalMatchConfigScript.WIN_TIME_LIMIT else GameConfig.GAME_MODE_BASIC
 	if str(clean.get("game_mode_name", "")) != expected_mode:
 		return {"ok": false, "error": "formal win condition mismatch"}
