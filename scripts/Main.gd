@@ -1,4 +1,4 @@
-﻿extends Node2D
+extends Node2D
 
 # Main orchestration boundary:
 # Allowed here:
@@ -158,6 +158,8 @@ const GlobalPhaseEventScript = preload("res://scripts/GlobalPhaseEvent.gd")
 const CentralCollapseEventScript = preload("res://scripts/CentralCollapseEvent.gd")
 const GravityFieldScript = preload("res://scripts/GravityField.gd")
 const WarReviewRecorderScript = preload("res://scripts/WarReviewRecorder.gd")
+const WarReviewSummaryScript = preload("res://scripts/WarReviewSummary.gd")
+const WarReviewPageScript = preload("res://scripts/WarReviewPage.gd")
 
 var runtime = GameRuntimeContextScript.new()
 var current_score_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
@@ -179,6 +181,10 @@ var game_elapsed_time: float = 0.0
 var match_tick: int = 0
 # G5-D1: true while restoring, so imported history is not recorded twice.
 var _war_review_suppress: bool = false
+# G5-D2: read-only review overlay. It is a view, never a second authority.
+var _war_review_page = null
+var _war_review_layer = null
+var _war_review_paused_before: bool = false
 # G5-A2: last decision round, for logs and tests. No node references.
 var last_ai_round: Dictionary = {}
 # G5-A3 experiment timing, in microseconds. Presentation only; never saved.
@@ -2110,6 +2116,8 @@ func _check_winner() -> void:
 
 	if not result.ended:
 		return
+	# Sample the real final state before any presentation cleanup clears bullets.
+	_war_review_summary(match_tick)
 	if result.draw:
 		_war_review_record("end", -1, "draw", 0, {"draw": true, "sub_text": result.sub_text})
 		_finish_as_draw(result.sub_text)
@@ -2202,10 +2210,20 @@ func _toggle_pause() -> void:
 		_hud_ref("pause_button"),
 		Callable(self, "_save_game_progress")
 	)
+	_set_formal_panel_paused(get_tree().paused)
 	# Pausing must not leave battle sounds ringing, and resuming must not replay
 	# a backlog: events are played immediately, so stopping is the whole story.
 	if audio_manager != null:
 		audio_manager.on_pause_changed(get_tree().paused)
+
+func _set_formal_panel_paused(paused_now: bool) -> void:
+	if game_layer == null:
+		return
+	var panel = game_layer.get_node_or_null("FormalMatchPanel")
+	if panel != null and is_instance_valid(panel):
+		# The formal panel sits on layer 85, above the pause overlay at layer 3.
+		panel.visible = not paused_now
+
 
 func _on_player_settings_changed(settings: Dictionary) -> void:
 	var event_log_changed: bool = bool(player_settings.get("show_event_log", true)) != bool(settings.get("show_event_log", true))
@@ -2380,6 +2398,10 @@ func _cleanup_game_layer() -> void:
 		presentation_events.reset_counts()
 	if runtime.phase_event != null and is_instance_valid(runtime.phase_event):
 		runtime.phase_event.queue_free()
+	if _war_review_page != null or _war_review_layer != null:
+		_dispose_war_review_nodes()
+		_war_review_paused_before = false
+		get_tree().paused = false
 	runtime.reset()
 	bullet_restore_queue.reset()
 	GameConfig.clear_lab_time_limit()
@@ -2482,6 +2504,9 @@ func _release_restore_barrier(token: int, layer_id: int) -> void:
 	_restore_barrier_lift_pending = false
 	_restore_barrier_active = false
 	game_layer.process_mode = _restore_barrier_previous_mode
+	# A real sample at the resume tick. append_summary() dedupes the same tick,
+	# so a restored ledger cannot gain a duplicate boundary.
+	_war_review_summary(match_tick)
 
 
 func is_simulation_frozen() -> bool:
@@ -2707,6 +2732,12 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 		):
 			push_warning("[Formal] dynamic war event failed to enable")
 			return false
+	var play_mode: String = str(clean.get("play_mode", ""))
+	if play_mode == FormalMatchConfigScript.PLAY_SPECTATE or play_mode == FormalMatchConfigScript.PLAY_COMMAND:
+		# G5-D2: formal spectate and command record by default. The lab stays opt-in.
+		enable_war_review()
+		# A real opening sample, not a zero placeholder.
+		_war_review_summary(0)
 	_create_formal_panel()
 	_show_center_banner(
 		FormalMatchConfigScript.play_mode_label(str(clean.get("play_mode", ""))),
@@ -2956,11 +2987,126 @@ func _tick_gravity_lens(match_tick: int) -> void:
 
 # G5-D1 controlled entry. The recorder is read-only: it observes successful
 # transactions and never owns state or draws random numbers. Default off.
-func enable_war_review() -> bool:
+func enable_war_review(mark_start_tick: int = -1) -> bool:
 	if runtime.war_review != null:
 		return false
 	runtime.war_review = WarReviewRecorderScript.new()
+	if mark_start_tick > 0:
+		# Old saves have no history. Record only where recording actually starts.
+		runtime.war_review.record(mark_start_tick, "session_start", -1, "", 0, {})
+	_refresh_war_review_entry()
 	return true
+
+
+func has_war_review() -> bool:
+	return runtime.war_review != null
+
+
+func open_war_review() -> bool:
+	if runtime.war_review == null:
+		return false
+	if _war_review_page != null and is_instance_valid(_war_review_page):
+		return true
+	var meta: Dictionary = {
+		"compacted": runtime.war_review.compacted_count(),
+		"match_tick": match_tick,
+		"seed": match_seed,
+		"play_mode_label": FormalMatchConfigScript.play_mode_label(str(runtime.formal_config.get("play_mode", "")))
+			if runtime.formal_mode else "经典战争",
+		"map_label": MapRules.display_name(runtime.map_id),
+	}
+	var summary: Dictionary = WarReviewSummaryScript.build(runtime.war_review.records, meta)
+	_war_review_paused_before = get_tree().paused
+	if not _war_review_paused_before:
+		# Read-only pause: no auto-save, no construction cancel, no state change.
+		# Reuse the same low-level effects the normal pause path applies.
+		if dev_speed != null:
+			dev_speed.clock.cancel_step()
+		if audio_manager != null:
+			audio_manager.on_pause_changed(true)
+		get_tree().paused = true
+	var layer := CanvasLayer.new()
+	layer.name = "WarReviewLayer"
+	layer.layer = 120
+	add_child(layer)
+	_war_review_layer = layer
+	_war_review_page = WarReviewPageScript.new()
+	_war_review_page.name = "WarReviewPage"
+	layer.add_child(_war_review_page)
+	_war_review_page.setup(summary, meta, Callable(self, "close_war_review"))
+	return true
+
+
+func close_war_review() -> void:
+	_dispose_war_review_nodes()
+	if not _war_review_paused_before:
+		get_tree().paused = false
+		if audio_manager != null:
+			audio_manager.on_pause_changed(false)
+	_war_review_paused_before = false
+
+
+func _dispose_war_review_nodes() -> void:
+	if _war_review_page != null and is_instance_valid(_war_review_page):
+		_war_review_page.queue_free()
+	_war_review_page = null
+	if _war_review_layer != null and is_instance_valid(_war_review_layer):
+		_war_review_layer.queue_free()
+	_war_review_layer = null
+
+
+func _refresh_war_review_entry() -> void:
+	var available: bool = runtime.war_review != null
+	if available:
+		_install_pause_review_button()
+	else:
+		_remove_pause_review_button()
+	if game_layer == null:
+		return
+	var panel = game_layer.get_node_or_null("FormalMatchPanel")
+	if panel != null and is_instance_valid(panel) and panel.has_method("set_war_review_available"):
+		panel.set_war_review_available(available)
+
+
+func _remove_pause_review_button() -> void:
+	var overlay = _hud_ref("pause_overlay")
+	if overlay == null or not is_instance_valid(overlay):
+		return
+	var panel = overlay.get_node_or_null("PausePanel")
+	if panel == null:
+		return
+	var button = panel.get_node_or_null("WarReviewButton")
+	if button != null and is_instance_valid(button):
+		button.queue_free()
+
+
+# The pause overlay is ALWAYS-process, so this is the one entry point that also
+# works while the match is paused. The formal panel header covers play and end.
+func _install_pause_review_button() -> void:
+	if runtime.war_review == null:
+		return
+	var overlay = _hud_ref("pause_overlay")
+	if overlay == null or not is_instance_valid(overlay):
+		return
+	var panel = overlay.get_node_or_null("PausePanel")
+	if panel == null or panel.has_node("WarReviewButton"):
+		return
+	var bg = panel.get_node_or_null("Bg")
+	panel.size = Vector2(260.0, 180.0)
+	if bg != null and bg is Control:
+		bg.size = Vector2(252.0, 172.0)
+	var button := Button.new()
+	button.name = "WarReviewButton"
+	button.text = "战报"
+	button.position = Vector2(22.0, 140.0)
+	button.size = Vector2(216.0, 34.0)
+	button.add_theme_font_size_override("font_size", 15)
+	button.pressed.connect(Callable(self, "open_war_review"))
+	panel.add_child(button)
+	var overlay_size: Vector2 = overlay.size
+	if overlay_size.x <= 0.0:
+		overlay_size = get_viewport_rect().size
+	panel.position = (overlay_size - panel.size) * 0.5
 
 
 func _war_review_record(kind: String, faction: int, detail: String = "", entity_id: int = 0, payload: Dictionary = {}) -> void:
@@ -3042,10 +3188,12 @@ func _war_review_industrialization_rewards(tick: int) -> void:
 		if status == "queued":
 			_war_review_record("event_reward", faction, "queued", 0, {
 				"event": "industrialization", "status": "queued", "faction": faction,
+				"amount": int(runtime.phase_event.faction_actual_amount(faction)),
 			})
 		if delivered_tick == tick and status in ["added", "pending", "cancelled"]:
 			_war_review_record("event_reward", faction, status, 0, {
 				"event": "industrialization", "status": status, "faction": faction,
+				"amount": int(runtime.phase_event.faction_actual_amount(faction)),
 			})
 
 
@@ -3053,6 +3201,11 @@ func _restore_war_review(data, match_tick_value: int = -1) -> bool:
 	if data == null or not data is Dictionary or (data as Dictionary).is_empty():
 		# Old saves have no ledger. Do not invent a past that was never recorded.
 		runtime.war_review = null
+		if runtime.formal_mode and _formal_war_review_by_default():
+			# Start recording from here, with an explicit marker at this tick.
+			enable_war_review(match_tick_value)
+		else:
+			_refresh_war_review_entry()
 		return true
 	var recorder = WarReviewRecorderScript.new()
 	if not recorder.import_state(data, match_tick_value):
@@ -3060,7 +3213,15 @@ func _restore_war_review(data, match_tick_value: int = -1) -> bool:
 	_war_review_suppress = true
 	runtime.war_review = recorder
 	_war_review_suppress = false
+	_refresh_war_review_entry()
 	return true
+
+
+func _formal_war_review_by_default() -> bool:
+	if not runtime.formal_mode:
+		return false
+	var play_mode: String = str(runtime.formal_config.get("play_mode", ""))
+	return play_mode == FormalMatchConfigScript.PLAY_SPECTATE or play_mode == FormalMatchConfigScript.PLAY_COMMAND
 
 
 func restart_formal_match() -> bool:
