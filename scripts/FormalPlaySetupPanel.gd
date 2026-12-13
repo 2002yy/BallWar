@@ -14,6 +14,8 @@ var _mode_option: OptionButton
 var _faction_option: OptionButton
 var _grid_option: OptionButton
 var _map_option: OptionButton
+var _rule_option: OptionButton
+var _rule_hint: Label
 var _map_preview = null
 var _map_rules_label: Label
 var _map_ids: Array[String] = []
@@ -152,6 +154,21 @@ func _build() -> void:
 	preview_row.add_child(rules_box)
 	box.add_child(preview_row)
 
+	var rule_row := HBoxContainer.new()
+	rule_row.add_child(_label("战争规则"))
+	_rule_option = OptionButton.new()
+	_rule_option.add_item("标准战争", 0)
+	_rule_option.add_item("动态战争", 1)
+	_rule_option.select(0)
+	_rule_option.item_selected.connect(func(_index): _refresh_rule_visibility())
+	rule_row.add_child(_rule_option)
+	box.add_child(rule_row)
+	_rule_hint = Label.new()
+	_rule_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_rule_hint.add_theme_font_size_override("font_size", 11)
+	_rule_hint.add_theme_color_override("font_color", Color(0.62, 0.80, 0.90))
+	box.add_child(_rule_hint)
+
 	var grid_row := HBoxContainer.new()
 	grid_row.add_child(_label("地图尺寸"))
 	_grid_option = OptionButton.new()
@@ -282,6 +299,27 @@ func _refresh_visibility() -> void:
 		_win_option.disabled = false
 	_minutes_row.visible = mode == FormalMatchConfigScript.PLAY_LAB and _win_option.selected == 1
 	_minutes_spin.editable = _minutes_row.visible
+	_refresh_rule_visibility()
+
+
+func _rule() -> String:
+	return FormalMatchConfigScript.RULE_DYNAMIC if _rule_option.selected == 1 else FormalMatchConfigScript.RULE_STANDARD
+
+
+func _refresh_rule_visibility() -> void:
+	if _rule_option == null:
+		return
+	var dynamic: bool = _rule() == FormalMatchConfigScript.RULE_DYNAMIC
+	if _rule_hint != null:
+		_rule_hint.text = "经典平原 · 350 秒预告，360 秒中央崩塌；不伤害炮台" if dynamic \
+			else "保留既有局部随机事件；不启用全局阶段事件"
+	if _map_option != null:
+		if dynamic and not _map_ids.is_empty():
+			var classic_index: int = _map_ids.find(MapRules.CLASSIC_PLAINS)
+			if classic_index >= 0:
+				_map_option.select(classic_index)
+		_map_option.disabled = dynamic
+	_refresh_map_preview()
 
 
 func _random_seed() -> int:
@@ -317,7 +355,12 @@ func _on_start() -> void:
 		_status.text = "种子必须是整数"
 		return
 	var slot: int = _slot_option.get_selected_id()
-	var map_id: String = _map_ids[_map_option.selected] if not _map_ids.is_empty() else MapRules.CLASSIC_PLAINS
+	var rule_preset: String = _rule()
+	var dynamic: bool = rule_preset == FormalMatchConfigScript.RULE_DYNAMIC
+	var map_id: String = MapRules.CLASSIC_PLAINS if dynamic \
+		else (_map_ids[_map_option.selected] if not _map_ids.is_empty() else MapRules.CLASSIC_PLAINS)
+	var territory_rule: String = MapRules.TERRITORY_NEUTRAL_EXPERIMENT if dynamic else MapRules.TERRITORY_CLASSIC
+	var event_id: String = FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE if dynamic else ""
 	var config := FormalMatchConfigScript.make(
 		mode,
 		human_faction,
@@ -333,7 +376,13 @@ func _on_start() -> void:
 		_overwrite_confirmed,
 		map_id,
 		MapRules.DEFAULT_VERSION,
-		MapRules.TERRITORY_CLASSIC
+		territory_rule,
+		rule_preset,
+		event_id,
+		FormalMatchConfigScript.EVENT_VERSION_CENTRAL,
+		FormalMatchConfigScript.CENTRAL_PREVIEW_TICK,
+		FormalMatchConfigScript.CENTRAL_APPLY_TICK,
+		0
 	)
 	if _main._has_save_file(slot) and not _overwrite_confirmed:
 		_pending_config = config

@@ -2699,6 +2699,14 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 	runtime.ai_state.profile_version = int(clean.get("ai_profile", 2))
 	if not _setup_formal_map_entities(clean):
 		return false
+	if str(clean.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD)) == FormalMatchConfigScript.RULE_DYNAMIC:
+		if not enable_central_collapse_event(
+			int(clean.get("event_preview_tick", FormalMatchConfigScript.CENTRAL_PREVIEW_TICK)),
+			int(clean.get("event_apply_tick", FormalMatchConfigScript.CENTRAL_APPLY_TICK)),
+			int(clean.get("event_width", 0))
+		):
+			push_warning("[Formal] dynamic war event failed to enable")
+			return false
 	_create_formal_panel()
 	_show_center_banner(
 		FormalMatchConfigScript.play_mode_label(str(clean.get("play_mode", ""))),
@@ -2710,6 +2718,8 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 
 
 func _formal_banner_subtitle(config: Dictionary) -> String:
+	if str(config.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD)) == FormalMatchConfigScript.RULE_DYNAMIC:
+		return "动态战争 · 350 秒预告 / 360 秒中央崩塌 · 经典平原"
 	var play_mode: String = str(config.get("play_mode", ""))
 	if play_mode == FormalMatchConfigScript.PLAY_SPECTATE:
 		return "四阵营自主战争 · 观察对象 %s" % FormalMatchConfigScript.faction_name(int(config.get("observed_faction", 0)))
@@ -3418,6 +3428,13 @@ func _restore_central_collapse(data, match_tick: int = -1) -> bool:
 	var event = CentralCollapseEventScript.new()
 	if not event.import_state(data, int(runtime.battlefield.grid_size), match_tick):
 		return false
+	if runtime.formal_mode \
+		and str(runtime.formal_config.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD)) == FormalMatchConfigScript.RULE_DYNAMIC:
+		var event_check: Dictionary = FormalMatchConfigScript.check_live_event_state(
+			runtime.formal_config, data, int(runtime.battlefield.grid_size)
+		)
+		if not bool(event_check.get("ok", false)):
+			return false
 	runtime.central_collapse = event
 	return true
 
@@ -4033,6 +4050,10 @@ func _apply_saved_state(restore_input) -> bool:
 	if has_central and has_gravity:
 		return false
 	if not _restore_central_collapse(central_block, int(restore_data.get("match_tick", -1))):
+		return false
+	if runtime.formal_mode \
+		and str(runtime.formal_config.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD)) == FormalMatchConfigScript.RULE_DYNAMIC \
+		and runtime.central_collapse == null:
 		return false
 	if not _restore_gravity_lens(gravity_block, int(restore_data.get("match_tick", -1))):
 		return false

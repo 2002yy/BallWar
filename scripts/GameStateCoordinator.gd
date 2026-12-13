@@ -54,7 +54,10 @@ static func stop_actions_for_game_over(turrets: Dictionary, chambers: Dictionary
 				turret._set_burst_locked(false)
 
 	if event_controller != null and is_instance_valid(event_controller):
-		event_controller.set("is_presenting_event", false)
+		if event_controller.has_method("cancel_pending_event"):
+			event_controller.cancel_pending_event()
+		else:
+			event_controller.set("is_presenting_event", false)
 		if "event_roulette_enabled" in event_controller:
 			event_controller.set("event_roulette_enabled", false)
 

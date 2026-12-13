@@ -184,6 +184,7 @@ DEFAULT_RUNNERS=(
 	GravityFieldTestRunner
 	GravityBulletTestRunner
 	WarReviewTestRunner
+	DynamicWarTestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner

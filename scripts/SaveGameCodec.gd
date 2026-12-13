@@ -1089,6 +1089,14 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 		return {"ok": false, "error": "formal grid mismatch"}
 	if int(clean.get("match_seed", -1)) != int(clean_config.get("seed", -2)):
 		return {"ok": false, "error": "formal seed mismatch"}
+	var rule_preset: String = str(clean_config.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD))
+	if rule_preset == FormalMatchConfigScript.RULE_DYNAMIC:
+		# Same identity/version/window/width contract as the restore path.
+		var event_check: Dictionary = FormalMatchConfigScript.check_live_event_state(
+			clean_config, clean.get("central_collapse", {}), int(clean.get("grid_size", -1))
+		)
+		if not bool(event_check.get("ok", false)):
+			return {"ok": false, "error": str(event_check.get("error", "dynamic war event"))}
 	var expected_mode: String = GameConfig.GAME_MODE_TIMED if str(clean_config.get("win_condition", "")) == FormalMatchConfigScript.WIN_TIME_LIMIT else GameConfig.GAME_MODE_BASIC
 	if str(clean.get("game_mode_name", "")) != expected_mode:
 		return {"ok": false, "error": "formal win condition mismatch"}
