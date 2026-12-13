@@ -260,15 +260,27 @@ func _test_window(t: TestAssert) -> void:
 
 
 func _test_banners(t: TestAssert) -> void:
-	var gravity := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_GRAVITY_LENS}
+	# The lab picks an event on purpose, so its banner may name it. The formal
+	# random war keeps the draw secret until the preview.
+	var gravity := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_GRAVITY_LENS,
+		"play_mode": "lab"}
 	t.that(_main._formal_banner_subtitle(gravity).contains("引力透镜"),
-		"E-B2 the gravity banner names the lens")
-	var industrial := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_INDUSTRIALIZATION}
+		"E-B2 the lab gravity banner names the lens")
+	var industrial := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_INDUSTRIALIZATION,
+		"play_mode": "lab"}
 	t.that(_main._formal_banner_subtitle(industrial).contains("全民工业化"),
-		"E-B2 the industrialization banner names the event")
-	var central := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE}
+		"E-B2 the lab industrialization banner names the event")
+	var central := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE,
+		"play_mode": "lab"}
 	t.that(_main._formal_banner_subtitle(central).contains("中央崩塌"),
-		"E-B2 the central banner keeps the collapse")
+		"E-B2 the lab central banner keeps the collapse")
+	var formal := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_GRAVITY_LENS,
+		"play_mode": "spectate"}
+	var formal_subtitle: String = _main._formal_banner_subtitle(formal)
+	t.that(not formal_subtitle.contains("引力透镜"),
+		"E-B2 the formal start banner does not leak the drawn event")
+	t.that(formal_subtitle.contains("预告时揭晓"),
+		"E-B2 the formal start banner says the event is revealed later")
 
 
 func _test_natural_end(t: TestAssert) -> void:

@@ -311,7 +311,7 @@ func _refresh_rule_visibility() -> void:
 		return
 	var dynamic: bool = _rule() == FormalMatchConfigScript.RULE_DYNAMIC
 	if _rule_hint != null:
-		_rule_hint.text = "经典平原 · 350 秒预告，360 秒中央崩塌；不伤害炮台" if dynamic \
+		_rule_hint.text = "经典平原 · 三种事件等概率：全民工业化 04:30 / 中央崩塌 06:00 / 引力透镜 06:00–06:45；开局确定，预告时揭晓" if dynamic \
 			else "保留既有局部随机事件；不启用全局阶段事件"
 	if _map_option != null:
 		if dynamic and not _map_ids.is_empty():
@@ -359,8 +359,10 @@ func _on_start() -> void:
 	var dynamic: bool = rule_preset == FormalMatchConfigScript.RULE_DYNAMIC
 	var map_id: String = MapRules.CLASSIC_PLAINS if dynamic \
 		else (_map_ids[_map_option.selected] if not _map_ids.is_empty() else MapRules.CLASSIC_PLAINS)
-	var territory_rule: String = MapRules.TERRITORY_NEUTRAL_EXPERIMENT if dynamic else MapRules.TERRITORY_CLASSIC
-	var event_id: String = FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE if dynamic else ""
+	var territory_rule: String = MapRules.TERRITORY_CLASSIC
+	# G5-E4-C: a dynamic match starts unresolved. Main.start_formal_match() draws
+	# the single event from the seed before the config is validated.
+	var event_id: String = ""
 	var config := FormalMatchConfigScript.make(
 		mode,
 		human_faction,
@@ -378,11 +380,7 @@ func _on_start() -> void:
 		MapRules.DEFAULT_VERSION,
 		territory_rule,
 		rule_preset,
-		event_id,
-		FormalMatchConfigScript.EVENT_VERSION_CENTRAL,
-		FormalMatchConfigScript.CENTRAL_PREVIEW_TICK,
-		FormalMatchConfigScript.CENTRAL_APPLY_TICK,
-		0
+		event_id
 	)
 	if _main._has_save_file(slot) and not _overwrite_confirmed:
 		_pending_config = config

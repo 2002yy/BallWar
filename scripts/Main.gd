@@ -2717,7 +2717,10 @@ func start_ai_lab(
 func start_formal_match(config: Dictionary, experimental_map: bool = false) -> bool:
 	if _restore_barrier_active:
 		return false
-	var check: Dictionary = FormalMatchConfigScript.validate(config)
+	# G5-E4-C: the pool draw happens here, before validation, so the config that
+	# gets validated, saved and restored is already a single concrete event.
+	var resolved: Dictionary = FormalMatchConfigScript.resolve_dynamic(config)
+	var check: Dictionary = FormalMatchConfigScript.validate(resolved)
 	if not bool(check.get("ok", false)):
 		push_warning("[Formal] invalid config: %s" % str(check.get("error", "unknown")))
 		return false
@@ -2794,8 +2797,16 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 	return true
 
 
+# The formal random draw stays secret until the preview banner. Only the lab,
+# which picks a concrete event on purpose, may name it up front.
+func _dynamic_event_is_public(config: Dictionary) -> bool:
+	return str(config.get("play_mode", "")) == FormalMatchConfigScript.PLAY_LAB
+
+
 func _formal_banner_subtitle(config: Dictionary) -> String:
 	if str(config.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD)) == FormalMatchConfigScript.RULE_DYNAMIC:
+		if not _dynamic_event_is_public(config):
+			return "动态战争 · 三种事件等概率 · 预告时揭晓 · 经典平原"
 		match str(config.get("event_id", "")):
 			FormalMatchConfigScript.EVENT_INDUSTRIALIZATION:
 				return "动态战争 · 260 秒预告 / 270 秒全民工业化 · 经典平原"

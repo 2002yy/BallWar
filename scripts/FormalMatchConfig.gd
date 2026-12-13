@@ -45,6 +45,17 @@ const GRAVITY_CORE_CELLS: float = 1.0
 const GRAVITY_FALLOFF: float = 0.25
 const GRAVITY_MODEL: String = "radial_inbound_v2"
 
+# G5-E4-C: the formal dynamic war draws exactly one event per match from this
+# fixed, ordered pool. Changing the order or the salt needs a new pool version;
+# the draw must never depend on a live random stream.
+const EVENT_POOL_VERSION: int = 1
+const EVENT_POOL: Array[String] = [
+	EVENT_INDUSTRIALIZATION, EVENT_CENTRAL_COLLAPSE, EVENT_GRAVITY_LENS,
+]
+const EVENT_POOL_SALT: String = "ballwar.global_event.v1"
+const EVENT_POOL_UNRESOLVED: String = ""
+
+
 # G5-E4-A v1 freezes the timing. Free timing stays in the controlled lab entry.
 static func event_runtime_id(event_id: String) -> String:
 	match event_id:
@@ -67,6 +78,72 @@ static func expected_event_width(config: Dictionary, grid_size: int) -> int:
 	if width > 0:
 		return width
 	return event_width_for_grid(grid_size)
+
+
+# FNV-1a over the UTF-8 bytes. Self-contained on purpose: the draw must not
+# depend on Godot's hash() implementation, on the engine build, or on any live
+# random stream. Same seed and same salt always give the same index.
+static func _pool_hash(text: String) -> int:
+	var value: int = 0x811C9DC5
+	for byte in text.to_utf8_buffer():
+		value = value ^ int(byte)
+		value = (value * 0x01000193) & 0xFFFFFFFF
+	return value
+
+
+# Equal probability: one index out of EVENT_POOL.size() per match seed.
+static func draw_dynamic_event(seed_value: int) -> String:
+	var key: String = "%s|%d" % [EVENT_POOL_SALT, int(seed_value)]
+	return EVENT_POOL[_pool_hash(key) % EVENT_POOL.size()]
+
+
+# The selection happens before validation, not at the first tick: the panel
+# hands over an unresolved dynamic config (event_id == "") and this fills in the
+# identity, the frozen window and the territory rule the event implies.
+# Already-resolved configs (saves, restarts, the lab) pass through untouched.
+static func resolve_dynamic(config) -> Dictionary:
+	if not config is Dictionary:
+		return {}
+	var result: Dictionary = (config as Dictionary).duplicate(true)
+	if str(result.get("rule_preset", RULE_STANDARD)) != RULE_DYNAMIC:
+		return result
+	if str(result.get("event_id", EVENT_POOL_UNRESOLVED)) != EVENT_POOL_UNRESOLVED:
+		return result
+	var seed_raw = result.get("seed", DEFAULT_SEED)
+	if not seed_raw is int:
+		return result
+	var event_id: String = draw_dynamic_event(int(seed_raw))
+	result["event_id"] = event_id
+	result["event_pool_version"] = EVENT_POOL_VERSION
+	match event_id:
+		EVENT_CENTRAL_COLLAPSE:
+			result["event_version"] = EVENT_VERSION_CENTRAL
+			result["event_preview_tick"] = CENTRAL_PREVIEW_TICK
+			result["event_apply_tick"] = CENTRAL_APPLY_TICK
+			result["event_width"] = 0
+			result["event_end_tick"] = 0
+			result["territory_rule"] = MapRules.TERRITORY_NEUTRAL_EXPERIMENT
+		EVENT_INDUSTRIALIZATION:
+			result["event_version"] = EVENT_VERSION_INDUSTRIALIZATION
+			result["event_preview_tick"] = INDUSTRIALIZATION_PREVIEW_TICK
+			result["event_apply_tick"] = INDUSTRIALIZATION_APPLY_TICK
+			result["event_width"] = 0
+			result["event_end_tick"] = 0
+			result["territory_rule"] = MapRules.TERRITORY_CLASSIC
+		EVENT_GRAVITY_LENS:
+			result["event_version"] = EVENT_VERSION_GRAVITY
+			result["event_preview_tick"] = GRAVITY_PREVIEW_TICK
+			result["event_apply_tick"] = GRAVITY_APPLY_TICK
+			result["event_width"] = 0
+			result["event_end_tick"] = GRAVITY_END_TICK
+			result["event_outer_ratio"] = GRAVITY_OUTER_RATIO
+			result["event_turn_rate"] = GRAVITY_TURN_RATE
+			result["event_core_cells"] = GRAVITY_CORE_CELLS
+			result["event_falloff"] = GRAVITY_FALLOFF
+			result["event_model"] = GRAVITY_MODEL
+			result["territory_rule"] = MapRules.TERRITORY_CLASSIC
+	return result
+
 
 
 # Shared by SaveGameCodec.validate_formal_state_block() and
@@ -188,7 +265,8 @@ static func make(
 	event_turn_rate: float = GRAVITY_TURN_RATE,
 	event_core_cells: float = GRAVITY_CORE_CELLS,
 	event_falloff: float = GRAVITY_FALLOFF,
-	event_model: String = GRAVITY_MODEL
+	event_model: String = GRAVITY_MODEL,
+	event_pool_version: int = 0
 ) -> Dictionary:
 	return {
 		"play_mode": play_mode,
@@ -216,6 +294,7 @@ static func make(
 		"event_core_cells": float(event_core_cells),
 		"event_falloff": float(event_falloff),
 		"event_model": str(event_model),
+		"event_pool_version": int(event_pool_version),
 		"save_slot": int(save_slot),
 		"overwrite_confirmed": bool(overwrite_confirmed),
 	}
@@ -352,9 +431,11 @@ static func validate(config) -> Dictionary:
 	var core_raw = config.get("event_core_cells", GRAVITY_CORE_CELLS)
 	var falloff_raw = config.get("event_falloff", GRAVITY_FALLOFF)
 	var model_raw = config.get("event_model", GRAVITY_MODEL)
+	var pool_raw = config.get("event_pool_version", 0)
 	if not event_version_raw is int or not preview_raw is int or not apply_raw is int or not width_raw is int \
 		or not end_raw is int or not outer_raw is float or not turn_raw is float \
-		or not core_raw is float or not falloff_raw is float or not model_raw is String:
+		or not core_raw is float or not falloff_raw is float or not model_raw is String \
+		or not pool_raw is int:
 		return {"ok": false, "error": "formal event config types", "config": {}}
 	var event_version: int = int(event_version_raw)
 	var preview_tick: int = int(preview_raw)
@@ -366,9 +447,14 @@ static func validate(config) -> Dictionary:
 	var core_cells: float = float(core_raw)
 	var falloff: float = float(falloff_raw)
 	var model: String = str(model_raw)
+	var event_pool_version: int = int(pool_raw)
+	if event_pool_version != 0 and event_pool_version != EVENT_POOL_VERSION:
+		return {"ok": false, "error": "formal event pool version", "config": {}}
 	if rule_preset == RULE_STANDARD:
 		if event_id != "":
 			return {"ok": false, "error": "standard war cannot select an event", "config": {}}
+		if event_pool_version != 0:
+			return {"ok": false, "error": "standard war cannot carry an event pool", "config": {}}
 	else:
 		# Dynamic v1 is only verified on classic plains; each event keeps its own
 		# frozen window and territory rule. The lab entries keep free timing.
@@ -414,6 +500,10 @@ static func validate(config) -> Dictionary:
 					return {"ok": false, "error": "gravity lens frozen parameters", "config": {}}
 			_:
 				return {"ok": false, "error": "dynamic war event identity", "config": {}}
+		# A pool-resolved config must still be the event its seed draws. This is
+		# what keeps a save or a restart from silently re-rolling the selection.
+		if event_pool_version == EVENT_POOL_VERSION and event_id != draw_dynamic_event(int(seed_value)):
+			return {"ok": false, "error": "dynamic war event does not match its seed", "config": {}}
 	var slot_raw = config.get("save_slot", 1)
 	if not slot_raw is int:
 		return {"ok": false, "error": "formal save slot type", "config": {}}
@@ -431,7 +521,8 @@ static func validate(config) -> Dictionary:
 			win_condition, minutes, observed_faction, profile, slot, bool(overwrite),
 			map_id, map_version, territory_rule, rule_preset, event_id, event_version,
 			preview_tick, apply_tick, event_width,
-			end_tick, outer_ratio, turn_rate, core_cells, falloff, model
+			end_tick, outer_ratio, turn_rate, core_cells, falloff, model,
+			event_pool_version
 		),
 	}
 
