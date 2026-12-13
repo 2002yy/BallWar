@@ -1209,6 +1209,9 @@ static func validate_global_event_block(clean: Dictionary) -> Dictionary:
 	var block = clean.get("global_event")
 	if not block is Dictionary or (block as Dictionary).is_empty():
 		return {"ok": false, "error": "global event is not a non-empty dictionary"}
+	var shared_check: Dictionary = GlobalPhaseEventScript.validate_state(block, int(clean.get("match_tick", -1)))
+	if not bool(shared_check.get("ok", false)):
+		return shared_check
 	var version = block.get("version", null)
 	if not version is int or int(version) != 1:
 		return {"ok": false, "error": "global event version"}

@@ -9,6 +9,7 @@ const MainScene = preload("res://scripts/Main.gd")
 const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 const SaveFlowController = preload("res://scripts/SaveFlowController.gd")
 const SaveGameCodec = preload("res://scripts/SaveGameCodec.gd")
+const GlobalPhaseEventScript = preload("res://scripts/GlobalPhaseEvent.gd")
 
 const GRID: int = 40
 const SEED: int = 20002
@@ -135,6 +136,13 @@ func _test_boundaries(t: TestAssert) -> void:
 	var recorder = _main.runtime.war_review
 	t.that(_has_kind(recorder, "event_preview"), "E-B1 the preview is in the war review")
 
+	# Controlled queue: lock one live faction before the apply. The reward must
+	# queue, then be cancelled at the authoritative end instead of unlocked into
+	# an extra ball.
+	await _advance_to(APPLY - 20)
+	var chamber_before = _main.runtime.chambers.get(2)
+	if chamber_before != null and is_instance_valid(chamber_before):
+		chamber_before.start_locked(120)
 	await _advance_to(APPLY + 10)
 	t.that(bool(_main.runtime.phase_event.is_triggered()), "E-B1 the event applies at 270 s")
 	t.eq(int(_main.runtime.phase_event.triggered_tick()), APPLY, "E-B1 the applied tick is 270 s")
@@ -150,23 +158,113 @@ func _test_boundaries(t: TestAssert) -> void:
 	t.gte(delivered, 1, "E-B1 at least one surviving faction is served")
 	t.gte(rewarded, 1, "E-B1 delivered rewards carry a real amount")
 	t.that(_has_kind(recorder, "event_reward"), "E-B1 reward facts are in the war review")
-
+	t.eq(str(_main.runtime.phase_event.faction_status(2)), "queued",
+		"E-B1 the controlled faction is queued")
+	var saved_after: Dictionary = _main._save_game_progress()
+	t.that(bool(saved_after.get("ok", false)), "E-B1 the queued save succeeds")
 	var payload: Dictionary = _read_payload()
 	t.that(not payload.is_empty(), "E-B1 the industrial save can be read")
 	if not payload.is_empty():
 		var valid: Dictionary = SaveGameCodec.validate_save_data(payload)
 		t.that(not valid.has("_invalid_reason"),
 			"E-B1 the industrial save validates: %s" % str(valid.get("_invalid_reason", "")))
-	var saved_after: Dictionary = _main._save_game_progress()
-	t.that(bool(saved_after.get("ok", false)), "E-B1 the post-apply save succeeds")
+		var future_reward: Dictionary = payload.duplicate(true)
+		future_reward["global_event"]["factions"]["2"]["delivered_tick"] = int(payload.get("match_tick", 0)) + 100
+		t.that(SaveGameCodec.validate_save_data(future_reward).has("_invalid_reason"),
+			"E-B1 rejects a reward delivered after the save tick")
+	var early_claim: Dictionary = {
+		"version": 1, "enabled": true, "event_id": "industrialization",
+		"preview_tick": 15600, "apply_tick": 16200,
+		"announced": true, "triggered": false, "triggered_tick": -1,
+		"factions": {}, "log": [],
+	}
+	t.that(not bool(GlobalPhaseEventScript.validate_state(early_claim, 16250).get("ok", true)),
+		"E-B1 rejects a save past apply without a trigger")
+
+	# End the war while faction 2 is the winner and its reward is still queued.
+	for faction in [0, 1, 3]:
+		var turret = _main.runtime.turrets.get(faction)
+		if turret != null and is_instance_valid(turret):
+			turret.take_damage(99999)
+	await process_frame
+	t.that(_main.is_game_over, "E-B1 the controlled end is reached")
+	recorder = _main.runtime.war_review
+	t.eq(_end_faction(recorder), 2, "E-B1 the controlled winner is faction 2")
+	var chamber_after = _main.runtime.chambers.get(2)
+	t.that(chamber_after != null and not bool(chamber_after.is_locked),
+		"E-B1 the end unlocks the winner chamber")
+	t.eq(str(_main.runtime.phase_event.faction_status(2)), "cancelled",
+		"E-B1 the queued reward is cancelled at the end")
+	t.eq(int(_main.runtime.phase_event.faction_actual_amount(2)), 0,
+		"E-B1 the cancelled reward has no actual amount")
+	if chamber_after != null and is_instance_valid(chamber_after):
+		t.eq(_industrialization_queue_count(chamber_after), 0,
+			"E-B1 the end removes the queued modifier")
+	t.that(_has_reward_status(recorder, "cancelled"),
+		"E-B1 the cancellation is a war review fact")
+	t.eq(_count_faction_reward_status(recorder, 2, "cancelled"), 1,
+		"E-B1 the controlled faction cancellation is recorded")
+
+	var saved_end: Dictionary = _main._save_game_progress()
+	t.that(bool(saved_end.get("ok", false)), "E-B1 the finished save succeeds")
 	_main._continue_saved_game()
 	await _wait_restore()
-	t.that(bool(_main.runtime.phase_event.is_triggered()),
-		"E-B1 the applied event survives the restore")
-	t.eq(int(_main.runtime.phase_event.triggered_tick()), APPLY,
-		"E-B1 the restored applied tick stays 270 s")
-	await _advance_to(int(_main.match_tick) + 120)
+	t.that(_main.is_game_over, "E-B1 the finished state restores as finished")
+	recorder = _main.runtime.war_review
+	t.eq(str(_main.runtime.phase_event.faction_status(2)), "cancelled",
+		"E-B1 the cancelled reward survives the restore")
+	t.eq(int(_main.runtime.phase_event.faction_actual_amount(2)), 0,
+		"E-B1 the cancelled amount stays zero")
+	t.eq(_count_faction_reward_status(recorder, 2, "cancelled"), 1,
+		"E-B1 the restore does not duplicate the cancellation")
 	t.eq(_count_log_kind("apply"), 1, "E-B1 the restored event cannot apply twice")
+
+
+func _end_faction(recorder) -> int:
+	if recorder == null:
+		return -2
+	for entry in recorder.records:
+		if str(entry.get("kind", "")) == "end":
+			return int(entry.get("faction", -2))
+	return -2
+
+
+func _count_faction_reward_status(recorder, faction: int, status: String) -> int:
+	if recorder == null:
+		return 0
+	var count: int = 0
+	for entry in recorder.records:
+		if str(entry.get("kind", "")) != "event_reward":
+			continue
+		var payload: Dictionary = entry.get("payload", {})
+		if int(entry.get("faction", -1)) == faction and str(payload.get("status", "")) == status:
+			count += 1
+	return count
+
+
+func _has_reward_status(recorder, status: String) -> bool:
+	return _count_reward_status(recorder, status) > 0
+
+
+func _count_reward_status(recorder, status: String) -> int:
+	if recorder == null:
+		return 0
+	var count: int = 0
+	for entry in recorder.records:
+		if str(entry.get("kind", "")) != "event_reward":
+			continue
+		var payload: Dictionary = entry.get("payload", {})
+		if str(payload.get("status", "")) == status:
+			count += 1
+	return count
+
+
+func _industrialization_queue_count(chamber) -> int:
+	var count: int = 0
+	for modifier in chamber.get_queued_round_modifiers():
+		if modifier is Dictionary and str((modifier as Dictionary).get("source", "")) == "industrialization":
+			count += 1
+	return count
 
 
 func _read_payload() -> Dictionary:
