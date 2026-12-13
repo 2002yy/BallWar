@@ -59,7 +59,10 @@ static func build(records: Array, meta: Dictionary = {}) -> Dictionary:
 			started_second = second
 		last_second = maxi(last_second, second)
 		if kind == "session_start":
-			recording_started_second = second
+			# A save may be continued more than once; the page reports the first
+			# place where recording actually started, not the latest resume.
+			if recording_started_second < 0:
+				recording_started_second = second
 			continue
 		if kind == "summary":
 			summary_count += 1
