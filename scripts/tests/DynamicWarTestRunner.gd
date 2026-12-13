@@ -133,8 +133,10 @@ func _test_config(t: TestAssert) -> void:
 func _test_event_contract(t: TestAssert) -> void:
 	t.eq(FormalMatchConfigScript.event_runtime_id(FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE),
 		CentralCollapseEvent.EVENT_ID, "E4 the formal event id maps to the live block id")
-	t.eq(FormalMatchConfigScript.event_runtime_id("gravity_lens"), "",
+	t.eq(FormalMatchConfigScript.event_runtime_id("unknown_event"), "",
 		"E4 an unknown formal event id has no live mapping")
+	t.eq(FormalMatchConfigScript.event_runtime_id(FormalMatchConfigScript.EVENT_GRAVITY_LENS),
+		"radial_inbound_v2", "E4 the gravity id maps to its live field")
 	var config: Dictionary = FormalMatchConfigScript.validate(_dynamic_config()).get("config", {})
 	var block := {
 		"version": FormalMatchConfigScript.EVENT_VERSION_CENTRAL,

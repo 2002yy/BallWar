@@ -157,6 +157,7 @@ const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 const GlobalPhaseEventScript = preload("res://scripts/GlobalPhaseEvent.gd")
 const CentralCollapseEventScript = preload("res://scripts/CentralCollapseEvent.gd")
 const GravityFieldScript = preload("res://scripts/GravityField.gd")
+const GravityFieldHintScript = preload("res://scripts/GravityFieldHint.gd")
 const WarReviewRecorderScript = preload("res://scripts/WarReviewRecorder.gd")
 const WarReviewSummaryScript = preload("res://scripts/WarReviewSummary.gd")
 const WarReviewPageScript = preload("res://scripts/WarReviewPage.gd")
@@ -185,6 +186,7 @@ var _war_review_suppress: bool = false
 var _war_review_page = null
 var _war_review_layer = null
 var _war_review_paused_before: bool = false
+var _gravity_hint = null
 # G5-A2: last decision round, for logs and tests. No node references.
 var last_ai_round: Dictionary = {}
 # G5-A3 experiment timing, in microseconds. Presentation only; never saved.
@@ -2119,6 +2121,7 @@ func _check_winner() -> void:
 	# Sample the real final state before any presentation cleanup clears bullets.
 	_war_review_summary(match_tick)
 	_cancel_pending_industrialization_at_end(match_tick)
+	_terminate_gravity_at_end(match_tick)
 	if result.draw:
 		_war_review_record("end", -1, "draw", 0, {"draw": true, "sub_text": result.sub_text})
 		_finish_as_draw(result.sub_text)
@@ -2127,6 +2130,26 @@ func _check_winner() -> void:
 			"draw": false, "sub_text": result.sub_text,
 		})
 		_finish_with_winner(result.winner, result.sub_text)
+
+func _terminate_gravity_at_end(tick: int) -> void:
+	# The war may end inside 360-405 s. Mark a distinct early termination; never
+	# advance a future tick or claim the natural 405 s end.
+	if runtime.gravity_field == null:
+		return
+	if not runtime.gravity_field.terminate_early(tick):
+		return
+	if runtime.bullet_pool != null:
+		runtime.bullet_pool.set_gravity_field(null)
+	_war_review_record("event_apply", -1, "gravity_lens end war", 0, {
+		"event": "gravity_lens", "phase": "end", "reason": "war_end", "tick": tick,
+	})
+	_show_center_banner(
+		"引力透镜结束",
+		"战争结束，引力场提前终止",
+		Color(0.48, 0.78, 1.0),
+		true
+	)
+
 
 func _cancel_pending_industrialization_at_end(tick: int) -> void:
 	# Queued rewards are not delivered. Cancel them before the end-of-match unlock
@@ -2409,6 +2432,7 @@ func _cleanup_game_layer() -> void:
 		presentation_events.reset_counts()
 	if runtime.phase_event != null and is_instance_valid(runtime.phase_event):
 		runtime.phase_event.queue_free()
+	_gravity_hint = null
 	if _war_review_page != null or _war_review_layer != null:
 		_dispose_war_review_nodes()
 		_war_review_paused_before = false
@@ -2749,6 +2773,8 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 				int(clean.get("event_preview_tick", FormalMatchConfigScript.INDUSTRIALIZATION_PREVIEW_TICK)),
 				int(clean.get("event_apply_tick", FormalMatchConfigScript.INDUSTRIALIZATION_APPLY_TICK))
 			)
+		elif event_id == FormalMatchConfigScript.EVENT_GRAVITY_LENS:
+			event_ok = _enable_formal_gravity_lens(clean)
 		if not event_ok:
 			push_warning("[Formal] dynamic war event failed to enable")
 			return false
@@ -2770,6 +2796,11 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 
 func _formal_banner_subtitle(config: Dictionary) -> String:
 	if str(config.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD)) == FormalMatchConfigScript.RULE_DYNAMIC:
+		match str(config.get("event_id", "")):
+			FormalMatchConfigScript.EVENT_INDUSTRIALIZATION:
+				return "动态战争 · 260 秒预告 / 270 秒全民工业化 · 经典平原"
+			FormalMatchConfigScript.EVENT_GRAVITY_LENS:
+				return "动态战争 · 350 秒预告 / 360–405 秒引力透镜 · 经典平原"
 		return "动态战争 · 350 秒预告 / 360 秒中央崩塌 · 经典平原"
 	var play_mode: String = str(config.get("play_mode", ""))
 	if play_mode == FormalMatchConfigScript.PLAY_SPECTATE:
@@ -2901,6 +2932,24 @@ func _enable_formal_industrialization(preview_tick: int, apply_tick: int) -> boo
 		or apply_tick != FormalMatchConfigScript.INDUSTRIALIZATION_APPLY_TICK:
 		return false
 	return runtime.phase_event.enable_industrialization(preview_tick, apply_tick)
+func _enable_formal_gravity_lens(clean: Dictionary) -> bool:
+	# Formal path: the frozen 45% geometry comes from the validated config; the
+	# lab entry keeps its own free parameters.
+	if not runtime.formal_mode or _formal_dynamic_event_id() != FormalMatchConfigScript.EVENT_GRAVITY_LENS:
+		return false
+	var enabled: bool = enable_gravity_lens_event(
+		int(clean.get("event_preview_tick", FormalMatchConfigScript.GRAVITY_PREVIEW_TICK)),
+		int(clean.get("event_apply_tick", FormalMatchConfigScript.GRAVITY_APPLY_TICK)),
+		int(clean.get("event_end_tick", FormalMatchConfigScript.GRAVITY_END_TICK)),
+		float(clean.get("event_turn_rate", FormalMatchConfigScript.GRAVITY_TURN_RATE)),
+		float(clean.get("event_outer_ratio", FormalMatchConfigScript.GRAVITY_OUTER_RATIO)),
+		float(clean.get("event_core_cells", FormalMatchConfigScript.GRAVITY_CORE_CELLS)),
+		float(clean.get("event_falloff", FormalMatchConfigScript.GRAVITY_FALLOFF)),
+		str(clean.get("event_model", FormalMatchConfigScript.GRAVITY_MODEL))
+	)
+	if enabled:
+		_install_gravity_hint()
+	return enabled
 
 
 func _formal_dynamic_event_id() -> String:
@@ -2909,6 +2958,20 @@ func _formal_dynamic_event_id() -> String:
 	if str(runtime.formal_config.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD)) != FormalMatchConfigScript.RULE_DYNAMIC:
 		return ""
 	return str(runtime.formal_config.get("event_id", ""))
+
+
+func _install_gravity_hint() -> void:
+	if runtime.battlefield == null or runtime.gravity_field == null:
+		return
+	if _gravity_hint != null and is_instance_valid(_gravity_hint):
+		_gravity_hint.field = runtime.gravity_field
+		_gravity_hint.queue_redraw()
+		return
+	_gravity_hint = GravityFieldHintScript.new()
+	_gravity_hint.name = "GravityFieldHint"
+	_gravity_hint.field = runtime.gravity_field
+	runtime.battlefield.add_child(_gravity_hint)
+	_gravity_hint.queue_redraw()
 
 
 func _tick_central_collapse(match_tick: int) -> void:
@@ -3018,7 +3081,7 @@ func _tick_gravity_lens(match_tick: int) -> void:
 	if bool(result.get("ended", false)):
 		runtime.bullet_pool.set_gravity_field(null)
 		_war_review_record("event_apply", -1, "gravity_lens end", 0, {
-			"event": "gravity_lens", "phase": "end",
+			"event": "gravity_lens", "phase": "end", "reason": "natural",
 		})
 		_show_center_banner(
 			"引力透镜结束",
@@ -3669,14 +3732,24 @@ func _restore_gravity_lens(data, match_tick: int = -1) -> bool:
 	var field = GravityFieldScript.new()
 	if not field.import_state(data, match_tick):
 		return false
-	if not field.validate_geometry(
-		float(runtime.battlefield.grid_size * runtime.battlefield.cell_size),
-		float(runtime.battlefield.cell_size)
-	):
+	var map_size: float = float(runtime.battlefield.grid_size * runtime.battlefield.cell_size)
+	var cell_size: float = float(runtime.battlefield.cell_size)
+	if not field.validate_geometry(map_size, cell_size):
 		return false
+	if runtime.formal_mode and _formal_dynamic_event_id() == FormalMatchConfigScript.EVENT_GRAVITY_LENS:
+		var check: Dictionary = FormalMatchConfigScript.check_live_event_state(runtime.formal_config, data, int(runtime.battlefield.grid_size))
+		if not bool(check.get("ok", false)):
+			return false
+		var outer_ratio: float = float(runtime.formal_config.get("event_outer_ratio", FormalMatchConfigScript.GRAVITY_OUTER_RATIO))
+		var core_cells: float = float(runtime.formal_config.get("event_core_cells", FormalMatchConfigScript.GRAVITY_CORE_CELLS))
+		if not is_equal_approx(field.outer_radius, map_size * outer_ratio) \
+			or not is_equal_approx(field.core_radius, cell_size * core_cells):
+			return false
 	runtime.gravity_field = field
 	if runtime.bullet_pool != null:
 		runtime.bullet_pool.set_gravity_field(field if field.active else null)
+	if runtime.formal_mode and _formal_dynamic_event_id() == FormalMatchConfigScript.EVENT_GRAVITY_LENS:
+		_install_gravity_hint()
 	return true
 
 
@@ -4269,7 +4342,8 @@ func _apply_saved_state(restore_input) -> bool:
 	if has_central and has_gravity:
 		return false
 	var global_block = restore_data.get("global_event", {})
-	if has_central and global_block is Dictionary and not (global_block as Dictionary).is_empty():
+	if global_block is Dictionary and not (global_block as Dictionary).is_empty() \
+		and (has_central or has_gravity):
 		return false
 	if not _restore_central_collapse(central_block, int(restore_data.get("match_tick", -1))):
 		return false

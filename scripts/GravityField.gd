@@ -36,6 +36,10 @@ var end_tick: int = -1
 var announced: bool = false
 var active: bool = false
 var ended: bool = false
+# War-end termination is distinct from the natural end_tick: the war may end
+# while the field is active, and the event must not pretend it reached 405 s.
+var terminated_early: bool = false
+var terminated_tick: int = -1
 
 var _outer_sq: float = 0.0
 var _core_sq: float = 0.0
@@ -170,6 +174,8 @@ func configure_window(preview: int, apply: int, end: int) -> bool:
 	announced = false
 	active = false
 	ended = false
+	terminated_early = false
+	terminated_tick = -1
 	return true
 
 
@@ -178,7 +184,7 @@ func configure_window(preview: int, apply: int, end: int) -> bool:
 # back to its original launch angle.
 func tick_window(match_tick: int) -> Dictionary:
 	var result: Dictionary = {}
-	if preview_tick < 0 or ended:
+	if preview_tick < 0 or ended or terminated_early:
 		return result
 	if not announced and match_tick >= preview_tick:
 		announced = true
@@ -191,6 +197,19 @@ func tick_window(match_tick: int) -> Dictionary:
 		ended = true
 		result["ended"] = true
 	return result
+
+
+func terminate_early(match_tick: int) -> bool:
+	# Only an active field can be cut short by the war ending. The natural end
+	# below 405 s stays false; the war-end flag is the authority for the record.
+	if not active or ended or terminated_early:
+		return false
+	if preview_tick < 0 or match_tick < apply_tick or match_tick >= end_tick:
+		return false
+	active = false
+	terminated_early = true
+	terminated_tick = match_tick
+	return true
 
 
 static func _is_number(value) -> bool:
@@ -245,12 +264,25 @@ static func validate_state(data, match_tick: int = -1) -> Dictionary:
 	var announced_value: bool = bool(data.get("announced"))
 	var active_value: bool = bool(data.get("active"))
 	var ended_value: bool = bool(data.get("ended"))
+	var terminated_value = data.get("terminated_early", false)
+	var terminated_tick_value = data.get("terminated_tick", -1)
+	if not terminated_value is bool or not terminated_tick_value is int:
+		return {"ok": false, "error": "gravity field termination flags"}
 	if not has_window:
 		if announced_value or active_value or ended_value:
 			return {"ok": false, "error": "gravity field flags without a window"}
 		return {"ok": true}
 	if active_value and ended_value:
 		return {"ok": false, "error": "gravity field active/ended conflict"}
+	if bool(terminated_value):
+		if active_value or ended_value:
+			return {"ok": false, "error": "gravity field terminated conflict"}
+		if not has_window or int(terminated_tick_value) < apply or int(terminated_tick_value) >= end:
+			return {"ok": false, "error": "gravity field termination tick"}
+		if match_tick >= 0 and int(terminated_tick_value) > match_tick:
+			return {"ok": false, "error": "gravity field termination after the save"}
+	elif int(terminated_tick_value) != -1:
+		return {"ok": false, "error": "gravity field termination tick"}
 	if ended_value:
 		if match_tick >= 0 and match_tick < end:
 			return {"ok": false, "error": "gravity field ended before its tick"}
@@ -295,6 +327,8 @@ func export_state() -> Dictionary:	return {
 		"announced": announced,
 		"active": active,
 		"ended": ended,
+		"terminated_early": terminated_early,
+		"terminated_tick": terminated_tick,
 	}
 
 
@@ -318,4 +352,6 @@ func import_state(data: Dictionary, match_tick: int = -1) -> bool:
 	announced = bool(data.get("announced"))
 	active = bool(data.get("active"))
 	ended = bool(data.get("ended"))
+	terminated_early = bool(data.get("terminated_early", false))
+	terminated_tick = int(data.get("terminated_tick", -1))
 	return true
