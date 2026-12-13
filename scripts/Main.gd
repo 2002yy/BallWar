@@ -2725,11 +2725,20 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 	if not _setup_formal_map_entities(clean):
 		return false
 	if str(clean.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD)) == FormalMatchConfigScript.RULE_DYNAMIC:
-		if not enable_central_collapse_event(
-			int(clean.get("event_preview_tick", FormalMatchConfigScript.CENTRAL_PREVIEW_TICK)),
-			int(clean.get("event_apply_tick", FormalMatchConfigScript.CENTRAL_APPLY_TICK)),
-			int(clean.get("event_width", 0))
-		):
+		var event_id: String = str(clean.get("event_id", ""))
+		var event_ok: bool = false
+		if event_id == FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE:
+			event_ok = enable_central_collapse_event(
+				int(clean.get("event_preview_tick", FormalMatchConfigScript.CENTRAL_PREVIEW_TICK)),
+				int(clean.get("event_apply_tick", FormalMatchConfigScript.CENTRAL_APPLY_TICK)),
+				int(clean.get("event_width", 0))
+			)
+		elif event_id == FormalMatchConfigScript.EVENT_INDUSTRIALIZATION:
+			event_ok = _enable_formal_industrialization(
+				int(clean.get("event_preview_tick", FormalMatchConfigScript.INDUSTRIALIZATION_PREVIEW_TICK)),
+				int(clean.get("event_apply_tick", FormalMatchConfigScript.INDUSTRIALIZATION_APPLY_TICK))
+			)
+		if not event_ok:
 			push_warning("[Formal] dynamic war event failed to enable")
 			return false
 	var play_mode: String = str(clean.get("play_mode", ""))
@@ -2866,6 +2875,29 @@ func enable_central_collapse_event(
 		return false
 	runtime.central_collapse = event
 	return true
+
+
+func _enable_formal_industrialization(preview_tick: int, apply_tick: int) -> bool:
+	# Formal path: the lab entry keeps its own guard. This only arms the event the
+	# validated initial config asked for, with the frozen formal window.
+	if not runtime.formal_mode or runtime.phase_event == null:
+		return false
+	if _formal_dynamic_event_id() != FormalMatchConfigScript.EVENT_INDUSTRIALIZATION:
+		return false
+	if runtime.central_collapse != null or runtime.gravity_field != null:
+		return false
+	if preview_tick != FormalMatchConfigScript.INDUSTRIALIZATION_PREVIEW_TICK \
+		or apply_tick != FormalMatchConfigScript.INDUSTRIALIZATION_APPLY_TICK:
+		return false
+	return runtime.phase_event.enable_industrialization(preview_tick, apply_tick)
+
+
+func _formal_dynamic_event_id() -> String:
+	if not runtime.formal_mode:
+		return ""
+	if str(runtime.formal_config.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD)) != FormalMatchConfigScript.RULE_DYNAMIC:
+		return ""
+	return str(runtime.formal_config.get("event_id", ""))
 
 
 func _tick_central_collapse(match_tick: int) -> void:
@@ -3569,10 +3601,25 @@ func _restore_formal_state(data) -> bool:
 
 
 func _restore_global_event(data) -> bool:
-	if data == null or not data is Dictionary or (data as Dictionary).is_empty():
+	var formal_event: String = _formal_dynamic_event_id()
+	var empty: bool = data == null or not data is Dictionary or (data as Dictionary).is_empty()
+	if empty:
+		# A formal industrialization match must carry its live event block.
+		if formal_event == FormalMatchConfigScript.EVENT_INDUSTRIALIZATION:
+			return false
 		if runtime.phase_event != null:
 			runtime.phase_event.reset()
 		return true
+	if runtime.formal_mode:
+		# Only the configured formal event may be restored enabled.
+		if formal_event != FormalMatchConfigScript.EVENT_INDUSTRIALIZATION:
+			return false
+		var check: Dictionary = FormalMatchConfigScript.check_live_event_state(
+			runtime.formal_config, data,
+			int(runtime.battlefield.grid_size) if runtime.battlefield != null else 40
+		)
+		if not bool(check.get("ok", false)):
+			return false
 	if runtime.phase_event == null:
 		runtime.phase_event = GlobalPhaseEventScript.new()
 		runtime.phase_event.setup(self)
@@ -4210,10 +4257,13 @@ func _apply_saved_state(restore_input) -> bool:
 	var has_gravity: bool = gravity_block is Dictionary and not (gravity_block as Dictionary).is_empty()
 	if has_central and has_gravity:
 		return false
+	var global_block = restore_data.get("global_event", {})
+	if has_central and global_block is Dictionary and not (global_block as Dictionary).is_empty():
+		return false
 	if not _restore_central_collapse(central_block, int(restore_data.get("match_tick", -1))):
 		return false
 	if runtime.formal_mode \
-		and str(runtime.formal_config.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD)) == FormalMatchConfigScript.RULE_DYNAMIC \
+		and _formal_dynamic_event_id() == FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE \
 		and runtime.central_collapse == null:
 		return false
 	if not _restore_gravity_lens(gravity_block, int(restore_data.get("match_tick", -1))):

@@ -186,6 +186,7 @@ DEFAULT_RUNNERS=(
 	WarReviewTestRunner
 	WarReviewPageTestRunner
 	DynamicWarTestRunner
+	IndustrializationFormalTestRunner
 	IntegrationTestRunner
 	LayoutSanityTestRunner
 	SettingsAndResultTestRunner

@@ -69,6 +69,14 @@ func triggered_tick() -> int:
 	return _triggered_tick
 
 
+func preview_tick() -> int:
+	return _preview_tick
+
+
+func apply_tick() -> int:
+	return _apply_tick
+
+
 func faction_status(faction: int) -> String:
 	var record: Dictionary = _factions.get(str(faction), {})
 	return str(record.get("status", ""))
