@@ -373,7 +373,11 @@ func _event_lines() -> Array:
 			if phase == "start":
 				text = "%s  %s 开始" % [_clock(int(entry.get("second", 0))), event_name]
 			elif phase == "end":
-				text = "%s  %s 结束" % [_clock(int(entry.get("second", 0))), event_name]
+				var reason: String = str(payload.get("reason", ""))
+				if reason == "war_end":
+					text = "%s  %s 提前终止（战争结束）" % [_clock(int(entry.get("second", 0))), event_name]
+				else:
+					text = "%s  %s 结束" % [_clock(int(entry.get("second", 0))), event_name]
 			else:
 				text = "%s  %s 生效" % [_clock(int(entry.get("second", 0))), event_name]
 				if payload.has("changed"):

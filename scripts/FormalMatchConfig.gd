@@ -79,7 +79,7 @@ static func check_live_event_state(initial_config: Dictionary, state, grid_size:
 		EVENT_INDUSTRIALIZATION:
 			return _check_industrialization_state(initial_config, state)
 		EVENT_GRAVITY_LENS:
-			return _check_gravity_state(initial_config, state)
+			return _check_gravity_state(initial_config, state, grid_size)
 	return {"ok": false, "error": "dynamic war event identity"}
 
 
@@ -115,7 +115,10 @@ static func _check_industrialization_state(initial_config: Dictionary, state) ->
 	if int(block.get("preview_tick", -1)) != int(initial_config.get("event_preview_tick", -2)) \
 		or int(block.get("apply_tick", -1)) != int(initial_config.get("event_apply_tick", -2)):
 		return {"ok": false, "error": "industrialization event window"}
-static func _check_gravity_state(initial_config: Dictionary, state) -> Dictionary:
+	return {"ok": true}
+
+
+static func _check_gravity_state(initial_config: Dictionary, state, grid_size: int) -> Dictionary:
 	if not state is Dictionary or (state as Dictionary).is_empty():
 		return {"ok": false, "error": "gravity lens needs its live state"}
 	var block: Dictionary = state
@@ -135,6 +138,26 @@ static func _check_gravity_state(initial_config: Dictionary, state) -> Dictionar
 	if not block.get("falloff_ratio") is float \
 		or not is_equal_approx(float(block.get("falloff_ratio")), float(initial_config.get("event_falloff", -1.0))):
 		return {"ok": false, "error": "gravity lens falloff"}
+	# The frozen geometry is a pure function of the grid, so the Codec can reject
+	# an impossible radius/core before the player ever continues the save.
+	var cell_size: int = Battlefield.cell_size_for_grid(grid_size)
+	if cell_size <= 0:
+		return {"ok": false, "error": "gravity lens grid"}
+	var map_size: float = float(grid_size * cell_size)
+	var center = block.get("center")
+	if not center is Array or (center as Array).size() != 2 \
+		or not (center as Array)[0] is float or not (center as Array)[1] is float:
+		return {"ok": false, "error": "gravity lens center"}
+	var half: float = map_size * 0.5
+	if not is_equal_approx(float((center as Array)[0]), half) \
+		or not is_equal_approx(float((center as Array)[1]), half):
+		return {"ok": false, "error": "gravity lens center"}
+	var expected_outer: float = map_size * float(initial_config.get("event_outer_ratio", GRAVITY_OUTER_RATIO))
+	var expected_core: float = float(cell_size) * float(initial_config.get("event_core_cells", GRAVITY_CORE_CELLS))
+	if not block.get("outer_radius") is float or not is_equal_approx(float(block.get("outer_radius")), expected_outer):
+		return {"ok": false, "error": "gravity lens outer radius"}
+	if not block.get("core_radius") is float or not is_equal_approx(float(block.get("core_radius")), expected_core):
+		return {"ok": false, "error": "gravity lens core radius"}
 	return {"ok": true}
 
 

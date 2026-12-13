@@ -24,10 +24,14 @@ func _run() -> void:
 	_shot_dir = OS.get_environment("G5E4B2_SHOT_DIR").strip_edges()
 	if _shot_dir != "":
 		DirAccess.make_dir_recursive_absolute(_shot_dir)
+	var grid: int = GRID
+	var grid_text: String = OS.get_environment("G5E4B2_GRID").strip_edges()
+	if grid_text.is_valid_int():
+		grid = int(grid_text)
 	GameConfig.reset_runtime_defaults()
 	_main = MainScene.new()
 	_main.name = "G5E4B2Probe"
-	_main.selected_grid_size = GRID
+	_main.selected_grid_size = grid
 	_main.selected_palette_name = "经典"
 	_main.selected_quality_name = GameConfig.QUALITY_MEDIUM
 	_main.selected_game_mode_name = GameConfig.GAME_MODE_BASIC
@@ -36,7 +40,7 @@ func _run() -> void:
 	get_root().add_child(_main)
 	await process_frame
 	var config := FormalMatchConfigScript.make(
-		"spectate", -1, [2, 2, 2, 2], [0, 1, 2, 3], SEED, GRID,
+		"spectate", -1, [2, 2, 2, 2], [0, 1, 2, 3], SEED, grid,
 		"elimination", 15, 0, 2, 5, true,
 		MapRules.CLASSIC_PLAINS, MapRules.DEFAULT_VERSION, MapRules.TERRITORY_CLASSIC,
 		FormalMatchConfigScript.RULE_DYNAMIC,
@@ -78,9 +82,8 @@ func _run() -> void:
 			end_done = true
 			await _shot("e4b2_end")
 	if not end_done and _main.runtime.gravity_field != null:
-		# The natural match can end before 405 s; exercise the same end tick so the
-		# banner and field end state are still captured.
-		_main._tick_gravity_lens(END + 10)
+		# The war ended inside the window: the authoritative end path terminated
+		# the field early. Never advance a future tick to fake the natural end.
 		await create_timer(0.15).timeout
 		_hide_formal_panel()
 		await _shot("e4b2_end")
@@ -90,11 +93,13 @@ func _run() -> void:
 		await _shot("e4b2_review")
 		_main.close_war_review()
 	var field = _main.runtime.gravity_field
-	print("[E4B2] END tick=%d over=%s announced=%s active=%s ended=%s shots=%s/%s/%s" % [
+	print("[E4B2] END tick=%d over=%s announced=%s active=%s ended=%s early=%s early_tick=%d shots=%s/%s/%s" % [
 		int(_main.match_tick), str(_main.is_game_over),
 		str(field.announced) if field != null else "none",
 		str(field.active) if field != null else "none",
 		str(field.ended) if field != null else "none",
+		str(field.terminated_early) if field != null else "none",
+		int(field.terminated_tick) if field != null else -1,
 		str(preview_done), str(active_done), str(end_done),
 	])
 	Engine.time_scale = 1.0

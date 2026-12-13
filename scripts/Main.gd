@@ -2121,6 +2121,7 @@ func _check_winner() -> void:
 	# Sample the real final state before any presentation cleanup clears bullets.
 	_war_review_summary(match_tick)
 	_cancel_pending_industrialization_at_end(match_tick)
+	_terminate_gravity_at_end(match_tick)
 	if result.draw:
 		_war_review_record("end", -1, "draw", 0, {"draw": true, "sub_text": result.sub_text})
 		_finish_as_draw(result.sub_text)
@@ -2129,6 +2130,26 @@ func _check_winner() -> void:
 			"draw": false, "sub_text": result.sub_text,
 		})
 		_finish_with_winner(result.winner, result.sub_text)
+
+func _terminate_gravity_at_end(tick: int) -> void:
+	# The war may end inside 360-405 s. Mark a distinct early termination; never
+	# advance a future tick or claim the natural 405 s end.
+	if runtime.gravity_field == null:
+		return
+	if not runtime.gravity_field.terminate_early(tick):
+		return
+	if runtime.bullet_pool != null:
+		runtime.bullet_pool.set_gravity_field(null)
+	_war_review_record("event_apply", -1, "gravity_lens end war", 0, {
+		"event": "gravity_lens", "phase": "end", "reason": "war_end", "tick": tick,
+	})
+	_show_center_banner(
+		"引力透镜结束",
+		"战争结束，引力场提前终止",
+		Color(0.48, 0.78, 1.0),
+		true
+	)
+
 
 func _cancel_pending_industrialization_at_end(tick: int) -> void:
 	# Queued rewards are not delivered. Cancel them before the end-of-match unlock
@@ -2775,6 +2796,11 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 
 func _formal_banner_subtitle(config: Dictionary) -> String:
 	if str(config.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD)) == FormalMatchConfigScript.RULE_DYNAMIC:
+		match str(config.get("event_id", "")):
+			FormalMatchConfigScript.EVENT_INDUSTRIALIZATION:
+				return "动态战争 · 260 秒预告 / 270 秒全民工业化 · 经典平原"
+			FormalMatchConfigScript.EVENT_GRAVITY_LENS:
+				return "动态战争 · 350 秒预告 / 360–405 秒引力透镜 · 经典平原"
 		return "动态战争 · 350 秒预告 / 360 秒中央崩塌 · 经典平原"
 	var play_mode: String = str(config.get("play_mode", ""))
 	if play_mode == FormalMatchConfigScript.PLAY_SPECTATE:
@@ -3055,7 +3081,7 @@ func _tick_gravity_lens(match_tick: int) -> void:
 	if bool(result.get("ended", false)):
 		runtime.bullet_pool.set_gravity_field(null)
 		_war_review_record("event_apply", -1, "gravity_lens end", 0, {
-			"event": "gravity_lens", "phase": "end",
+			"event": "gravity_lens", "phase": "end", "reason": "natural",
 		})
 		_show_center_banner(
 			"引力透镜结束",

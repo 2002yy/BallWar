@@ -28,8 +28,11 @@ func _run() -> void:
 	print("[GravityFormalTest] config, start, window, save/restore, war review")
 	_test_config(t)
 	await _test_start(t)
+	_test_banners(t)
 	await _test_restart(t)
 	await _test_window(t)
+	await _test_natural_end(t)
+	await _test_pre_window_ends(t)
 	await _dispose_async(_main)
 	_main = null
 	for frame in range(3):
@@ -38,9 +41,9 @@ func _run() -> void:
 	quit(0 if t.failures.is_empty() else 1)
 
 
-func _config() -> Dictionary:
+func _config(grid: int = GRID) -> Dictionary:
 	return FormalMatchConfigScript.make(
-		"spectate", -1, [2, 2, 2, 2], [0, 1, 2, 3], SEED, GRID,
+		"spectate", -1, [2, 2, 2, 2], [0, 1, 2, 3], SEED, grid,
 		"elimination", 15, 0, 2, 5, true,
 		MapRules.CLASSIC_PLAINS, MapRules.DEFAULT_VERSION, MapRules.TERRITORY_CLASSIC,
 		FormalMatchConfigScript.RULE_DYNAMIC,
@@ -184,21 +187,125 @@ func _test_window(t: TestAssert) -> void:
 	var active_valid: Dictionary = SaveGameCodec.validate_save_data(active_payload)
 	t.that(not active_valid.has("_invalid_reason"),
 		"E-B2 the active save validates: %s" % str(active_valid.get("_invalid_reason", "")))
+	if not active_payload.is_empty():
+		var bad_radius: Dictionary = active_payload.duplicate(true)
+		bad_radius["gravity_lens"]["outer_radius"] = float(bad_radius["gravity_lens"]["outer_radius"]) * 0.66
+		t.that(SaveGameCodec.validate_save_data(bad_radius).has("_invalid_reason"),
+			"E-B2 the Codec rejects a non-45% radius")
+		var bad_center: Dictionary = active_payload.duplicate(true)
+		var center_values: Array = bad_center["gravity_lens"]["center"]
+		center_values[0] = float(center_values[0]) + 1.0
+		bad_center["gravity_lens"]["center"] = center_values
+		t.that(SaveGameCodec.validate_save_data(bad_center).has("_invalid_reason"),
+			"E-B2 the Codec rejects an off-center field")
 	var saved_active: Dictionary = _main._save_game_progress()
 	t.that(bool(saved_active.get("ok", false)), "E-B2 the active save succeeds")
 	_main._continue_saved_game()
 	await _wait_restore()
 	field = _main.runtime.gravity_field
 	t.that(field != null and bool(field.active), "E-B2 the field stays active after restore")
-	# The window end is a field transition; invoke the same main tick so the war
-	# review wiring is covered even if the match itself ends earlier.
 	recorder = _main.runtime.war_review
-	_main._tick_gravity_lens(END + 10)
+	await _advance_to(END + 10)
+	t.that(_main.is_game_over, "E-B2 this seed ends the war inside the window")
 	field = _main.runtime.gravity_field
-	t.that(field != null and bool(field.ended), "E-B2 the field ends at 405 s")
-	t.that(field != null and not bool(field.active), "E-B2 the ended field is inactive")
+	t.that(field != null and bool(field.terminated_early), "E-B2 the field terminates early")
+	t.that(field != null and not bool(field.ended), "E-B2 early termination is not a natural end")
+	if field != null:
+		t.eq(int(field.terminated_tick), int(_main.match_tick),
+			"E-B2 the termination tick is the authoritative end")
+		t.that(int(field.terminated_tick) >= APPLY and int(field.terminated_tick) < END,
+			"E-B2 early termination stays inside 360-405 s")
 	t.eq(_count_phase(recorder, "event_apply", "start"), 1, "E-B2 start is recorded once")
 	t.eq(_count_phase(recorder, "event_apply", "end"), 1, "E-B2 end is recorded once")
+	t.eq(_end_reason(recorder), "war_end", "E-B2 the end reason is the war end")
+	t.eq(_count_end_reason(recorder, "natural"), 0, "E-B2 no natural end is invented")
+
+
+func _test_banners(t: TestAssert) -> void:
+	var gravity := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_GRAVITY_LENS}
+	t.that(_main._formal_banner_subtitle(gravity).contains("引力透镜"),
+		"E-B2 the gravity banner names the lens")
+	var industrial := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_INDUSTRIALIZATION}
+	t.that(_main._formal_banner_subtitle(industrial).contains("全民工业化"),
+		"E-B2 the industrialization banner names the event")
+	var central := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE}
+	t.that(_main._formal_banner_subtitle(central).contains("中央崩塌"),
+		"E-B2 the central banner keeps the collapse")
+
+
+func _test_natural_end(t: TestAssert) -> void:
+	await _start(60)
+	await _advance_to(END + 30)
+	var field = _main.runtime.gravity_field
+	t.that(not _main.is_game_over, "E-B2 the controlled 60x60 match reaches 405 s")
+	t.that(field != null and bool(field.ended), "E-B2 the field ends naturally at 405 s")
+	t.that(field != null and not bool(field.terminated_early),
+		"E-B2 the natural end is not an early termination")
+	if field != null:
+		t.eq(int(field.terminated_tick), -1, "E-B2 a natural end has no termination tick")
+	var recorder = _main.runtime.war_review
+	t.eq(_count_phase(recorder, "event_apply", "end"), 1, "E-B2 the natural end is recorded once")
+	t.eq(_end_reason(recorder), "natural", "E-B2 the natural end reason is natural")
+
+
+func _test_pre_window_ends(t: TestAssert) -> void:
+	await _start()
+	await _advance_to(PREVIEW - 1000)
+	for faction in [1, 2, 3]:
+		var turret = _main.runtime.turrets.get(faction)
+		if turret != null and is_instance_valid(turret):
+			turret.take_damage(99999)
+	await process_frame
+	t.that(_main.is_game_over, "E-B2 the pre-preview controlled end is reached")
+	var field = _main.runtime.gravity_field
+	t.that(field != null and not bool(field.announced) and not bool(field.active)
+		and not bool(field.terminated_early) and not bool(field.ended),
+		"E-B2 an end before 350 s leaves the event unannounced")
+	var recorder = _main.runtime.war_review
+	t.eq(_count_phase(recorder, "event_preview", ""), 0, "E-B2 no preview is recorded before 350 s")
+	t.eq(_count_phase(recorder, "event_apply", "end"), 0, "E-B2 no end is recorded before the window")
+
+	await _start()
+	await _advance_to(PREVIEW + 60)
+	for faction in [1, 2, 3]:
+		var turret = _main.runtime.turrets.get(faction)
+		if turret != null and is_instance_valid(turret):
+			turret.take_damage(99999)
+	await process_frame
+	t.that(_main.is_game_over, "E-B2 the announced-only controlled end is reached")
+	field = _main.runtime.gravity_field
+	t.that(field != null and bool(field.announced) and not bool(field.active)
+		and not bool(field.terminated_early) and not bool(field.ended),
+		"E-B2 an end between 350 and 360 s leaves the field pending")
+	recorder = _main.runtime.war_review
+	t.eq(_count_phase(recorder, "event_apply", "start"), 0, "E-B2 no start is recorded before 360 s")
+	t.eq(_count_phase(recorder, "event_apply", "end"), 0, "E-B2 no end is recorded before the field starts")
+
+
+func _end_reason(recorder) -> String:
+	if recorder == null:
+		return ""
+	for entry in recorder.records:
+		if str(entry.get("kind", "")) != "event_apply":
+			continue
+		var payload: Dictionary = entry.get("payload", {})
+		if str(payload.get("event", "")) == "gravity_lens" and str(payload.get("phase", "")) == "end":
+			return str(payload.get("reason", ""))
+	return ""
+
+
+func _count_end_reason(recorder, reason: String) -> int:
+	if recorder == null:
+		return 0
+	var count: int = 0
+	for entry in recorder.records:
+		if str(entry.get("kind", "")) != "event_apply":
+			continue
+		var payload: Dictionary = entry.get("payload", {})
+		if str(payload.get("event", "")) == "gravity_lens" and str(payload.get("phase", "")) == "end" \
+			and str(payload.get("reason", "")) == reason:
+			count += 1
+	return count
 
 
 func _read_payload() -> Dictionary:
@@ -226,11 +333,11 @@ func _count_phase(recorder, kind: String, phase: String) -> int:
 	return count
 
 
-func _start() -> void:
+func _start(grid: int = GRID) -> void:
 	await _dispose_async(_main)
 	_main = MainScene.new()
 	_main.name = "Gravity_Main"
-	_main.selected_grid_size = GRID
+	_main.selected_grid_size = grid
 	_main.selected_palette_name = "经典"
 	_main.selected_quality_name = GameConfig.QUALITY_MEDIUM
 	_main.selected_game_mode_name = GameConfig.GAME_MODE_BASIC
@@ -238,7 +345,7 @@ func _start() -> void:
 	_main.match_seed = SEED
 	get_root().add_child(_main)
 	await process_frame
-	_main.start_formal_match(_config())
+	_main.start_formal_match(_config(grid))
 	await process_frame
 
 
