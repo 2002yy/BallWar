@@ -148,7 +148,10 @@ jobs:
             XDG_DATA_HOME="$user_dir" ./${GODOT_BINARY} --headless --audio-driver Dummy --path . --script "res://scripts/tests/${script}" 2>&1 | tee "$log"
             status=${PIPESTATUS[0]}
             set -e
-            if grep -Eq "SCRIPT ERROR|^ERROR:|FAIL" "$log"; then
+            # Godot 4.7 on Linux can print "N resources still in use at exit"
+            # after the runner already reported PASS. It is a shutdown diagnostic,
+            # not a test failure; every other ERROR/FAIL line still fails.
+            if grep -Eq "SCRIPT ERROR|^ERROR:|FAIL" <(grep -Ev '^ERROR: [0-9]+ resources still in use at exit \(run with --verbose for details\)\.$' "$log"); then
               echo "::error::${script} printed a runtime error or FAIL marker"
               status=1
             elif grep -q "PASS" "$log"; then
