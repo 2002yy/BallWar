@@ -1120,6 +1120,14 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 			if (extra_central_2 is Dictionary and not (extra_central_2 as Dictionary).is_empty()) \
 				or (extra_global_2 is Dictionary and not (extra_global_2 as Dictionary).is_empty()):
 				return {"ok": false, "error": "gravity lens cannot carry another event"}
+			# Same state machine as the restore path: the Codec must not accept a
+			# live block that Main._restore_gravity_lens() would refuse.
+			if live_state is Dictionary:
+				var state_check: Dictionary = GravityFieldScript.validate_state(
+					live_state, int(clean.get("match_tick", -1))
+				)
+				if not bool(state_check.get("ok", false)):
+					return {"ok": false, "error": str(state_check.get("error", "gravity lens live state"))}
 	var expected_mode: String = GameConfig.GAME_MODE_TIMED if str(clean_config.get("win_condition", "")) == FormalMatchConfigScript.WIN_TIME_LIMIT else GameConfig.GAME_MODE_BASIC
 	if str(clean.get("game_mode_name", "")) != expected_mode:
 		return {"ok": false, "error": "formal win condition mismatch"}

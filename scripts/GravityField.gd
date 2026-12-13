@@ -269,29 +269,42 @@ static func validate_state(data, match_tick: int = -1) -> Dictionary:
 	if not terminated_value is bool or not terminated_tick_value is int:
 		return {"ok": false, "error": "gravity field termination flags"}
 	if not has_window:
-		if announced_value or active_value or ended_value:
+		if announced_value or active_value or ended_value \
+			or bool(terminated_value) or int(terminated_tick_value) != -1:
 			return {"ok": false, "error": "gravity field flags without a window"}
 		return {"ok": true}
-	if active_value and ended_value:
-		return {"ok": false, "error": "gravity field active/ended conflict"}
+	# Four mutually exclusive states: cut short by the war end, ended naturally
+	# at 405 s, active inside the window, still pending before it. An early
+	# termination is terminal, so it must never fall through to the pending
+	# branch and be reported as a missed start.
 	if bool(terminated_value):
 		if active_value or ended_value:
 			return {"ok": false, "error": "gravity field terminated conflict"}
-		if not has_window or int(terminated_tick_value) < apply or int(terminated_tick_value) >= end:
+		if int(terminated_tick_value) < apply or int(terminated_tick_value) >= end:
 			return {"ok": false, "error": "gravity field termination tick"}
-		if match_tick >= 0 and int(terminated_tick_value) > match_tick:
-			return {"ok": false, "error": "gravity field termination after the save"}
-	elif int(terminated_tick_value) != -1:
+		if not announced_value:
+			return {"ok": false, "error": "gravity field terminated before its preview"}
+		if match_tick >= 0 and (int(terminated_tick_value) != match_tick or match_tick >= end):
+			return {"ok": false, "error": "gravity field termination is not the authoritative end"}
+		return {"ok": true}
+	if int(terminated_tick_value) != -1:
 		return {"ok": false, "error": "gravity field termination tick"}
 	if ended_value:
+		if active_value:
+			return {"ok": false, "error": "gravity field active/ended conflict"}
+		if not announced_value:
+			return {"ok": false, "error": "gravity field ended without a preview"}
 		if match_tick >= 0 and match_tick < end:
 			return {"ok": false, "error": "gravity field ended before its tick"}
-	elif active_value:
+		return {"ok": true}
+	if active_value:
+		if not announced_value:
+			return {"ok": false, "error": "gravity field active without a preview"}
 		if match_tick >= 0 and (match_tick < apply or match_tick > end):
 			return {"ok": false, "error": "gravity field active outside its window"}
-	else:
-		if match_tick >= 0 and match_tick > apply:
-			return {"ok": false, "error": "gravity field missed its start"}
+		return {"ok": true}
+	if match_tick >= 0 and match_tick > apply:
+		return {"ok": false, "error": "gravity field missed its start"}
 	if match_tick >= 0:
 		if match_tick > preview and not announced_value:
 			return {"ok": false, "error": "gravity field missed preview"}
@@ -312,7 +325,8 @@ func validate_geometry(map_size: float, cell_size: float) -> bool:
 	return true
 
 
-func export_state() -> Dictionary:	return {
+func export_state() -> Dictionary:
+	return {
 		"version": VERSION,
 		"field_id": field_id,
 		"model": model,
