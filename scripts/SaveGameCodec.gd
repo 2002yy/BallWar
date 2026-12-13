@@ -1090,13 +1090,25 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 	if int(clean.get("match_seed", -1)) != int(clean_config.get("seed", -2)):
 		return {"ok": false, "error": "formal seed mismatch"}
 	var rule_preset: String = str(clean_config.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD))
+	var formal_event_id: String = str(clean_config.get("event_id", ""))
 	if rule_preset == FormalMatchConfigScript.RULE_DYNAMIC:
 		# Same identity/version/window/width contract as the restore path.
+		var live_state = clean.get("central_collapse", {}) \
+			if formal_event_id == FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE \
+			else clean.get("global_event", {})
 		var event_check: Dictionary = FormalMatchConfigScript.check_live_event_state(
-			clean_config, clean.get("central_collapse", {}), int(clean.get("grid_size", -1))
+			clean_config, live_state, int(clean.get("grid_size", -1))
 		)
 		if not bool(event_check.get("ok", false)):
 			return {"ok": false, "error": str(event_check.get("error", "dynamic war event"))}
+		if formal_event_id == FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE:
+			var extra_global = clean.get("global_event", {})
+			if extra_global is Dictionary and not (extra_global as Dictionary).is_empty():
+				return {"ok": false, "error": "central collapse cannot carry the industrial event"}
+		else:
+			var extra_central = clean.get("central_collapse", {})
+			if extra_central is Dictionary and not (extra_central as Dictionary).is_empty():
+				return {"ok": false, "error": "industrialization cannot carry the central collapse"}
 	var expected_mode: String = GameConfig.GAME_MODE_TIMED if str(clean_config.get("win_condition", "")) == FormalMatchConfigScript.WIN_TIME_LIMIT else GameConfig.GAME_MODE_BASIC
 	if str(clean.get("game_mode_name", "")) != expected_mode:
 		return {"ok": false, "error": "formal win condition mismatch"}
@@ -1105,7 +1117,9 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 		return {"ok": false, "error": "formal time limit mismatch"}
 	if clean.has("global_event"):
 		var event = clean.get("global_event")
-		if event is Dictionary and bool((event as Dictionary).get("enabled", false)):
+		var formal_industrial: bool = rule_preset == FormalMatchConfigScript.RULE_DYNAMIC \
+			and formal_event_id == FormalMatchConfigScript.EVENT_INDUSTRIALIZATION
+		if event is Dictionary and bool((event as Dictionary).get("enabled", false)) and not formal_industrial:
 			return {"ok": false, "error": "formal match cannot enable the experiment event"}
 	var state: Dictionary = clean["ai_state"]
 	if int(state.get("profile_version", -1)) != int(clean_config.get("ai_profile", -2)):
@@ -1195,6 +1209,9 @@ static func validate_global_event_block(clean: Dictionary) -> Dictionary:
 	var block = clean.get("global_event")
 	if not block is Dictionary or (block as Dictionary).is_empty():
 		return {"ok": false, "error": "global event is not a non-empty dictionary"}
+	var shared_check: Dictionary = GlobalPhaseEventScript.validate_state(block, int(clean.get("match_tick", -1)))
+	if not bool(shared_check.get("ok", false)):
+		return shared_check
 	var version = block.get("version", null)
 	if not version is int or int(version) != 1:
 		return {"ok": false, "error": "global event version"}

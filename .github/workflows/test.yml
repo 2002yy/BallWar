@@ -97,6 +97,7 @@ jobs:
               WarReviewTestRunner.gd
               WarReviewPageTestRunner.gd
               DynamicWarTestRunner.gd
+              IndustrializationFormalTestRunner.gd
               ConstructionTestRunner.gd
               DevelopmentTestRunner.gd
               BattleTelemetryTestRunner.gd

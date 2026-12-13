@@ -30,12 +30,18 @@ const EVENT_CENTRAL_COLLAPSE: String = "central_collapse"
 const EVENT_VERSION_CENTRAL: int = 1
 const CENTRAL_PREVIEW_TICK: int = 21000
 const CENTRAL_APPLY_TICK: int = 21600
+const EVENT_INDUSTRIALIZATION: String = "industrialization"
+const EVENT_VERSION_INDUSTRIALIZATION: int = 1
+const INDUSTRIALIZATION_PREVIEW_TICK: int = 15600
+const INDUSTRIALIZATION_APPLY_TICK: int = 16200
 
 # G5-E4-A v1 freezes the timing. Free timing stays in the controlled lab entry.
 static func event_runtime_id(event_id: String) -> String:
 	match event_id:
 		EVENT_CENTRAL_COLLAPSE:
 			return CentralCollapseEvent.EVENT_ID
+		EVENT_INDUSTRIALIZATION:
+			return GlobalPhaseEvent.EVENT_INDUSTRIALIZATION
 	return ""
 
 
@@ -55,11 +61,19 @@ static func expected_event_width(config: Dictionary, grid_size: int) -> int:
 # Main._restore_central_collapse(): the live block must keep the identity,
 # version, window and width frozen in the initial config.
 static func check_live_event_state(initial_config: Dictionary, state, grid_size: int) -> Dictionary:
+	match str(initial_config.get("event_id", "")):
+		EVENT_CENTRAL_COLLAPSE:
+			return _check_central_state(initial_config, state, grid_size)
+		EVENT_INDUSTRIALIZATION:
+			return _check_industrialization_state(initial_config, state)
+	return {"ok": false, "error": "dynamic war event identity"}
+
+
+static func _check_central_state(initial_config: Dictionary, state, grid_size: int) -> Dictionary:
 	if not state is Dictionary or (state as Dictionary).is_empty():
 		return {"ok": false, "error": "dynamic war needs its central collapse state"}
 	var block: Dictionary = state
-	var runtime_id: String = event_runtime_id(str(initial_config.get("event_id", "")))
-	if runtime_id == "" or str(block.get("event_id", "")) != runtime_id:
+	if str(block.get("event_id", "")) != event_runtime_id(EVENT_CENTRAL_COLLAPSE):
 		return {"ok": false, "error": "dynamic war event identity"}
 	if not block.get("version") is int \
 		or int(block.get("version")) != int(initial_config.get("event_version", -1)):
@@ -70,6 +84,23 @@ static func check_live_event_state(initial_config: Dictionary, state, grid_size:
 	var expected_width: int = expected_event_width(initial_config, grid_size)
 	if expected_width <= 0 or int(block.get("width", -1)) != expected_width:
 		return {"ok": false, "error": "dynamic war event width"}
+	return {"ok": true}
+
+
+static func _check_industrialization_state(initial_config: Dictionary, state) -> Dictionary:
+	if not state is Dictionary or (state as Dictionary).is_empty():
+		return {"ok": false, "error": "industrialization needs its live state"}
+	var block: Dictionary = state
+	if not block.get("enabled") is bool or not bool(block.get("enabled")):
+		return {"ok": false, "error": "industrialization is not enabled"}
+	if str(block.get("event_id", "")) != event_runtime_id(EVENT_INDUSTRIALIZATION):
+		return {"ok": false, "error": "industrialization event identity"}
+	if not block.get("version") is int \
+		or int(block.get("version")) != int(initial_config.get("event_version", -1)):
+		return {"ok": false, "error": "industrialization event version"}
+	if int(block.get("preview_tick", -1)) != int(initial_config.get("event_preview_tick", -2)) \
+		or int(block.get("apply_tick", -1)) != int(initial_config.get("event_apply_tick", -2)):
+		return {"ok": false, "error": "industrialization event window"}
 	return {"ok": true}
 
 
@@ -256,19 +287,32 @@ static func validate(config) -> Dictionary:
 		if event_id != "":
 			return {"ok": false, "error": "standard war cannot select an event", "config": {}}
 	else:
-		# G5-E4-A: the first dynamic preset is classic plains + central collapse.
+		# Dynamic v1 is only verified on classic plains; each event keeps its own
+		# frozen window and territory rule. The lab entries keep free timing.
 		if map_id != MapRules.CLASSIC_PLAINS:
 			return {"ok": false, "error": "dynamic war is only verified on classic plains", "config": {}}
-		if territory_rule != MapRules.TERRITORY_NEUTRAL_EXPERIMENT:
-			return {"ok": false, "error": "dynamic war needs the neutral territory rule", "config": {}}
-		if event_id != EVENT_CENTRAL_COLLAPSE or event_version != EVENT_VERSION_CENTRAL:
-			return {"ok": false, "error": "dynamic war event identity", "config": {}}
-		# v1 freezes 350 s preview / 360 s trigger; the lab entry keeps free timing.
-		if preview_tick != CENTRAL_PREVIEW_TICK or apply_tick != CENTRAL_APPLY_TICK:
-			return {"ok": false, "error": "dynamic war event window", "config": {}}
-		var expected_width: int = event_width_for_grid(grid_size)
-		if expected_width <= 0 or (event_width != 0 and event_width != expected_width):
-			return {"ok": false, "error": "dynamic war event width", "config": {}}
+		match event_id:
+			EVENT_CENTRAL_COLLAPSE:
+				if event_version != EVENT_VERSION_CENTRAL:
+					return {"ok": false, "error": "dynamic war event identity", "config": {}}
+				if territory_rule != MapRules.TERRITORY_NEUTRAL_EXPERIMENT:
+					return {"ok": false, "error": "dynamic war needs the neutral territory rule", "config": {}}
+				if preview_tick != CENTRAL_PREVIEW_TICK or apply_tick != CENTRAL_APPLY_TICK:
+					return {"ok": false, "error": "dynamic war event window", "config": {}}
+				var expected_width: int = event_width_for_grid(grid_size)
+				if expected_width <= 0 or (event_width != 0 and event_width != expected_width):
+					return {"ok": false, "error": "dynamic war event width", "config": {}}
+			EVENT_INDUSTRIALIZATION:
+				if event_version != EVENT_VERSION_INDUSTRIALIZATION:
+					return {"ok": false, "error": "dynamic war event identity", "config": {}}
+				if territory_rule != MapRules.TERRITORY_CLASSIC:
+					return {"ok": false, "error": "industrialization needs the classic territory rule", "config": {}}
+				if preview_tick != INDUSTRIALIZATION_PREVIEW_TICK or apply_tick != INDUSTRIALIZATION_APPLY_TICK:
+					return {"ok": false, "error": "dynamic war event window", "config": {}}
+				if event_width != 0:
+					return {"ok": false, "error": "industrialization has no width", "config": {}}
+			_:
+				return {"ok": false, "error": "dynamic war event identity", "config": {}}
 	var slot_raw = config.get("save_slot", 1)
 	if not slot_raw is int:
 		return {"ok": false, "error": "formal save slot type", "config": {}}

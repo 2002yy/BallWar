@@ -69,6 +69,14 @@ func triggered_tick() -> int:
 	return _triggered_tick
 
 
+func preview_tick() -> int:
+	return _preview_tick
+
+
+func apply_tick() -> int:
+	return _apply_tick
+
+
 func faction_status(faction: int) -> String:
 	var record: Dictionary = _factions.get(str(faction), {})
 	return str(record.get("status", ""))
@@ -144,6 +152,30 @@ func _on_receipt(faction: int, receipt: Dictionary) -> void:
 		record["pending_after"] = int(chamber.pending_count)
 	_factions[str(faction)] = record
 	_log.append({"tick": tick, "kind": "receipt", "event": _event_id, "faction": faction, "status": record["status"], "amount": record["actual_amount"]})
+
+
+func cancel_pending_rewards(tick: int) -> int:
+	var cancelled: int = 0
+	for faction in range(4):
+		var record: Dictionary = _factions.get(str(faction), {})
+		if record.is_empty() or str(record.get("status", "")) != "queued":
+			continue
+		var chamber = _main.runtime.chambers.get(faction) if _main != null else null
+		if chamber != null and is_instance_valid(chamber) and chamber.has_method("get_queued_round_modifiers"):
+			var kept: Array = []
+			for modifier in chamber.get_queued_round_modifiers():
+				if modifier is Dictionary \
+					and str((modifier as Dictionary).get("source", "")) == EVENT_INDUSTRIALIZATION:
+					continue
+				kept.append(modifier)
+			chamber.set_queued_round_modifiers(kept)
+		record["status"] = "cancelled"
+		record["delivered_tick"] = tick
+		record["actual_amount"] = 0
+		_factions[str(faction)] = record
+		_log.append({"tick": tick, "kind": "receipt", "event": _event_id, "faction": faction, "status": "cancelled", "amount": 0})
+		cancelled += 1
+	return cancelled
 
 
 func _trigger(match_tick: int) -> void:
@@ -250,55 +282,98 @@ func export_state() -> Dictionary:
 	}
 
 
-func import_state(data) -> bool:
+# One authority for the live event block. `match_tick` is the authoritative save
+# tick; -1 skips only the cross-time checks (controlled fixtures).
+static func validate_state(data, match_tick: int = -1) -> Dictionary:
 	if not data is Dictionary:
-		return false
+		return {"ok": false, "error": "global event shape"}
 	var version = data.get("version", null)
 	if not version is int or int(version) != 1:
-		return false
+		return {"ok": false, "error": "global event version"}
 	var enabled = data.get("enabled", false)
 	if not enabled is bool:
-		return false
+		return {"ok": false, "error": "global event enabled flag"}
 	var preview = data.get("preview_tick", -1)
 	var apply = data.get("apply_tick", -1)
 	if not preview is int or not apply is int or preview < 0 or apply <= preview:
-		return false
+		return {"ok": false, "error": "global event ticks"}
+	if str(data.get("event_id", "")) != EVENT_INDUSTRIALIZATION:
+		return {"ok": false, "error": "global event id"}
 	var announced = data.get("announced", false)
 	var triggered = data.get("triggered", false)
 	var triggered_tick = data.get("triggered_tick", -1)
 	if not announced is bool or not triggered is bool or not triggered_tick is int:
-		return false
+		return {"ok": false, "error": "global event flags"}
 	if not bool(enabled) and (bool(announced) or bool(triggered)):
-		return false
+		return {"ok": false, "error": "disabled event has state"}
 	if bool(triggered) and not bool(announced):
-		return false
+		return {"ok": false, "error": "triggered before preview"}
 	if bool(triggered):
 		if int(triggered_tick) < int(preview) or int(triggered_tick) < int(apply):
-			return false
+			return {"ok": false, "error": "global event trigger range"}
 	else:
 		if int(triggered_tick) != -1:
-			return false
-	_enabled = bool(enabled)
-	_event_id = str(data.get("event_id", EVENT_INDUSTRIALIZATION))
-	if _event_id != EVENT_INDUSTRIALIZATION:
-		return false
-	_preview_tick = int(preview)
-	_apply_tick = int(apply)
-	_announced = bool(announced)
-	_triggered = bool(triggered)
-	_triggered_tick = int(triggered_tick)
+			return {"ok": false, "error": "untriggered event has a trigger tick"}
 	var factions = data.get("factions", {})
 	if not factions is Dictionary:
-		return false
+		return {"ok": false, "error": "global event factions"}
 	if bool(triggered) and (factions as Dictionary).size() != 4:
+		return {"ok": false, "error": "triggered event needs four faction records"}
+	for key in (factions as Dictionary).keys():
+		if not (factions as Dictionary)[key] is Dictionary:
+			return {"ok": false, "error": "global event faction record"}
+	var log = data.get("log", [])
+	if not log is Array:
+		return {"ok": false, "error": "global event log"}
+	if match_tick >= 0:
+		if bool(triggered) and int(triggered_tick) > match_tick:
+			return {"ok": false, "error": "global event trigger after the save"}
+		if bool(triggered) and match_tick < int(apply):
+			return {"ok": false, "error": "global event triggered before apply"}
+		if not bool(triggered) and match_tick > int(apply):
+			return {"ok": false, "error": "global event missed trigger"}
+		if match_tick > int(preview) and not bool(announced):
+			return {"ok": false, "error": "global event missed preview"}
+		if match_tick < int(preview) and bool(announced):
+			return {"ok": false, "error": "global event preview before its tick"}
+		for key in (factions as Dictionary).keys():
+			var record: Dictionary = (factions as Dictionary)[key]
+			var status: String = str(record.get("status", ""))
+			if not ["not_alive", "queued", "added", "pending", "blocked", "cancelled", "delivered"].has(status):
+				return {"ok": false, "error": "global event faction status"}
+			var delivered_tick: int = int(record.get("delivered_tick", -1))
+			var amount: int = int(record.get("actual_amount", 0))
+			if amount < 0:
+				return {"ok": false, "error": "global event amount"}
+			if delivered_tick < -1:
+				return {"ok": false, "error": "global event delivery tick"}
+			if delivered_tick >= 0:
+				if not bool(triggered):
+					return {"ok": false, "error": "global event reward before trigger"}
+				if delivered_tick < int(apply) or delivered_tick > match_tick:
+					return {"ok": false, "error": "global event reward outside the match"}
+			if status in ["added", "pending", "cancelled"]:
+				if not bool(triggered):
+					return {"ok": false, "error": "global event reward before trigger"}
+				if delivered_tick < int(apply) or delivered_tick > match_tick:
+					return {"ok": false, "error": "global event reward outside the window"}
+			if status == "queued" and not bool(triggered):
+				return {"ok": false, "error": "global event queued before trigger"}
+	return {"ok": true}
+
+
+func import_state(data, match_tick: int = -1) -> bool:
+	var check: Dictionary = validate_state(data, match_tick)
+	if not bool(check.get("ok", false)):
 		return false
-	_factions = (factions as Dictionary).duplicate(true)
-	for key in _factions.keys():
-		if not _factions[key] is Dictionary:
-			return false
-		var record: Dictionary = _factions[key]
-		if not ["not_alive", "queued", "added", "pending", "blocked", "cancelled", "delivered"].has(str(record.get("status", ""))):
-			return false
+	_enabled = bool(data.get("enabled", false))
+	_event_id = str(data.get("event_id", EVENT_INDUSTRIALIZATION))
+	_preview_tick = int(data.get("preview_tick"))
+	_apply_tick = int(data.get("apply_tick"))
+	_announced = bool(data.get("announced"))
+	_triggered = bool(data.get("triggered"))
+	_triggered_tick = int(data.get("triggered_tick"))
+	_factions = (data.get("factions", {}) as Dictionary).duplicate(true)
 	var log = data.get("log", [])
 	if not log is Array:
 		return false
