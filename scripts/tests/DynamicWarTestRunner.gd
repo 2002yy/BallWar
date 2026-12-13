@@ -32,7 +32,8 @@ func _run() -> void:
 	await _test_short_match(t)
 	await _dispose_async(_main)
 	_main = null
-	await create_timer(0.2).timeout
+	for frame in range(3):
+		await process_frame
 	t.report("DynamicWarTest")
 	quit(0 if t.failures.is_empty() else 1)
 
@@ -309,6 +310,8 @@ func _test_short_match(t: TestAssert) -> void:
 		"E4 a short dynamic match can be saved: %s / %s" % [
 			str(short_save.get("error_message", "")), str(short_save.get("verify_error", "")),
 		])
+	Engine.time_scale = 1.0
+	Engine.physics_ticks_per_second = MatchClock.TICKS_PER_SECOND
 
 
 func _make_main() -> Node2D:
