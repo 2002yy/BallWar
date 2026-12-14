@@ -1538,6 +1538,11 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 			fixed["chamber_pending_count"] = clampi(int(fixed.get("chamber_pending_count", 1)), 1, GameConfig.get_max_pending_count())
 			fixed["chamber_locked_remaining"] = clampi(int(fixed.get("chamber_locked_remaining", 0)), 0, GameConfig.get_max_pending_count())
 			fixed["chamber_jammed_time_left"] = maxf(0.0, float(fixed.get("chamber_jammed_time_left", 0.0)))
+			fixed["chamber_submit_cd_left"] = clampf(
+				float(fixed.get("chamber_submit_cd_left", 0.0)),
+				0.0,
+				GameConfig.CHAMBER_SUBMIT_COOLDOWN_MAX
+			)
 			fixed["turret_burst_remaining"] = clampi(int(fixed.get("turret_burst_remaining", 0)), 0, GameConfig.get_max_pending_count())
 			fixed["turret_burst_total"] = clampi(int(fixed.get("turret_burst_total", 0)), 0, GameConfig.get_max_pending_count())
 			fixed["turret_burst_index"] = clampi(int(fixed.get("turret_burst_index", 0)), 0, GameConfig.get_max_pending_count())

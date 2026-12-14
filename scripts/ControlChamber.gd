@@ -45,6 +45,9 @@ const MAX_RESTORE_CONTROL_BALLS: int = 8
 var faction_id: int = GameConfig.Faction.BLUE
 var pending_count: int = 1
 var locked_remaining: int = 0
+# F2-A: after a successful submission the chamber waits this long before the
+# next round may leave. It never freezes for the length of the burst any more.
+var submit_cd_left: float = 0.0
 var chamber_state: ChamberState = ChamberState.new()
 # G4-B reserve mode. The toggle and the release transaction are owned by Main;
 # the chamber only exposes the gate geometry and calls the callback.
@@ -468,6 +471,11 @@ func restore_from_state(state: Dictionary) -> void:
 		restored_state.get("chamber_locked_remaining", 0)
 	))
 	chamber_state.jammed_time_left = float(restored_state.get("chamber_jammed_time_left", 0.0))
+	submit_cd_left = clampf(
+		float(restored_state.get("chamber_submit_cd_left", 0.0)),
+		0.0,
+		GameConfig.CHAMBER_SUBMIT_COOLDOWN_MAX
+	)
 	chamber_state.queued_round_modifiers.clear()
 	for modifier in restored_state.get("queued_round_modifiers", []):
 		if modifier is Dictionary:
@@ -521,6 +529,15 @@ func restore_from_state(state: Dictionary) -> void:
 
 func _physics_process(_delta: float) -> void:
 	var delta: float = MatchClock.STEP_SECONDS
+	if submit_cd_left > 0.0:
+		submit_cd_left = maxf(0.0, submit_cd_left - delta)
+		if submit_cd_left <= 0.0:
+			# Queued round rewards (event x2/x3, industrialization balls) settle
+			# at the end of the submission cooldown, exactly where the old
+			# unlock point used to be.
+			_apply_queued_round_modifiers()
+			_update_label()
+			_force_visual_redraw()
 	if chamber_state.tick(delta):
 		jammed_time_left = chamber_state.jammed_time_left
 		if not chamber_state.is_jammed():
@@ -627,16 +644,49 @@ func _on_left_gate(ball) -> void:
 	_relaunch_control_ball(ball)
 
 func _on_right_gate(ball) -> void:
-	if is_locked or jammed_time_left > 0.0:
+	if is_locked or jammed_time_left > 0.0 or is_submit_blocked():
+		# F2-A: the chamber is not frozen during a burst any more, so a ball that
+		# reaches the gate while the submission is cooling down must keep rolling
+		# instead of parking in the gate line.
+		_relaunch_control_ball(ball)
 		return
 
 	gate_hit.emit(faction_id, "launch", pending_count, 0, ball.get_instance_id())
 	release_ball = ball
-	locked_remaining = pending_count
-	is_locked = true
 	_update_label()
 	_force_visual_redraw()
 	release_requested.emit(faction_id, pending_count, self)
+
+
+func is_submit_blocked() -> bool:
+	return submit_cd_left > 0.0
+
+
+func get_submit_cd_left() -> float:
+	return submit_cd_left
+
+
+# F2-A: Main accepted `accepted` shots into the turret queue. The pending count
+# loses exactly what left the chamber (partial acceptance keeps the remainder),
+# the ball is relaunched, and the chamber goes on a short cooldown instead of
+# staying locked until the burst has been fired.
+func commit_submission(accepted: int) -> bool:
+	if accepted <= 0:
+		return false
+	var remaining: int = maxi(0, pending_count - accepted)
+	chamber_state.pending_count = maxi(1, remaining)
+	pending_count = chamber_state.pending_count
+	chamber_state.is_locked = false
+	chamber_state.locked_remaining = 0
+	is_locked = false
+	locked_remaining = 0
+	if release_ball != null and is_instance_valid(release_ball):
+		_relaunch_control_ball(release_ball)
+	release_ball = null
+	submit_cd_left = GameConfig.get_chamber_submit_cooldown()
+	_update_label()
+	_force_visual_redraw()
+	return true
 
 
 # Reserve gate: the transaction is synchronous and owned by Main. The ball stays
@@ -706,6 +756,7 @@ func set_damaged() -> void:
 				cancelled_event_sources.append(source)
 	is_damaged = true
 	chamber_state.reset(0)
+	submit_cd_left = 0.0
 	_sync_shadow_fields()
 	for source in cancelled_event_sources:
 		_emit_event_receipt(source, "cancelled", 0)
@@ -737,6 +788,15 @@ func _update_label() -> void:
 		pending_display = str(pending_count)
 		pending_value = pending_count
 		ball_label.text = "\u5361\u963b %ds" % ceili(jammed_time_left)
+		return
+
+	# F2-A: the chamber no longer shows a firing countdown. The number left on the
+	# plate is the fire waiting in the chamber; the queue draining in the turret is
+	# shown by the faction inventory readout instead.
+	if submit_cd_left > 0.0:
+		pending_display = str(pending_count)
+		pending_value = pending_count
+		ball_label.text = "\u63d0\u4ea4\u51b7\u5374 %.1fs" % submit_cd_left
 		return
 
 	if is_locked:

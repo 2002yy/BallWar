@@ -195,7 +195,6 @@ func can_fire_burst() -> bool:
 func fire_burst(count: int) -> bool:
 	if not can_fire_burst():
 		return false
-
 	burst_remaining = clampi(count, 1, GameConfig.get_max_pending_count())
 	burst_total = burst_remaining
 	burst_timer = 0.0
@@ -206,6 +205,39 @@ func fire_burst(count: int) -> bool:
 	burst_progress.emit(faction_id, burst_remaining)
 	_set_burst_locked(true)
 	return true
+
+
+# F2-A: append fire to the queue while a previous burst is still draining. The
+# chamber submits on its own cooldown, so a second submission lands here instead
+# of starting a competing burst. Returns how many shots were actually accepted;
+# the caller must keep the difference in pending (no silent loss).
+func can_accept_shots() -> bool:
+	return not is_destroyed and not is_neutral() and battlefield != null and bullet_container != null
+
+
+func enqueue_shots(count: int) -> int:
+	if count <= 0 or not can_accept_shots():
+		return 0
+	# Per-turret guard only. The faction-wide ceiling is enforced by Main, which
+	# sums every live turret's queue before it submits.
+	var room: int = maxi(0, GameConfig.get_faction_fire_inventory_cap() - burst_remaining)
+	var accepted: int = mini(count, room)
+	if accepted <= 0:
+		return 0
+	if burst_remaining <= 0:
+		burst_remaining = accepted
+		burst_total = accepted
+		burst_timer = 0.0
+		burst_index = 0
+		burst_origin_angle = rotation
+		burst_progress_emit_timer = 0.0
+		burst_last_reported_remaining = accepted
+	else:
+		burst_remaining += accepted
+		burst_total += accepted
+	burst_progress.emit(faction_id, burst_remaining)
+	_set_burst_locked(true)
+	return accepted
 
 func cancel_burst() -> int:
 	var remaining: int = burst_remaining

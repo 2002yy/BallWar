@@ -1500,12 +1500,10 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> bool:
 		if runtime.multi_turret_lab:
 			if is_simulation_frozen() or not is_instance_valid(chamber) or chamber != runtime.chambers.get(faction_id):
 				return false
-			# One chamber owns one active burst. A second signal must not
-			# launch a concurrent batch or consume a second routing cursor.
-			if is_instance_valid(chamber.linked_turret) and chamber.linked_turret.burst_remaining > 0:
-				return false
+			# F2-A: a second submission may land while the previous burst is still
+			# draining, so "busy" no longer rejects the round. The queue accepts it.
 			target = _next_lab_turret(faction_id)
-			if not is_instance_valid(target) or target.burst_remaining > 0:
+			if not is_instance_valid(target) or not target.can_accept_shots():
 				chamber.abort_release_lock()
 				_refresh_add_ball_button(faction_id)
 				return false
@@ -1517,9 +1515,15 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> bool:
 			chamber.abort_release_lock()
 			_refresh_add_ball_button(faction_id)
 			return false
-		# Check acceptance before mutating the lock shadow. No reentrant call can
-		# change the target between this check and fire_burst in one tick.
-		if not is_instance_valid(target) or not target.can_fire_burst():
+		if not is_instance_valid(target) or not target.can_accept_shots():
+			chamber.abort_release_lock()
+			_refresh_add_ball_button(faction_id)
+			return false
+		# F2-A: the faction ceiling now lives on the combined inventory, not on
+		# "one burst at a time". Accept what fits and keep the rest in pending.
+		var allowance: int = maxi(0, GameConfig.get_faction_fire_inventory_cap() - _faction_fire_inventory(faction_id))
+		var accepted: int = target.enqueue_shots(mini(shot_count, allowance))
+		if accepted <= 0:
 			chamber.abort_release_lock()
 			_refresh_add_ball_button(faction_id)
 			return false
@@ -1528,18 +1532,30 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> bool:
 			runtime.last_dispatched_turret[faction_id] = runtime.turret_roster.id_of(target)
 			runtime.selected_next_turret.erase(faction_id)
 			_refresh_lab_route(faction_id)
-			# The subsequent lock signal reads ChamberState, not just the
-			# display shadow. Initialize both in the new path.
-			chamber.chamber_state.lock(shot_count)
-		chamber.start_locked(shot_count)
+		# The chamber does not stay locked for the burst any more: the fire it
+		# handed over is now the faction inventory, and the next round is gated by
+		# a short submission cooldown instead.
+		chamber.commit_submission(accepted)
 		_refresh_add_ball_button(faction_id)
-		if not target.fire_burst(shot_count):
-			# The queue refused the burst: undo the lock without consuming pending.
-			chamber.abort_release_lock()
-			_refresh_add_ball_button(faction_id)
-			return false
 		return true
 	return false
+
+
+# F2-A inventory readout: everything the faction has queued and has not fired yet.
+# A pure function over live turrets, so it never needs its own save block.
+func _faction_fire_inventory(faction_id: int) -> int:
+	if runtime.turret_roster == null:
+		return 0
+	var total: int = 0
+	for turret_id in runtime.turret_roster.live_ids(faction_id):
+		var turret = runtime.turret_roster.entity(turret_id)
+		if turret != null and is_instance_valid(turret):
+			total += maxi(0, int(turret.burst_remaining))
+	return total
+
+
+func get_faction_fire_inventory(faction_id: int) -> int:
+	return _faction_fire_inventory(faction_id)
 
 func _build_volley(fire: int) -> Dictionary:
 	if runtime.match_config != null and runtime.match_config.has_method("allocate_volley"):
@@ -2052,18 +2068,13 @@ func _apply_lucky_blast(center: Vector2i, radius: int, faction_id: int) -> int:
 			changed += field.claim_cell(center + Vector2i(dx, dy), faction_id)
 	return changed
 
-func _on_turret_burst_progress(faction_id, remaining, source: Turret = null) -> void:
-	if runtime.chambers.has(faction_id):
-		var chamber: ControlChamber = runtime.chambers[faction_id]
-		if not runtime.multi_turret_lab or source == chamber.linked_turret:
-			chamber.update_locked_remaining(remaining)
+# F2-A: the turret queue drains independently of the chamber. Progress no longer
+# writes a firing countdown back onto the chamber plate; the only thing left to
+# refresh is the purchase buttons, which depend on pending and lock state.
+func _on_turret_burst_progress(faction_id, _remaining, _source: Turret = null) -> void:
 	_refresh_add_ball_button(faction_id)
 
-func _on_turret_burst_lock_changed(faction_id, locked, source: Turret = null) -> void:
-	if runtime.chambers.has(faction_id):
-		var chamber: ControlChamber = runtime.chambers[faction_id]
-		if not runtime.multi_turret_lab or source == chamber.linked_turret:
-			chamber.set_locked(locked)
+func _on_turret_burst_lock_changed(faction_id, _locked, _source: Turret = null) -> void:
 	_refresh_add_ball_button(faction_id)
 
 func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:

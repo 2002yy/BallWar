@@ -11,6 +11,7 @@ static func default_state() -> Dictionary:
 		"chamber_ball_count": 0,
 		"chamber_release_ball_index": -1,
 		"chamber_jammed_time_left": 0.0,
+		"chamber_submit_cd_left": 0.0,
 		"queued_round_modifiers": [],
 		"control_balls": [],
 	}
@@ -30,6 +31,7 @@ static func collect_state(chamber) -> Dictionary:
 	state["chamber_ball_count"] = chamber.get_ball_count()
 	state["chamber_release_ball_index"] = SaveGameCodec.get_release_ball_index(chamber)
 	state["chamber_jammed_time_left"] = chamber.get_jammed_time_left()
+	state["chamber_submit_cd_left"] = chamber.get_submit_cd_left()
 	state["queued_round_modifiers"] = chamber.get_queued_round_modifiers()
 	state["control_balls"] = SaveGameCodec.collect_control_ball_states(chamber)
 	return state
@@ -50,6 +52,11 @@ static func restore_state(state: Dictionary, context: Dictionary) -> Dictionary:
 		max_pending_count
 	)
 	restored["chamber_jammed_time_left"] = maxf(0.0, float(state.get("chamber_jammed_time_left", 0.0)))
+	restored["chamber_submit_cd_left"] = clampf(
+		float(state.get("chamber_submit_cd_left", 0.0)),
+		0.0,
+		GameConfig.CHAMBER_SUBMIT_COOLDOWN_MAX
+	)
 	restored["chamber_is_locked"] = bool(state.get("chamber_is_locked", false))
 	restored["chamber_is_damaged"] = bool(state.get("chamber_is_damaged", false))
 	restored["queued_round_modifiers"] = _sanitize_queued_round_modifiers(state.get("queued_round_modifiers", []))

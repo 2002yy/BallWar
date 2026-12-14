@@ -232,6 +232,9 @@ func _refresh() -> void:
 			GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER, aux_status,
 		]
 		info.text += " · 待发 %d" % pending
+		# F2-A: the chamber no longer shows a firing countdown, so the queue that
+		# has left the chamber and is waiting in the turret needs its own number.
+		info.text += " · 库存 %d" % _main.get_faction_fire_inventory(faction_id)
 		if _formal_mode and faction_id < _observer_buttons.size():
 			var observed: bool = int(_main.runtime.observed_faction) == faction_id
 			var observer_button: Button = _observer_buttons[faction_id]
