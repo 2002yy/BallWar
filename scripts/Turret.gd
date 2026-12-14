@@ -96,7 +96,9 @@ func _physics_process(_delta: float) -> void:
 		var shots_this_step: int = 0
 		var step_budget: int = _max_shots_this_step()
 		while burst_remaining > 0 and burst_timer <= 0.0 and shots_this_step < step_budget:
-			_spawn_bullet()
+			# F2-B: a shot only leaves the queue when the pool accepted it.
+			if not _spawn_bullet():
+				break
 			muzzle_flash = 1.0 # visual only
 			burst_remaining -= 1
 			burst_index += 1
@@ -105,6 +107,7 @@ func _physics_process(_delta: float) -> void:
 				burst_timer += _next_burst_interval()
 			else:
 				burst_total = 0
+				burst_timer = 0.0
 				_emit_burst_progress(true)
 				_set_burst_locked(false)
 
@@ -113,6 +116,43 @@ func _physics_process(_delta: float) -> void:
 
 		if burst_remaining > 0 and burst_timer < -0.10:
 			burst_timer = 0.0
+	elif not is_destroyed:
+		_tick_inventory_fire(delta)
+
+
+# F2-A2: the faction's shared inventory is drawn one shot at a time. Legacy
+# per-turret queues (burst_remaining) drain first, so restored saves and the
+# multi-turret lab keep their meaning.
+func _tick_inventory_fire(delta: float) -> void:
+	var fs = _fire_system()
+	if fs == null or not fs.has_inventory(faction_id):
+		if burst_timer < 0.0:
+			burst_timer = 0.0
+		return
+	burst_timer -= delta
+	var shots_this_step: int = 0
+	var step_budget: int = _max_shots_this_step()
+	while burst_timer <= 0.0 and shots_this_step < step_budget:
+		if not fs.draw(faction_id):
+			burst_timer = 0.0
+			break
+		if not _spawn_bullet():
+			# Pool full: give the shot back, nothing was fired.
+			fs.add(faction_id, 1)
+			burst_timer = 0.0
+			break
+		muzzle_flash = 1.0
+		burst_index += 1
+		shots_this_step += 1
+		burst_timer += _next_burst_interval()
+	if burst_timer < 0.0:
+		burst_timer = 0.0
+
+
+func _fire_system():
+	if bullet_container != null and is_instance_valid(bullet_container) and "fire_system" in bullet_container:
+		return bullet_container.fire_system
+	return null
 
 func _process(delta: float) -> void:
 	if damage_flash > 0.0:
@@ -284,37 +324,22 @@ func restore_from_state(state: Dictionary) -> void:
 	queue_redraw()
 
 func _next_burst_interval() -> float:
-	# Preserve the original high-FPS cadence. Only queue pressure changes it.
+	# F2-B: the per-shot cadence is the original high-FPS pulse pattern. Queue
+	# pressure (per turret or faction-wide) no longer slows it down; throughput
+	# is bounded by the active-bullet cap and the inventory, not by throttling.
 	var pulse_pattern: Array = [0.028, 0.032, 0.030, 0.038, 0.031, 0.036, 0.033, 0.040]
 	var idx: int = burst_index % pulse_pattern.size()
-	return float(pulse_pattern[idx]) * _burst_interval_multiplier()
+	return float(pulse_pattern[idx])
 
 func _burst_interval_multiplier() -> float:
-	var mul: float = 1.0
-	var queue_total: int = _current_total_queue()
-
-
-	if burst_remaining >= 1536:
-		mul *= 1.28
-	elif burst_remaining >= 768:
-		mul *= 1.18
-	elif burst_remaining >= 256:
-		mul *= 1.08
-
-	if queue_total >= 1000:
-		mul *= 1.22
-	elif queue_total >= 500:
-		mul *= 1.10
-
-	return clampf(mul, 1.0, 4.50)
+	# F2-B: kept as a named query for probes; it is always 1.0 now.
+	return 1.0
 
 func _max_shots_this_step() -> int:
-	var queue_total: int = _current_total_queue()
-	if queue_total >= 1000:
-		return 1
-	if queue_total >= 500:
-		return mini(2, GameConfig.BURST_MAX_SHOTS_PER_FRAME)
-	return GameConfig.BURST_MAX_SHOTS_PER_FRAME
+	var budget: int = GameConfig.BURST_MAX_SHOTS_PER_FRAME
+	if bullet_container != null and is_instance_valid(bullet_container) and bullet_container.has_method("active_headroom"):
+		budget = mini(budget, int(bullet_container.active_headroom()))
+	return maxi(0, budget)
 
 func _emit_burst_progress(force: bool = false) -> void:
 	var gap: int = abs(burst_last_reported_remaining - burst_remaining)
@@ -346,9 +371,9 @@ func _set_burst_locked(locked: bool) -> void:
 	burst_locked = locked
 	burst_lock_changed.emit(faction_id, locked)
 
-func _spawn_bullet() -> void:
+func _spawn_bullet() -> bool:
 	if bullet_container == null:
-		return
+		return false
 
 	var shot_angle: float = _current_burst_shot_angle()
 	var shot_direction: Vector2 = Vector2.RIGHT.rotated(shot_angle).normalized()
@@ -358,12 +383,15 @@ func _spawn_bullet() -> void:
 	var spawn_position: Vector2 = global_position + shot_direction * muzzle_distance
 
 	if _bullet_container_can_spawn:
-		bullet_container.spawn_bullet(faction_id, spawn_position, shot_direction, battlefield, all_turrets)
+		var spawned = bullet_container.spawn_bullet(faction_id, spawn_position, shot_direction, battlefield, all_turrets)
+		if spawned == null:
+			return false
 	else:
 		var bullet = Bullet.new()
 		bullet.setup(faction_id, spawn_position, shot_direction, battlefield, all_turrets, projectile_random)
 		bullet_container.add_child(bullet)
 	shots_fired_total += 1
+	return true
 
 func _current_burst_shot_angle() -> float:
 	# v1.9.6 修正：

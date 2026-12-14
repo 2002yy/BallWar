@@ -25,6 +25,9 @@ var tracked_turrets: Dictionary = {}
 var tracked_queue_by_entity: Dictionary = {}
 var tracked_queue_total: int = 0
 var gravity_field = null
+# F2: shared faction fire inventory (owned by Main). Read by Turret and the
+# flood emitter; the pool itself never mutates it.
+var fire_system = null
 var gravity_diagnostics: bool = false
 var bullet_trail_segments: Dictionary = {}
 var trail_segments_total: int = 0
@@ -123,16 +126,17 @@ func set_gravity_diagnostics(enabled: bool) -> void:
 			bullet.gravity_diag_enabled = enabled
 
 
+func active_headroom() -> int:
+	return maxi(0, GameConfig.get_max_active_bullets() - active_bullets.size())
+
+
 func spawn_bullet(faction_id: int, pos: Vector2, dir: Vector2, battlefield, target_turrets: Dictionary = {}):
-	var max_active: int = GameConfig.get_max_active_bullets()
-	while active_bullets.size() >= max_active and active_bullets.size() > 0:
-		var oldest_bullet = _get_oldest_active_bullet()
-		if oldest_bullet == null:
-			prune_invalid_bullets()
-			oldest_bullet = _get_oldest_active_bullet()
-		if oldest_bullet == null:
-			break
-		recycle_bullet(oldest_bullet)
+	# F2-B: the active-bullet ceiling is a hard cap, not a recycling trigger.
+	# A production shot that does not fit is refused; the caller keeps the shot
+	# in the inventory and tries again later. Recycling the oldest live bullet
+	# to make room would erase damage already in flight (fake fire).
+	if active_bullets.size() >= GameConfig.get_max_active_bullets():
+		return null
 
 	var bullet = _obtain_bullet_with_visual_profile()
 	var random_source: RandomNumberGenerator = null

@@ -26,12 +26,32 @@ const BURST_MAX_SHOTS_PER_FRAME: int = 3
 # freezing it until the whole burst has left the barrel. The cooldown is an
 # experiment parameter; 1.5 s keeps the round-by-round rhythm without the
 # one-minute freeze at 2048 pending.
-const CHAMBER_SUBMIT_COOLDOWN_DEFAULT: float = 1.5
+const CHAMBER_SUBMIT_COOLDOWN_DEFAULT: float = 2.0
 const CHAMBER_SUBMIT_COOLDOWN_MIN: float = 0.5
 const CHAMBER_SUBMIT_COOLDOWN_MAX: float = 5.0
 # Faction-wide inventory ceiling. Same number as the pending cap: decoupling
 # changes when the fire leaves the chamber, not how much a faction may hold.
 const FACTION_FIRE_INVENTORY_CAP: int = BASE_MAX_PENDING_COUNT
+
+# F2-E Fire Flood prototype. Every number is an experiment candidate, not a
+# frozen value: the first prototype only needs to show whether dumping part of
+# the inventory as a wide fan has defensive value.
+const FIRE_FLOOD_RATIO_PERCENT: int = 30
+const FIRE_FLOOD_MAX_SHOTS: int = 512
+const FIRE_FLOOD_WAVES: int = 4
+const FIRE_FLOOD_WAVE_INTERVAL: float = 0.55
+const FIRE_FLOOD_SHOTS_PER_TICK: int = 2
+const FIRE_FLOOD_HALF_ANGLE_RAD: float = 0.8726646  # 50 degrees each side
+const FIRE_FLOOD_COOLDOWN: float = 20.0
+# Finite effective range: fraction of the map side. A flood shot expires after
+# travelling this far instead of bouncing around the map for the full lifetime.
+const FIRE_FLOOD_RANGE_RATIO: float = 0.6
+# AI prototype trigger: dump the inventory once it is this full and the skill is
+# off cooldown. Deterministic, no RNG.
+const FIRE_FLOOD_AI_TRIGGER_RATIO: float = 0.5
+# Candidate toggle: whether flood shots may damage turrets at all. Kept on for
+# the first prototype; the range limit is the defence-shaped constraint.
+const FIRE_FLOOD_TURRET_DAMAGE: bool = true
 
 const GAME_MODE_BASIC: String = "基础模式"
 const GAME_MODE_OCCUPATION: String = "占领模式"

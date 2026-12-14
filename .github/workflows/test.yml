@@ -65,6 +65,7 @@ jobs:
           - label: Core UI and gameplay
             scripts: |
               SmokeTestRunner.gd
+              FireSystemTestRunner.gd
               ChamberV033TestRunner.gd
               MatchRandomTestRunner.gd
               FireLedgerTestRunner.gd

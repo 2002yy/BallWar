@@ -66,6 +66,9 @@ var combat_turrets: Dictionary = {}
 var last_dispatched_turret: Dictionary = {}
 var selected_next_turret: Dictionary = {}
 var chambers: Dictionary = {}
+# F2: shared per-faction fire inventory and the Fire Flood runtime. Created with
+# the match and saved in its own block; null outside a match.
+var fire_system = null
 var hud: Dictionary = {}
 var ui_runtime: Dictionary = {}
 var event_controller = null
@@ -115,6 +118,7 @@ func reset() -> void:
     last_dispatched_turret.clear()
     selected_next_turret.clear()
     chambers.clear()
+    fire_system = null
     hud.clear()
     ui_runtime.clear()
     event_controller = null

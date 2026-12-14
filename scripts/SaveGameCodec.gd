@@ -435,6 +435,14 @@ static func collect_bullet_states(bullet_container) -> Array:
 				"spawn_serial": int(node.spawn_serial),
 				"turret_hit_check_timer": node.turret_hit_check_timer,
 			}
+			# F2-E fields are only written when they differ from a normal shot so
+			# historical save shapes stay byte-identical for ordinary bullets.
+			if float(node.lifetime) != GameConfig.BULLET_MAX_LIFETIME:
+				entry["lifetime"] = node.lifetime
+			if bool(node.is_flood):
+				entry["is_flood"] = true
+			if bool(node.gravity_immune):
+				entry["gravity_immune"] = true
 			if has_field:
 				entry["position_space"] = BULLET_BATTLEFIELD_SPACE
 			result.append(entry)
@@ -1198,6 +1206,26 @@ static func validate_central_collapse_block(clean: Dictionary) -> Dictionary:
 	return {"ok": true}
 
 
+static func validate_fire_system_block(clean: Dictionary) -> Dictionary:
+	if not clean.has("fire_system"):
+		return {"ok": true}
+	var block = clean.get("fire_system")
+	if not (block is Dictionary):
+		return {"ok": false, "error": "not a dictionary"}
+	var factions = (block as Dictionary).get("factions", [])
+	if not (factions is Array) or factions.size() > 4:
+		return {"ok": false, "error": "factions"}
+	for row in factions:
+		if not (row is Dictionary):
+			return {"ok": false, "error": "row"}
+		for key in ["inventory", "flood_shots_left", "flood_waves_left", "flood_wave_shots_left", "flood_wave_index", "flood_cast_total", "flood_ordinal", "flood_turret_entity"]:
+			if int(row.get(key, 0)) < 0:
+				return {"ok": false, "error": key}
+		if float(row.get("flood_timer", 0.0)) < 0.0 or float(row.get("flood_cooldown", 0.0)) < 0.0:
+			return {"ok": false, "error": "negative timer"}
+	return {"ok": true}
+
+
 static func validate_gravity_lens_block(clean: Dictionary) -> Dictionary:
 	if not clean.has("gravity_lens"):
 		return {"ok": true}
@@ -1392,6 +1420,10 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	var gravity_check: Dictionary = validate_gravity_lens_block(clean)
 	if not bool(gravity_check.get("ok", false)):
 		clean["_invalid_reason"] = "存档引力透镜损坏：%s" % str(gravity_check.get("error", "unknown"))
+		return clean
+	var fire_system_check: Dictionary = validate_fire_system_block(clean)
+	if not bool(fire_system_check.get("ok", false)):
+		clean["_invalid_reason"] = "fire_system block invalid: %s" % str(fire_system_check.get("error", "unknown"))
 		return clean
 	var war_review_check: Dictionary = validate_war_review_block(clean)
 	if not bool(war_review_check.get("ok", false)):
