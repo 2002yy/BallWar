@@ -1,0 +1,11 @@
+﻿{
+  "name": "flood_smoke",
+  "seed": 1798343750367,
+  "seconds": 120,
+  "rule": "standard",
+  "play_mode": "spectate",
+  "actions": [
+    {"tick": 1800, "type": "add_inventory", "faction": 0, "amount": 800},
+    {"tick": 1860, "type": "flood", "faction": 0}
+  ]
+}

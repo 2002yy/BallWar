@@ -1,0 +1,372 @@
+extends SceneTree
+
+# Unified headless verification runner (F2 infrastructure).
+#
+# Runs a real formal match through the same Main/Turret/Bullet/FireSystem code
+# as the windowed game, headlessly and fixed-step (`--headless --fixed-fps 60`),
+# so a match runs several times faster than real time. It does NOT maintain a
+# simplified simulator. Only presentation-only _process work is skipped when
+# BALLWAR_HEADLESS_FAST=1 (see Main._process).
+#
+# Environment:
+#   BALLWAR_HEADLESS_SCENARIO=<path>  optional scenario JSON (see below)
+#   BALLWAR_HEADLESS_SEED=<int>       overrides scenario seed
+#   BALLWAR_HEADLESS_SECONDS=<float>  overrides scenario duration
+#   BALLWAR_HEADLESS_INVARIANTS=1     per-tick invariant checks (diagnostic)
+#   BALLWAR_HEADLESS_FAST=1           skip presentation-only _process work
+#
+# Scenario JSON (all keys optional):
+#   {"seed": 1798343750367, "seconds": 600, "rule": "standard",
+#    "play_mode": "spectate", "human_faction": 0, "invariants": false,
+#    "actions": [
+#      {"tick": 3600, "type": "add_inventory", "faction": 0, "amount": 800},
+#      {"tick": 3660, "type": "flood", "faction": 0},
+#      {"tick": 4200, "type": "cancel_flood", "faction": 0},
+#      {"tick": 4800, "type": "kill_faction", "faction": 3},
+#      {"tick": 5400, "type": "save"},
+#      {"tick": 5460, "type": "load"}
+#    ]}
+#
+# Output: one `[HeadlessRunner] {json}` line with metrics, validation results
+# and a final state digest for determinism comparison.
+
+const MainScene = preload("res://scripts/Main.gd")
+const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
+
+var _main: Node2D = null
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _load_scenario() -> Dictionary:
+	var scenario: Dictionary = {}
+	var path: String = OS.get_environment("BALLWAR_HEADLESS_SCENARIO")
+	if path != "" and FileAccess.file_exists(path):
+		var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if parsed is Dictionary:
+			scenario = parsed
+	var seed_env: String = OS.get_environment("BALLWAR_HEADLESS_SEED")
+	if seed_env != "":
+		scenario["seed"] = int(seed_env)
+	var seconds_env: String = OS.get_environment("BALLWAR_HEADLESS_SECONDS")
+	if seconds_env != "":
+		scenario["seconds"] = float(seconds_env)
+	if OS.get_environment("BALLWAR_HEADLESS_INVARIANTS") == "1":
+		scenario["invariants"] = true
+	return scenario
+
+
+func _config(scenario: Dictionary) -> Dictionary:
+	var play_mode: String = str(scenario.get("play_mode", "spectate"))
+	var human_faction: int = int(scenario.get("human_faction", -1))
+	var controllers: Array = [2, 2, 2, 2]
+	if play_mode == "command" and human_faction >= 0:
+		controllers[human_faction] = 1
+	var rule: String = str(scenario.get("rule", "standard"))
+	var event_id: String = str(scenario.get("event_id", ""))
+	var event_version: int = int(scenario.get("event_version", 0))
+	var preview_tick: int = int(scenario.get("event_preview_tick", 0))
+	var apply_tick: int = int(scenario.get("event_apply_tick", 0))
+	var event_width: int = int(scenario.get("event_width", 0))
+	if rule != FormalMatchConfigScript.RULE_DYNAMIC:
+		rule = FormalMatchConfigScript.RULE_STANDARD
+		event_id = ""
+		event_version = 0
+		preview_tick = 0
+		apply_tick = 0
+		event_width = 0
+	return FormalMatchConfigScript.make(
+		play_mode, human_faction, controllers, [0, 1, 2, 3],
+		int(scenario.get("seed", 1798343750367)), int(scenario.get("grid", 40)),
+		"elimination", 15, 0, 2, 5, true,
+		MapRules.CLASSIC_PLAINS, MapRules.DEFAULT_VERSION, MapRules.TERRITORY_CLASSIC,
+		rule, event_id, event_version, preview_tick, apply_tick, event_width
+	)
+
+
+func _scenario_error(message: String) -> void:
+	print("[HeadlessRunner] " + JSON.stringify({"ok": false, "error": message}))
+	quit(2)
+
+
+func _run() -> void:
+	var scenario: Dictionary = _load_scenario()
+	var seed_value: int = int(scenario.get("seed", 1798343750367))
+	var max_seconds: float = float(scenario.get("seconds", 600.0))
+	var check_invariants: bool = bool(scenario.get("invariants", false))
+	var raw_actions = scenario.get("actions", [])
+	var actions: Array = []
+	if raw_actions is Array:
+		for entry in raw_actions:
+			if entry is Dictionary:
+				actions.append(entry)
+	actions.sort_custom(func(a, b): return int(a.get("tick", 0)) < int(b.get("tick", 0)))
+
+	_main = MainScene.new()
+	_main.name = "HeadlessRunner"
+	_main.selected_grid_size = int(scenario.get("grid", 40))
+	_main.selected_palette_name = "经典"
+	_main.selected_quality_name = GameConfig.QUALITY_MEDIUM
+	_main.selected_game_mode_name = GameConfig.GAME_MODE_BASIC
+	_main.selected_save_slot = 5
+	_main.match_seed = seed_value
+	get_root().add_child(_main)
+	await process_frame
+	var started: bool = _main.start_formal_match(_config(scenario))
+	if not started:
+		_scenario_error("formal match failed to start")
+		return
+	await process_frame
+
+	var wall_start: int = Time.get_ticks_usec()
+	var max_ticks: int = int(max_seconds * MatchClock.TICKS_PER_SECOND)
+	var tick_times_usec: Array = []
+	var active_sum: float = 0.0
+	var active_samples: int = 0
+	var invariant_failures: Array = []
+	var invariant_checks: int = 0
+	var action_log: Array = []
+	var action_index: int = 0
+	var errors: Array = []
+
+	while not _main.is_game_over and int(_main.match_tick) < max_ticks:
+		var tick_start: int = Time.get_ticks_usec()
+		await physics_frame
+		tick_times_usec.append(Time.get_ticks_usec() - tick_start)
+		if _main.is_simulation_frozen():
+			continue
+		var pool = _main.runtime.bullet_pool
+		if pool != null:
+			active_sum += float(pool.get_active_count())
+			active_samples += 1
+		# Tick-scheduled scenario actions, in order. Each runs once when the
+		# match reaches its tick (or after a restore brings the tick back).
+		while action_index < actions.size() and int(actions[action_index].get("tick", 0)) <= int(_main.match_tick):
+			var action: Dictionary = actions[action_index]
+			action_index += 1
+			var result: Dictionary = await _run_action(action)
+			action_log.append(result)
+			if not bool(result.get("ok", false)):
+				errors.append(str(result.get("error", "action failed")))
+		if check_invariants:
+			var found: Array = _check_invariants()
+			invariant_checks += 1
+			if not found.is_empty():
+				for message in found:
+					if invariant_failures.size() < 20:
+						invariant_failures.append("tick %d: %s" % [int(_main.match_tick), str(message)])
+	wall_seconds = float(Time.get_ticks_usec() - wall_start) / 1000000.0
+
+	var fs = _main.runtime.fire_system
+	var pool = _main.runtime.bullet_pool
+	var per_faction: Array = []
+	for faction in range(4):
+		var produced: int = int(fs.accepted_total[faction]) if fs != null else 0
+		var regular: int = int(fs.drawn_total[faction]) if fs != null else 0
+		var flood: int = int(fs.flood_emitted_total[faction]) if fs != null else 0
+		var inventory: int = int(fs.inventory[faction]) if fs != null else 0
+		per_faction.append({
+			"faction": faction,
+			"produced": produced,
+			"regular_fired": regular,
+			"flood_fired": flood,
+			"flood_casts": int(fs.flood_casts[faction]) if fs != null else 0,
+			"inventory_peak": int(fs.inventory_peak[faction]) if fs != null else 0,
+			"inventory_positive_seconds": float(fs.inventory_positive_ticks[faction]) / float(MatchClock.TICKS_PER_SECOND) if fs != null else 0.0,
+			"conservation_gap": produced - regular - flood - inventory,
+		})
+	var counts: Dictionary = _main.runtime.battlefield.count_cells_by_team() if _main.runtime.battlefield != null else {}
+	var active_end: int = int(pool.get_active_count()) if pool != null else 0
+	var out: Dictionary = {
+		"ok": errors.is_empty() and invariant_failures.is_empty(),
+		"scenario": str(scenario.get("name", "")),
+		"seed": seed_value,
+		"ticks": int(_main.match_tick),
+		"sim_seconds": float(_main.match_tick) / float(MatchClock.TICKS_PER_SECOND),
+		"wall_seconds": wall_seconds,
+		"sim_speed_x": (float(_main.match_tick) / float(MatchClock.TICKS_PER_SECOND)) / maxf(0.001, wall_seconds),
+		"game_over": bool(_main.is_game_over),
+		"fire_system": fs != null,
+		"factions": per_faction,
+		"territory": counts,
+		"peak_active_bullets": int(pool.peak_active_count) if pool != null else 0,
+		"avg_active_bullets": active_sum / float(maxi(1, active_samples)),
+		"tick_usec_avg": _average(tick_times_usec),
+		"tick_usec_max": _maximum(tick_times_usec),
+		"actions": action_log,
+		"invariants": {
+			"enabled": check_invariants,
+			"checks": invariant_checks,
+			"failures": invariant_failures,
+		},
+		"errors": errors,
+		"digest": _digest(),
+	}
+	print("[HeadlessRunner] " + JSON.stringify(out))
+	await _dispose()
+	quit(0 if bool(out.get("ok", false)) else 1)
+
+
+var wall_seconds: float = 0.0
+
+
+func _average(values: Array) -> float:
+	if values.is_empty():
+		return 0.0
+	var total: float = 0.0
+	for v in values:
+		total += float(v)
+	return total / float(values.size())
+
+
+func _maximum(values: Array) -> int:
+	var best: int = 0
+	for v in values:
+		best = maxi(best, int(v))
+	return best
+
+
+func _run_action(action: Dictionary) -> Dictionary:
+	var kind: String = str(action.get("type", ""))
+	var faction: int = int(action.get("faction", 0))
+	var tick: int = int(_main.match_tick)
+	var result: Dictionary = {"tick": tick, "type": kind, "faction": faction, "ok": true}
+	var fs = _main.runtime.fire_system
+	match kind:
+		"add_inventory":
+			if fs == null:
+				return {"tick": tick, "type": kind, "ok": false, "error": "no fire system"}
+			var accepted: int = fs.add(faction, int(action.get("amount", 0)))
+			result["accepted"] = accepted
+		"flood":
+			if fs == null:
+				return {"tick": tick, "type": kind, "ok": false, "error": "no fire system"}
+			var actor: int = int(_main.runtime.ai_state.controller_kind[faction])
+			var flood_result: Dictionary = _main._request_fire_flood(faction, actor)
+			result["ok"] = bool(flood_result.get("ok", false))
+			result["amount"] = int(flood_result.get("amount", 0))
+			result["reason"] = str(flood_result.get("reason", ""))
+		"cancel_flood":
+			if fs == null:
+				return {"tick": tick, "type": kind, "ok": false, "error": "no fire system"}
+			result["unspent"] = fs.cancel_flood(faction)
+		"kill_faction":
+			var killed: int = 0
+			for entity_id in _main.runtime.turret_roster.live_ids(faction):
+				var turret = _main.runtime.turret_roster.entity(entity_id)
+				if turret != null and is_instance_valid(turret):
+					turret.take_damage(99999)
+					killed += 1
+			result["killed"] = killed
+		"save":
+			var save_result: Dictionary = _main._save_game_progress()
+			result["ok"] = bool(save_result.get("ok", false))
+		"load":
+			_main._continue_saved_game()
+			var guard: int = 0
+			while guard < 2400:
+				guard += 1
+				if _main.runtime != null and _main.runtime.battlefield != null \
+					and not _main.is_simulation_frozen() and _main.bullet_restore_queue.pending_count() == 0:
+					break
+				await process_frame
+			result["ok"] = guard < 2400
+		_:
+			result["ok"] = false
+			result["error"] = "unknown action %s" % kind
+	return result
+
+
+# Diagnostic invariant checks. Full scan is opt-in (scenario "invariants": true)
+# and is not meant for high-frequency fast-forward runs. Conservation is checked
+# on LOGICAL fire (accepted - drawn - flood emitted - inventory), which stays
+# valid when F3 aggregation makes one bullet carry several fire points.
+func _check_invariants() -> Array:
+	var failures: Array = []
+	if _main.runtime == null or _main.runtime.battlefield == null:
+		return failures
+	var fs = _main.runtime.fire_system
+	var pool = _main.runtime.bullet_pool
+	if fs != null:
+		var cap: int = fs.inventory_cap()
+		for faction in range(4):
+			var inventory: int = int(fs.inventory[faction])
+			if inventory < 0 or inventory > cap:
+				failures.append("inventory out of range f=%d v=%d" % [faction, inventory])
+			if fs.reserved(faction) > inventory:
+				failures.append("reserved exceeds inventory f=%d r=%d i=%d" % [faction, fs.reserved(faction), inventory])
+			if not fs.flood_active[faction] and int(fs.flood_shots_left[faction]) != 0:
+				failures.append("inactive cast keeps reserved shots f=%d" % faction)
+			if fs.flood_active[faction] and int(fs.flood_shots_left[faction]) > int(fs.flood_cast_total[faction]):
+				failures.append("cast reserve grew f=%d" % faction)
+			var gap: int = int(fs.accepted_total[faction]) - int(fs.drawn_total[faction]) - int(fs.flood_emitted_total[faction]) - inventory
+			if gap != 0:
+				failures.append("fire not conserved f=%d gap=%d" % [faction, gap])
+	if pool != null:
+		var limit: int = GameConfig.get_max_active_bullets()
+		if pool.get_active_count() > limit:
+			failures.append("active bullets %d > cap %d" % [pool.get_active_count(), limit])
+		if int(pool.peak_active_count) > limit:
+			failures.append("peak active bullets %d > cap %d" % [int(pool.peak_active_count), limit])
+	var counts: Dictionary = _main.runtime.battlefield.count_cells_by_team()
+	var area: int = int(_main.runtime.battlefield.grid_size) * int(_main.runtime.battlefield.grid_size)
+	var total: int = 0
+	for key in counts.keys():
+		var cells: int = int(counts[key])
+		if cells < 0:
+			failures.append("negative territory %s" % str(key))
+		total += cells
+	if total > area:
+		failures.append("territory total %d > map area %d" % [total, area])
+	var roster = _main.runtime.turret_roster
+	if roster != null:
+		var live_factions: Array = roster.live_factions()
+		if not bool(_main.is_game_over) and int(_main.match_tick) > 5 and live_factions.size() < 2:
+			failures.append("running war has fewer than two live factions: %s" % str(live_factions))
+		for faction in range(4):
+			var is_live: bool = faction in live_factions
+			var representative = _main.runtime.turrets.get(faction)
+			if is_live and (representative == null or not is_instance_valid(representative) or bool(representative.is_destroyed)):
+				failures.append("live faction has no representative f=%d" % faction)
+	return failures
+
+
+func _digest() -> String:
+	var parts: Array = []
+	parts.append("tick=%d" % int(_main.match_tick))
+	parts.append("over=%s" % str(bool(_main.is_game_over)))
+	if _main.runtime.battlefield != null:
+		parts.append("counts=%s" % str(_main.runtime.battlefield.count_cells_by_team()))
+		var owners: Array = _main.runtime.battlefield.owners
+		if owners is Array:
+			parts.append("owners=%s" % str(owners))
+	if _main.runtime.fire_system != null:
+		parts.append("inv=%s" % str(_main.runtime.fire_system.inventory))
+		parts.append("produced=%s" % str(_main.runtime.fire_system.accepted_total))
+		parts.append("drawn=%s" % str(_main.runtime.fire_system.drawn_total))
+		parts.append("flood=%s" % str(_main.runtime.fire_system.flood_emitted_total))
+	if _main.runtime.bullet_pool != null:
+		parts.append("active=%d" % int(_main.runtime.bullet_pool.get_active_count()))
+		parts.append("serial=%d" % int(_main.runtime.bullet_pool.next_spawn_serial))
+	var roster = _main.runtime.turret_roster
+	if roster != null:
+		for key in _main.runtime.combat_turrets.keys():
+			var turret = _main.runtime.combat_turrets[key]
+			if turret != null and is_instance_valid(turret):
+				parts.append("t%d=%d,%d,%s,%s" % [int(key), int(round(turret.global_position.x)), int(round(turret.global_position.y)), str(int(turret.health)), str(bool(turret.is_destroyed))])
+	return ("|".join(parts)).sha256_text()
+
+
+func _dispose() -> void:
+	if _main == null or not is_instance_valid(_main):
+		return
+	var audio = _main.get("audio_manager")
+	if audio != null and is_instance_valid(audio) and audio.has_method("stop_all"):
+		audio.stop_all()
+	await create_timer(0.12).timeout
+	if _main.get_parent() != null:
+		_main.get_parent().remove_child(_main)
+	_main.free()
+	_main = null

@@ -215,6 +215,9 @@ var menu_continue_button
 var menu_status_label
 var pending_menu_status_message: String = ""
 var ui_time: float = 0.0
+# Set by the headless verification runner (env BALLWAR_HEADLESS_FAST=1): skip
+# presentation-only _process work while keeping the simulation identical.
+var _headless_fast: bool = false
 var chamber_scale: float = 1.0
 var bullet_restore_queue = BulletRestoreQueueScript.new()
 var perf_debug_update_timer: float = 0.0
@@ -286,6 +289,7 @@ func _sync_runtime_context(grid_size: int) -> void:
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_headless_fast = OS.get_environment("BALLWAR_HEADLESS_FAST") == "1"
 	if "--ballwar-dev-speed" in OS.get_cmdline_user_args():
 		if not IsolatedUserProfile.is_fresh("BALLWAR_DEV_TOKEN", ".ballwar-dev-speed"):
 			printerr("[DEV-SPEED] Launch using tools/start_dev_speed.ps1 with a fresh profile.")
@@ -398,6 +402,11 @@ func _physics_process(_delta: float) -> void:
 		_check_winner()
 
 func _process(delta: float) -> void:
+	# Headless verification runs skip presentation-only work (HUD text, FPS
+	# label, menu animations). The physics tick, AI decisions, telemetry that AI
+	# reads, collision and RNG stay exactly the same as the windowed game.
+	if _headless_fast:
+		return
 	ui_time += delta
 	perf_debug_update_timer -= delta
 	if perf_debug_update_timer <= 0.0:

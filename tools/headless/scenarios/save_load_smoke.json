@@ -1,0 +1,13 @@
+﻿{
+  "name": "save_load_smoke",
+  "seed": 1798343750367,
+  "seconds": 90,
+  "rule": "standard",
+  "play_mode": "spectate",
+  "actions": [
+    {"tick": 1200, "type": "add_inventory", "faction": 0, "amount": 600},
+    {"tick": 1260, "type": "flood", "faction": 0},
+    {"tick": 1320, "type": "save"},
+    {"tick": 1380, "type": "load"}
+  ]
+}
