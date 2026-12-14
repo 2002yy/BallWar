@@ -2136,6 +2136,12 @@ func _terminate_gravity_at_end(tick: int) -> void:
 	# advance a future tick or claim the natural 405 s end.
 	if runtime.gravity_field == null:
 		return
+	# The war can also end exactly on (or after) the natural end tick, in the
+	# same frame the field would have ended. Drive the natural end there instead
+	# of leaving the field active or inventing an early termination.
+	if tick >= int(runtime.gravity_field.end_tick):
+		_tick_gravity_lens(tick)
+		return
 	if not runtime.gravity_field.terminate_early(tick):
 		return
 	if runtime.bullet_pool != null:
@@ -2717,9 +2723,15 @@ func start_ai_lab(
 func start_formal_match(config: Dictionary, experimental_map: bool = false) -> bool:
 	if _restore_barrier_active:
 		return false
+	# G5-E4-C: a negative seed means "let the battle pick one". The pool has to
+	# draw from the same seed the battle actually uses, so the real seed is fixed
+	# here - before the draw, before validation and before MatchRandom is built.
+	var prepared: Dictionary = (config as Dictionary).duplicate(true)
+	if int(prepared.get("seed", FormalMatchConfigScript.DEFAULT_SEED)) < 0:
+		prepared["seed"] = _fresh_formal_seed()
 	# G5-E4-C: the pool draw happens here, before validation, so the config that
 	# gets validated, saved and restored is already a single concrete event.
-	var resolved: Dictionary = FormalMatchConfigScript.resolve_dynamic(config)
+	var resolved: Dictionary = FormalMatchConfigScript.resolve_dynamic(prepared)
 	var check: Dictionary = FormalMatchConfigScript.validate(resolved)
 	if not bool(check.get("ok", false)):
 		push_warning("[Formal] invalid config: %s" % str(check.get("error", "unknown")))
@@ -2797,10 +2809,18 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 	return true
 
 
-# The formal random draw stays secret until the preview banner. Only the lab,
-# which picks a concrete event on purpose, may name it up front.
+# Only an explicitly chosen event is public up front: the pool draw stays secret
+# until its preview. Resolution stamps event_pool_version, so the rule follows the
+# origin of the event rather than the play mode.
+# A negative seed asks for a fresh one. Formal matches keep the resolved value so
+# the pool draw, MatchRandom and the saved identity all use the same number.
+func _fresh_formal_seed() -> int:
+	var value: int = int(Time.get_unix_time_from_system() * 1000.0) ^ randi()
+	return absi(value)
+
+
 func _dynamic_event_is_public(config: Dictionary) -> bool:
-	return str(config.get("play_mode", "")) == FormalMatchConfigScript.PLAY_LAB
+	return int(config.get("event_pool_version", 0)) == 0
 
 
 func _formal_banner_subtitle(config: Dictionary) -> String:

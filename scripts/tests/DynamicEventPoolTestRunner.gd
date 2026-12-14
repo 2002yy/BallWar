@@ -33,6 +33,9 @@ func _run() -> void:
 	_test_validate_rejects(t)
 	await _test_start_each(t)
 	_test_banners(t)
+	await _test_negative_seed(t)
+	_test_stream_isolation(t)
+	await _test_panel_entry(t)
 	await _test_restart(t)
 	await _test_save_restore(t)
 	await _test_random_isolation(t)
@@ -198,9 +201,19 @@ func _test_banners(t: TestAssert) -> void:
 		for name_part in ["全民工业化", "中央崩塌", "引力透镜"]:
 			t.that(not subtitle.contains(name_part),
 				"E4C the formal start banner hides %s" % name_part)
-	var lab: Dictionary = FormalMatchConfigScript.resolve_dynamic(_dynamic_config(SEED_GRAVITY, "lab"))
-	t.that(_main._formal_banner_subtitle(lab).contains("引力透镜"),
-		"E4C the lab banner still names the chosen event")
+	# An explicitly chosen event (the controlled lab path) may be named up front.
+	# A lab match that goes through the pool is still a secret draw.
+	var explicit: Dictionary = _dynamic_config(SEED_GRAVITY, "lab")
+	explicit["event_id"] = FormalMatchConfigScript.EVENT_GRAVITY_LENS
+	explicit["event_version"] = FormalMatchConfigScript.EVENT_VERSION_GRAVITY
+	explicit["event_end_tick"] = FormalMatchConfigScript.GRAVITY_END_TICK
+	explicit["territory_rule"] = MapRules.TERRITORY_CLASSIC
+	t.that(_main._formal_banner_subtitle(explicit).contains("引力透镜"),
+		"E4C an explicitly chosen event is named on the start banner")
+	var pooled_lab: Dictionary = FormalMatchConfigScript.resolve_dynamic(
+		_dynamic_config(SEED_GRAVITY, "lab"))
+	t.that(not _main._formal_banner_subtitle(pooled_lab).contains("引力透镜"),
+		"E4C a lab match that draws from the pool stays secret")
 
 
 func _test_start_each(t: TestAssert) -> void:
@@ -242,6 +255,75 @@ func _test_start_each(t: TestAssert) -> void:
 		t.that(not bool(_main.runtime.gravity_field.announced),
 			"E4C the lens is not announced at the start")
 		t.that(not bool(_main.runtime.gravity_field.active), "E4C the lens is not active at the start")
+
+
+func _test_negative_seed(t: TestAssert) -> void:
+	# A negative seed means "let the battle pick one". The pool must draw from the
+	# same real seed the battle uses, or restart/save identity would disagree.
+	await _start_with(_dynamic_config(-1))
+	var resolved_seed: int = int(_main.runtime.formal_config.get("seed", -1))
+	t.that(resolved_seed >= 0, "E4C a negative seed is replaced by a real one")
+	t.eq(int(_main.runtime.match_random.root_seed), resolved_seed,
+		"E4C the battle stream uses the same real seed")
+	t.eq(str(_main.runtime.formal_config.get("event_id", "")),
+		FormalMatchConfigScript.draw_dynamic_event(resolved_seed),
+		"E4C the draw uses the same real seed as the battle")
+	var before: String = str(_main.runtime.formal_config.get("event_id", ""))
+	t.that(_main.restart_formal_match(), "E4C a match started from a negative seed restarts")
+	t.eq(str(_main.runtime.formal_config.get("event_id", "")), before,
+		"E4C the restart keeps the drawn event after a negative seed")
+
+
+func _test_stream_isolation(t: TestAssert) -> void:
+	# Direct proof: interleaving draws does not move the existing battle stream.
+	var untouched := MatchRandom.new(SEED_INDUSTRIALIZATION)
+	var interleaved := MatchRandom.new(SEED_INDUSTRIALIZATION)
+	var equal: bool = true
+	for index in range(8):
+		var expected: int = untouched.get_stream(MatchRandom.Stream.EVENT).randi()
+		FormalMatchConfigScript.draw_dynamic_event(SEED_INDUSTRIALIZATION + index)
+		FormalMatchConfigScript.resolve_dynamic(_dynamic_config(SEED_INDUSTRIALIZATION + index))
+		var actual: int = interleaved.get_stream(MatchRandom.Stream.EVENT).randi()
+		if actual != expected:
+			equal = false
+	t.that(equal, "E4C the pool draw never consumes the battle random stream")
+
+
+func _test_panel_entry(t: TestAssert) -> void:
+	# Drive the real creation panel: both formal modes must reach a random dynamic
+	# war, and the start banner must not name the drawn event.
+	for mode_id in [0, 1]:
+		_main._show_formal_setup()
+		await process_frame
+		var panel = _main._formal_setup_panel
+		t.that(panel != null, "E4C the setup panel opens for mode %d" % mode_id)
+		if panel == null:
+			continue
+		panel._mode_option.select(mode_id)
+		panel._rule_option.select(1)
+		panel._refresh_visibility()
+		panel._refresh_rule_visibility()
+		panel._grid_option.select(2)
+		panel._slot_option.select(mode_id)
+		panel._seed_edit.text = str(SEED_GRAVITY)
+		panel._on_start()
+		await process_frame
+		await process_frame
+		t.eq(int(_main.selected_save_slot), mode_id + 1,
+			"E4C mode %d actually started a new match in its own slot" % mode_id)
+		t.that(_main.runtime.formal_mode, "E4C mode %d enters a formal war" % mode_id)
+		t.eq(str(_main.runtime.formal_config.get("rule_preset", "")),
+			FormalMatchConfigScript.RULE_DYNAMIC, "E4C mode %d starts a dynamic war" % mode_id)
+		t.eq(str(_main.runtime.formal_config.get("event_id", "")),
+			FormalMatchConfigScript.EVENT_GRAVITY_LENS,
+			"E4C mode %d draws the seeded event" % mode_id)
+		t.eq(int(_main.runtime.formal_config.get("event_pool_version", 0)), 1,
+			"E4C mode %d goes through the pool" % mode_id)
+		var subtitle: String = _main._formal_banner_subtitle(_main.runtime.formal_config)
+		t.that(not subtitle.contains("引力透镜"),
+			"E4C mode %d does not leak the event before its preview" % mode_id)
+		t.that(subtitle.contains("预告时揭晓"),
+			"E4C mode %d says the event is revealed later" % mode_id)
 
 
 func _test_restart(t: TestAssert) -> void:

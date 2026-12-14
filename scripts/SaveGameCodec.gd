@@ -1128,6 +1128,11 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 				)
 				if not bool(state_check.get("ok", false)):
 					return {"ok": false, "error": str(state_check.get("error", "gravity lens live state"))}
+				# An early termination is only real if the war itself ended: a
+				# mid-war save can never carry the flag, even at the same tick.
+				if bool((live_state as Dictionary).get("terminated_early", false)) \
+					and not bool(clean.get("is_game_over", false)):
+					return {"ok": false, "error": "gravity termination without a finished war"}
 	var expected_mode: String = GameConfig.GAME_MODE_TIMED if str(clean_config.get("win_condition", "")) == FormalMatchConfigScript.WIN_TIME_LIMIT else GameConfig.GAME_MODE_BASIC
 	if str(clean.get("game_mode_name", "")) != expected_mode:
 		return {"ok": false, "error": "formal win condition mismatch"}
