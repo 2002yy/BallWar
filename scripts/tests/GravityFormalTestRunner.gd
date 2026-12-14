@@ -33,6 +33,7 @@ func _run() -> void:
 	await _test_window(t)
 	_test_exact_end_tick(t)
 	await _test_natural_end(t)
+	await _test_exact_end_at_main(t)
 	await _test_pre_window_ends(t)
 	await _dispose_async(_main)
 	_main = null
@@ -243,6 +244,11 @@ func _test_window(t: TestAssert) -> void:
 		no_window["gravity_lens"]["end_tick"] = -1
 		t.that(SaveGameCodec.validate_save_data(no_window).has("_invalid_reason"),
 			"E-B2 the Codec rejects a termination without a window")
+		var still_running: Dictionary = terminated_payload.duplicate(true)
+		still_running["is_game_over"] = false
+		still_running["match_finished"] = false
+		t.that(SaveGameCodec.validate_save_data(still_running).has("_invalid_reason"),
+			"E-B2 the Codec rejects a termination in a war that is still running")
 	_main._continue_saved_game()
 	await _wait_restore()
 	field = _main.runtime.gravity_field
@@ -260,15 +266,27 @@ func _test_window(t: TestAssert) -> void:
 
 
 func _test_banners(t: TestAssert) -> void:
-	var gravity := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_GRAVITY_LENS}
+	# The lab picks an event on purpose, so its banner may name it. The formal
+	# random war keeps the draw secret until the preview.
+	var gravity := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_GRAVITY_LENS,
+		"play_mode": "lab"}
 	t.that(_main._formal_banner_subtitle(gravity).contains("引力透镜"),
-		"E-B2 the gravity banner names the lens")
-	var industrial := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_INDUSTRIALIZATION}
+		"E-B2 the lab gravity banner names the lens")
+	var industrial := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_INDUSTRIALIZATION,
+		"play_mode": "lab"}
 	t.that(_main._formal_banner_subtitle(industrial).contains("全民工业化"),
-		"E-B2 the industrialization banner names the event")
-	var central := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE}
+		"E-B2 the lab industrialization banner names the event")
+	var central := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_CENTRAL_COLLAPSE,
+		"play_mode": "lab"}
 	t.that(_main._formal_banner_subtitle(central).contains("中央崩塌"),
-		"E-B2 the central banner keeps the collapse")
+		"E-B2 the lab central banner keeps the collapse")
+	var formal := {"rule_preset": "dynamic", "event_id": FormalMatchConfigScript.EVENT_GRAVITY_LENS,
+		"play_mode": "spectate", "event_pool_version": FormalMatchConfigScript.EVENT_POOL_VERSION}
+	var formal_subtitle: String = _main._formal_banner_subtitle(formal)
+	t.that(not formal_subtitle.contains("引力透镜"),
+		"E-B2 the formal start banner does not leak the drawn event")
+	t.that(formal_subtitle.contains("预告时揭晓"),
+		"E-B2 the formal start banner says the event is revealed later")
 
 
 func _test_natural_end(t: TestAssert) -> void:
@@ -338,6 +356,35 @@ func _test_exact_end_tick(t: TestAssert) -> void:
 	no_window["end_tick"] = -1
 	t.that(not bool(GravityFieldScript.validate_state(no_window, -1).get("ok", true)),
 		"E-B2 a termination without a window is rejected")
+
+
+func _test_exact_end_at_main(t: TestAssert) -> void:
+	# The war ends on the exact 405 s tick. The event must complete naturally at
+	# that boundary instead of being marked as an early termination.
+	await _start(60)
+	await _advance_to(END - 1000)
+	await _step_to(END)
+	t.eq(int(_main.match_tick), END, "E-B2 the match is stopped on the 405 s tick")
+	for faction in [1, 2, 3]:
+		var turret = _main.runtime.turrets.get(faction)
+		if turret != null and is_instance_valid(turret):
+			turret.take_damage(99999)
+	await process_frame
+	_main.win_check_timer = 0.0
+	var guard: int = 0
+	while not _main.is_game_over and guard < 120:
+		guard += 1
+		await physics_frame
+	t.that(_main.is_game_over, "E-B2 the war ends on the 405 s boundary")
+	t.eq(int(_main.match_tick), END, "E-B2 the war ends exactly at 405 s")
+	var field = _main.runtime.gravity_field
+	t.that(field != null and bool(field.ended), "E-B2 the event ends naturally at the boundary")
+	t.that(field != null and not bool(field.terminated_early),
+		"E-B2 the boundary end is not an early termination")
+	var recorder = _main.runtime.war_review
+	t.eq(_count_phase(recorder, "event_apply", "end"), 1, "E-B2 the boundary end is recorded once")
+	t.eq(_end_reason(recorder), "natural", "E-B2 the boundary end reason is natural")
+	t.eq(_count_end_reason(recorder, "war_end"), 0, "E-B2 no war-end termination is invented")
 
 
 func _test_pre_window_ends(t: TestAssert) -> void:
@@ -451,6 +498,15 @@ func _advance_to(target: int) -> void:
 		await physics_frame
 	Engine.time_scale = 1.0
 	Engine.physics_ticks_per_second = MatchClock.TICKS_PER_SECOND
+
+
+func _step_to(target: int) -> void:
+	Engine.time_scale = 1.0
+	Engine.physics_ticks_per_second = MatchClock.TICKS_PER_SECOND
+	var guard: int = 0
+	while int(_main.match_tick) < target and not _main.is_game_over and guard < 6000:
+		guard += 1
+		await physics_frame
 
 
 func _wait_restore() -> void:

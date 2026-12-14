@@ -99,6 +99,7 @@ jobs:
               DynamicWarTestRunner.gd
               IndustrializationFormalTestRunner.gd
               GravityFormalTestRunner.gd
+              DynamicEventPoolTestRunner.gd
               ConstructionTestRunner.gd
               DevelopmentTestRunner.gd
               BattleTelemetryTestRunner.gd
