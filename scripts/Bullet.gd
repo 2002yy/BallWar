@@ -212,7 +212,10 @@ func step_tick(delta: float) -> void:
 		map_size = float(battlefield.grid_size) * float(battlefield.cell_size)
 	# G5-E3-B: optional gravity lens. It only bends the heading before movement;
 	# speed, wall order, capture, turret hits and lifetime stay unchanged.
-	if gravity_field != null and bool(gravity_field.active) and not gravity_immune:
+	# The global gravity lens is an environment event: it turns every bullet,
+	# including flood shots. gravity_immune only protects flood shots from a
+	# future LOCAL gravity field (D2).
+	if gravity_field != null and bool(gravity_field.active):
 		var gravity_local: Vector2 = battlefield.to_local(global_position)
 		var direction_before: Vector2 = direction
 		direction = gravity_field.turn_direction(

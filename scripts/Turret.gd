@@ -324,18 +324,41 @@ func restore_from_state(state: Dictionary) -> void:
 	queue_redraw()
 
 func _next_burst_interval() -> float:
-	# F2-B: the per-shot cadence is the original high-FPS pulse pattern. Queue
-	# pressure (per turret or faction-wide) no longer slows it down; throughput
-	# is bounded by the active-bullet cap and the inventory, not by throttling.
+	# F2-B boundary: the decoupled (formal) pipeline fires at the base pulse
+	# pattern with no queue-pressure slowdown. Classic/lab matches keep the
+	# historical multiplier unchanged.
 	var pulse_pattern: Array = [0.028, 0.032, 0.030, 0.038, 0.031, 0.036, 0.033, 0.040]
 	var idx: int = burst_index % pulse_pattern.size()
-	return float(pulse_pattern[idx])
+	var base: float = float(pulse_pattern[idx])
+	if _fire_system() == null:
+		return base * _burst_interval_multiplier()
+	return base
 
 func _burst_interval_multiplier() -> float:
-	# F2-B: kept as a named query for probes; it is always 1.0 now.
-	return 1.0
+	if _fire_system() != null:
+		return 1.0
+	var mul: float = 1.0
+	var queue_total: int = _current_total_queue()
+	if burst_remaining >= 1536:
+		mul *= 1.28
+	elif burst_remaining >= 768:
+		mul *= 1.18
+	elif burst_remaining >= 256:
+		mul *= 1.08
+	if queue_total >= 1000:
+		mul *= 1.22
+	elif queue_total >= 500:
+		mul *= 1.10
+	return clampf(mul, 1.0, 4.50)
 
 func _max_shots_this_step() -> int:
+	if _fire_system() == null:
+		var queue_total: int = _current_total_queue()
+		if queue_total >= 1000:
+			return 1
+		if queue_total >= 500:
+			return mini(2, GameConfig.BURST_MAX_SHOTS_PER_FRAME)
+		return GameConfig.BURST_MAX_SHOTS_PER_FRAME
 	var budget: int = GameConfig.BURST_MAX_SHOTS_PER_FRAME
 	if bullet_container != null and is_instance_valid(bullet_container) and bullet_container.has_method("active_headroom"):
 		budget = mini(budget, int(bullet_container.active_headroom()))

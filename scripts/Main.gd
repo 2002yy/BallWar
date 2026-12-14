@@ -3886,15 +3886,16 @@ func _ensure_fire_system() -> void:
 
 func _restore_fire_system(block) -> bool:
 	var has_block: bool = block is Dictionary and not (block as Dictionary).is_empty()
-	# Classic/lab saves carry no fire_system block and must stay on the legacy
-	# locked-chamber pipeline; do not create an inventory for them.
-	if not has_block and not runtime.formal_mode:
+	# No fire_system block means the save predates F2 (or is classic/lab): keep
+	# that match on the legacy locked-chamber pipeline. Its chamber may still be
+	# locked and it must keep receiving the burst unlock/progress signals, which
+	# only happen while fire_system is null. Do not create an inventory here.
+	if not has_block:
 		return true
 	if runtime.fire_system == null:
 		runtime.fire_system = FireSystem.new()
-	if has_block:
-		if not runtime.fire_system.import_state(block):
-			return false
+	if not runtime.fire_system.import_state(block):
+		return false
 	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
 		runtime.bullet_pool.fire_system = runtime.fire_system
 	return true

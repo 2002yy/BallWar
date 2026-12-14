@@ -1218,7 +1218,7 @@ static func validate_fire_system_block(clean: Dictionary) -> Dictionary:
 	for row in factions:
 		if not (row is Dictionary):
 			return {"ok": false, "error": "row"}
-		for key in ["inventory", "flood_shots_left", "flood_waves_left", "flood_wave_shots_left", "flood_wave_index", "flood_cast_total", "flood_ordinal", "flood_turret_entity"]:
+		for key in ["inventory", "flood_shots_left", "flood_waves_left", "flood_wave_shots_left", "flood_wave_shots_total", "flood_wave_index", "flood_wave_ordinal", "flood_cast_total", "flood_turret_entity"]:
 			if int(row.get(key, 0)) < 0:
 				return {"ok": false, "error": key}
 		if float(row.get("flood_timer", 0.0)) < 0.0 or float(row.get("flood_cooldown", 0.0)) < 0.0:

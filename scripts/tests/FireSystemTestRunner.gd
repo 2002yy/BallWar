@@ -101,29 +101,50 @@ func _test_flood_unit(t: TestAssert) -> void:
 	t.eq(planned, mini(300, GameConfig.FIRE_FLOOD_MAX_SHOTS), "F2 flood plans 30% capped at 512")
 	var cast: Dictionary = fs.cast_flood(0, 0.5, 1)
 	t.that(bool(cast.get("ok", false)), "F2 flood cast starts")
-	t.eq(int(cast.get("amount", 0)), planned, "F2 flood consumes the planned amount")
-	t.eq(int(fs.inventory[0]), 1000 - planned, "F2 flood takes the fire from the inventory")
+	t.eq(int(cast.get("amount", 0)), planned, "F2 flood reserves the planned amount")
+	t.eq(int(fs.inventory[0]), 1000, "F2 cast does not remove fire from the inventory")
+	t.eq(fs.reserved(0), planned, "F2 cast reserves the planned shots")
+	t.eq(fs.available(0), 1000 - planned, "F2 turrets cannot draw reserved shots")
+	t.that(fs.draw(0), "F2 draw still works above the reserve")
+	t.eq(int(fs.inventory[0]), 999, "F2 draw consumes only free shots")
 	t.that(fs.flood_cooldown_left(0) > 0.0, "F2 flood starts a cooldown")
 	var recast: Dictionary = fs.cast_flood(0, 0.0, 1)
 	t.that(not bool(recast.get("ok", false)), "F2 flood refuses a second cast during cooldown")
 
-	# Angle sequence is a pure function of ordinal + cast snapshot.
-	var a0: float = FireSystemScript.flood_angle(0.5, 0, planned, 0)
-	var a0b: float = FireSystemScript.flood_angle(0.5, 0, planned, 0)
-	t.that(is_equal_approx(a0, a0b), "F2 flood angle is deterministic")
-	var a_last: float = FireSystemScript.flood_angle(0.5, planned - 1, planned, 0)
-	t.that(absf(a_last - 0.5) <= GameConfig.FIRE_FLOOD_HALF_ANGLE_RAD + 0.04,
+	# Wave angle: each wave sweeps the full fan in the opposite direction.
+	var half: float = GameConfig.FIRE_FLOOD_HALF_ANGLE_RAD
+	var a_w0_start: float = FireSystemScript.flood_angle(0.0, 0, 10, 0, 0)
+	var a_w0_end: float = FireSystemScript.flood_angle(0.0, 9, 10, 0, 0)
+	var a_w1_start: float = FireSystemScript.flood_angle(0.0, 0, 10, 1, 0)
+	var a_w1_end: float = FireSystemScript.flood_angle(0.0, 9, 10, 1, 0)
+	t.that(a_w0_start < 0.0 and a_w0_end > 0.0, "F2 wave 0 sweeps from -half to +half")
+	t.that(a_w1_start > 0.0 and a_w1_end < 0.0, "F2 wave 1 sweeps the opposite way")
+	t.that(is_equal_approx(FireSystemScript.flood_angle(0.0, 3, 10, 0, 0), FireSystemScript.flood_angle(0.0, 3, 10, 0, 0)),
+		"F2 flood angle is deterministic")
+	t.that(absf(a_w0_end) <= half + 0.04 and absf(a_w0_start) <= half + 0.04,
 		"F2 flood fan stays inside the half angle")
-	t.that(absf(a_last - a0) > 0.5, "F2 flood fan spreads across the cast")
 
-	# Cooldown decays and a cancelled cast returns unspent fire.
+	# Cooldown decays and a cancel leaves the inventory untouched (the reserve
+	# was never removed from it), so the cap can never be overflowed.
 	fs.tick(1.0, null)
 	t.that(fs.flood_cooldown_left(0) < GameConfig.FIRE_FLOOD_COOLDOWN, "F2 flood cooldown decays")
 	var before_cancel: int = int(fs.inventory[0])
 	var unspent: int = fs.cancel_flood(0)
-	t.that(unspent > 0, "F2 cancel returns unspent fire")
-	t.eq(int(fs.inventory[0]), before_cancel + unspent, "F2 cancelled cast conserves fire")
+	t.that(unspent > 0, "F2 cancel reports unspent fire")
+	t.eq(int(fs.inventory[0]), before_cancel, "F2 cancel does not change the inventory (no double count)")
+	t.eq(fs.reserved(0), 0, "F2 canceled cast releases its reserve")
 	t.that(not bool(fs.flood_active[0]), "F2 cancelled cast is inactive")
+
+	# Cap safety: casting at a full inventory, having a submission rejected,
+	# then cancelling must leave the inventory exactly at the cap (no truncation).
+	var cap_fs = FireSystemScript.new()
+	var cap: int = GameConfig.get_faction_fire_inventory_cap()
+	cap_fs.add(1, cap)
+	cap_fs.cast_flood(1, 0.0, 1)
+	t.eq(cap_fs.add(1, 10), 0, "F2 full inventory rejects submissions during a cast")
+	var cap_unspent: int = cap_fs.cancel_flood(1)
+	t.eq(int(cap_fs.inventory[1]), cap, "F2 cancel at cap keeps every shot (no truncation)")
+	t.eq(cap_unspent, int(cap_fs.flood_cast_total[1]), "F2 cancel returns the full cast reserve")
 
 
 func _test_integration(t: TestAssert) -> void:
@@ -162,11 +183,25 @@ func _test_integration(t: TestAssert) -> void:
 	var inventory_before: int = int(fs.inventory[0])
 	var result: Dictionary = _main._request_fire_flood(0, int(FactionAIState.Controller.AI))
 	t.that(bool(result.get("ok", false)), "F2 flood through Main succeeds")
-	t.that(int(fs.inventory[0]) < inventory_before, "F2 flood consumes inventory")
+	var cast_amount: int = int(result.get("amount", 0))
+	t.that(cast_amount > 0, "F2 flood reports the reserved amount")
+	t.eq(int(fs.inventory[0]), inventory_before, "F2 cast keeps the inventory until shots are emitted")
 	var active_before: int = int(_main.runtime.bullet_pool.get_active_count())
 	for i in range(8):
 		fs.tick(0.6, _main)
+	var emitted: int = int(fs.flood_emitted_total[0])
+	t.that(emitted > 0, "F2 flood emits shots")
 	t.that(int(_main.runtime.bullet_pool.get_active_count()) > active_before, "F2 flood emits bullets")
+	t.eq(int(fs.inventory[0]), inventory_before - emitted, "F2 inventory drops by exactly the emitted shots")
+	# Cancel mid-cast: unspent shots were never removed from the inventory, so
+	# cancellation must not add them back (no double count, conservation holds).
+	if bool(fs.flood_active[0]):
+		var inv_before_cancel: int = int(fs.inventory[0])
+		var unspent: int = fs.cancel_flood(0)
+		t.eq(int(fs.inventory[0]), inv_before_cancel, "F2 mid-cast cancel does not change inventory")
+		t.eq(int(fs.inventory[0]) + emitted, inventory_before, "F2 mid-cast cancel conserves fire")
+		t.eq(unspent, cast_amount - emitted, "F2 mid-cast cancel reports exactly the unspent shots")
+		t.eq(fs.reserved(0), 0, "F2 mid-cast cancel releases the reserve")
 	var flooded: int = 0
 	var immune: int = 0
 	for bullet in _main.runtime.bullet_pool.get_active_bullets():
@@ -206,8 +241,8 @@ func _test_restore_roundtrip(t: TestAssert) -> void:
 	t.that(bool(restored.import_state(exported)), "F2 fire state imports")
 	t.eq(int(restored.inventory[2]), int(fs.inventory[2]), "F2 restore keeps the inventory")
 	t.eq(bool(restored.flood_active[2]), bool(fs.flood_active[2]), "F2 restore keeps an active flood")
-	t.eq(int(restored.flood_shots_left[2]), int(fs.flood_shots_left[2]), "F2 restore keeps unspent shots")
-	t.eq(int(restored.flood_ordinal[2]), int(fs.flood_ordinal[2]), "F2 restore keeps the shot ordinal")
+	t.eq(int(restored.flood_shots_left[2]), int(fs.flood_shots_left[2]), "F2 restore keeps the reserved shots")
+	t.eq(int(restored.flood_wave_index[2]), int(fs.flood_wave_index[2]), "F2 restore keeps the wave index")
 	t.that(is_equal_approx(float(restored.flood_base_angle[2]), float(fs.flood_base_angle[2])),
 		"F2 restore keeps the fan centre")
 	t.that(is_equal_approx(float(restored.flood_cooldown[2]), float(fs.flood_cooldown[2])),

@@ -131,12 +131,22 @@ func active_headroom() -> int:
 
 
 func spawn_bullet(faction_id: int, pos: Vector2, dir: Vector2, battlefield, target_turrets: Dictionary = {}):
-	# F2-B: the active-bullet ceiling is a hard cap, not a recycling trigger.
-	# A production shot that does not fit is refused; the caller keeps the shot
-	# in the inventory and tries again later. Recycling the oldest live bullet
-	# to make room would erase damage already in flight (fake fire).
+	# F2-B boundary: only the decoupled (formal) pipeline treats the active
+	# ceiling as a hard cap and refuses the shot; the caller keeps it in the
+	# inventory. Classic/lab matches keep the historical recycle-oldest
+	# protection unchanged.
 	if active_bullets.size() >= GameConfig.get_max_active_bullets():
-		return null
+		if fire_system != null:
+			return null
+		var max_active: int = GameConfig.get_max_active_bullets()
+		while active_bullets.size() >= max_active and active_bullets.size() > 0:
+			var oldest_bullet = _get_oldest_active_bullet()
+			if oldest_bullet == null:
+				prune_invalid_bullets()
+				oldest_bullet = _get_oldest_active_bullet()
+			if oldest_bullet == null:
+				break
+			recycle_bullet(oldest_bullet)
 
 	var bullet = _obtain_bullet_with_visual_profile()
 	var random_source: RandomNumberGenerator = null
