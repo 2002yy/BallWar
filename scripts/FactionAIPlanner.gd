@@ -29,24 +29,28 @@ const _WEIGHTS: Dictionary = {
 		int(FactionAIState.Goal.INVEST_BALL): 0.9,
 		int(FactionAIState.Goal.USE_BLAST): 0.8,
 		int(FactionAIState.Goal.BUILD_AUXILIARY): 0.8,
+		int(FactionAIState.Goal.UPGRADE_TURRET): 1.0,
 	},
 	int(FactionAIState.Personality.ECONOMY): {
 		int(FactionAIState.Goal.PRODUCE): 0.9,
 		int(FactionAIState.Goal.INVEST_BALL): 1.6,
 		int(FactionAIState.Goal.USE_BLAST): 0.8,
 		int(FactionAIState.Goal.BUILD_AUXILIARY): 0.8,
+		int(FactionAIState.Goal.UPGRADE_TURRET): 0.9,
 	},
 	int(FactionAIState.Personality.BLAST): {
 		int(FactionAIState.Goal.PRODUCE): 0.9,
 		int(FactionAIState.Goal.INVEST_BALL): 0.8,
 		int(FactionAIState.Goal.USE_BLAST): 1.7,
 		int(FactionAIState.Goal.BUILD_AUXILIARY): 0.8,
+		int(FactionAIState.Goal.UPGRADE_TURRET): 0.8,
 	},
 	int(FactionAIState.Personality.DEFENSE): {
 		int(FactionAIState.Goal.PRODUCE): 1.0,
 		int(FactionAIState.Goal.INVEST_BALL): 0.8,
 		int(FactionAIState.Goal.USE_BLAST): 0.9,
 		int(FactionAIState.Goal.BUILD_AUXILIARY): 1.7,
+		int(FactionAIState.Goal.UPGRADE_TURRET): 1.0,
 	},
 }
 
@@ -55,6 +59,7 @@ const _GOAL_ORDER: Array[int] = [
 	int(FactionAIState.Goal.INVEST_BALL),
 	int(FactionAIState.Goal.USE_BLAST),
 	int(FactionAIState.Goal.BUILD_AUXILIARY),
+	int(FactionAIState.Goal.UPGRADE_TURRET),
 ]
 
 # Profile 2 changes exactly one weight: defense values early military redundancy
@@ -86,6 +91,8 @@ static func goal_name(goal: int) -> String:
 			return "USE_BLAST"
 		int(FactionAIState.Goal.BUILD_AUXILIARY):
 			return "BUILD_AUXILIARY"
+		int(FactionAIState.Goal.UPGRADE_TURRET):
+			return "UPGRADE_TURRET"
 	return "UNKNOWN"
 
 
@@ -197,6 +204,37 @@ static func score_goal(
 				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "retry_backoff"}
 			value = clampf(0.5 + 0.7 * (1.0 - health_ratio) + (0.25 if live_turrets == 1 else 0.0), 0.3, 1.5)
 			factor = 0.75 + 0.25 * clampf(float(materials) / float(BUILD_COST), 0.0, 1.0)
+		int(FactionAIState.Goal.UPGRADE_TURRET):
+			# F2-C1 investment intent: only in the new fire economy and only after
+			# the auxiliary is built (building keeps priority; no materials are
+			# spent on upgrades while saving up for a build). Affordability alone
+			# never drives the goal: inventory pressure or hot production does.
+			if not bool(data.get("fire_mode", false)):
+				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "no_fire_mode"}
+			if aux_id == 0:
+				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "need_auxiliary"}
+			var min_level: int = int(data.get("upgrade_level_min", -1))
+			if min_level < 0 or min_level >= GameConfig.TURRET_UPGRADE_MAX_LEVEL:
+				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "maxed"}
+			var upgrade_cost: int = int(data.get("upgrade_cost", 0))
+			if upgrade_cost <= 0:
+				upgrade_cost = GameConfig.get_turret_upgrade_cost(min_level)
+			if upgrade_cost <= 0:
+				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "maxed"}
+			if state.failure_blocks(faction, int(FactionAIState.Action.UPGRADE_TURRET), current_tick):
+				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "retry_backoff"}
+			if int(data.get("mode", -1)) != int(DevelopmentState.Mode.CONSTRUCTION) \
+				and state.failure_blocks(faction, int(FactionAIState.Action.SWITCH_CONSTRUCTION), current_tick):
+				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "switch_backoff"}
+			var fire_inv: int = maxi(0, int(data.get("fire_inventory", 0)))
+			var inv_ratio: float = clampf(float(fire_inv) / float(maxi(1, GameConfig.get_faction_fire_inventory_cap())), 0.0, 1.0)
+			var ball_ratio: float = float(balls) / float(maxi(1, max_balls))
+			var production_hot: float = clampf((ball_ratio - 0.5) * 2.0, 0.0, 1.0)
+			var load: float = maxf(production_hot, inv_ratio)
+			var turret_bonus: float = 0.15 if live_turrets >= 2 else 0.0
+			value = clampf(0.4 + 0.6 * load + turret_bonus + 0.35 * pressure, 0.25, 1.6)
+			factor = 0.75 + 0.25 * clampf(float(materials) / float(upgrade_cost), 0.0, 1.0)
+			reason = "lvl=%d mats=%d/%d inv=%d" % [min_level, materials, upgrade_cost, fire_inv]
 		_:
 			return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "unknown_goal"}
 

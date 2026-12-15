@@ -23,7 +23,7 @@ var _formal_status_label: Label = null
 var _war_review_button: Button = null
 
 const MODE_LABELS: Array[String] = ["生产", "储备", "建设"]
-const GOAL_LABELS: Array[String] = ["生产", "投资加球", "准备爆炸", "建设炮台"]
+const GOAL_LABELS: Array[String] = ["生产", "投资加球", "准备爆炸", "建设炮台", "升级炮台"]
 const ACCENT := Color(0.46, 0.78, 0.96)
 const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 
@@ -296,7 +296,9 @@ func _refresh() -> void:
 		var mode_row: Array = _mode_buttons[faction_id]
 		for mode_value in range(3):
 			var mode_button: Button = mode_row[mode_value]
-			var blocked_build: bool = mode_value == int(DevelopmentState.Mode.CONSTRUCTION) and aux_id > 0
+			# New fire economy: a built faction may still enter CONSTRUCTION to
+			# gather materials for upgrades (DevelopmentState owns the rule).
+			var blocked_build: bool = not development.can_enter(faction_id, mode_value)
 			mode_button.disabled = human_blocked or blocked_switch or mode_value == current or blocked_build
 			mode_button.text = MODE_LABELS[mode_value]
 

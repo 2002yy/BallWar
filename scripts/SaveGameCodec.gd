@@ -864,6 +864,12 @@ static func _validate_development_state_block(clean: Dictionary, entity_faction:
 	var aux_max: int = MapRules.auxiliary_max_id(_save_map_id(clean))
 	var facility_map: bool = MapRules.facility_layout(_save_map_id(clean)) != ""
 	var aux_min_id: int = 6 if facility_map else 4
+	# F2-C1: the new fire pipeline (fire_system block present) keeps material
+	# production usable after the auxiliary is built, so a built faction may be
+	# in CONSTRUCTION to fund upgrades. Historical saves without that block keep
+	# the legacy rule rejecting a built faction in CONSTRUCTION.
+	var raw_fire_block = clean.get("fire_system", null)
+	var fire_mode: bool = raw_fire_block is Dictionary and not (raw_fire_block as Dictionary).is_empty()
 	var modes = block.get("modes", [])
 	var reserve_balances = block.get("reserve_balances", [])
 	var material_balances = block.get("material_balances", [])
@@ -909,7 +915,7 @@ static func _validate_development_state_block(clean: Dictionary, entity_faction:
 			if referenced.has(int(aux_id)):
 				return {"ok": false, "error": "development duplicate auxiliary"}
 			referenced[int(aux_id)] = true
-			if mode_value == int(DevelopmentState.Mode.CONSTRUCTION):
+			if mode_value == int(DevelopmentState.Mode.CONSTRUCTION) and not fire_mode:
 				return {"ok": false, "error": "built faction still construction"}
 	for entity_id in entity_faction.keys():
 		if int(entity_id) > 4 and not referenced.has(int(entity_id)):

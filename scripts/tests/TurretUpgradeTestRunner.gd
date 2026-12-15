@@ -26,6 +26,8 @@ func _run() -> void:
 	print("[TurretUpgradeTest] materials, levels, rate, AI parity, save/restore")
 	_test_tables(t)
 	await _test_upgrade_flow(t)
+	await _test_production_after_build(t)
+	await _test_ai_upgrade_intent(t)
 	await _dispose_async(_main)
 	_main = null
 	for frame in range(3):
@@ -46,16 +48,19 @@ func _dispose_async(node) -> void:
 	node.free()
 
 
-func _config() -> Dictionary:
+func _config(play_mode: String = "spectate", human_faction: int = -1) -> Dictionary:
+	var controllers: Array = [2, 2, 2, 2]
+	if play_mode == "command":
+		controllers[human_faction] = int(FactionAIState.Controller.HUMAN)
 	return FormalMatchConfigScript.make(
-		"spectate", -1, [2, 2, 2, 2], [0, 1, 2, 3], SEED, GRID,
+		play_mode, human_faction, controllers, [0, 1, 2, 3], SEED, GRID,
 		"elimination", 15, 0, 2, 5, true,
 		MapRules.CLASSIC_PLAINS, MapRules.DEFAULT_VERSION, MapRules.TERRITORY_CLASSIC,
 		FormalMatchConfigScript.RULE_STANDARD, "", 0, 0, 0, 0
 	)
 
 
-func _start() -> bool:
+func _start(play_mode: String = "spectate", human_faction: int = -1) -> bool:
 	await _dispose_async(_main)
 	_main = null
 	_main = MainScene.new()
@@ -69,9 +74,20 @@ func _start() -> bool:
 	get_root().add_child(_main)
 	await process_frame
 	SaveFlowController._remove_if_exists(_main._get_save_path(5))
-	var ok: bool = _main.start_formal_match(_config())
+	var ok: bool = _main.start_formal_match(_config(play_mode, human_faction))
 	await process_frame
 	return ok
+
+
+# Real left-gate entry: chamber._on_left_gate -> gate_hit -> Main's reward
+# callback -> ConstructionState (no test injection).
+func _gate_hits(chamber, hits: int) -> void:
+	for i in range(hits):
+		if chamber.balls.is_empty():
+			chamber.add_control_ball_for_purchase()
+		chamber.pending_count = 8
+		chamber.chamber_state.pending_count = 8
+		chamber._on_left_gate(chamber.balls[0])
 
 
 func _wait_restore() -> void:
@@ -222,3 +238,184 @@ func _test_upgrade_flow(t: TestAssert) -> void:
 		t.that(is_equal_approx(float(restored_primary._next_burst_interval()), 0.028 * GameConfig.get_turret_upgrade_interval_factor(2)),
 			"F2-C1 restored turret keeps the upgraded fire interval")
 	SaveFlowController._remove_if_exists(save_path)
+
+
+# F2-C1 economy wrap-up: in the new fire pipeline a built faction can still
+# gather materials through the real gate reward entry and fund upgrades; the
+# one-auxiliary limit stays; classic/lab legacy rule is unchanged (covered by
+# DevelopmentTestRunner). Save/restore keeps the open materials mode.
+func _test_production_after_build(t: TestAssert) -> void:
+	var ok: bool = await _start("command", 0)
+	t.that(ok, "F2-C1 command formal match starts for production path")
+	if not ok:
+		return
+	var runtime = _main.runtime
+	var development: DevelopmentState = runtime.development
+	t.that(development != null and development.materials_after_build, "F2-C1 new fire economy enables materials after build")
+	t.that(runtime.fire_system != null, "F2-C1 formal match runs the new fire pipeline")
+	var chamber = runtime.chambers[0]
+	var roster = runtime.turret_roster
+	var primary_id: int = int(roster.id_of(runtime.turrets[0]))
+	var human: int = int(FactionAIState.Controller.HUMAN)
+
+	# Gather 50 materials through real left-gate hits, then build the auxiliary.
+	t.that(_main.set_development_mode(0, int(DevelopmentState.Mode.CONSTRUCTION), human),
+		"F2-C1 human enters construction to fund the auxiliary")
+	t.that(chamber.construction_materials_enabled, "F2-C1 chamber materials flag follows construction mode")
+	_gate_hits(chamber, 5)
+	t.eq(development.material_balance(0), 50, "F2-C1 five real left-gate hits fund 50 materials")
+	var cell: Vector2i = _main._find_default_construction_cell(0)
+	t.that(_main._try_build_auxiliary(0, cell, human), "F2-C1 auxiliary built from real materials")
+	var aux_id: int = int(development.auxiliary_id(0))
+	t.that(aux_id > 0, "F2-C1 auxiliary id recorded")
+	t.eq(development.material_balance(0), 0, "F2-C1 build spent 50 materials")
+	t.eq(development.mode(0), int(DevelopmentState.Mode.PRODUCTION), "F2-C1 build returns to production")
+	t.that(not chamber.construction_materials_enabled, "F2-C1 build closes materials flag while in production")
+
+	# Built faction can re-enter CONSTRUCTION and keep gathering.
+	t.that(_main.set_development_mode(0, int(DevelopmentState.Mode.CONSTRUCTION), human),
+		"F2-C1 built faction re-enters construction for upgrade materials")
+	t.that(chamber.construction_materials_enabled, "F2-C1 built faction gate produces materials")
+	t.eq(_main._construction_build_block(0), "already_built", "F2-C1 second auxiliary remains blocked")
+	t.that(not _main._try_build_auxiliary(0, cell, human), "F2-C1 duplicate build is refused")
+	t.eq(runtime.combat_turrets.size(), 5, "F2-C1 only one auxiliary exists")
+	_gate_hits(chamber, 3)
+	t.eq(development.material_balance(0), 30, "F2-C1 built faction earns 30 materials from real gate hits")
+	var r1: Dictionary = _main.upgrade_turret(primary_id, 0, human)
+	t.that(bool(r1.get("ok", false)), "F2-C1 upgrade funded by post-build production succeeds")
+	t.eq(_main.get_turret_upgrade_level(primary_id), 1, "F2-C1 primary reaches Lv.2 from real production")
+	t.eq(development.material_balance(0), 0, "F2-C1 upgrade deducted the produced materials")
+	_gate_hits(chamber, 6)
+	t.eq(development.material_balance(0), 60, "F2-C1 built faction gathers 60 more materials")
+	var r2: Dictionary = _main.upgrade_turret(primary_id, 0, human)
+	t.that(bool(r2.get("ok", false)), "F2-C1 Lv.2 -> Lv.3 from real production succeeds")
+	t.eq(_main.get_turret_upgrade_level(primary_id), 2, "F2-C1 primary reaches Lv.3 from real production")
+
+	# Save while the built faction is in CONSTRUCTION with materials saved up.
+	_gate_hits(chamber, 2)
+	t.eq(development.material_balance(0), 20, "F2-C1 saved balance is 20")
+	var save_result: Dictionary = _main._save_game_progress()
+	t.that(bool(save_result.get("ok", false)), "F2-C1 save with built faction gathering succeeds")
+	var save_path: String = _main._get_save_path(5)
+	var read_result: Dictionary = SaveFlowController._read_save_dictionary(save_path)
+	var payload: Dictionary = (read_result.get("data", {}) as Dictionary).duplicate(true)
+	t.that(payload.has("fire_system"), "F2-C1 new save carries the fire_system pipeline marker")
+	t.that(not SaveGameCodec.validate_save_data(payload).has("_invalid_reason"),
+		"F2-C1 codec accepts built faction gathering in the new pipeline")
+	var legacy_rule: Dictionary = payload.duplicate(true)
+	legacy_rule.erase(SaveGameCodec.PAYLOAD_HASH_KEY)
+	legacy_rule.erase("fire_system")
+	t.that(SaveGameCodec.validate_save_data(legacy_rule).has("_invalid_reason"),
+		"F2-C1 legacy saves still reject built faction gathering")
+
+	_main._continue_saved_game()
+	await _wait_restore()
+	var restored_development: DevelopmentState = _main.runtime.development
+	t.that(restored_development != null and restored_development.materials_after_build,
+		"F2-C1 restore keeps materials-after-build enabled")
+	t.that(_main.runtime.fire_system != null, "F2-C1 restore keeps the new fire pipeline")
+	t.eq(restored_development.mode(0), int(DevelopmentState.Mode.CONSTRUCTION),
+		"F2-C1 restore keeps the built faction in construction")
+	var restored_chamber = _main.runtime.chambers[0]
+	t.that(restored_chamber.construction_materials_enabled,
+		"F2-C1 restore derives the materials gate for the built faction")
+	t.eq(restored_development.material_balance(0), 20, "F2-C1 restore keeps the gathered materials")
+	t.eq(_main.get_turret_upgrade_level(primary_id), 2, "F2-C1 restore keeps the upgraded primary")
+	_gate_hits(restored_chamber, 1)
+	t.eq(restored_development.material_balance(0), 30, "F2-C1 restored built faction still earns materials")
+	var raux: Dictionary = _main.upgrade_turret(aux_id, 0, human)
+	t.that(bool(raux.get("ok", false)), "F2-C1 restored production funds the auxiliary upgrade")
+	t.eq(_main.get_turret_upgrade_level(aux_id), 1, "F2-C1 auxiliary reaches Lv.2 after restore")
+	t.eq(restored_development.material_balance(0), 0, "F2-C1 restored upgrade deducted materials")
+	SaveFlowController._remove_if_exists(save_path)
+
+
+# F2-C1 AI intent: the planner only offers UPGRADE_TURRET after the auxiliary is
+# built (building keeps priority), and the executor switches to CONSTRUCTION,
+# waits for real production to reach the cost, then upgrades through the shared
+# entry. Materials sitting below the build cost are never pre-spent on upgrades.
+func _test_ai_upgrade_intent(t: TestAssert) -> void:
+	var ok: bool = await _start()
+	t.that(ok, "F2-C1 formal match starts for AI intent fixture")
+	if not ok:
+		return
+	var runtime = _main.runtime
+	var development: DevelopmentState = runtime.development
+	var ai: int = int(FactionAIState.Controller.AI)
+	var state := FactionAIState.new()
+	state.begin_match()
+	state.personality[0] = int(FactionAIState.Personality.ECONOMY)
+	var fresh_snapshot = _main.battle_snapshot()
+	var fresh_data: Dictionary = fresh_snapshot.faction(0)
+	t.that(bool(fresh_data.get("fire_mode", false)), "F2-C1 snapshot marks the new fire pipeline")
+	t.eq(int(fresh_data.get("aux_id", -1)), 0, "F2-C1 fresh faction has no auxiliary")
+	t.eq(int(fresh_data.get("upgrade_cost", 0)), 30, "F2-C1 snapshot carries the next upgrade cost")
+	var before_aux: Dictionary = FactionAIPlanner.score_goal(
+		fresh_snapshot, state, 0, int(FactionAIState.Goal.UPGRADE_TURRET), 120)
+	t.that(not bool(before_aux.get("ok", true)), "F2-C1 AI upgrade goal is unreachable before the auxiliary exists")
+	t.eq(str(before_aux.get("reason", "")), "need_auxiliary", "F2-C1 upgrade goal reason before building")
+
+	# Refuse upgrades before building even when the AI has 50 materials banked.
+	var chamber = runtime.chambers[0]
+	var human_blocked: Dictionary = _main._execute_ai_goal(
+		0, int(FactionAIState.Goal.UPGRADE_TURRET), fresh_snapshot)
+	t.that(not bool(human_blocked.get("ok", true)), "F2-C1 AI executor refuses upgrade without auxiliary")
+	t.eq(str(human_blocked.get("reason", "")), "need_auxiliary", "F2-C1 executor reports need_auxiliary")
+	t.eq(development.mode(0), int(DevelopmentState.Mode.PRODUCTION), "F2-C1 refused upgrade does not switch mode")
+
+	# Build the auxiliary through real production (5 left-gate hits = 50).
+	t.that(_main.set_development_mode(0, int(DevelopmentState.Mode.CONSTRUCTION), ai),
+		"F2-C1 AI enters construction to build")
+	_gate_hits(chamber, 5)
+	var cell: Vector2i = _main._find_default_construction_cell(0)
+	t.that(_main._try_build_auxiliary(0, cell, ai), "F2-C1 AI builds auxiliary through the shared entry")
+	var aux_id: int = int(development.auxiliary_id(0))
+	t.that(aux_id > 0, "F2-C1 AI auxiliary recorded")
+	t.eq(development.mode(0), int(DevelopmentState.Mode.PRODUCTION), "F2-C1 AI build returns to production")
+
+	var built_snapshot = _main.battle_snapshot()
+	var built_entry: Dictionary = FactionAIPlanner.score_goal(
+		built_snapshot, state, 0, int(FactionAIState.Goal.UPGRADE_TURRET), 120)
+	t.that(bool(built_entry.get("ok", false)), "F2-C1 AI upgrade goal becomes reachable after building")
+	t.that(float(built_entry.get("score", 0.0)) > 0.0, "F2-C1 AI upgrade goal has a positive score")
+	var start_switch: Dictionary = _main._execute_ai_goal(
+		0, int(FactionAIState.Goal.UPGRADE_TURRET), built_snapshot)
+	t.eq(int(start_switch.get("action", -1)), int(FactionAIState.Action.SWITCH_CONSTRUCTION),
+		"F2-C1 AI upgrade intent switches to construction")
+	t.that(bool(start_switch.get("ok", false)), "F2-C1 AI upgrade switch succeeds")
+	t.eq(development.mode(0), int(DevelopmentState.Mode.CONSTRUCTION),
+		"F2-C1 AI gathers upgrade materials in construction mode")
+
+	# Production through the real gate accumulates to 30, then the goal upgrades.
+	_gate_hits(chamber, 2)
+	t.eq(development.material_balance(0), 20, "F2-C1 AI banked 20 materials")
+	var snapshot20 = _main.battle_snapshot()
+	var wait_entry: Dictionary = _main._execute_ai_goal(
+		0, int(FactionAIState.Goal.UPGRADE_TURRET), snapshot20)
+	t.eq(str(wait_entry.get("reason", "")), "accumulating", "F2-C1 AI waits for upgrade materials")
+	t.eq(_main.get_turret_upgrade_level(1), 0, "F2-C1 AI does not upgrade before reaching the cost")
+	_gate_hits(chamber, 1)
+	t.eq(development.material_balance(0), 30, "F2-C1 AI reached 30 upgrade materials")
+	var snapshot30 = _main.battle_snapshot()
+	var upgrade_entry: Dictionary = _main._execute_ai_goal(
+		0, int(FactionAIState.Goal.UPGRADE_TURRET), snapshot30)
+	t.eq(int(upgrade_entry.get("action", -1)), int(FactionAIState.Action.UPGRADE_TURRET),
+		"F2-C1 AI upgrade action fires when funded")
+	t.that(bool(upgrade_entry.get("ok", false)), "F2-C1 AI upgrade succeeds")
+	t.eq(int(upgrade_entry.get("cost", 0)), 30, "F2-C1 AI upgrade paid 30 materials")
+	# Equal-level tie prefers the auxiliary (same rule as the shared helper).
+	var upgraded_aux = runtime.combat_turrets.get(aux_id)
+	t.that(upgraded_aux != null and int(upgraded_aux.upgrade_level) == 1, "F2-C1 AI upgrades the auxiliary first on a tie")
+	t.eq(int(runtime.turrets[0].upgrade_level), 0, "F2-C1 AI tie leaves the primary at Lv.1")
+	t.eq(development.material_balance(0), 0, "F2-C1 AI upgrade deducted the produced materials")
+
+	# The new goal/action round-trips through ai_state validation.
+	state.goal[0] = int(FactionAIState.Goal.UPGRADE_TURRET)
+	state.last_failed_action[0] = int(FactionAIState.Action.UPGRADE_TURRET)
+	t.that(bool(FactionAIState.validate_state(state.export_state(), 900).get("ok", false)),
+		"F2-C1 ai_state validates the upgrade goal and action")
+	var restored_state := FactionAIState.new()
+	t.that(restored_state.import_state(state.export_state(), 900),
+		"F2-C1 ai_state imports the upgrade goal and action")
+	t.eq(int(restored_state.goal[0]), int(FactionAIState.Goal.UPGRADE_TURRET),
+		"F2-C1 ai_state keeps the upgrade goal")
