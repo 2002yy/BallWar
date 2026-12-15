@@ -183,10 +183,17 @@ func _test_boundaries(t: TestAssert) -> void:
 
 	# End the war while faction 2 is the winner and its reward is still queued.
 	for faction in [0, 1, 3]:
-		var turret = _main.runtime.turrets.get(faction)
-		if turret != null and is_instance_valid(turret):
-			turret.take_damage(99999)
-	await process_frame
+		# F2: kill every live turret of the faction (AI aux turrets included), then
+		# give the periodic win check a few physics frames to run.
+		for entity_id in _main.runtime.turret_roster.live_ids(faction):
+			var turret = _main.runtime.turret_roster.entity(entity_id)
+			if turret != null and is_instance_valid(turret):
+				turret.take_damage(99999)
+	_main.win_check_timer = 0.0
+	var end_guard: int = 0
+	while not _main.is_game_over and end_guard < 120:
+		end_guard += 1
+		await physics_frame
 	t.that(_main.is_game_over, "E-B1 the controlled end is reached")
 	recorder = _main.runtime.war_review
 	t.eq(_end_faction(recorder), 2, "E-B1 the controlled winner is faction 2")

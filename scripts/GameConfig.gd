@@ -21,6 +21,38 @@ const MAX_ACTIVE_BULLETS: int = 6000
 const BURST_FIRE_INTERVAL: float = 0.040
 const BURST_MAX_SHOTS_PER_FRAME: int = 3
 
+# F2-A: production and firing are decoupled. A successful submission hands the
+# fire to the turret queue and puts the chamber on a short cooldown instead of
+# freezing it until the whole burst has left the barrel. The cooldown is an
+# experiment parameter; 1.5 s keeps the round-by-round rhythm without the
+# one-minute freeze at 2048 pending.
+const CHAMBER_SUBMIT_COOLDOWN_DEFAULT: float = 2.0
+const CHAMBER_SUBMIT_COOLDOWN_MIN: float = 0.5
+const CHAMBER_SUBMIT_COOLDOWN_MAX: float = 5.0
+# Faction-wide inventory ceiling. Same number as the pending cap: decoupling
+# changes when the fire leaves the chamber, not how much a faction may hold.
+const FACTION_FIRE_INVENTORY_CAP: int = BASE_MAX_PENDING_COUNT
+
+# F2-E Fire Flood prototype. Every number is an experiment candidate, not a
+# frozen value: the first prototype only needs to show whether dumping part of
+# the inventory as a wide fan has defensive value.
+const FIRE_FLOOD_RATIO_PERCENT: int = 30
+const FIRE_FLOOD_MAX_SHOTS: int = 512
+const FIRE_FLOOD_WAVES: int = 4
+const FIRE_FLOOD_WAVE_INTERVAL: float = 0.55
+const FIRE_FLOOD_SHOTS_PER_TICK: int = 2
+const FIRE_FLOOD_HALF_ANGLE_RAD: float = 0.8726646  # 50 degrees each side
+const FIRE_FLOOD_COOLDOWN: float = 20.0
+# Finite effective range: fraction of the map side. A flood shot expires after
+# travelling this far instead of bouncing around the map for the full lifetime.
+const FIRE_FLOOD_RANGE_RATIO: float = 0.6
+# AI prototype trigger: dump the inventory once it is this full and the skill is
+# off cooldown. Deterministic, no RNG.
+const FIRE_FLOOD_AI_TRIGGER_RATIO: float = 0.5
+# Candidate toggle: whether flood shots may damage turrets at all. Kept on for
+# the first prototype; the range limit is the defence-shaped constraint.
+const FIRE_FLOOD_TURRET_DAMAGE: bool = true
+
 const GAME_MODE_BASIC: String = "基础模式"
 const GAME_MODE_OCCUPATION: String = "占领模式"
 const GAME_MODE_TIMED: String = "限时模式"
@@ -38,6 +70,7 @@ enum Faction { BLUE, RED, GREEN, YELLOW }
 
 static var _game_mode_name: String = GAME_MODE_BASIC
 static var _timed_mode_minutes: int = DEFAULT_TIMED_MODE_MINUTES
+static var _chamber_submit_cooldown: float = CHAMBER_SUBMIT_COOLDOWN_DEFAULT
 static var _lab_time_limit_seconds: float = -1.0
 static var _quality_name: String = QUALITY_MEDIUM
 static var _palette_name: String = "经典"
@@ -111,6 +144,21 @@ static func get_max_pending_count() -> int:
 	if _game_mode_name == GAME_MODE_WILD:
 		return WILD_MAX_PENDING_COUNT
 	return BASE_MAX_PENDING_COUNT
+
+
+# F2-A: the inventory ceiling follows the pending ceiling so a mode that allows
+# more pending is not silently capped by the decoupling layer.
+static func get_faction_fire_inventory_cap() -> int:
+	return maxi(FACTION_FIRE_INVENTORY_CAP, get_max_pending_count())
+
+
+static func get_chamber_submit_cooldown() -> float:
+	return _chamber_submit_cooldown
+
+
+static func set_chamber_submit_cooldown(value: float) -> float:
+	_chamber_submit_cooldown = clampf(value, CHAMBER_SUBMIT_COOLDOWN_MIN, CHAMBER_SUBMIT_COOLDOWN_MAX)
+	return _chamber_submit_cooldown
 
 static func get_quality_names() -> Array:
 	return [QUALITY_LOW, QUALITY_MEDIUM, QUALITY_HIGH]

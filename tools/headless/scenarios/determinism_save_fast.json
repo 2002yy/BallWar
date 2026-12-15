@@ -1,0 +1,17 @@
+{
+  "name": "determinism_save_fast",
+  "seed": 1798343750367,
+  "seconds": 90,
+  "rule": "standard",
+  "play_mode": "spectate",
+  "actions": [
+    {
+      "tick": 5390,
+      "type": "snapshot"
+    },
+    {
+      "tick": 5395,
+      "type": "save"
+    }
+  ]
+}

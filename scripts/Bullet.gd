@@ -13,6 +13,12 @@ var battlefield
 var target_turrets = {}
 var last_cell = Vector2i(-999, -999)
 var age = 0.0
+# F2-E: lifetime is per bullet (flood shots expire after a finite range);
+# normal shots keep the global lifetime. is_flood marks a flood shot;
+# gravity_immune keeps D2 (local gravity) from focusing flood shots later.
+var lifetime: float = GameConfig.BULLET_MAX_LIFETIME
+var is_flood: bool = false
+var gravity_immune: bool = false
 var controlled: bool = false
 var spawn_serial: int = 0
 var spawn_frame: int = -1
@@ -55,6 +61,9 @@ func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, n
 	speed = GameConfig.BULLET_SPEED
 	last_cell = Vector2i(-999, -999)
 	age = 0.0
+	lifetime = GameConfig.BULLET_MAX_LIFETIME
+	is_flood = false
+	gravity_immune = false
 	gravity_diag_entered = false
 	gravity_diag_turn_total = 0.0
 	gravity_diag_turn_steps = 0
@@ -147,6 +156,9 @@ func restore_from_state(state: Dictionary, new_battlefield, new_target_turrets =
 
 	setup(restored_faction_id, restored_position, restored_direction, new_battlefield, new_target_turrets, null, false, false)
 	age = clampf(float(state.get("age", 0.0)), 0.0, GameConfig.BULLET_MAX_LIFETIME)
+	lifetime = clampf(float(state.get("lifetime", GameConfig.BULLET_MAX_LIFETIME)), 0.05, GameConfig.BULLET_MAX_LIFETIME)
+	is_flood = bool(state.get("is_flood", false))
+	gravity_immune = bool(state.get("gravity_immune", false))
 	spawn_serial = maxi(0, int(state.get("spawn_serial", 0)))
 	turret_hit_check_timer = clampf(float(state.get("turret_hit_check_timer", turret_hit_check_timer)), 0.0, GameConfig.TURRET_HIT_CHECK_INTERVAL)
 	last_cell = SaveGameCodec.arr_to_vec2i(state.get("last_cell", [-999, -999]))
@@ -189,7 +201,7 @@ func step_tick(delta: float) -> void:
 		return
 
 	age += delta
-	if age >= GameConfig.BULLET_MAX_LIFETIME:
+	if age >= lifetime:
 		if pool != null and is_instance_valid(pool) and pool.has_method("notify_bullet_expired"):
 			pool.notify_bullet_expired()
 		_despawn()
@@ -200,6 +212,9 @@ func step_tick(delta: float) -> void:
 		map_size = float(battlefield.grid_size) * float(battlefield.cell_size)
 	# G5-E3-B: optional gravity lens. It only bends the heading before movement;
 	# speed, wall order, capture, turret hits and lifetime stay unchanged.
+	# The global gravity lens is an environment event: it turns every bullet,
+	# including flood shots. gravity_immune only protects flood shots from a
+	# future LOCAL gravity field (D2).
 	if gravity_field != null and bool(gravity_field.active):
 		var gravity_local: Vector2 = battlefield.to_local(global_position)
 		var direction_before: Vector2 = direction
@@ -378,6 +393,8 @@ func _update_visual_trace(delta: float) -> void:
 	_request_trail_redraw()
 
 func _try_hit_enemy_turret() -> bool:
+	if is_flood and not GameConfig.FIRE_FLOOD_TURRET_DAMAGE:
+		return false
 	# The dictionary key identifies a target slot, not its allegiance.
 	# Keep caller insertion order (classic targeting precedence is unchanged).
 	var tick: int = -1

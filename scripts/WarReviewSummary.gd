@@ -218,6 +218,8 @@ static func kind_label(kind: String) -> String:
 			return "购买加球"
 		"buy_blast":
 			return "幸运爆炸"
+		"fire_flood":
+			return "火力泄洪"
 		"build":
 			return "建设辅助炮台"
 		"facility_claim":

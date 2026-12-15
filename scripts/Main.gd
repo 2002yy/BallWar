@@ -215,6 +215,9 @@ var menu_continue_button
 var menu_status_label
 var pending_menu_status_message: String = ""
 var ui_time: float = 0.0
+# Set by the headless verification runner (env BALLWAR_HEADLESS_FAST=1): skip
+# presentation-only _process work while keeping the simulation identical.
+var _headless_fast: bool = false
 var chamber_scale: float = 1.0
 var bullet_restore_queue = BulletRestoreQueueScript.new()
 var perf_debug_update_timer: float = 0.0
@@ -286,6 +289,7 @@ func _sync_runtime_context(grid_size: int) -> void:
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_headless_fast = OS.get_environment("BALLWAR_HEADLESS_FAST") == "1"
 	if "--ballwar-dev-speed" in OS.get_cmdline_user_args():
 		if not IsolatedUserProfile.is_fresh("BALLWAR_DEV_TOKEN", ".ballwar-dev-speed"):
 			printerr("[DEV-SPEED] Launch using tools/start_dev_speed.ps1 with a fresh profile.")
@@ -384,6 +388,10 @@ func _physics_process(_delta: float) -> void:
 	match_tick += 1
 	if dev_speed != null:
 		dev_speed.clock.ticks += 1
+	# F2: flood emission runs on the same tick as the simulation, before the
+	# children (turrets/bullets) process it, so the order is deterministic.
+	if runtime.fire_system != null:
+		runtime.fire_system.tick(MatchClock.STEP_SECONDS, self)
 	for chamber in runtime.chambers.values():
 		if is_instance_valid(chamber):
 			chamber.set_game_elapsed_time(game_elapsed_time)
@@ -394,6 +402,11 @@ func _physics_process(_delta: float) -> void:
 		_check_winner()
 
 func _process(delta: float) -> void:
+	# Headless verification runs skip presentation-only work (HUD text, FPS
+	# label, menu animations). The physics tick, AI decisions, telemetry that AI
+	# reads, collision and RNG stay exactly the same as the windowed game.
+	if _headless_fast:
+		return
 	ui_time += delta
 	perf_debug_update_timer -= delta
 	if perf_debug_update_timer <= 0.0:
@@ -635,6 +648,9 @@ func _create_battlefield(grid_size: int) -> void:
 	runtime.bullet_pool = scene_nodes.get("bullet_container", null)
 	if is_instance_valid(runtime.bullet_pool):
 		runtime.bullet_pool.match_random = runtime.match_random
+		# F2: the shared fire inventory is attached by _ensure_fire_system() once
+		# the match identity is final (formal matches only; classic keeps the
+		# locked-chamber pipeline until the migration is explicit).
 		# Count only production spawns; restored bullets keep their history but
 		# must not look like new fire to the observation layer.
 		if "production_shot_sink" in runtime.bullet_pool:
@@ -1495,6 +1511,64 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> bool:
 		_refresh_add_ball_button(faction_id)
 		return false
 
+	if runtime.fire_system == null:
+		# Classic / lab pipeline: the chamber stays locked for the whole burst and
+		# the volley belongs to one turret. Kept for compatibility.
+		return _legacy_release(faction_id, bullet_count, chamber)
+
+	if runtime.turrets.has(faction_id):
+		var target: Turret = runtime.turrets[faction_id]
+		if runtime.multi_turret_lab:
+			if is_simulation_frozen() or not is_instance_valid(chamber) or chamber != runtime.chambers.get(faction_id):
+				return false
+			# F2-A: a second submission may land while the previous burst is still
+			# draining, so "busy" no longer rejects the round. The queue accepts it.
+			target = _next_lab_turret(faction_id)
+			if not is_instance_valid(target) or not target.can_accept_shots():
+				chamber.abort_release_lock()
+				_refresh_add_ball_button(faction_id)
+				return false
+		# 火力 → 弹种分配。P0 只解锁普通弹，分配总发数等于火力值，和旧行为一致；
+		# P2 起弹种真正进入弹幕时，只需改这里的发射方式，不动分配与配置。
+		var volley: Dictionary = _build_volley(int(bullet_count))
+		var shot_count: int = WeaponRuleset.total_shots(volley)
+		if shot_count <= 0:
+			chamber.abort_release_lock()
+			_refresh_add_ball_button(faction_id)
+			return false
+		if not is_instance_valid(target) or not target.can_accept_shots():
+			chamber.abort_release_lock()
+			_refresh_add_ball_button(faction_id)
+			return false
+		# F2-A: the faction ceiling now lives on the combined inventory, not on
+		# "one burst at a time". Accept what fits and keep the rest in pending.
+		var allowance: int = maxi(0, GameConfig.get_faction_fire_inventory_cap() - _faction_fire_inventory(faction_id))
+		var accepted: int = 0
+		if runtime.fire_system != null:
+			accepted = runtime.fire_system.add(faction_id, mini(shot_count, allowance))
+		else:
+			accepted = target.enqueue_shots(mini(shot_count, allowance))
+		if accepted <= 0:
+			chamber.abort_release_lock()
+			_refresh_add_ball_button(faction_id)
+			return false
+		if runtime.multi_turret_lab:
+			chamber.set_linked_turret(target)
+			runtime.last_dispatched_turret[faction_id] = runtime.turret_roster.id_of(target)
+			runtime.selected_next_turret.erase(faction_id)
+			_refresh_lab_route(faction_id)
+		# The chamber does not stay locked for the burst any more: the fire it
+		# handed over is now the faction inventory, and the next round is gated by
+		# a short submission cooldown instead.
+		chamber.commit_submission(accepted)
+		_refresh_add_ball_button(faction_id)
+		return true
+	return false
+
+
+# Classic/lab release path (unchanged since G4): chamber locked for the burst,
+# the volley belongs to one turret, multi-turret routing stays per turret.
+func _legacy_release(faction_id, bullet_count, chamber) -> bool:
 	if runtime.turrets.has(faction_id):
 		var target: Turret = runtime.turrets[faction_id]
 		if runtime.multi_turret_lab:
@@ -1509,16 +1583,12 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> bool:
 				chamber.abort_release_lock()
 				_refresh_add_ball_button(faction_id)
 				return false
-		# 火力 → 弹种分配。P0 只解锁普通弹，分配总发数等于火力值，和旧行为一致；
-		# P2 起弹种真正进入弹幕时，只需改这里的发射方式，不动分配与配置。
 		var volley: Dictionary = _build_volley(int(bullet_count))
 		var shot_count: int = WeaponRuleset.total_shots(volley)
 		if shot_count <= 0:
 			chamber.abort_release_lock()
 			_refresh_add_ball_button(faction_id)
 			return false
-		# Check acceptance before mutating the lock shadow. No reentrant call can
-		# change the target between this check and fire_burst in one tick.
 		if not is_instance_valid(target) or not target.can_fire_burst():
 			chamber.abort_release_lock()
 			_refresh_add_ball_button(faction_id)
@@ -1528,18 +1598,72 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> bool:
 			runtime.last_dispatched_turret[faction_id] = runtime.turret_roster.id_of(target)
 			runtime.selected_next_turret.erase(faction_id)
 			_refresh_lab_route(faction_id)
-			# The subsequent lock signal reads ChamberState, not just the
-			# display shadow. Initialize both in the new path.
 			chamber.chamber_state.lock(shot_count)
 		chamber.start_locked(shot_count)
 		_refresh_add_ball_button(faction_id)
 		if not target.fire_burst(shot_count):
-			# The queue refused the burst: undo the lock without consuming pending.
 			chamber.abort_release_lock()
 			_refresh_add_ball_button(faction_id)
 			return false
 		return true
 	return false
+
+
+# F2-A2 inventory readout: shared faction pool plus any legacy per-turret queue
+# still draining (restored saves, multi-turret lab). A pure function, so it needs
+# no save block of its own beyond the FireSystem pool.
+func _faction_fire_inventory(faction_id: int) -> int:
+	var total: int = 0
+	if runtime.fire_system != null and faction_id >= 0 and faction_id < 4:
+		total += int(runtime.fire_system.inventory[faction_id])
+	if runtime.turret_roster == null:
+		return total
+	for turret_id in runtime.turret_roster.live_ids(faction_id):
+		var turret = runtime.turret_roster.entity(turret_id)
+		if turret != null and is_instance_valid(turret):
+			total += maxi(0, int(turret.burst_remaining))
+	return total
+
+
+func get_faction_fire_inventory(faction_id: int) -> int:
+	return _faction_fire_inventory(faction_id)
+
+
+# F2-E Fire Flood entry point. Player and AI share this path; permission is the
+# same actor check every other faction action uses.
+func _request_fire_flood(faction_id: int, actor: int = 0) -> Dictionary:
+	if runtime.fire_system == null or is_game_over or _restore_barrier_active or is_simulation_frozen():
+		return {"ok": false, "reason": "inactive", "amount": 0}
+	if faction_id < 0 or faction_id > 3:
+		return {"ok": false, "reason": "faction", "amount": 0}
+	if not _actor_allowed(faction_id, actor):
+		return {"ok": false, "reason": "actor", "amount": 0}
+	var turret = runtime.turrets.get(faction_id)
+	if turret == null or not is_instance_valid(turret) or bool(turret.is_destroyed):
+		return {"ok": false, "reason": "no_turret", "amount": 0}
+	var entity_id: int = 0
+	if runtime.turret_roster != null:
+		entity_id = int(runtime.turret_roster.id_of(turret))
+	var result: Dictionary = runtime.fire_system.cast_flood(faction_id, float(turret.rotation), entity_id)
+	if bool(result.get("ok", false)):
+		var amount: int = int(result.get("amount", 0))
+		# The war-review record for the reserve phase is emitted by FireSystem's
+		# event sink at cast time; fired/cancel phases are recorded the same way.
+		_show_center_banner("火力泄洪", "%s 释放 %d 发" % [GameConfig.faction_nickname(faction_id), amount], GameConfig.faction_color(faction_id), true)
+		_refresh_add_ball_button(faction_id)
+	return result
+
+
+func _maybe_ai_fire_flood(faction_id: int) -> void:
+	if runtime.fire_system == null:
+		return
+	var fs = runtime.fire_system
+	if bool(fs.flood_active[faction_id]) or float(fs.flood_cooldown[faction_id]) > 0.0:
+		return
+	var trigger: int = int(ceil(float(fs.inventory_cap()) * GameConfig.FIRE_FLOOD_AI_TRIGGER_RATIO))
+	if int(fs.inventory[faction_id]) < trigger:
+		return
+	_request_fire_flood(faction_id, int(FactionAIState.Controller.AI))
 
 func _build_volley(fire: int) -> Dictionary:
 	if runtime.match_config != null and runtime.match_config.has_method("allocate_volley"):
@@ -2052,15 +2176,17 @@ func _apply_lucky_blast(center: Vector2i, radius: int, faction_id: int) -> int:
 			changed += field.claim_cell(center + Vector2i(dx, dy), faction_id)
 	return changed
 
+# F2-A: in the decoupled pipeline the turret queue drains independently of the
+# chamber. In the classic/lab pipeline the chamber lock still follows the burst.
 func _on_turret_burst_progress(faction_id, remaining, source: Turret = null) -> void:
-	if runtime.chambers.has(faction_id):
+	if runtime.fire_system == null and runtime.chambers.has(faction_id):
 		var chamber: ControlChamber = runtime.chambers[faction_id]
 		if not runtime.multi_turret_lab or source == chamber.linked_turret:
 			chamber.update_locked_remaining(remaining)
 	_refresh_add_ball_button(faction_id)
 
 func _on_turret_burst_lock_changed(faction_id, locked, source: Turret = null) -> void:
-	if runtime.chambers.has(faction_id):
+	if runtime.fire_system == null and runtime.chambers.has(faction_id):
 		var chamber: ControlChamber = runtime.chambers[faction_id]
 		if not runtime.multi_turret_lab or source == chamber.linked_turret:
 			chamber.set_locked(locked)
@@ -2761,6 +2887,9 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 		return false
 	runtime.human_faction = int(clean.get("human_faction", -1))
 	runtime.observed_faction = int(clean.get("observed_faction", 0))
+	# F2: formal matches run the decoupled shared-inventory pipeline. Attached
+	# after the match identity is final because the board reset clears runtime.
+	_ensure_fire_system()
 	runtime.formal_slot_was_occupied = slot_was_occupied
 	runtime.formal_overwrite_confirmed = overwrite_confirmed
 	runtime.formal_save_written = false
@@ -3454,6 +3583,9 @@ func _run_ai_decision_round() -> void:
 			runtime.ai_state.goal[faction] = chosen_goal
 			runtime.ai_state.goal_started_tick[faction] = match_tick
 		var execution: Dictionary = _execute_ai_goal(faction, chosen_goal, snapshot)
+		# F2-E prototype: an AI faction dumps its inventory once it is full enough
+		# and the skill is off cooldown. Deterministic, no RNG.
+		_maybe_ai_fire_flood(faction)
 		round_log["factions"][faction] = {
 			"goal": chosen_goal,
 			"goal_name": FactionAIPlanner.goal_name(chosen_goal),
@@ -3752,6 +3884,49 @@ func _restore_central_collapse(data, match_tick: int = -1) -> bool:
 	return true
 
 
+# F2: attach the shared fire inventory to a formal match. Called once the match
+# identity is final; classic/lab matches never call it and keep the locked
+# chamber pipeline.
+func _ensure_fire_system() -> void:
+	if runtime.fire_system == null:
+		runtime.fire_system = FireSystem.new()
+	runtime.fire_system.event_sink = Callable(self, "_on_fire_flood_event")
+	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
+		runtime.bullet_pool.fire_system = runtime.fire_system
+
+
+# War-review ledger: flood reserve / fired / cancel are recorded at the exact
+# tick FireSystem emits them (no polling, no reconstructed numbers).
+func _on_fire_flood_event(faction_id: int, phase: String, payload: Dictionary) -> void:
+	var amount: int = 0
+	match phase:
+		"reserve":
+			amount = int(payload.get("amount", 0))
+		"fired":
+			amount = int(payload.get("emitted", 0))
+		"cancel":
+			amount = int(payload.get("unspent", 0))
+	_war_review_record("fire_flood", faction_id, "%s=%d" % [phase, amount], 0, payload)
+
+
+func _restore_fire_system(block) -> bool:
+	var has_block: bool = block is Dictionary and not (block as Dictionary).is_empty()
+	# No fire_system block means the save predates F2 (or is classic/lab): keep
+	# that match on the legacy locked-chamber pipeline. Its chamber may still be
+	# locked and it must keep receiving the burst unlock/progress signals, which
+	# only happen while fire_system is null. Do not create an inventory here.
+	if not has_block:
+		return true
+	if runtime.fire_system == null:
+		runtime.fire_system = FireSystem.new()
+	if not runtime.fire_system.import_state(block):
+		return false
+	runtime.fire_system.event_sink = Callable(self, "_on_fire_flood_event")
+	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
+		runtime.bullet_pool.fire_system = runtime.fire_system
+	return true
+
+
 func _restore_gravity_lens(data, match_tick: int = -1) -> bool:
 	if data == null or not data is Dictionary or (data as Dictionary).is_empty():
 		runtime.gravity_field = null
@@ -3817,6 +3992,7 @@ func _save_game_progress() -> Dictionary:
 		"global_event": runtime.phase_event.export_state() if runtime.phase_event != null and runtime.phase_event.is_active() else {},
 		"central_collapse": runtime.central_collapse.export_state() if runtime.central_collapse != null else {},
 		"gravity_lens": runtime.gravity_field.export_state() if runtime.gravity_field != null else {},
+		"fire_system": runtime.fire_system.export_state() if runtime.fire_system != null else {},
 		"war_review": runtime.war_review.export_state() if runtime.war_review != null else {},
 		"combat_turrets": runtime.combat_turrets,
 		"turret_roster": runtime.turret_roster,
@@ -4383,6 +4559,8 @@ func _apply_saved_state(restore_input) -> bool:
 		and runtime.central_collapse == null:
 		return false
 	if not _restore_gravity_lens(gravity_block, int(restore_data.get("match_tick", -1))):
+		return false
+	if not _restore_fire_system(restore_data.get("fire_system", null)):
 		return false
 	if not _restore_war_review(restore_data.get("war_review", null), int(restore_data.get("match_tick", -1))):
 		return false

@@ -207,8 +207,22 @@ func _test_window(t: TestAssert) -> void:
 	field = _main.runtime.gravity_field
 	t.that(field != null and bool(field.active), "E-B2 the field stays active after restore")
 	recorder = _main.runtime.war_review
-	await _advance_to(END + 10)
-	t.that(_main.is_game_over, "E-B2 this seed ends the war inside the window")
+	# F2: with the decoupled fire pipeline this seed no longer eliminates a
+	# faction inside the window on its own, so the fixture creates the controlled
+	# end. The contract under test - a war end inside the window terminates the
+	# field early - is unchanged.
+	await _advance_to(END - 300)
+	for faction in [1, 2, 3]:
+		for entity_id in _main.runtime.turret_roster.live_ids(faction):
+			var turret = _main.runtime.turret_roster.entity(entity_id)
+			if turret != null and is_instance_valid(turret):
+				turret.take_damage(99999)
+	_main.win_check_timer = 0.0
+	var window_guard: int = 0
+	while not _main.is_game_over and window_guard < 120:
+		window_guard += 1
+		await physics_frame
+	t.that(_main.is_game_over, "E-B2 the controlled end is reached inside the window")
 	field = _main.runtime.gravity_field
 	t.that(field != null and bool(field.terminated_early), "E-B2 the field terminates early")
 	t.that(field != null and not bool(field.ended), "E-B2 early termination is not a natural end")
@@ -366,9 +380,13 @@ func _test_exact_end_at_main(t: TestAssert) -> void:
 	await _step_to(END)
 	t.eq(int(_main.match_tick), END, "E-B2 the match is stopped on the 405 s tick")
 	for faction in [1, 2, 3]:
-		var turret = _main.runtime.turrets.get(faction)
-		if turret != null and is_instance_valid(turret):
-			turret.take_damage(99999)
+		# F2: formal AI factions reach the aux-build stage earlier now, so killing
+		# only the primary turret no longer eliminates a faction. Kill every live
+		# turret of the faction.
+		for entity_id in _main.runtime.turret_roster.live_ids(faction):
+			var turret = _main.runtime.turret_roster.entity(entity_id)
+			if turret != null and is_instance_valid(turret):
+				turret.take_damage(99999)
 	await process_frame
 	_main.win_check_timer = 0.0
 	var guard: int = 0
@@ -391,9 +409,13 @@ func _test_pre_window_ends(t: TestAssert) -> void:
 	await _start()
 	await _advance_to(PREVIEW - 1000)
 	for faction in [1, 2, 3]:
-		var turret = _main.runtime.turrets.get(faction)
-		if turret != null and is_instance_valid(turret):
-			turret.take_damage(99999)
+		# F2: formal AI factions reach the aux-build stage earlier now, so killing
+		# only the primary turret no longer eliminates a faction. Kill every live
+		# turret of the faction.
+		for entity_id in _main.runtime.turret_roster.live_ids(faction):
+			var turret = _main.runtime.turret_roster.entity(entity_id)
+			if turret != null and is_instance_valid(turret):
+				turret.take_damage(99999)
 	await process_frame
 	t.that(_main.is_game_over, "E-B2 the pre-preview controlled end is reached")
 	var field = _main.runtime.gravity_field
@@ -407,9 +429,13 @@ func _test_pre_window_ends(t: TestAssert) -> void:
 	await _start()
 	await _advance_to(PREVIEW + 60)
 	for faction in [1, 2, 3]:
-		var turret = _main.runtime.turrets.get(faction)
-		if turret != null and is_instance_valid(turret):
-			turret.take_damage(99999)
+		# F2: formal AI factions reach the aux-build stage earlier now, so killing
+		# only the primary turret no longer eliminates a faction. Kill every live
+		# turret of the faction.
+		for entity_id in _main.runtime.turret_roster.live_ids(faction):
+			var turret = _main.runtime.turret_roster.entity(entity_id)
+			if turret != null and is_instance_valid(turret):
+				turret.take_damage(99999)
 	await process_frame
 	t.that(_main.is_game_over, "E-B2 the announced-only controlled end is reached")
 	field = _main.runtime.gravity_field

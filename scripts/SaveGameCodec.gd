@@ -435,6 +435,14 @@ static func collect_bullet_states(bullet_container) -> Array:
 				"spawn_serial": int(node.spawn_serial),
 				"turret_hit_check_timer": node.turret_hit_check_timer,
 			}
+			# F2-E fields are only written when they differ from a normal shot so
+			# historical save shapes stay byte-identical for ordinary bullets.
+			if float(node.lifetime) != GameConfig.BULLET_MAX_LIFETIME:
+				entry["lifetime"] = node.lifetime
+			if bool(node.is_flood):
+				entry["is_flood"] = true
+			if bool(node.gravity_immune):
+				entry["gravity_immune"] = true
 			if has_field:
 				entry["position_space"] = BULLET_BATTLEFIELD_SPACE
 			result.append(entry)
@@ -1198,6 +1206,15 @@ static func validate_central_collapse_block(clean: Dictionary) -> Dictionary:
 	return {"ok": true}
 
 
+static func validate_fire_system_block(clean: Dictionary) -> Dictionary:
+	if not clean.has("fire_system"):
+		return {"ok": true}
+	var check: Dictionary = FireSystem.validate_state(clean.get("fire_system"))
+	if not bool(check.get("ok", false)):
+		return {"ok": false, "error": str(check.get("error", "invalid"))}
+	return {"ok": true}
+
+
 static func validate_gravity_lens_block(clean: Dictionary) -> Dictionary:
 	if not clean.has("gravity_lens"):
 		return {"ok": true}
@@ -1393,6 +1410,10 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	if not bool(gravity_check.get("ok", false)):
 		clean["_invalid_reason"] = "存档引力透镜损坏：%s" % str(gravity_check.get("error", "unknown"))
 		return clean
+	var fire_system_check: Dictionary = validate_fire_system_block(clean)
+	if not bool(fire_system_check.get("ok", false)):
+		clean["_invalid_reason"] = "fire_system block invalid: %s" % str(fire_system_check.get("error", "unknown"))
+		return clean
 	var war_review_check: Dictionary = validate_war_review_block(clean)
 	if not bool(war_review_check.get("ok", false)):
 		clean["_invalid_reason"] = "存档战报损坏：%s" % str(war_review_check.get("error", "unknown"))
@@ -1538,6 +1559,11 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 			fixed["chamber_pending_count"] = clampi(int(fixed.get("chamber_pending_count", 1)), 1, GameConfig.get_max_pending_count())
 			fixed["chamber_locked_remaining"] = clampi(int(fixed.get("chamber_locked_remaining", 0)), 0, GameConfig.get_max_pending_count())
 			fixed["chamber_jammed_time_left"] = maxf(0.0, float(fixed.get("chamber_jammed_time_left", 0.0)))
+			fixed["chamber_submit_cd_left"] = clampf(
+				float(fixed.get("chamber_submit_cd_left", 0.0)),
+				0.0,
+				GameConfig.CHAMBER_SUBMIT_COOLDOWN_MAX
+			)
 			fixed["turret_burst_remaining"] = clampi(int(fixed.get("turret_burst_remaining", 0)), 0, GameConfig.get_max_pending_count())
 			fixed["turret_burst_total"] = clampi(int(fixed.get("turret_burst_total", 0)), 0, GameConfig.get_max_pending_count())
 			fixed["turret_burst_index"] = clampi(int(fixed.get("turret_burst_index", 0)), 0, GameConfig.get_max_pending_count())

@@ -1,0 +1,35 @@
+{
+  "seed": 1798343750367,
+  "seconds": 75,
+  "rule": "standard",
+  "play_mode": "spectate",
+  "name": "flood_ab_inventory_control",
+  "actions": [
+    {
+      "tick": 1799,
+      "type": "snapshot"
+    },
+    {
+      "tick": 1800,
+      "type": "add_inventory",
+      "faction": 0,
+      "amount": 1000
+    },
+    {
+      "tick": 1859,
+      "type": "snapshot"
+    },
+    {
+      "tick": 2160,
+      "type": "snapshot"
+    },
+    {
+      "tick": 2760,
+      "type": "snapshot"
+    },
+    {
+      "tick": 3660,
+      "type": "snapshot"
+    }
+  ]
+}

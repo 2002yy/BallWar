@@ -10,6 +10,7 @@ var _mode_buttons: Array = []   # Array[Array[Button]] indexed by faction
 var _ball_buttons: Array = []
 var _blast_buttons: Array = []
 var _build_buttons: Array = []
+var _flood_buttons: Array = []
 var _controller_buttons: Array = []
 var _observer_buttons: Array = []
 var _refresh_timer: float = 0.0
@@ -171,6 +172,13 @@ func _build() -> void:
 		row.add_child(build)
 		_build_buttons.append(build)
 
+		var flood := Button.new()
+		flood.text = "泄洪"
+		flood.custom_minimum_size = Vector2(62, 0)
+		flood.pressed.connect(_on_flood.bind(faction_id))
+		row.add_child(flood)
+		_flood_buttons.append(flood)
+
 		if _formal_mode:
 			var controller := Button.new()
 			controller.text = "AI"
@@ -232,6 +240,9 @@ func _refresh() -> void:
 			GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER, aux_status,
 		]
 		info.text += " · 待发 %d" % pending
+		# F2-A: the chamber no longer shows a firing countdown, so the queue that
+		# has left the chamber and is waiting in the turret needs its own number.
+		info.text += " · 库存 %d" % _main.get_faction_fire_inventory(faction_id)
 		if _formal_mode and faction_id < _observer_buttons.size():
 			var observed: bool = int(_main.runtime.observed_faction) == faction_id
 			var observer_button: Button = _observer_buttons[faction_id]
@@ -255,6 +266,27 @@ func _refresh() -> void:
 		var blast_ok: bool = blast_block.is_empty() and development.reserve_balance(faction_id) >= economy.lucky_blast_cost()
 		blast_button.disabled = human_blocked or not blast_ok
 		blast_button.text = "爆炸 %d" % economy.lucky_blast_cost()
+
+		# F2-E: Fire Flood button. It only reflects FireSystem state; the cast
+		# itself goes through Main so permissions and the review log stay in one place.
+		if faction_id < _flood_buttons.size():
+			var flood_button: Button = _flood_buttons[faction_id]
+			var fire_system = _main.runtime.fire_system
+			var flood_disabled: bool = human_blocked or blocked_switch or fire_system == null
+			var flood_active: bool = false
+			var flood_cd: float = 0.0
+			var flood_can: bool = false
+			if fire_system != null:
+				flood_active = bool(fire_system.flood_active[faction_id])
+				flood_cd = float(fire_system.flood_cooldown_left(faction_id))
+				flood_can = bool(fire_system.can_cast_flood(faction_id).get("ok", false))
+			flood_button.disabled = flood_disabled or not flood_can
+			if flood_active:
+				flood_button.text = "泄洪中"
+			elif flood_cd > 0.0:
+				flood_button.text = "泄洪%ds" % ceili(flood_cd)
+			else:
+				flood_button.text = "泄洪"
 
 		var build_button: Button = _build_buttons[faction_id]
 		var build_block: String = _main._construction_build_block(faction_id)
@@ -309,6 +341,11 @@ func _on_ball(faction_id: int) -> void:
 func _on_blast(faction_id: int) -> void:
 	if _main != null and is_instance_valid(_main):
 		_main._buy_lucky_blast(faction_id, int(FactionAIState.Controller.HUMAN))
+
+
+func _on_flood(faction_id: int) -> void:
+	if _main != null and is_instance_valid(_main):
+		_main._request_fire_flood(faction_id, int(FactionAIState.Controller.HUMAN))
 
 
 func _on_build(faction_id: int) -> void:
