@@ -302,6 +302,7 @@ func _test_midcast_save_restore(t: TestAssert) -> void:
 		await physics_frame
 	t.that(bool(fs.flood_active[0]), "F2 mid-cast fixture keeps the cast running")
 	var saved: Dictionary = {
+		"tick": int(_main.match_tick),
 		"inventory": int(fs.inventory[0]),
 		"shots_left": int(fs.flood_shots_left[0]),
 		"cast_total": int(fs.flood_cast_total[0]),
@@ -315,21 +316,40 @@ func _test_midcast_save_restore(t: TestAssert) -> void:
 	for i in range(5):
 		await physics_frame
 	_main._continue_saved_game()
+	# Capture the restored state at the first frame the fire system exists at the
+	# rollback tick (simulation is still frozen by the restore barrier), before
+	# later ticks can drain more shots. This keeps the check timing-independent.
+	var rfs_snapshot: Dictionary = {}
+	var capture_guard: int = 0
+	while capture_guard < 1200:
+		capture_guard += 1
+		if _main.runtime != null and _main.runtime.fire_system != null \
+			and int(_main.match_tick) <= saved.tick + 2:
+			var cand = _main.runtime.fire_system
+			rfs_snapshot = {
+				"inventory": int(cand.inventory[0]),
+				"shots_left": int(cand.flood_shots_left[0]),
+				"cast_total": int(cand.flood_cast_total[0]),
+				"wave_index": int(cand.flood_wave_index[0]),
+				"active": bool(cand.flood_active[0]),
+				"base": float(cand.flood_base_angle[0]),
+				"tick": int(_main.match_tick),
+			}
+			break
+		await process_frame
+	t.that(not rfs_snapshot.is_empty(), "F2 mid-cast restore reaches the fire system")
 	await _wait_restore()
 	var rfs = _main.runtime.fire_system
 	t.that(rfs != null, "F2 mid-cast restore recreates the fire system")
+	if not rfs_snapshot.is_empty():
+		t.eq(int(rfs_snapshot["tick"]), int(saved["tick"]), "F2 mid-cast restore rolls back to the saved tick")
+		t.that(bool(rfs_snapshot["active"]), "F2 mid-cast restore keeps the cast active")
+		t.eq(int(rfs_snapshot["inventory"]), int(saved["inventory"]), "F2 mid-cast restore keeps the inventory")
+		t.eq(int(rfs_snapshot["shots_left"]), int(saved["shots_left"]), "F2 mid-cast restore keeps reserved shots")
+		t.eq(int(rfs_snapshot["cast_total"]), int(saved["cast_total"]), "F2 mid-cast restore keeps the cast total")
+		t.eq(int(rfs_snapshot["wave_index"]), int(saved["wave_index"]), "F2 mid-cast restore keeps the wave index")
+		t.that(is_equal_approx(float(rfs_snapshot["base"]), float(saved["base"])), "F2 mid-cast restore keeps the fan centre")
 	if rfs != null:
-		t.that(bool(rfs.flood_active[0]), "F2 mid-cast restore keeps the cast active")
-		# A few simulation ticks may already have run after the restore barrier
-		# released (shots emitted/drawn), so allow a small drain; the rollback
-		# itself is verified by the saved payload and the near-equal inventory.
-		t.that(int(rfs.inventory[0]) <= saved.inventory and saved.inventory - int(rfs.inventory[0]) <= 12,
-			"F2 mid-cast restore keeps the inventory")
-		t.that(int(rfs.flood_shots_left[0]) <= saved.shots_left and saved.shots_left - int(rfs.flood_shots_left[0]) <= 12,
-			"F2 mid-cast restore keeps reserved shots")
-		t.eq(int(rfs.flood_cast_total[0]), saved.cast_total, "F2 mid-cast restore keeps the cast total")
-		t.eq(int(rfs.flood_wave_index[0]), saved.wave_index, "F2 mid-cast restore keeps the wave index")
-		t.that(is_equal_approx(float(rfs.flood_base_angle[0]), float(saved.base)), "F2 mid-cast restore keeps the fan centre")
 		t.eq(rfs.conservation_gap(0), 0, "F2 mid-cast restore rebuilds the conservation baseline")
 		var before_emit: int = int(rfs.inventory[0])
 		var guard: int = 0
