@@ -41,11 +41,11 @@ var flood_timer: Array[float] = [0.0, 0.0, 0.0, 0.0]
 var flood_cooldown: Array[float] = [0.0, 0.0, 0.0, 0.0]
 var flood_base_angle: Array[float] = [0.0, 0.0, 0.0, 0.0]
 var flood_turret_entity: Array[int] = [0, 0, 0, 0]
-# F2-C0 fire policy per faction: false = continuous fire (turrets draw from the
-# shared inventory every tick), true = stockpile (turrets hold fire; the shared
-# inventory keeps accumulating until the player/AI releases a flood or switches
-# back to continuous fire). Flood cast and reservations are unaffected.
-var stockpile: Array[bool] = [false, false, false, false]
+# F2-C0 fire reserve target per faction: 0 = continuous fire (only the running
+# flood reserve is withheld); >0 = stockpile, meaning regular turrets may only
+# draw inventory ABOVE this floor (and above any running flood reserve). The
+# floor is what the player keeps for emergencies; the flood may spend it.
+var reserve_target: Array[int] = [0, 0, 0, 0]
 
 # Read-only cumulative metrics (never read by simulation, never saved).
 var accepted_total: Array[int] = [0, 0, 0, 0]
@@ -100,7 +100,7 @@ func reset() -> void:
 		flood_cooldown[i] = 0.0
 		flood_base_angle[i] = 0.0
 		flood_turret_entity[i] = 0
-		stockpile[i] = false
+		reserve_target[i] = 0
 		accepted_total[i] = 0
 		drawn_total[i] = 0
 		flood_emitted_total[i] = 0
@@ -124,11 +124,22 @@ func reserved(faction_id: int) -> int:
 	return maxi(0, flood_shots_left[faction_id])
 
 
-# Shots free for turrets to draw right now (total minus a running cast's reserve).
-func available(faction_id: int) -> int:
+# Shots a flood cast may spend right now: total inventory minus a running
+# cast's reserve. The stockpile floor is NOT withheld from a flood ("泄洪可以调用积蓄库存").
+func castable(faction_id: int) -> int:
 	if faction_id < 0 or faction_id >= FACTION_COUNT:
 		return 0
 	return maxi(0, inventory[faction_id] - reserved(faction_id))
+
+
+# Shots regular turrets may draw right now. The withheld amount is the larger of
+# the stockpile target and a running flood reserve, so the two reservations are
+# never double-counted; continuous fire (target 0) withholds only the reserve.
+func available(faction_id: int) -> int:
+	if faction_id < 0 or faction_id >= FACTION_COUNT:
+		return 0
+	var withheld: int = maxi(reserved(faction_id), reserve_target[faction_id])
+	return maxi(0, inventory[faction_id] - withheld)
 
 
 # Adds up to `count` shots. Returns how many were actually accepted; the caller
@@ -144,26 +155,37 @@ func add(faction_id: int, count: int) -> int:
 
 
 func has_inventory(faction_id: int) -> bool:
-	return available(faction_id) > 0 and not is_stockpiling(faction_id)
+	return available(faction_id) > 0
 
 
 func is_stockpiling(faction_id: int) -> bool:
-	return faction_id >= 0 and faction_id < FACTION_COUNT and stockpile[faction_id]
+	return faction_id >= 0 and faction_id < FACTION_COUNT and reserve_target[faction_id] > 0
 
 
-func set_stockpile(faction_id: int, enabled: bool) -> bool:
+func get_reserve_target(faction_id: int) -> int:
+	if faction_id < 0 or faction_id >= FACTION_COUNT:
+		return 0
+	return reserve_target[faction_id]
+
+
+func set_reserve_target(faction_id: int, target: int) -> bool:
 	if faction_id < 0 or faction_id >= FACTION_COUNT:
 		return false
-	stockpile[faction_id] = enabled
+	if not GameConfig.FIRE_RESERVE_TARGET_OPTIONS.has(target):
+		return false
+	reserve_target[faction_id] = target
 	return true
 
 
-# One shot leaves the shared inventory for a regular turret shot. Reserved
-# flood shots are not drawable, and a stockpiling faction draws nothing.
+# Toggle helper: enabled = default stockpile target (512), disabled = 0.
+func set_stockpile(faction_id: int, enabled: bool) -> bool:
+	return set_reserve_target(faction_id, GameConfig.FIRE_RESERVE_TARGET_DEFAULT if enabled else 0)
+
+
+# One shot leaves the shared inventory for a regular turret shot. Only fire
+# above the stockpile target (and above the running flood reserve) is drawable.
 func draw(faction_id: int) -> bool:
 	if faction_id < 0 or faction_id >= FACTION_COUNT:
-		return false
-	if is_stockpiling(faction_id):
 		return false
 	if available(faction_id) <= 0:
 		return false
@@ -185,13 +207,13 @@ func can_cast_flood(faction_id: int) -> Dictionary:
 		return {"ok": false, "reason": "active"}
 	if flood_cooldown[faction_id] > 0.0:
 		return {"ok": false, "reason": "cooldown"}
-	if available(faction_id) <= 0:
+	if castable(faction_id) <= 0:
 		return {"ok": false, "reason": "empty"}
 	return {"ok": true, "reason": ""}
 
 
 func flood_plan_amount(faction_id: int) -> int:
-	var pool: int = available(faction_id)
+	var pool: int = castable(faction_id)
 	if pool <= 0:
 		return 0
 	var amount: int = pool * GameConfig.FIRE_FLOOD_RATIO_PERCENT / 100
@@ -404,9 +426,9 @@ func export_state() -> Dictionary:
 			"flood_cooldown": flood_cooldown[i],
 			"flood_base_angle": flood_base_angle[i],
 			"flood_turret_entity": flood_turret_entity[i],
-			"stockpile": stockpile[i],
+			"reserve_target": reserve_target[i],
 		})
-	return {"version": 2, "factions": factions}
+	return {"version": 3, "factions": factions}
 
 
 static func _int_like(value) -> bool:
@@ -435,8 +457,9 @@ static func validate_state(data) -> Dictionary:
 	if not _int_like(block.get("version")):
 		return {"ok": false, "error": "version"}
 	var version: int = int(block.get("version"))
-	# v1 predates the fire policy toggle; stockpile defaults to continuous.
-	if version < 1 or version > 2:
+	# v1 predates the fire policy; v2 stored a stockpile bool; v3 stores the
+	# reserve target in shots (0 = continuous fire).
+	if version < 1 or version > 3:
 		return {"ok": false, "error": "version"}
 	var factions = block.get("factions")
 	if not (factions is Array) or factions.size() != FACTION_COUNT:
@@ -454,8 +477,10 @@ static func validate_state(data) -> Dictionary:
 			"flood_wave_ordinal", "flood_cast_total", "flood_timer", "flood_cooldown",
 			"flood_base_angle", "flood_turret_entity",
 		]
-		if version >= 2:
+		if version == 2:
 			keys.append("stockpile")
+		elif version >= 3:
+			keys.append("reserve_target")
 		for key in keys:
 			if not row.has(key):
 				return {"ok": false, "error": "missing %s" % key}
@@ -463,6 +488,12 @@ static func validate_state(data) -> Dictionary:
 			return {"ok": false, "error": "flood_active type"}
 		if row.has("stockpile") and not (row.get("stockpile") is bool):
 			return {"ok": false, "error": "stockpile type"}
+		if row.has("reserve_target"):
+			if not _int_like(row.get("reserve_target")):
+				return {"ok": false, "error": "reserve_target type"}
+			var target: int = int(row.get("reserve_target"))
+			if target < 0 or target > GameConfig.get_faction_fire_inventory_cap() or not GameConfig.FIRE_RESERVE_TARGET_OPTIONS.has(target):
+				return {"ok": false, "error": "reserve_target range"}
 		for key in ["inventory", "flood_shots_left", "flood_waves_left", "flood_wave_shots_left",
 			"flood_wave_shots_total", "flood_wave_index", "flood_wave_ordinal",
 			"flood_cast_total", "flood_turret_entity"]:
@@ -543,7 +574,12 @@ func import_state(data) -> bool:
 		flood_cooldown[i] = float(row.get("flood_cooldown"))
 		flood_base_angle[i] = float(row.get("flood_base_angle"))
 		flood_turret_entity[i] = int(row.get("flood_turret_entity"))
-		stockpile[i] = bool(row.get("stockpile", false))
+		if row.has("reserve_target"):
+			reserve_target[i] = int(row.get("reserve_target"))
+		elif row.has("stockpile"):
+			reserve_target[i] = GameConfig.FIRE_RESERVE_TARGET_DEFAULT if bool(row.get("stockpile")) else 0
+		else:
+			reserve_target[i] = 0
 		epoch_base_accepted[i] = accepted_total[i]
 		epoch_base_drawn[i] = drawn_total[i]
 		epoch_base_flood[i] = flood_emitted_total[i]

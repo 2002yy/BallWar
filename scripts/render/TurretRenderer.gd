@@ -283,13 +283,23 @@ static func _draw_stockpile_ring(c: CanvasItem, s: Dictionary, r: float) -> void
 	if not bool(s.get("stockpile_enabled", false)):
 		return
 	var color: Color = s.get("color", Color.WHITE)
+	# Ratio is inventory / reserve target (not inventory / cap), so a finished
+	# 512 reserve reads as a full ring even when the cap is 2048.
 	var ratio: float = clampf(float(s.get("stockpile_ratio", 0.0)), 0.0, 1.0)
+	var ready: bool = bool(s.get("stockpile_ready", false))
+	var flash: float = clampf(float(s.get("stockpile_ready_flash", 0.0)), 0.0, 1.0)
 	var ring_radius: float = r * 1.36
 	c.draw_arc(Vector2.ZERO, ring_radius, 0.0, TAU, 40, Color(0.0, 0.0, 0.0, 0.45), 3.4, true)
 	c.draw_arc(Vector2.ZERO, ring_radius, 0.0, TAU, 40, Color(color, 0.18), 1.8, true)
 	if ratio > 0.001:
 		var start: float = -PI * 0.5
+		var fill: Color = color.lightened(0.25) if not ready else color.lightened(0.45)
 		c.draw_arc(Vector2.ZERO, ring_radius, start, start + TAU * ratio, 40, Color(0.0, 0.0, 0.0, 0.55), 3.4, true)
-		c.draw_arc(Vector2.ZERO, ring_radius, start, start + TAU * ratio, 40, Color(color.lightened(0.25), 0.95), 2.0, true)
+		c.draw_arc(Vector2.ZERO, ring_radius, start, start + TAU * ratio, 40, Color(fill, 0.95), 2.0 if not ready else 2.4, true)
 		var tip: Vector2 = Vector2.RIGHT.rotated(start + TAU * ratio) * ring_radius
-		c.draw_circle(tip, 2.2, Color(color.lightened(0.55), 0.98))
+		c.draw_circle(tip, 2.2 if not ready else 2.8, Color(color.lightened(0.55), 0.98))
+	if ready:
+		# One-shot gentle glow when the reserve target becomes ready.
+		if flash > 0.0:
+			c.draw_arc(Vector2.ZERO, ring_radius + 3.0, 0.0, TAU, 40, Color(color.lightened(0.6), 0.55 * flash), 3.0, true)
+		c.draw_arc(Vector2.ZERO, ring_radius, -PI * 0.5 - 0.12, -PI * 0.5 + 0.12, 8, Color(1.0, 1.0, 1.0, 0.85), 2.0, true)

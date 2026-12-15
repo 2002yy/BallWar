@@ -290,9 +290,9 @@ func _refresh() -> void:
 		# itself goes through Main so permissions and the review log stay in one place.
 		if faction_id < _policy_buttons.size():
 			var policy_button: Button = _policy_buttons[faction_id]
-			var stockpiling: bool = _main.is_faction_stockpiling(faction_id)
+			var reserve_target: int = _main.get_faction_reserve_target(faction_id)
 			policy_button.disabled = human_blocked or blocked_switch
-			policy_button.text = "%s:%s" % [GameConfig.faction_nickname(faction_id), "积蓄" if stockpiling else "持续"]
+			policy_button.text = "%s:%s" % [GameConfig.faction_nickname(faction_id), ("蓄%d" % reserve_target) if reserve_target > 0 else "持续"]
 
 		if faction_id < _flood_buttons.size():
 			var flood_button: Button = _flood_buttons[faction_id]

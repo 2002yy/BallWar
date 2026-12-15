@@ -15,7 +15,7 @@
       "tick": 1200,
       "type": "add_inventory",
       "faction": 0,
-      "amount": 300
+      "amount": 800
     },
     {
       "tick": 1500,

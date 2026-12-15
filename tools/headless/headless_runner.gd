@@ -298,11 +298,15 @@ func _run_action(action: Dictionary) -> Dictionary:
 		"set_stockpile":
 			if fs == null:
 				return {"tick": tick, "type": kind, "ok": false, "error": "no fire system"}
-			var enabled: bool = bool(action.get("enabled", true))
 			var policy_actor: int = int(_main.runtime.ai_state.controller_kind[faction])
-			var policy_ok: bool = _main.set_fire_policy(faction, policy_actor, enabled)
-			result["ok"] = policy_ok
-			result["enabled"] = enabled
+			if action.has("target"):
+				result["target"] = int(action.get("target", 0))
+				result["ok"] = _main.set_fire_reserve_target(faction, policy_actor, int(action.get("target", 0)))
+			else:
+				var enabled: bool = bool(action.get("enabled", true))
+				result["ok"] = _main.set_fire_policy(faction, policy_actor, enabled)
+				result["enabled"] = enabled
+			result["reserve_target"] = _main.get_faction_reserve_target(faction)
 		"kill_faction":
 			var killed: int = 0
 			for entity_id in _main.runtime.turret_roster.live_ids(faction):

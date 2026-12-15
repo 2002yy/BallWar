@@ -52,6 +52,11 @@ const FIRE_FLOOD_AI_TRIGGER_RATIO: float = 0.5
 # Candidate toggle: whether flood shots may damage turrets at all. Kept on for
 # the first prototype; the range limit is the defence-shaped constraint.
 const FIRE_FLOOD_TURRET_DAMAGE: bool = true
+# F2-C0 reserve target: stockpile keeps at least this much inventory; turrets
+# fire only on inventory above the target (and above any running flood reserve).
+# 0 = continuous fire. Candidates are experiment values, not frozen.
+const FIRE_RESERVE_TARGET_DEFAULT: int = 512
+const FIRE_RESERVE_TARGET_OPTIONS: Array[int] = [0, 256, 512, 1024]
 
 const GAME_MODE_BASIC: String = "基础模式"
 const GAME_MODE_OCCUPATION: String = "占领模式"
