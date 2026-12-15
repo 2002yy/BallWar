@@ -1688,6 +1688,19 @@ func get_faction_reserve_target(faction_id: int) -> int:
 	return runtime.fire_system.get_reserve_target(faction_id) if runtime.fire_system != null else 0
 
 
+# F3 fire aggregation experiment setting: match-wide fixed weight 1/2/4. The
+# inventory, turret rates and flood budget stay logical fire; only the number of
+# physical shells changes. Never derived from FPS.
+func set_fire_aggregation_weight(weight: int) -> bool:
+	if runtime.fire_system == null or is_game_over or _restore_barrier_active or is_simulation_frozen():
+		return false
+	return runtime.fire_system.set_aggregation_weight(weight)
+
+
+func get_fire_aggregation_weight() -> int:
+	return runtime.fire_system.get_aggregation_weight() if runtime.fire_system != null else 1
+
+
 # F2-C1 turret upgrade: per-entity, paid in construction materials, same actor
 # rule for player and AI. Only the regular fire interval changes (Turret reads
 # upgrade_level in _next_burst_interval); chamber production, the flood budget

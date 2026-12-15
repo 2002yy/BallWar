@@ -273,6 +273,36 @@ static func validate_bullet_serials_for_version(payload: Dictionary) -> Dictiona
 	return {"ok": true}
 
 
+# F3 bullet fire fields. Historical ordinary bullets omit both and default to
+# fire_weight=1 / remaining_fire=1. When either field is present both must be
+# explicit valid integers: weight in the fixed aggregation set, remaining within
+# 1..weight. Strict: no silent clamping/repair of corrupted values.
+static func validate_bullet_fire_fields(payload: Dictionary) -> Dictionary:
+	var bullets = payload.get("bullets", null)
+	if not (bullets is Array):
+		return {"ok": true}
+	for entry in bullets:
+		if not (entry is Dictionary):
+			continue
+		var has_weight: bool = (entry as Dictionary).has("fire_weight")
+		var has_remaining: bool = (entry as Dictionary).has("remaining_fire")
+		if not has_weight and not has_remaining:
+			continue
+		if not has_weight or not has_remaining:
+			return {"ok": false, "error": "bullet fire fields must appear together"}
+		var raw_weight = entry.get("fire_weight")
+		var raw_remaining = entry.get("remaining_fire")
+		if not (raw_weight is int) or not (raw_remaining is int):
+			return {"ok": false, "error": "bullet fire fields must be integers"}
+		var weight: int = int(raw_weight)
+		var remaining: int = int(raw_remaining)
+		if not GameConfig.FIRE_AGGREGATION_WEIGHTS.has(weight):
+			return {"ok": false, "error": "bullet fire_weight out of range"}
+		if remaining < 1 or remaining > weight:
+			return {"ok": false, "error": "bullet remaining_fire out of range"}
+	return {"ok": true}
+
+
 static func _validate_next_spawn_serial(payload: Dictionary, min_required: int) -> Dictionary:
 	# 先查类型再转 int：字符串 "6001" 或字典不能被 int() 静默接受。
 	var raw = payload.get("next_spawn_serial", null)
@@ -443,6 +473,11 @@ static func collect_bullet_states(bullet_container) -> Array:
 				entry["is_flood"] = true
 			if bool(node.gravity_immune):
 				entry["gravity_immune"] = true
+			# F3: only write weight/residual fields when they differ from an
+			# ordinary 1-point shot, so W=1 save shapes stay byte-identical.
+			if int(node.fire_weight) != 1 or int(node.remaining_fire) != 1:
+				entry["fire_weight"] = int(node.fire_weight)
+				entry["remaining_fire"] = maxi(1, int(node.remaining_fire))
 			if has_field:
 				entry["position_space"] = BULLET_BATTLEFIELD_SPACE
 			result.append(entry)
@@ -1388,6 +1423,10 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 		if not bool(event_check.get("ok", false)):
 			clean["_invalid_reason"] = "存档事件状态损坏：%s" % str(event_check.get("error", "unknown"))
 			return clean
+	var fire_field_check: Dictionary = validate_bullet_fire_fields(clean)
+	if not bool(fire_field_check.get("ok", false)):
+		clean["_invalid_reason"] = "存档炮弹火力权重损坏：%s" % str(fire_field_check.get("error", "unknown"))
+		return clean
 
 	if not (str(clean.get("quality_name", GameConfig.QUALITY_MEDIUM)) in GameConfig.get_quality_names()):
 		clean["quality_name"] = GameConfig.QUALITY_MEDIUM

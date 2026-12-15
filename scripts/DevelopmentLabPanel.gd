@@ -14,6 +14,7 @@ var _flood_buttons: Array = []
 var _policy_buttons: Array = []
 var _upgrade_primary_buttons: Array = []
 var _upgrade_aux_buttons: Array = []
+var _aggregation_buttons: Array = []
 var _controller_buttons: Array = []
 var _observer_buttons: Array = []
 var _refresh_timer: float = 0.0
@@ -167,6 +168,25 @@ func _build() -> void:
 			upgrade_row.add_child(aux_btn)
 			_upgrade_aux_buttons.append(aux_btn)
 		box.add_child(upgrade_row)
+
+	# F3 aggregation experiment row: fixed match-wide weight 1 / 2 / 4 (logical
+	# fire stays the same; only physical shells per second changes).
+	if _main.runtime != null and _main.runtime.fire_system != null:
+		var agg_row := HBoxContainer.new()
+		agg_row.add_theme_constant_override("separation", 4)
+		var agg_label := Label.new()
+		agg_label.text = "聚合"
+		agg_label.custom_minimum_size = Vector2(36, 0)
+		agg_row.add_child(agg_label)
+		for weight in GameConfig.FIRE_AGGREGATION_WEIGHTS:
+			var agg_button := Button.new()
+			agg_button.text = "×%d" % weight
+			agg_button.custom_minimum_size = Vector2(64, 0)
+			agg_button.tooltip_text = "火力聚合档位（实验）：每枚炮弹携带 %d 点逻辑火力" % weight
+			agg_button.pressed.connect(_on_aggregation.bind(int(weight)))
+			agg_row.add_child(agg_button)
+			_aggregation_buttons.append(agg_button)
+		box.add_child(agg_row)
 
 	for faction_id in range(4):
 		var row := HBoxContainer.new()
@@ -386,6 +406,15 @@ func _refresh() -> void:
 			toggle.disabled = play_mode != FormalMatchConfigScript.PLAY_LAB or _main.is_game_over
 			toggle.text = "人类" if controller == int(FactionAIState.Controller.HUMAN) else "AI"
 
+	# F3 aggregation buttons: highlight the active fixed weight.
+	if not _aggregation_buttons.is_empty() and _main.runtime != null and _main.runtime.fire_system != null:
+		var active_weight: int = _main.get_fire_aggregation_weight()
+		for index in range(_aggregation_buttons.size()):
+			var agg_button: Button = _aggregation_buttons[index]
+			var button_weight: int = int(GameConfig.FIRE_AGGREGATION_WEIGHTS[index])
+			agg_button.disabled = blocked_switch or button_weight == active_weight
+			agg_button.text = ("×%d ✓" % button_weight) if button_weight == active_weight else ("×%d" % button_weight)
+
 	if _formal_mode and _formal_status_label != null:
 		if _human_faction >= 0 and _main.runtime.turret_roster != null \
 			and _main.runtime.turret_roster.live_ids(_human_faction).is_empty():
@@ -431,6 +460,11 @@ func _on_policy(faction_id: int) -> void:
 	if _main != null and is_instance_valid(_main):
 		var next: bool = not _main.is_faction_stockpiling(faction_id)
 		_main.set_fire_policy(faction_id, int(FactionAIState.Controller.HUMAN), next)
+
+
+func _on_aggregation(weight: int) -> void:
+	if _main != null and is_instance_valid(_main):
+		_main.set_fire_aggregation_weight(weight)
 
 
 func _on_upgrade(faction_id: int, auxiliary: bool) -> void:

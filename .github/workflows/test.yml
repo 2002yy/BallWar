@@ -67,6 +67,7 @@ jobs:
               SmokeTestRunner.gd
               FireSystemTestRunner.gd
               TurretUpgradeTestRunner.gd
+              FireAggregationTestRunner.gd
               ChamberV033TestRunner.gd
               MatchRandomTestRunner.gd
               FireLedgerTestRunner.gd

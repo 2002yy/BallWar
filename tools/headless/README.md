@@ -34,7 +34,15 @@ Output is one `[HeadlessRunner] {json}` line: per-faction produced / regular
 fired / flood fired / flood casts / inventory peak / inventory-positive time /
 conservation gap (current epoch), territory, active-bullet peak and average,
 tick time average/max, action log, invariant checks and failures, and
-`state_digest_light`.
+`state_digest_light`. F3 adds `aggregation_weight` (top-level) and per-faction
+`regular_emitted` (logical fire in regular shells), `regular_entities`,
+`flood_entities` and `emit_accum` (logical fire held for shell assembly).
+
+FireSystem save schema v4 records `aggregation_weight` and per-faction
+`emit_accum`; v1–v3 saves still restore with weight 1 and zero accumulator.
+Bullets save `fire_weight` / `remaining_fire` only when they differ from an
+ordinary 1-point shell, so W=1 save shapes stay unchanged and historical
+bullets default to 1/1.
 
 **Scenario errors are explicit failures**: a missing/unreadable/invalid
 scenario file, an unknown action type, or any planned action that the match
@@ -77,6 +85,7 @@ All keys optional; `actions` run once when `match_tick` reaches `tick`.
 | `flood` | calls the normal `Main._request_fire_flood` entry with the faction's controller |
 | `cancel_flood` | cancels a running cast (reserve released, inventory unchanged) |
 | `set_stockpile` | fire reserve target: `{"faction": 0, "enabled": true}` sets the default 512 reserve target, `false` returns to continuous fire; `{"faction": 0, "target": 256}` selects an allowed target (0/256/512/1024). Turrets fire only above the target; flood may spend it |
+| `set_aggregation` | F3 fixed aggregation gear: `{"weight": 2}` (allowed 1/2/4); calls the normal `Main.set_fire_aggregation_weight`, match-wide, never FPS-driven. Scenario top-level `"aggregation": 4` applies it right after match start |
 | `add_materials` | test-only funding of the construction-materials account (up to its cap) via the normal claim path: `{"faction": 0, "amount": 300}` |
 | `upgrade_turret` | upgrade one concrete turret: `{"faction": 0, "target": "primary"}` or `"aux"`; uses the normal Main.upgrade_turret transaction and reports cost/level |
 | `kill_faction` | destroys every live turret of a faction (controlled end) |
@@ -89,17 +98,20 @@ per tick; keep it off for long fast-forward runs (use incremental counters
 there). Checked per tick:
 
 - fire conservation on **logical fire**: `accepted - drawn - flood_emitted - inventory == 0`
-  (stays valid when F3 aggregation makes one bullet carry several fire points;
-  do not check bullet object counts)
+  (stays valid with F3 aggregation: drawn counts logical fire leaving inventory
+  into shells or the emission accumulator; do not check bullet object counts)
 - `0 <= inventory <= cap`, `reserved <= inventory`, reserve never grows past the
   cast total, inactive cast keeps no reserve
-- active bullets `<=` cap and peak `<=` cap
+- `0 <= emit_accum <= max weight`, and W=1 never keeps an accumulator
+- every active bullet carries a valid `fire_weight` (1/2/4) and
+  `1 <= remaining_fire <= fire_weight`
+- active bullets `<=` cap and peak `<=` cap (entity count is the protection)
 - territory total `<=` grid area, no negative counts
 - running war has at least two live factions; every live faction has a valid
   representative turret
 
 Not yet checked (planned with the corresponding mechanics): alliance legality
-(D1), local gravity fields (D2), aggregated bullet residual fire (F3).
+(D1), local gravity fields (D2).
 
 ## Seed matrix
 

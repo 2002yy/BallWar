@@ -1,0 +1,29 @@
+{
+  "name": "aggregation_save_w4",
+  "seed": 1798343750367,
+  "seconds": 20,
+  "play_mode": "command",
+  "human_faction": 0,
+  "aggregation": 4,
+  "invariants": true,
+  "actions": [
+    {
+      "tick": 300,
+      "type": "add_inventory",
+      "faction": 0,
+      "amount": 900
+    },
+    {
+      "tick": 900,
+      "type": "save"
+    },
+    {
+      "tick": 960,
+      "type": "load"
+    },
+    {
+      "tick": 1100,
+      "type": "snapshot"
+    }
+  ]
+}

@@ -131,12 +131,27 @@ func _physics_process(_delta: float) -> void:
 		_tick_inventory_fire(delta)
 
 
-# F2-A2: the faction's shared inventory is drawn one shot at a time. Legacy
-# per-turret queues (burst_remaining) drain first, so restored saves and the
-# multi-turret lab keep their meaning.
+# F2-A2/F3: the faction's shared inventory is drawn one logical fire point at a
+# time. Legacy per-turret queues (burst_remaining) drain first, so restored saves
+# and the multi-turret lab keep their meaning. W=1 keeps the original single-shot
+# path byte-for-byte; W>1 accumulates logical fire per faction in FireSystem and
+# spawns one physical shell per W points (tail remainder flushes when no drawable
+# fire is left, so no fire is lost or stuck).
 func _tick_inventory_fire(delta: float) -> void:
 	var fs = _fire_system()
-	if fs == null or not fs.has_inventory(faction_id):
+	if fs == null:
+		if burst_timer < 0.0:
+			burst_timer = 0.0
+		return
+	var weight: int = int(fs.aggregation_weight)
+	if weight <= 1:
+		_tick_inventory_fire_single(delta, fs)
+		return
+	_tick_inventory_fire_aggregated(delta, fs, weight)
+
+
+func _tick_inventory_fire_single(delta: float, fs) -> void:
+	if not fs.has_inventory(faction_id):
 		if burst_timer < 0.0:
 			burst_timer = 0.0
 		return
@@ -147,15 +162,77 @@ func _tick_inventory_fire(delta: float) -> void:
 		if not fs.draw(faction_id):
 			burst_timer = 0.0
 			break
-		if not _spawn_bullet():
+		if not _spawn_bullet(1):
 			# Pool full: give the shot back, nothing was fired.
 			fs.add(faction_id, 1)
 			burst_timer = 0.0
 			break
+		fs.note_regular_entity(faction_id, 1)
 		muzzle_flash = 1.0
 		burst_index += 1
 		shots_this_step += 1
 		burst_timer += _next_burst_interval()
+	if burst_timer < 0.0:
+		burst_timer = 0.0
+
+
+func _tick_inventory_fire_aggregated(delta: float, fs, weight: int) -> void:
+	var fid: int = faction_id
+	var held: int = int(fs.emit_accum[fid])
+	if not fs.has_inventory(fid) and held <= 0:
+		if burst_timer < 0.0:
+			burst_timer = 0.0
+		return
+	burst_timer -= delta
+	var shots_this_step: int = 0
+	var step_budget: int = _max_shots_this_step()
+	while burst_timer <= 0.0 and shots_this_step < step_budget:
+		var accum: int = int(fs.emit_accum[fid])
+		if accum >= weight:
+			# Pending full shell (e.g. pool was full last tick). Keeping the
+			# accumulated fire here loses nothing and never re-draws inventory.
+			if not _spawn_bullet(weight):
+				burst_timer = 0.0
+				break
+			fs.emit_accum[fid] = accum - weight
+			fs.note_regular_entity(fid, weight)
+			muzzle_flash = 1.0
+			burst_index += 1
+			shots_this_step += 1
+			burst_timer += _next_burst_interval()
+			continue
+		if fs.has_inventory(fid):
+			if not fs.draw(fid):
+				burst_timer = 0.0
+				break
+			accum += 1
+			fs.emit_accum[fid] = accum
+			if accum >= weight:
+				if not _spawn_bullet(weight):
+					# Hold the accumulated fire until the pool has room.
+					burst_timer = 0.0
+					break
+				fs.emit_accum[fid] = accum - weight
+				fs.note_regular_entity(fid, weight)
+				muzzle_flash = 1.0
+				burst_index += 1
+				shots_this_step += 1
+			burst_timer += _next_burst_interval()
+			continue
+		# No drawable fire but a partial budget remains: explicit tail rule.
+		if accum <= 0:
+			burst_timer = 0.0
+			break
+		if not _spawn_bullet(accum):
+			burst_timer = 0.0
+			break
+		fs.emit_accum[fid] = 0
+		fs.note_regular_entity(fid, accum)
+		muzzle_flash = 1.0
+		burst_index += 1
+		shots_this_step += 1
+		burst_timer = 0.0
+		break
 	if burst_timer < 0.0:
 		burst_timer = 0.0
 
@@ -447,7 +524,7 @@ func _set_burst_locked(locked: bool) -> void:
 	burst_locked = locked
 	burst_lock_changed.emit(faction_id, locked)
 
-func _spawn_bullet() -> bool:
+func _spawn_bullet(fire_weight: int = 1) -> bool:
 	if bullet_container == null:
 		return false
 
@@ -459,12 +536,18 @@ func _spawn_bullet() -> bool:
 	var spawn_position: Vector2 = global_position + shot_direction * muzzle_distance
 
 	if _bullet_container_can_spawn:
-		var spawned = bullet_container.spawn_bullet(faction_id, spawn_position, shot_direction, battlefield, all_turrets)
+		var spawned = bullet_container.spawn_bullet(
+			faction_id, spawn_position, shot_direction, battlefield, all_turrets, fire_weight
+		)
 		if spawned == null:
 			return false
 	else:
 		var bullet = Bullet.new()
 		bullet.setup(faction_id, spawn_position, shot_direction, battlefield, all_turrets, projectile_random)
+		bullet.fire_weight = fire_weight
+		bullet.remaining_fire = fire_weight
+		if fire_weight > 1:
+			bullet.trail_max_points = maxi(0, int(bullet.trail_max_points) + (fire_weight - 1))
 		bullet_container.add_child(bullet)
 	shots_fired_total += 1
 	return true

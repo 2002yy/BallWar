@@ -65,6 +65,13 @@ const FIRE_RESERVE_TARGET_OPTIONS: Array[int] = [0, 256, 512, 1024]
 const TURRET_UPGRADE_MAX_LEVEL: int = 2
 const TURRET_UPGRADE_COSTS: Array[int] = [0, 30, 60]
 const TURRET_UPGRADE_INTERVAL_FACTORS: Array[float] = [1.0, 0.6666667, 0.5]
+# F3 fire aggregation: one physical shell carries W logical fire points, where W
+# is a fixed per-match experiment setting (1/2/4). The tier is never driven by
+# FPS. Turret upgrade raises logical fire/s; aggregation only reduces the number
+# of physical entities for the same logical fire throughput.
+const FIRE_AGGREGATION_WEIGHTS: Array[int] = [1, 2, 4]
+const FIRE_AGGREGATION_WEIGHT_DEFAULT: int = 1
+const FIRE_AGGREGATION_WEIGHT_MAX: int = 4
 
 
 static func get_turret_upgrade_cost(current_level: int) -> int:
