@@ -11,6 +11,8 @@ const TestAssert = preload("res://scripts/tests/TestAssert.gd")
 const MainScene = preload("res://scripts/Main.gd")
 const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 const FireSystemScript = preload("res://scripts/FireSystem.gd")
+const SaveFlowController = preload("res://scripts/SaveFlowController.gd")
+const SaveGameCodec = preload("res://scripts/SaveGameCodec.gd")
 
 const GRID: int = 40
 const SEED: int = 20002
@@ -30,6 +32,9 @@ func _run() -> void:
 	await _test_integration(t)
 	await _test_pool_ceiling(t)
 	_test_restore_roundtrip(t)
+	_test_validation(t)
+	await _test_midcast_save_restore(t)
+	await _test_historical_formal_legacy(t)
 	await _dispose_async(_main)
 	_main = null
 	for frame in range(3):
@@ -72,6 +77,7 @@ func _start() -> bool:
 	_main.match_seed = SEED
 	get_root().add_child(_main)
 	await process_frame
+	SaveFlowController._remove_if_exists(_main._get_save_path(5))
 	var ok: bool = _main.start_formal_match(_config())
 	await process_frame
 	return ok
@@ -186,8 +192,24 @@ func _test_integration(t: TestAssert) -> void:
 	var cast_amount: int = int(result.get("amount", 0))
 	t.that(cast_amount > 0, "F2 flood reports the reserved amount")
 	t.eq(int(fs.inventory[0]), inventory_before, "F2 cast keeps the inventory until shots are emitted")
+	var review_records: Array = _main.runtime.war_review.records if _main.runtime.war_review != null else []
+	var has_reserve_record: bool = false
+	for rec in review_records:
+		if str(rec.get("kind", "")) == "fire_flood" and str(rec.get("payload", {}).get("phase", "")) == "reserve":
+			has_reserve_record = true
+	t.that(has_reserve_record, "F2 war review records the flood reserve phase")
 	var active_before: int = int(_main.runtime.bullet_pool.get_active_count())
-	for i in range(8):
+	var base_angle: float = float(fs.flood_base_angle[0])
+	fs.tick(0.6, _main)
+	t.eq(int(fs.flood_wave_index[0]), 0, "F2 first wave uses wave index 0")
+	var first_wave_angles: Array = []
+	for bullet in _main.runtime.bullet_pool.get_active_bullets():
+		if bullet != null and is_instance_valid(bullet) and bool(bullet.is_flood):
+			first_wave_angles.append(wrapf(bullet.direction.angle() - base_angle, -PI, PI))
+	t.that(not first_wave_angles.is_empty(), "F2 first wave emits bullets")
+	if not first_wave_angles.is_empty():
+		t.that(float(first_wave_angles[0]) < -0.5, "F2 wave 0 starts on the negative half of the fan")
+	for i in range(7):
 		fs.tick(0.6, _main)
 	var emitted: int = int(fs.flood_emitted_total[0])
 	t.that(emitted > 0, "F2 flood emits shots")
@@ -202,6 +224,11 @@ func _test_integration(t: TestAssert) -> void:
 		t.eq(int(fs.inventory[0]) + emitted, inventory_before, "F2 mid-cast cancel conserves fire")
 		t.eq(unspent, cast_amount - emitted, "F2 mid-cast cancel reports exactly the unspent shots")
 		t.eq(fs.reserved(0), 0, "F2 mid-cast cancel releases the reserve")
+		var has_cancel_record: bool = false
+		for rec in review_records:
+			if str(rec.get("kind", "")) == "fire_flood" and str(rec.get("payload", {}).get("phase", "")) == "cancel":
+				has_cancel_record = true
+		t.that(has_cancel_record, "F2 war review records the flood cancel phase")
 	var flooded: int = 0
 	var immune: int = 0
 	for bullet in _main.runtime.bullet_pool.get_active_bullets():
@@ -211,6 +238,151 @@ func _test_integration(t: TestAssert) -> void:
 				immune += 1
 	t.that(flooded > 0, "F2 flood bullets carry the flood marker")
 	t.eq(immune, flooded, "F2 flood bullets are gravity immune")
+
+
+func _test_validation(t: TestAssert) -> void:
+	var fs = FireSystemScript.new()
+	fs.add(0, 500)
+	fs.cast_flood(0, 0.25, 3)
+	var valid: Dictionary = fs.export_state()
+	t.that(bool(FireSystemScript.validate_state(valid).get("ok", false)), "F2 exported state validates")
+	t.that(not bool(FireSystemScript.validate_state("nope").get("ok", true)), "F2 validation rejects non-dictionary")
+	var bad_version: Dictionary = valid.duplicate(true)
+	bad_version["version"] = 2
+	t.that(not bool(FireSystemScript.validate_state(bad_version).get("ok", true)), "F2 validation rejects wrong version")
+	var bad_rows: Dictionary = valid.duplicate(true)
+	bad_rows["factions"].pop_back()
+	t.that(not bool(FireSystemScript.validate_state(bad_rows).get("ok", true)), "F2 validation rejects missing factions")
+	var bad_inv: Dictionary = valid.duplicate(true)
+	bad_inv["factions"][0]["inventory"] = GameConfig.get_faction_fire_inventory_cap() + 1
+	t.that(not bool(FireSystemScript.validate_state(bad_inv).get("ok", true)), "F2 validation rejects inventory over cap")
+	var bad_type: Dictionary = valid.duplicate(true)
+	bad_type["factions"][0]["flood_active"] = 1
+	t.that(not bool(FireSystemScript.validate_state(bad_type).get("ok", true)), "F2 validation rejects non-bool active flag")
+	var bad_missing: Dictionary = valid.duplicate(true)
+	bad_missing["factions"][1].erase("flood_base_angle")
+	t.that(not bool(FireSystemScript.validate_state(bad_missing).get("ok", true)), "F2 validation rejects missing field")
+	var bad_reserve: Dictionary = valid.duplicate(true)
+	bad_reserve["factions"][0]["flood_shots_left"] = int(bad_reserve["factions"][0]["inventory"]) + 1
+	t.that(not bool(FireSystemScript.validate_state(bad_reserve).get("ok", true)), "F2 validation rejects reserve above inventory")
+	var bad_inactive: Dictionary = valid.duplicate(true)
+	bad_inactive["factions"][0]["flood_active"] = false
+	t.that(not bool(FireSystemScript.validate_state(bad_inactive).get("ok", true)), "F2 validation rejects inactive cast keeping a reserve")
+	var bad_angle: Dictionary = valid.duplicate(true)
+	bad_angle["factions"][0]["flood_base_angle"] = NAN
+	t.that(not bool(FireSystemScript.validate_state(bad_angle).get("ok", true)), "F2 validation rejects non-finite angle")
+	var bad_neg: Dictionary = valid.duplicate(true)
+	bad_neg["factions"][2]["flood_timer"] = -1.0
+	t.that(not bool(FireSystemScript.validate_state(bad_neg).get("ok", true)), "F2 validation rejects negative timer")
+	var importer = FireSystemScript.new()
+	t.that(not importer.import_state(bad_inv), "F2 import refuses an invalid block")
+	t.eq(int(importer.inventory[0]), 0, "F2 refused import leaves the inventory untouched")
+
+
+func _wait_restore() -> void:
+	var guard: int = 0
+	while guard < 1200:
+		guard += 1
+		if _main.runtime != null and _main.runtime.battlefield != null \
+			and not _main.is_simulation_frozen() and _main.bullet_restore_queue.pending_count() == 0:
+			break
+		await process_frame
+
+
+func _test_midcast_save_restore(t: TestAssert) -> void:
+	var ok: bool = await _start()
+	t.that(ok, "F2 mid-cast restore fixture starts")
+	if not ok:
+		return
+	var fs = _main.runtime.fire_system
+	fs.add(0, 500)
+	var cast: Dictionary = _main._request_fire_flood(0, int(FactionAIState.Controller.AI))
+	t.that(bool(cast.get("ok", false)), "F2 mid-cast fixture cast succeeds")
+	for i in range(3):
+		await physics_frame
+	t.that(bool(fs.flood_active[0]), "F2 mid-cast fixture keeps the cast running")
+	var saved: Dictionary = {
+		"inventory": int(fs.inventory[0]),
+		"shots_left": int(fs.flood_shots_left[0]),
+		"cast_total": int(fs.flood_cast_total[0]),
+		"wave_index": int(fs.flood_wave_index[0]),
+		"wave_shots_left": int(fs.flood_wave_shots_left[0]),
+		"base": float(fs.flood_base_angle[0]),
+	}
+	var save_result: Dictionary = _main._save_game_progress()
+	t.that(bool(save_result.get("ok", false)), "F2 mid-cast save succeeds")
+	# Advance the live match so the restore has to roll state back.
+	for i in range(5):
+		await physics_frame
+	_main._continue_saved_game()
+	await _wait_restore()
+	var rfs = _main.runtime.fire_system
+	t.that(rfs != null, "F2 mid-cast restore recreates the fire system")
+	if rfs != null:
+		t.that(bool(rfs.flood_active[0]), "F2 mid-cast restore keeps the cast active")
+		# A few simulation ticks may already have run after the restore barrier
+		# released (shots emitted/drawn), so allow a small drain; the rollback
+		# itself is verified by the saved payload and the near-equal inventory.
+		t.that(int(rfs.inventory[0]) <= saved.inventory and saved.inventory - int(rfs.inventory[0]) <= 12,
+			"F2 mid-cast restore keeps the inventory")
+		t.that(int(rfs.flood_shots_left[0]) <= saved.shots_left and saved.shots_left - int(rfs.flood_shots_left[0]) <= 12,
+			"F2 mid-cast restore keeps reserved shots")
+		t.eq(int(rfs.flood_cast_total[0]), saved.cast_total, "F2 mid-cast restore keeps the cast total")
+		t.eq(int(rfs.flood_wave_index[0]), saved.wave_index, "F2 mid-cast restore keeps the wave index")
+		t.that(is_equal_approx(float(rfs.flood_base_angle[0]), float(saved.base)), "F2 mid-cast restore keeps the fan centre")
+		t.eq(rfs.conservation_gap(0), 0, "F2 mid-cast restore rebuilds the conservation baseline")
+		var before_emit: int = int(rfs.inventory[0])
+		var guard: int = 0
+		while int(rfs.inventory[0]) >= before_emit and guard < 180:
+			guard += 1
+			await physics_frame
+		t.that(int(rfs.inventory[0]) < before_emit, "F2 restored cast keeps emitting")
+		t.eq(rfs.conservation_gap(0), 0, "F2 conservation holds after restored emission")
+	SaveFlowController._remove_if_exists(_main._get_save_path(5))
+
+
+func _test_historical_formal_legacy(t: TestAssert) -> void:
+	var ok: bool = await _start()
+	t.that(ok, "F2 legacy-save fixture starts")
+	if not ok:
+		return
+	var save_path: String = _main._get_save_path(5)
+	var save_result: Dictionary = _main._save_game_progress()
+	t.that(bool(save_result.get("ok", false)), "F2 legacy-save fixture save succeeds")
+	var read_result: Dictionary = SaveFlowController._read_save_dictionary(save_path)
+	var payload: Dictionary = (read_result.get("data", {}) as Dictionary).duplicate(true)
+	t.that(payload.has("fire_system"), "F2 new formal save carries the fire_system block")
+	payload.erase("fire_system")
+	payload.erase(SaveGameCodec.PAYLOAD_HASH_KEY)
+	var marked: bool = false
+	for row in payload.get("factions", []):
+		if row is Dictionary and int(row.get("faction_id", -1)) == 0:
+			row["chamber_pending_count"] = 1
+			row["chamber_is_locked"] = true
+			row["chamber_locked_remaining"] = 120
+			row["chamber_state_locked_remaining"] = 120
+			row["turret_burst_remaining"] = 120
+			row["turret_burst_total"] = 120
+			row["turret_burst_timer"] = 0.0
+			row["turret_burst_index"] = 0
+			row["turret_burst_last_reported_remaining"] = 120
+			row["turret_burst_locked"] = true
+			marked = true
+	t.that(marked, "F2 legacy-save fixture marks faction 0")
+	SaveFlowController._write_json_atomically(save_path, payload)
+	_main._continue_saved_game()
+	await _wait_restore()
+	t.that(_main.runtime.fire_system == null, "F2 historical formal save stays on the legacy pipeline")
+	var chamber = _main.runtime.chambers.get(0)
+	t.that(chamber != null, "F2 legacy save restores the chamber")
+	if chamber != null:
+		t.that(bool(chamber.is_locked), "F2 historical locked chamber restores locked")
+		var guard: int = 0
+		while bool(chamber.is_locked) and guard < 2400:
+			guard += 1
+			await physics_frame
+		t.that(not bool(chamber.is_locked), "F2 legacy unlock signal reaches the restored chamber")
+	SaveFlowController._remove_if_exists(save_path)
 
 
 func _test_pool_ceiling(t: TestAssert) -> void:

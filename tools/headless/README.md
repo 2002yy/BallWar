@@ -32,9 +32,22 @@ Environment overrides: `BALLWAR_HEADLESS_SEED`, `BALLWAR_HEADLESS_SECONDS`,
 
 Output is one `[HeadlessRunner] {json}` line: per-faction produced / regular
 fired / flood fired / flood casts / inventory peak / inventory-positive time /
-conservation gap, territory, active-bullet peak and average, tick time
-average/max, action log, invariant checks and failures, and a final state
-digest for determinism comparison.
+conservation gap (current epoch), territory, active-bullet peak and average,
+tick time average/max, action log, invariant checks and failures, and
+`state_digest_light`.
+
+**Scenario errors are explicit failures**: a missing/unreadable/invalid
+scenario file, an unknown action type, or any planned action that the match
+ends before reaching (early game over or tick limit) makes the run `ok: false`
+and exits non-zero. `load` verifies the restored tick, inventory, reserved
+shots and active-cast state against the snapshot taken at `save`; a mismatch is
+a failure. `save` also reads the written payload back and records its tick.
+
+**Diagnostics across save/restore**: FireSystem counters stay cumulative in a
+process; the conservation check uses an epoch baseline rebuilt at every import
+(`accepted - drawn - flood - inventory` relative to the imported inventory), so
+a restore does not look like a conservation violation and is not mistaken for
+lost or created fire.
 
 ### Scenario JSON
 
@@ -110,10 +123,16 @@ is already a Dummy driver in these runs.
 
 ## Determinism
 
-The runner digest hashes tick, game-over, territory counts/owners, fire
-totals, active bullet count, spawn serial and live turret state. Two runs with
-the same seed and actions must print the same digest. For first-divergent-tick
-tracing, `scripts/tests/MatchBaselineRunner.gd` remains the detailed probe.
+`state_digest_light` hashes tick, game-over, territory counts/owners, fire
+totals, active bullet count, spawn serial and live turret state. It is a
+**lightweight summary only**: it does not cover bullet positions/directions,
+control balls or full RNG state, so equal digests do not prove identical
+simulation state. Full determinism verification compares complete save payloads
+or uses the tick-by-tick trace of `scripts/tests/MatchBaselineRunner.gd`.
+
+FAST mode parity: the same scenario run with `BALLWAR_HEADLESS_FAST=1` and with
+it unset produced the same `state_digest_light` and a byte-identical save file
+(48,314 bytes, same sha256).
 
 ## Limitations
 
@@ -123,3 +142,4 @@ tracing, `scripts/tests/MatchBaselineRunner.gd` remains the detailed probe.
 - `add_inventory` is a test injection, not a gameplay path.
 - Full invariant scans cost time; compare wall time with invariants off when
   measuring performance.
+- Scenario ticks are simulation ticks at 60 Hz (60 ticks = 1 second).

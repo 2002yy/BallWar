@@ -17,6 +17,7 @@ Jobs default to 2 (16 GB machines: prefer 2; try 4 only when idle).
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,39 +30,54 @@ RUNNER = "res://tools/headless/headless_runner.gd"
 
 
 def run_one(godot, seed, seconds, scenario, invariants, timeout):
-    env = os.environ.copy()
     profile = tempfile.mkdtemp(prefix="ballwar-headless-")
-    env["APPDATA"] = profile
-    env["XDG_DATA_HOME"] = profile
-    env["BALLWAR_HEADLESS_FAST"] = "1"
-    env["BALLWAR_HEADLESS_SEED"] = str(seed)
-    if seconds is not None:
-        env["BALLWAR_HEADLESS_SECONDS"] = str(seconds)
-    if scenario:
-        env["BALLWAR_HEADLESS_SCENARIO"] = str(Path(scenario).resolve())
-    if invariants:
-        env["BALLWAR_HEADLESS_INVARIANTS"] = "1"
-    args = [godot, "--headless", "--fixed-fps", "60", "--audio-driver", "Dummy", "--path", str(ROOT), "-s", RUNNER]
-    start = time.time()
     try:
-        proc = subprocess.run(args, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
-        stdout = proc.stdout + "\n" + proc.stderr
-        code = proc.returncode
-    except subprocess.TimeoutExpired as exc:
-        stdout = (exc.stdout or "") + "\n" + (exc.stderr or "")
-        code = -9
-    wall = time.time() - start
-    data = None
-    for line in stdout.splitlines():
-        if line.startswith("[HeadlessRunner] "):
-            try:
-                data = json.loads(line[len("[HeadlessRunner] "):])
-            except json.JSONDecodeError:
-                data = None
-    if data is None:
-        data = {"ok": False, "seed": seed, "error": "no runner output (exit %s)" % code, "wall_seconds": wall}
-    data["exit_code"] = code
-    return data
+        env = os.environ.copy()
+        env["APPDATA"] = profile
+        env["XDG_DATA_HOME"] = profile
+        env["BALLWAR_HEADLESS_FAST"] = "1"
+        env["BALLWAR_HEADLESS_SEED"] = str(seed)
+        if seconds is not None:
+            env["BALLWAR_HEADLESS_SECONDS"] = str(seconds)
+        if scenario:
+            env["BALLWAR_HEADLESS_SCENARIO"] = str(Path(scenario).resolve())
+        if invariants:
+            env["BALLWAR_HEADLESS_INVARIANTS"] = "1"
+        args = [godot, "--headless", "--fixed-fps", "60", "--audio-driver", "Dummy", "--path", str(ROOT), "-s", RUNNER]
+        start = time.time()
+        timed_out = False
+        try:
+            proc = subprocess.run(args, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+            stdout = proc.stdout + "\n" + proc.stderr
+            code = proc.returncode
+        except subprocess.TimeoutExpired as exc:
+            timed_out = True
+            out = exc.stdout if isinstance(exc.stdout, str) else (exc.stdout or b"").decode("utf-8", "replace")
+            err = exc.stderr if isinstance(exc.stderr, str) else (exc.stderr or b"").decode("utf-8", "replace")
+            stdout = out + "\n" + err
+            code = -9
+        wall = time.time() - start
+        data = None
+        for line in stdout.splitlines():
+            if line.startswith("[HeadlessRunner] "):
+                try:
+                    data = json.loads(line[len("[HeadlessRunner] "):])
+                except json.JSONDecodeError:
+                    data = None
+        if data is None:
+            data = {"ok": False, "seed": seed, "error": "no runner output (exit %s)" % code}
+        data["exit_code"] = code
+        data["wall_seconds"] = wall
+        if timed_out:
+            data["ok"] = False
+            data["error"] = "timeout after %ss" % timeout
+        elif code != 0:
+            data["ok"] = False
+            if not data.get("error"):
+                data["error"] = "non-zero exit code %s" % code
+        return data
+    finally:
+        shutil.rmtree(profile, ignore_errors=True)
 
 
 def summary_row(data):

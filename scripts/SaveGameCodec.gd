@@ -1209,20 +1209,9 @@ static func validate_central_collapse_block(clean: Dictionary) -> Dictionary:
 static func validate_fire_system_block(clean: Dictionary) -> Dictionary:
 	if not clean.has("fire_system"):
 		return {"ok": true}
-	var block = clean.get("fire_system")
-	if not (block is Dictionary):
-		return {"ok": false, "error": "not a dictionary"}
-	var factions = (block as Dictionary).get("factions", [])
-	if not (factions is Array) or factions.size() > 4:
-		return {"ok": false, "error": "factions"}
-	for row in factions:
-		if not (row is Dictionary):
-			return {"ok": false, "error": "row"}
-		for key in ["inventory", "flood_shots_left", "flood_waves_left", "flood_wave_shots_left", "flood_wave_shots_total", "flood_wave_index", "flood_wave_ordinal", "flood_cast_total", "flood_turret_entity"]:
-			if int(row.get(key, 0)) < 0:
-				return {"ok": false, "error": key}
-		if float(row.get("flood_timer", 0.0)) < 0.0 or float(row.get("flood_cooldown", 0.0)) < 0.0:
-			return {"ok": false, "error": "negative timer"}
+	var check: Dictionary = FireSystem.validate_state(clean.get("fire_system"))
+	if not bool(check.get("ok", false)):
+		return {"ok": false, "error": str(check.get("error", "invalid"))}
 	return {"ok": true}
 
 

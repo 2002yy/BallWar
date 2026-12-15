@@ -32,6 +32,7 @@ extends SceneTree
 
 const MainScene = preload("res://scripts/Main.gd")
 const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
+const SaveFlowController = preload("res://scripts/SaveFlowController.gd")
 
 var _main: Node2D = null
 
@@ -43,10 +44,16 @@ func _initialize() -> void:
 func _load_scenario() -> Dictionary:
 	var scenario: Dictionary = {}
 	var path: String = OS.get_environment("BALLWAR_HEADLESS_SCENARIO")
-	if path != "" and FileAccess.file_exists(path):
-		var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
-		if parsed is Dictionary:
-			scenario = parsed
+	if path != "":
+		if not FileAccess.file_exists(path):
+			return {"_error": "scenario file not found: %s" % path}
+		var text: String = FileAccess.get_file_as_string(path)
+		if text.strip_edges() == "":
+			return {"_error": "scenario file is empty or unreadable: %s" % path}
+		var parsed = JSON.parse_string(text)
+		if not (parsed is Dictionary):
+			return {"_error": "scenario JSON is invalid or not an object: %s" % path}
+		scenario = parsed
 	var seed_env: String = OS.get_environment("BALLWAR_HEADLESS_SEED")
 	if seed_env != "":
 		scenario["seed"] = int(seed_env)
@@ -93,15 +100,32 @@ func _scenario_error(message: String) -> void:
 
 func _run() -> void:
 	var scenario: Dictionary = _load_scenario()
+	if scenario.has("_error"):
+		_scenario_error(str(scenario.get("_error", "scenario error")))
+		return
 	var seed_value: int = int(scenario.get("seed", 1798343750367))
 	var max_seconds: float = float(scenario.get("seconds", 600.0))
 	var check_invariants: bool = bool(scenario.get("invariants", false))
 	var raw_actions = scenario.get("actions", [])
+	if not (raw_actions is Array):
+		_scenario_error("scenario actions must be an array")
+		return
 	var actions: Array = []
-	if raw_actions is Array:
-		for entry in raw_actions:
-			if entry is Dictionary:
-				actions.append(entry)
+	for entry in raw_actions:
+		if not (entry is Dictionary):
+			_scenario_error("scenario action is not an object")
+			return
+		if not entry.has("tick") or not entry.has("type"):
+			_scenario_error("scenario action needs tick and type")
+			return
+		var action_type: String = str(entry.get("type", ""))
+		if not action_type in ["add_inventory", "flood", "cancel_flood", "kill_faction", "save", "load", "snapshot"]:
+			_scenario_error("unknown scenario action type: %s" % action_type)
+			return
+		if int(entry.get("tick", -1)) < 0:
+			_scenario_error("scenario action tick must be >= 0")
+			return
+		actions.append(entry)
 	actions.sort_custom(func(a, b): return int(a.get("tick", 0)) < int(b.get("tick", 0)))
 
 	_main = MainScene.new()
@@ -158,6 +182,19 @@ func _run() -> void:
 					if invariant_failures.size() < 20:
 						invariant_failures.append("tick %d: %s" % [int(_main.match_tick), str(message)])
 	wall_seconds = float(Time.get_ticks_usec() - wall_start) / 1000000.0
+	# Every planned action must have run; an early game over or a tick limit that
+	# ends the match before a planned flood/save/load is a failure, not success.
+	while action_index < actions.size():
+		var pending_action: Dictionary = actions[action_index]
+		action_index += 1
+		var skipped: Dictionary = {
+			"tick": int(pending_action.get("tick", 0)),
+			"type": str(pending_action.get("type", "")),
+			"ok": false,
+			"error": "action not reached",
+		}
+		action_log.append(skipped)
+		errors.append("action not reached: tick %d type %s" % [int(pending_action.get("tick", 0)), str(pending_action.get("type", ""))])
 
 	var fs = _main.runtime.fire_system
 	var pool = _main.runtime.bullet_pool
@@ -175,7 +212,8 @@ func _run() -> void:
 			"flood_casts": int(fs.flood_casts[faction]) if fs != null else 0,
 			"inventory_peak": int(fs.inventory_peak[faction]) if fs != null else 0,
 			"inventory_positive_seconds": float(fs.inventory_positive_ticks[faction]) / float(MatchClock.TICKS_PER_SECOND) if fs != null else 0.0,
-			"conservation_gap": produced - regular - flood - inventory,
+			"conservation_gap": fs.conservation_gap(faction) if fs != null else 0,
+			"epoch_index": int(fs.epoch_index) if fs != null else 0,
 		})
 	var counts: Dictionary = _main.runtime.battlefield.count_cells_by_team() if _main.runtime.battlefield != null else {}
 	var active_end: int = int(pool.get_active_count()) if pool != null else 0
@@ -202,7 +240,11 @@ func _run() -> void:
 			"failures": invariant_failures,
 		},
 		"errors": errors,
-		"digest": _digest(),
+		# Lightweight summary digest only: it covers tick, game over, territory,
+		# fire totals, active bullet count/spawn serial and live turret state. It
+		# does NOT cover bullet positions/directions, control balls or full RNG
+		# state; full determinism verification uses MatchBaselineRunner traces.
+		"state_digest_light": _digest(),
 	}
 	print("[HeadlessRunner] " + JSON.stringify(out))
 	await _dispose()
@@ -210,6 +252,7 @@ func _run() -> void:
 
 
 var wall_seconds: float = 0.0
+var _last_save_snapshot: Dictionary = {}
 
 
 func _average(values: Array) -> float:
@@ -263,7 +306,26 @@ func _run_action(action: Dictionary) -> Dictionary:
 		"save":
 			var save_result: Dictionary = _main._save_game_progress()
 			result["ok"] = bool(save_result.get("ok", false))
+			if bool(result["ok"]):
+				var save_path: String = _main._get_save_path(_main.selected_save_slot)
+				var read_result: Dictionary = SaveFlowController._read_save_dictionary(save_path)
+				var saved_data: Dictionary = read_result.get("data", {}) if read_result.get("data", null) is Dictionary else {}
+				var payload_tick: int = int(saved_data.get("match_tick", -1))
+				result["payload_tick"] = payload_tick
+				result["payload_ok"] = bool(read_result.get("ok", false))
+				_last_save_snapshot = {
+					"tick": tick,
+					"inventory": fs.inventory.duplicate() if fs != null else [],
+					"flood_active": fs.flood_active.duplicate() if fs != null else [],
+					"flood_shots_left": fs.flood_shots_left.duplicate() if fs != null else [],
+					"flood_cast_total": fs.flood_cast_total.duplicate() if fs != null else [],
+				}
+				if not bool(result["payload_ok"]):
+					result["ok"] = false
+					result["error"] = "saved payload unreadable"
 		"load":
+			if _last_save_snapshot.is_empty():
+				return {"tick": tick, "type": kind, "ok": false, "error": "load without a successful save"}
 			_main._continue_saved_game()
 			var guard: int = 0
 			while guard < 2400:
@@ -273,6 +335,50 @@ func _run_action(action: Dictionary) -> Dictionary:
 					break
 				await process_frame
 			result["ok"] = guard < 2400
+			if bool(result["ok"]):
+				var saved_tick: int = int(_last_save_snapshot.get("tick", -1))
+				var restored_tick: int = int(_main.match_tick)
+				result["saved_tick"] = saved_tick
+				result["restored_tick"] = restored_tick
+				var rfs = _main.runtime.fire_system
+				var inventory_delta: int = 0
+				var state_ok: bool = true
+				if rfs != null and _last_save_snapshot.get("inventory", []).size() == 4:
+					for f in range(4):
+						var saved_inv: int = int(_last_save_snapshot["inventory"][f])
+						inventory_delta = maxi(inventory_delta, absi(int(rfs.inventory[f]) - saved_inv))
+						if bool(_last_save_snapshot["flood_active"][f]) != bool(rfs.flood_active[f]) \
+							and int(_last_save_snapshot["flood_shots_left"][f]) > 0:
+							# A cast may only be finished if it was already nearly done; otherwise
+							# the restored state does not match the save.
+							state_ok = false
+				result["inventory_delta"] = inventory_delta
+				result["state_matches_save"] = state_ok
+				# Allow a couple of simulation ticks between barrier release and this
+				# check, but the load must roll the match back to (or near) the saved tick.
+				if restored_tick < saved_tick - 5 or restored_tick > saved_tick + 5 or inventory_delta > 12 or not state_ok:
+					result["ok"] = false
+					result["error"] = "restored state does not match the saved state (tick %d vs %d, inv delta %d)" % [restored_tick, saved_tick, inventory_delta]
+		"snapshot":
+			result["territory"] = _main.runtime.battlefield.count_cells_by_team() if _main.runtime.battlefield != null else {}
+			var health: Dictionary = {}
+			var live: Dictionary = {}
+			var roster = _main.runtime.turret_roster
+			for f in range(4):
+				var hp: int = 0
+				var count_alive: int = 0
+				for entity_id in (roster.live_ids(f) if roster != null else []):
+					var turret = roster.entity(entity_id)
+					if turret != null and is_instance_valid(turret) and not bool(turret.is_destroyed):
+						hp += maxi(0, int(turret.health))
+						count_alive += 1
+				health[str(f)] = hp
+				live[str(f)] = count_alive
+			result["turret_health"] = health
+			result["live_turrets"] = live
+			result["active_bullets"] = int(_main.runtime.bullet_pool.get_active_count()) if _main.runtime.bullet_pool != null else 0
+			result["inventory"] = fs.inventory.duplicate() if fs != null else []
+			result["flood_active"] = fs.flood_active.duplicate() if fs != null else []
 		_:
 			result["ok"] = false
 			result["error"] = "unknown action %s" % kind
@@ -301,7 +407,7 @@ func _check_invariants() -> Array:
 				failures.append("inactive cast keeps reserved shots f=%d" % faction)
 			if fs.flood_active[faction] and int(fs.flood_shots_left[faction]) > int(fs.flood_cast_total[faction]):
 				failures.append("cast reserve grew f=%d" % faction)
-			var gap: int = int(fs.accepted_total[faction]) - int(fs.drawn_total[faction]) - int(fs.flood_emitted_total[faction]) - inventory
+			var gap: int = fs.conservation_gap(faction)
 			if gap != 0:
 				failures.append("fire not conserved f=%d gap=%d" % [faction, gap])
 	if pool != null:

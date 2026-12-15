@@ -1647,7 +1647,8 @@ func _request_fire_flood(faction_id: int, actor: int = 0) -> Dictionary:
 	var result: Dictionary = runtime.fire_system.cast_flood(faction_id, float(turret.rotation), entity_id)
 	if bool(result.get("ok", false)):
 		var amount: int = int(result.get("amount", 0))
-		_war_review_record("fire_flood", faction_id, "amount=%d" % amount, 0, {"amount": amount})
+		# The war-review record for the reserve phase is emitted by FireSystem's
+		# event sink at cast time; fired/cancel phases are recorded the same way.
 		_show_center_banner("火力泄洪", "%s 释放 %d 发" % [GameConfig.faction_nickname(faction_id), amount], GameConfig.faction_color(faction_id), true)
 		_refresh_add_ball_button(faction_id)
 	return result
@@ -3889,8 +3890,23 @@ func _restore_central_collapse(data, match_tick: int = -1) -> bool:
 func _ensure_fire_system() -> void:
 	if runtime.fire_system == null:
 		runtime.fire_system = FireSystem.new()
+	runtime.fire_system.event_sink = Callable(self, "_on_fire_flood_event")
 	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
 		runtime.bullet_pool.fire_system = runtime.fire_system
+
+
+# War-review ledger: flood reserve / fired / cancel are recorded at the exact
+# tick FireSystem emits them (no polling, no reconstructed numbers).
+func _on_fire_flood_event(faction_id: int, phase: String, payload: Dictionary) -> void:
+	var amount: int = 0
+	match phase:
+		"reserve":
+			amount = int(payload.get("amount", 0))
+		"fired":
+			amount = int(payload.get("emitted", 0))
+		"cancel":
+			amount = int(payload.get("unspent", 0))
+	_war_review_record("fire_flood", faction_id, "%s=%d" % [phase, amount], 0, payload)
 
 
 func _restore_fire_system(block) -> bool:
@@ -3905,6 +3921,7 @@ func _restore_fire_system(block) -> bool:
 		runtime.fire_system = FireSystem.new()
 	if not runtime.fire_system.import_state(block):
 		return false
+	runtime.fire_system.event_sink = Callable(self, "_on_fire_flood_event")
 	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
 		runtime.bullet_pool.fire_system = runtime.fire_system
 	return true
