@@ -20,6 +20,7 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 	else:
 		_draw_pinball(c, s, radius)
 
+	_draw_stockpile_ring(c, s, radius)
 	_draw_health_bar(c, s, radius)
 
 
@@ -273,3 +274,32 @@ static func _draw_health_bar(c: CanvasItem, s: Dictionary, r: float) -> void:
 	for i in range(1, 4):
 		var x: float = origin.x + w * float(i) / 4.0
 		c.draw_line(Vector2(x, origin.y), Vector2(x, origin.y + h), Color(0.0, 0.0, 0.0, 0.65), 1.0)
+
+
+# F2-C0 stockpile ring: only drawn while the faction is stockpiling. The ring
+# fills clockwise from 12 o'clock with the fraction of inventory cap held; it
+# is presentation-only (values come from the snapshot) and uses no extra nodes.
+static func _draw_stockpile_ring(c: CanvasItem, s: Dictionary, r: float) -> void:
+	if not bool(s.get("stockpile_enabled", false)):
+		return
+	var color: Color = s.get("color", Color.WHITE)
+	# Ratio is inventory / reserve target (not inventory / cap), so a finished
+	# 512 reserve reads as a full ring even when the cap is 2048.
+	var ratio: float = clampf(float(s.get("stockpile_ratio", 0.0)), 0.0, 1.0)
+	var ready: bool = bool(s.get("stockpile_ready", false))
+	var flash: float = clampf(float(s.get("stockpile_ready_flash", 0.0)), 0.0, 1.0)
+	var ring_radius: float = r * 1.36
+	c.draw_arc(Vector2.ZERO, ring_radius, 0.0, TAU, 40, Color(0.0, 0.0, 0.0, 0.45), 3.4, true)
+	c.draw_arc(Vector2.ZERO, ring_radius, 0.0, TAU, 40, Color(color, 0.18), 1.8, true)
+	if ratio > 0.001:
+		var start: float = -PI * 0.5
+		var fill: Color = color.lightened(0.25) if not ready else color.lightened(0.45)
+		c.draw_arc(Vector2.ZERO, ring_radius, start, start + TAU * ratio, 40, Color(0.0, 0.0, 0.0, 0.55), 3.4, true)
+		c.draw_arc(Vector2.ZERO, ring_radius, start, start + TAU * ratio, 40, Color(fill, 0.95), 2.0 if not ready else 2.4, true)
+		var tip: Vector2 = Vector2.RIGHT.rotated(start + TAU * ratio) * ring_radius
+		c.draw_circle(tip, 2.2 if not ready else 2.8, Color(color.lightened(0.55), 0.98))
+	if ready:
+		# One-shot gentle glow when the reserve target becomes ready.
+		if flash > 0.0:
+			c.draw_arc(Vector2.ZERO, ring_radius + 3.0, 0.0, TAU, 40, Color(color.lightened(0.6), 0.55 * flash), 3.0, true)
+		c.draw_arc(Vector2.ZERO, ring_radius, -PI * 0.5 - 0.12, -PI * 0.5 + 0.12, 8, Color(1.0, 1.0, 1.0, 0.85), 2.0, true)

@@ -1654,6 +1654,39 @@ func _request_fire_flood(faction_id: int, actor: int = 0) -> Dictionary:
 	return result
 
 
+# F2-C0 fire reserve target: 0 = continuous fire (only a running flood reserve
+# is withheld), >0 = stockpile floor in shots (turrets fire only above it; a
+# flood may still spend the floor). Same actor check as every other action.
+func set_fire_reserve_target(faction_id: int, actor: int, target: int) -> bool:
+	if runtime.fire_system == null or is_game_over or _restore_barrier_active or is_simulation_frozen():
+		return false
+	if faction_id < 0 or faction_id > 3:
+		return false
+	if not _actor_allowed(faction_id, actor):
+		return false
+	var turret = runtime.turrets.get(faction_id)
+	if turret == null or not is_instance_valid(turret) or bool(turret.is_destroyed):
+		return false
+	if not runtime.fire_system.set_reserve_target(faction_id, target):
+		return false
+	_refresh_add_ball_button(faction_id)
+	return true
+
+
+# Toggle helper: enabled = default stockpile target (512), disabled = 0.
+func set_fire_policy(faction_id: int, actor: int, stockpile_enabled: bool) -> bool:
+	var target: int = GameConfig.FIRE_RESERVE_TARGET_DEFAULT if stockpile_enabled else 0
+	return set_fire_reserve_target(faction_id, actor, target)
+
+
+func is_faction_stockpiling(faction_id: int) -> bool:
+	return runtime.fire_system != null and runtime.fire_system.is_stockpiling(faction_id)
+
+
+func get_faction_reserve_target(faction_id: int) -> int:
+	return runtime.fire_system.get_reserve_target(faction_id) if runtime.fire_system != null else 0
+
+
 func _maybe_ai_fire_flood(faction_id: int) -> void:
 	if runtime.fire_system == null:
 		return

@@ -76,6 +76,7 @@ All keys optional; `actions` run once when `match_tick` reaches `tick`.
 | `add_inventory` | diagnostic injection of fire into a faction's shared inventory (stored in the same pool as normal production; use only for scenario setup) |
 | `flood` | calls the normal `Main._request_fire_flood` entry with the faction's controller |
 | `cancel_flood` | cancels a running cast (reserve released, inventory unchanged) |
+| `set_stockpile` | fire reserve target: `{"faction": 0, "enabled": true}` sets the default 512 reserve target, `false` returns to continuous fire; `{"faction": 0, "target": 256}` selects an allowed target (0/256/512/1024). Turrets fire only above the target; flood may spend it |
 | `kill_faction` | destroys every live turret of a faction (controlled end) |
 | `save` / `load` | real save + continue flow, including restore barrier wait |
 

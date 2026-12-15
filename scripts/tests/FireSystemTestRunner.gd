@@ -30,6 +30,8 @@ func _run() -> void:
 	_test_inventory_unit(t)
 	_test_flood_unit(t)
 	await _test_integration(t)
+	_test_stockpile_unit(t)
+	await _test_stockpile_integration(t)
 	await _test_pool_ceiling(t)
 	_test_restore_roundtrip(t)
 	_test_validation(t)
@@ -248,7 +250,7 @@ func _test_validation(t: TestAssert) -> void:
 	t.that(bool(FireSystemScript.validate_state(valid).get("ok", false)), "F2 exported state validates")
 	t.that(not bool(FireSystemScript.validate_state("nope").get("ok", true)), "F2 validation rejects non-dictionary")
 	var bad_version: Dictionary = valid.duplicate(true)
-	bad_version["version"] = 2
+	bad_version["version"] = 4
 	t.that(not bool(FireSystemScript.validate_state(bad_version).get("ok", true)), "F2 validation rejects wrong version")
 	var bad_rows: Dictionary = valid.duplicate(true)
 	bad_rows["factions"].pop_back()
@@ -403,6 +405,128 @@ func _test_historical_formal_legacy(t: TestAssert) -> void:
 			await physics_frame
 		t.that(not bool(chamber.is_locked), "F2 legacy unlock signal reaches the restored chamber")
 	SaveFlowController._remove_if_exists(save_path)
+
+
+func _test_stockpile_unit(t: TestAssert) -> void:
+	var fs = FireSystemScript.new()
+	fs.add(0, 100)
+	t.that(not fs.is_stockpiling(0), "F2-C0 default policy is continuous fire")
+	t.that(fs.draw(0), "F2-C0 continuous fire draws")
+	t.that(not fs.set_reserve_target(0, 300), "F2-C0 rejects a target outside the allowed set")
+	# Stockpile target 512: only fire above the floor may be drawn.
+	var ts = FireSystemScript.new()
+	ts.add(0, 1000)
+	t.that(ts.set_reserve_target(0, 512), "F2-C0 reserve target 512 accepted")
+	t.that(ts.is_stockpiling(0), "F2-C0 reserve target reports stockpiling")
+	t.eq(ts.available(0), 488, "F2-C0 available = inventory - reserve target")
+	var drawn_to_floor: int = 0
+	while ts.draw(0):
+		drawn_to_floor += 1
+	t.eq(drawn_to_floor, 488, "F2-C0 turrets fire exactly down to the reserve target")
+	t.eq(int(ts.inventory[0]), 512, "F2-C0 reserve target stays in the inventory")
+	t.that(not ts.has_inventory(0), "F2-C0 no drawable fire at the reserve target")
+	t.that(not ts.draw(0), "F2-C0 draw is refused at the reserve target")
+	# Flood may spend the stockpile floor: plan is computed from total stock.
+	t.eq(ts.flood_plan_amount(0), 153, "F2-C0 flood plans from the full inventory including the reserve")
+	var cast: Dictionary = ts.cast_flood(0, 0.0, 1)
+	t.that(bool(cast.get("ok", false)), "F2-C0 flood casts from the reserve")
+	t.eq(ts.reserved(0), 153, "F2-C0 flood reserves 30% of the stockpile")
+	t.eq(ts.available(0), 0, "F2-C0 large reserve target withholds the larger of target and cast reserve")
+	# Withheld = max(target, cast reserve), never double-counted.
+	var ts2 = FireSystemScript.new()
+	ts2.add(0, 1000)
+	ts2.cast_flood(0, 0.0, 1)
+	t.eq(ts2.reserved(0), 300, "F2-C0 continuous cast reserves 300")
+	t.eq(ts2.available(0), 700, "F2-C0 continuous mode withholds only the cast reserve")
+	var mix = FireSystemScript.new()
+	mix.add(0, 1000)
+	mix.set_reserve_target(0, 256)
+	mix.cast_flood(0, 0.0, 1)
+	t.eq(mix.available(0), 700, "F2-C0 stockpile withholds max(target, cast reserve), not the sum")
+	mix.set_reserve_target(0, 0)
+	t.that(mix.draw(0), "F2-C0 switching back to continuous fire resumes draws")
+	t.eq(mix.available(0), 699, "F2-C0 continuous fire withholds only the cast reserve after resume")
+	# Save validation: v3 stores reserve_target; v2 stockpile bool and v1 still load.
+	ts.set_reserve_target(2, 1024)
+	var exported: Dictionary = ts.export_state()
+	t.eq(int(exported.get("version", 0)), 3, "F2-C0 exports save version 3")
+	t.that(bool(FireSystemScript.validate_state(exported).get("ok", false)), "F2-C0 v3 state validates")
+	var restored = FireSystemScript.new()
+	t.that(restored.import_state(exported), "F2-C0 v3 state imports")
+	t.eq(restored.get_reserve_target(0), 512, "F2-C0 restore keeps the reserve target 512")
+	t.eq(restored.get_reserve_target(2), 1024, "F2-C0 restore keeps the reserve target 1024")
+	var v1: Dictionary = exported.duplicate(true)
+	v1["version"] = 1
+	for row in v1["factions"]:
+		row.erase("reserve_target")
+	t.that(bool(FireSystemScript.validate_state(v1).get("ok", false)), "F2-C0 v1 state without reserve_target validates")
+	var imported_v1 = FireSystemScript.new()
+	t.that(imported_v1.import_state(v1), "F2-C0 v1 state imports")
+	t.eq(imported_v1.get_reserve_target(0), 0, "F2-C0 v1 state defaults to continuous fire")
+	var v2: Dictionary = exported.duplicate(true)
+	v2["version"] = 2
+	for row in v2["factions"]:
+		row.erase("reserve_target")
+		row["stockpile"] = false
+	v2["factions"][1]["stockpile"] = true
+	t.that(bool(FireSystemScript.validate_state(v2).get("ok", false)), "F2-C0 v2 state with stockpile bool validates")
+	var imported_v2 = FireSystemScript.new()
+	t.that(imported_v2.import_state(v2), "F2-C0 v2 state imports")
+	t.eq(imported_v2.get_reserve_target(1), GameConfig.FIRE_RESERVE_TARGET_DEFAULT, "F2-C0 v2 stockpile true maps to the default target")
+	t.eq(imported_v2.get_reserve_target(0), 0, "F2-C0 v2 stockpile false maps to continuous fire")
+	var bad_target: Dictionary = exported.duplicate(true)
+	bad_target["factions"][0]["reserve_target"] = 300
+	t.that(not bool(FireSystemScript.validate_state(bad_target).get("ok", true)), "F2-C0 validation rejects a target outside allowed options")
+	var bad_type: Dictionary = exported.duplicate(true)
+	bad_type["factions"][0]["reserve_target"] = "512"
+	t.that(not bool(FireSystemScript.validate_state(bad_type).get("ok", true)), "F2-C0 validation rejects a non-int target")
+	var bad_version: Dictionary = exported.duplicate(true)
+	bad_version["version"] = 4
+	t.that(not bool(FireSystemScript.validate_state(bad_version).get("ok", true)), "F2-C0 validation rejects an unknown version")
+
+
+func _test_stockpile_integration(t: TestAssert) -> void:
+	var ok: bool = await _start()
+	t.that(ok, "F2-C0 formal match starts")
+	if not ok:
+		return
+	var fs = _main.runtime.fire_system
+	t.that(not _main.set_fire_policy(0, int(FactionAIState.Controller.HUMAN), true),
+		"F2-C0 an AI faction rejects a human policy toggle")
+	t.that(_main.set_fire_policy(0, int(FactionAIState.Controller.AI), true), "F2-C0 AI actor can set stockpile")
+	t.eq(_main.get_faction_reserve_target(0), GameConfig.FIRE_RESERVE_TARGET_DEFAULT, "F2-C0 default reserve target applied")
+	fs.add(0, 800)
+	var drawn_before: int = int(fs.drawn_total[0])
+	# The chamber keeps submitting small rounds while stockpiling, so the pool
+	# hovers around the target (a new round raises it briefly above the target).
+	var guard_settle: int = 0
+	while int(fs.inventory[0]) > GameConfig.FIRE_RESERVE_TARGET_DEFAULT + 64 and guard_settle < 900:
+		guard_settle += 1
+		await physics_frame
+	t.that(int(fs.drawn_total[0]) > drawn_before, "F2-C0 turrets fire on inventory above the reserve target")
+	t.that(int(fs.inventory[0]) <= GameConfig.FIRE_RESERVE_TARGET_DEFAULT + 64, "F2-C0 turrets stop around the reserve target")
+	t.that(int(fs.inventory[0]) >= GameConfig.FIRE_RESERVE_TARGET_DEFAULT, "F2-C0 reserve target is not spent by regular fire")
+	# Flood may spend the reserve while stockpiling.
+	var inventory_before_cast: int = int(fs.inventory[0])
+	var cast: Dictionary = _main._request_fire_flood(0, int(FactionAIState.Controller.AI))
+	t.that(bool(cast.get("ok", false)), "F2-C0 flood casts from the stockpile")
+	var drawn_at_cast: int = int(fs.drawn_total[0])
+	fs.tick(0.6, _main)
+	fs.tick(0.6, _main)
+	t.that(int(fs.flood_emitted_total[0]) > 0, "F2-C0 flood emits from stockpiled inventory")
+	t.that(int(fs.inventory[0]) < inventory_before_cast, "F2-C0 flood consumes stockpiled fire")
+	t.eq(int(fs.drawn_total[0]), drawn_at_cast, "F2-C0 regular fire stays above the reserve target during the cast")
+	t.eq(fs.conservation_gap(0), 0, "F2-C0 conservation holds across reserve and flood")
+	fs.cancel_flood(0)
+	fs.flood_cooldown[0] = 0.0
+	t.that(_main.set_fire_policy(0, int(FactionAIState.Controller.AI), false), "F2-C0 continuous fire can be restored")
+	var guard_drain: int = 0
+	while int(fs.inventory[0]) > 100 and guard_drain < 1800:
+		guard_drain += 1
+		await physics_frame
+	t.that(int(fs.inventory[0]) <= 100, "F2-C0 turrets drain below the old reserve after switching to continuous")
+	t.that(int(fs.drawn_total[0]) > drawn_at_cast, "F2-C0 draws resume after switching to continuous")
+	t.eq(fs.conservation_gap(0), 0, "F2-C0 conservation holds after resume")
 
 
 func _test_pool_ceiling(t: TestAssert) -> void:

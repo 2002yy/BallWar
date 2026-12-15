@@ -63,6 +63,13 @@ var burst_origin_angle: float = 0.0
 var burst_progress_emit_timer: float = 0.0
 var burst_last_reported_remaining: int = -1
 var _bullet_container_can_spawn: bool = false
+# Presentation-only cache for the stockpile ring redraw decision.
+var _stockpile_ring_enabled: bool = false
+var _stockpile_ring_ratio: float = 0.0
+var _stockpile_ring_ready: bool = false
+# One-shot presentation flash when the reserve target becomes ready (decays to
+# 0; never read by simulation and never saved).
+var stockpile_ready_flash: float = 0.0
 
 func setup(new_faction_id: int, new_position: Vector2, new_battlefield, new_bullet_container) -> void:
 	faction_id = new_faction_id
@@ -154,7 +161,39 @@ func _fire_system():
 		return bullet_container.fire_system
 	return null
 
+
+func _stockpile_view() -> Dictionary:
+	var fs = _fire_system()
+	if fs == null or faction_id < 0 or faction_id > 3 or is_destroyed:
+		return {"enabled": false, "ratio": 0.0, "ready": false}
+	var target: int = fs.get_reserve_target(faction_id)
+	if target <= 0:
+		return {"enabled": false, "ratio": 0.0, "ready": false}
+	var held: int = int(fs.inventory[faction_id])
+	return {
+		"enabled": true,
+		"ratio": clampf(float(held) / float(maxi(1, target)), 0.0, 1.0),
+		"ready": held >= target,
+	}
+
 func _process(delta: float) -> void:
+	# F2-C0 presentation: the stockpile ring only redraws when its enabled state
+	# or fill ratio changes, so a quiet battlefield keeps zero extra redraws.
+	var stockpile_view: Dictionary = _stockpile_view()
+	var ring_enabled: bool = bool(stockpile_view.get("enabled", false))
+	var ring_ratio: float = float(stockpile_view.get("ratio", 0.0))
+	var ring_ready: bool = bool(stockpile_view.get("ready", false))
+	if ring_ready and not _stockpile_ring_ready and ring_enabled:
+		stockpile_ready_flash = 1.0
+	if ring_enabled != _stockpile_ring_enabled or absf(ring_ratio - _stockpile_ring_ratio) > 0.004 \
+		or ring_ready != _stockpile_ring_ready:
+		_stockpile_ring_enabled = ring_enabled
+		_stockpile_ring_ratio = ring_ratio
+		_stockpile_ring_ready = ring_ready
+		queue_redraw()
+	if stockpile_ready_flash > 0.0:
+		stockpile_ready_flash = maxf(0.0, stockpile_ready_flash - delta * 1.8)
+		queue_redraw()
 	if damage_flash > 0.0:
 		damage_flash = maxf(0.0, damage_flash - delta * 3.0)
 		queue_redraw()
@@ -477,6 +516,10 @@ func _draw() -> void:
 		"muzzle_flash": muzzle_flash,
 		"burst_ratio": float(burst_remaining) / float(maxi(1, burst_total)),
 		"locked": burst_locked,
+		"stockpile_enabled": bool(_stockpile_ring_enabled),
+		"stockpile_ratio": float(_stockpile_ring_ratio),
+		"stockpile_ready": bool(_stockpile_ring_ready),
+		"stockpile_ready_flash": float(stockpile_ready_flash),
 	})
 	if show_lab_aim and not is_destroyed:
 		var r := float(GameConfig.TURRET_RADIUS)

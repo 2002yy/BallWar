@@ -1,0 +1,44 @@
+{
+  "name": "stockpile_smoke",
+  "seed": 1798343750367,
+  "seconds": 45,
+  "rule": "standard",
+  "play_mode": "spectate",
+  "actions": [
+    {
+      "tick": 1198,
+      "type": "set_stockpile",
+      "faction": 0,
+      "enabled": true
+    },
+    {
+      "tick": 1200,
+      "type": "add_inventory",
+      "faction": 0,
+      "amount": 800
+    },
+    {
+      "tick": 1500,
+      "type": "snapshot"
+    },
+    {
+      "tick": 1560,
+      "type": "flood",
+      "faction": 0
+    },
+    {
+      "tick": 1980,
+      "type": "snapshot"
+    },
+    {
+      "tick": 2000,
+      "type": "set_stockpile",
+      "faction": 0,
+      "enabled": false
+    },
+    {
+      "tick": 2300,
+      "type": "snapshot"
+    }
+  ]
+}
