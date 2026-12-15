@@ -93,6 +93,15 @@ func commit_build(faction: int, entity_id: int) -> bool:
 	return true
 
 
+# F2-C1: spend construction materials for a non-build purchase (turret upgrade).
+# Returns false without mutating when the balance is insufficient.
+func spend(faction: int, amount: int) -> bool:
+	if not _valid_faction(faction) or amount < 0 or balance(faction) < amount:
+		return false
+	_balances[faction] -= amount
+	return true
+
+
 func export_state() -> Dictionary:
 	return {
 		"balances": _balances.duplicate(),

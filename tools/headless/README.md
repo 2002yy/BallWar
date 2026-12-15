@@ -77,6 +77,8 @@ All keys optional; `actions` run once when `match_tick` reaches `tick`.
 | `flood` | calls the normal `Main._request_fire_flood` entry with the faction's controller |
 | `cancel_flood` | cancels a running cast (reserve released, inventory unchanged) |
 | `set_stockpile` | fire reserve target: `{"faction": 0, "enabled": true}` sets the default 512 reserve target, `false` returns to continuous fire; `{"faction": 0, "target": 256}` selects an allowed target (0/256/512/1024). Turrets fire only above the target; flood may spend it |
+| `add_materials` | test-only funding of the construction-materials account (up to its cap) via the normal claim path: `{"faction": 0, "amount": 300}` |
+| `upgrade_turret` | upgrade one concrete turret: `{"faction": 0, "target": "primary"}` or `"aux"`; uses the normal Main.upgrade_turret transaction and reports cost/level |
 | `kill_faction` | destroys every live turret of a faction (controlled end) |
 | `save` / `load` | real save + continue flow, including restore barrier wait |
 

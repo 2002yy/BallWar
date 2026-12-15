@@ -119,7 +119,7 @@ func _run() -> void:
 			_scenario_error("scenario action needs tick and type")
 			return
 		var action_type: String = str(entry.get("type", ""))
-		if not action_type in ["add_inventory", "flood", "cancel_flood", "set_stockpile", "kill_faction", "save", "load", "snapshot"]:
+		if not action_type in ["add_inventory", "add_materials", "flood", "cancel_flood", "set_stockpile", "upgrade_turret", "kill_faction", "save", "load", "snapshot"]:
 			_scenario_error("unknown scenario action type: %s" % action_type)
 			return
 		if int(entry.get("tick", -1)) < 0:
@@ -295,6 +295,38 @@ func _run_action(action: Dictionary) -> Dictionary:
 			if fs == null:
 				return {"tick": tick, "type": kind, "ok": false, "error": "no fire system"}
 			result["unspent"] = fs.cancel_flood(faction)
+		"add_materials":
+			if _main.runtime.development == null or _main.runtime.development.construction == null:
+				return {"tick": tick, "type": kind, "ok": false, "error": "no construction account"}
+			var construction = _main.runtime.development.construction
+			var target_materials: int = int(action.get("amount", 0))
+			var credited: int = 0
+			var mat_guard: int = 0
+			while int(construction.balance(faction)) < target_materials and mat_guard < 200:
+				mat_guard += 1
+				var got: int = int(construction.claim_multiplier_materials(faction))
+				if got <= 0:
+					break
+				credited += got
+			result["credited"] = credited
+			result["balance"] = int(construction.balance(faction))
+		"upgrade_turret":
+			if _main.runtime.development == null:
+				return {"tick": tick, "type": kind, "ok": false, "error": "no economy"}
+			var entity_id: int = 0
+			if str(action.get("target", "primary")) == "aux":
+				entity_id = int(_main.runtime.development.auxiliary_id(faction))
+			else:
+				var rep = _main.runtime.turrets.get(faction)
+				if rep != null and is_instance_valid(rep) and _main.runtime.turret_roster != null:
+					entity_id = int(_main.runtime.turret_roster.id_of(rep))
+			var upgrade_actor: int = int(_main.runtime.ai_state.controller_kind[faction])
+			var upgrade_result: Dictionary = _main.upgrade_turret(entity_id, faction, upgrade_actor)
+			result["ok"] = bool(upgrade_result.get("ok", false))
+			result["entity_id"] = entity_id
+			result["cost"] = int(upgrade_result.get("cost", 0))
+			result["level"] = int(upgrade_result.get("level", 0))
+			result["reason"] = str(upgrade_result.get("reason", ""))
 		"set_stockpile":
 			if fs == null:
 				return {"tick": tick, "type": kind, "ok": false, "error": "no fire system"}

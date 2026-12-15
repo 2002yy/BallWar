@@ -66,6 +66,7 @@ jobs:
             scripts: |
               SmokeTestRunner.gd
               FireSystemTestRunner.gd
+              TurretUpgradeTestRunner.gd
               ChamberV033TestRunner.gd
               MatchRandomTestRunner.gd
               FireLedgerTestRunner.gd

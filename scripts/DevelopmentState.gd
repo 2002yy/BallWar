@@ -152,6 +152,10 @@ func auxiliary_id(faction: int) -> int:
 	return construction.auxiliary_id(faction) if construction != null else 0
 
 
+func spend_material(faction: int, amount: int) -> bool:
+	return construction.spend(faction, amount) if construction != null else false
+
+
 func blast_state_text() -> String:
 	if reserve == null:
 		return "0"

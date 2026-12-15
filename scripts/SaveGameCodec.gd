@@ -510,6 +510,10 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				return {"ok": false, "error": "combat entity health"}
 			if not row.get("turret_destroyed") is bool:
 				return {"ok": false, "error": "combat entity destroyed flag"}
+			if row.has("turret_upgrade_level"):
+				var upgrade_level = row.get("turret_upgrade_level")
+				if not (upgrade_level is int) or int(upgrade_level) < 0 or int(upgrade_level) > GameConfig.TURRET_UPGRADE_MAX_LEVEL:
+					return {"ok": false, "error": "combat entity upgrade level"}
 			var destroyed: bool = bool(row.get("turret_destroyed"))
 			# Health and destroyed are two encodings of the same lifecycle fact.
 			# A zero-HP living turret (or a destroyed turret with HP) would make

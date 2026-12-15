@@ -1687,6 +1687,101 @@ func get_faction_reserve_target(faction_id: int) -> int:
 	return runtime.fire_system.get_reserve_target(faction_id) if runtime.fire_system != null else 0
 
 
+# F2-C1 turret upgrade: per-entity, paid in construction materials, same actor
+# rule for player and AI. Only the regular fire interval changes (Turret reads
+# upgrade_level in _next_burst_interval); chamber production, the flood budget
+# and bullet damage are untouched.
+func upgrade_turret(entity_id: int, faction_id: int, actor: int = 0) -> Dictionary:
+	if is_game_over or _restore_barrier_active or is_simulation_frozen():
+		return {"ok": false, "reason": "inactive", "cost": 0, "level": 0}
+	if faction_id < 0 or faction_id > 3 or not _actor_allowed(faction_id, actor):
+		return {"ok": false, "reason": "actor", "cost": 0, "level": 0}
+	if runtime.fire_system == null:
+		return {"ok": false, "reason": "legacy_pipeline", "cost": 0, "level": 0}
+	var development: DevelopmentState = runtime.development
+	if development == null:
+		return {"ok": false, "reason": "no_economy", "cost": 0, "level": 0}
+	var turret = null
+	if not runtime.combat_turrets.is_empty():
+		turret = runtime.combat_turrets.get(entity_id)
+	else:
+		turret = runtime.turrets.get(faction_id)
+	if turret == null or not is_instance_valid(turret) or bool(turret.is_destroyed):
+		return {"ok": false, "reason": "no_turret", "cost": 0, "level": 0}
+	if int(turret.faction_id) != faction_id:
+		return {"ok": false, "reason": "wrong_faction", "cost": 0, "level": 0}
+	var level: int = int(turret.upgrade_level)
+	if level >= GameConfig.TURRET_UPGRADE_MAX_LEVEL:
+		return {"ok": false, "reason": "max_level", "cost": 0, "level": level}
+	var cost: int = GameConfig.get_turret_upgrade_cost(level)
+	if development.material_balance(faction_id) < cost:
+		return {"ok": false, "reason": "materials", "cost": cost, "level": level}
+	if not development.spend_material(faction_id, cost):
+		return {"ok": false, "reason": "spend_failed", "cost": cost, "level": level}
+	turret.upgrade_level = level + 1
+	turret.upgrade_flash = 1.0
+	turret.queue_redraw()
+	_war_review_record("turret_upgrade", faction_id, "entity=%d level=%d cost=%d" % [entity_id, int(turret.upgrade_level), cost], entity_id, {"level": int(turret.upgrade_level), "cost": cost})
+	_refresh_add_ball_button(faction_id)
+	return {"ok": true, "reason": "", "cost": cost, "level": int(turret.upgrade_level)}
+
+
+func get_turret_upgrade_level(entity_id: int) -> int:
+	if runtime == null or runtime.combat_turrets.is_empty():
+		return 0
+	var turret = runtime.combat_turrets.get(entity_id)
+	if turret == null or not is_instance_valid(turret):
+		return 0
+	return int(turret.upgrade_level)
+
+
+# AI prototype rule for turret investment: compare building vs upgrading.
+# - While no auxiliary exists: once a build is affordable (50 materials) leave
+#   the materials for the build; below that, upgrade the primary only when
+#   production or inventory pressure justifies it.
+# - With an auxiliary: upgrade the lowest-level live turret only when there is
+#   fire waiting above the reserve target or production is running hot
+#   (control balls >= 75% of capacity). Materials alone are never a reason.
+func _maybe_ai_turret_upgrade(faction_id: int, snapshot) -> void:
+	if runtime.fire_system == null or runtime.development == null or runtime.combat_turrets.is_empty():
+		return
+	var development: DevelopmentState = runtime.development
+	var fs = runtime.fire_system
+	var materials: int = development.material_balance(faction_id)
+	var aux_id: int = development.auxiliary_id(faction_id)
+	if aux_id <= 0 and materials >= ConstructionState.COST:
+		return
+	var live_ids: Array[int] = runtime.turret_roster.live_ids(faction_id) if runtime.turret_roster != null else []
+	if live_ids.is_empty():
+		return
+	var data: Dictionary = snapshot.faction(faction_id) if snapshot != null else {}
+	var control_balls: int = int(data.get("control_balls", 0))
+	var max_balls: int = maxi(1, int(data.get("max_control_balls", FactionAIPlanner.MAX_CONTROL_BALLS)))
+	var production_hot: bool = control_balls * 4 >= max_balls * 3
+	var waiting_fire: int = fs.available(faction_id)
+	var inventory_pressure: bool = waiting_fire >= 40
+	if not production_hot and not inventory_pressure:
+		return
+	var best_id: int = 0
+	var best_level: int = 999
+	for entity_id in live_ids:
+		var turret = runtime.combat_turrets.get(entity_id)
+		if turret == null or not is_instance_valid(turret) or bool(turret.is_destroyed):
+			continue
+		var level: int = int(turret.upgrade_level)
+		if level >= GameConfig.TURRET_UPGRADE_MAX_LEVEL:
+			continue
+		if level < best_level or (level == best_level and entity_id == aux_id):
+			best_level = level
+			best_id = entity_id
+	if best_id <= 0:
+		return
+	var cost: int = GameConfig.get_turret_upgrade_cost(best_level)
+	if materials < cost:
+		return
+	upgrade_turret(best_id, faction_id, int(FactionAIState.Controller.AI))
+
+
 func _maybe_ai_fire_flood(faction_id: int) -> void:
 	if runtime.fire_system == null:
 		return
@@ -3619,6 +3714,7 @@ func _run_ai_decision_round() -> void:
 		# F2-E prototype: an AI faction dumps its inventory once it is full enough
 		# and the skill is off cooldown. Deterministic, no RNG.
 		_maybe_ai_fire_flood(faction)
+		_maybe_ai_turret_upgrade(faction, snapshot)
 		round_log["factions"][faction] = {
 			"goal": chosen_goal,
 			"goal_name": FactionAIPlanner.goal_name(chosen_goal),

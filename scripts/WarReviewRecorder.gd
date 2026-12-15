@@ -13,11 +13,11 @@ const MAX_RECORDS: int = SOFT_MAX_RECORDS
 const SUMMARY_INTERVAL_TICKS: int = 1800
 const KEY_KINDS: Array[String] = [
 	"buy_ball", "buy_blast", "build", "facility_claim", "turret_destroyed",
-	"event_preview", "event_apply", "event_reward", "elimination", "end", "session_start", "fire_flood",
+	"event_preview", "event_apply", "event_reward", "elimination", "end", "session_start", "fire_flood", "turret_upgrade",
 ]
 const ALL_KINDS: Array[String] = [
 	"buy_ball", "buy_blast", "build", "facility_claim", "turret_destroyed",
-	"event_preview", "event_apply", "event_reward", "elimination", "end", "summary", "session_start", "fire_flood",
+	"event_preview", "event_apply", "event_reward", "elimination", "end", "summary", "session_start", "fire_flood", "turret_upgrade",
 ]
 
 var records: Array[Dictionary] = []

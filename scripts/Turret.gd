@@ -62,6 +62,10 @@ var burst_index: int = 0
 var burst_origin_angle: float = 0.0
 var burst_progress_emit_timer: float = 0.0
 var burst_last_reported_remaining: int = -1
+# F2-C1: per-entity regular-fire upgrade level (0..GameConfig.TURRET_UPGRADE_MAX_LEVEL)
+# and presentation-only one-shot upgrade flash.
+var upgrade_level: int = 0
+var upgrade_flash: float = 0.0
 var _bullet_container_can_spawn: bool = false
 # Presentation-only cache for the stockpile ring redraw decision.
 var _stockpile_ring_enabled: bool = false
@@ -200,6 +204,10 @@ func _process(delta: float) -> void:
 
 	if muzzle_flash > 0.0:
 		muzzle_flash = maxf(0.0, muzzle_flash - delta * 9.0)
+		queue_redraw()
+
+	if upgrade_flash > 0.0:
+		upgrade_flash = maxf(0.0, upgrade_flash - delta * 2.2)
 		queue_redraw()
 
 	if is_destroyed and destroy_anim_time >= 0.0:
@@ -349,6 +357,11 @@ func restore_from_state(state: Dictionary) -> void:
 	# 否则续局后第一次同步会早于/晚于连续局，长局切点立刻分叉。
 	burst_progress_emit_timer = float(state.get("turret_burst_progress_emit_timer", 0.0))
 	burst_last_reported_remaining = int(state.get("turret_burst_last_reported_remaining", burst_remaining))
+	# Faction rows (classic/lab shape) do not carry the per-entity upgrade level:
+	# keep the level already restored from combat_entities when the key is absent.
+	if state.has("turret_upgrade_level"):
+		upgrade_level = clampi(int(state.get("turret_upgrade_level", 0)), 0, GameConfig.TURRET_UPGRADE_MAX_LEVEL)
+	upgrade_flash = 0.0
 
 	var should_lock: bool = bool(state.get("turret_burst_locked", false)) and burst_remaining > 0 and not is_destroyed
 	# 恢复期间不发 burst_lock_changed：控制仓的 locked 状态已按存档恢复，
@@ -369,6 +382,7 @@ func _next_burst_interval() -> float:
 	var pulse_pattern: Array = [0.028, 0.032, 0.030, 0.038, 0.031, 0.036, 0.033, 0.040]
 	var idx: int = burst_index % pulse_pattern.size()
 	var base: float = float(pulse_pattern[idx])
+	base *= GameConfig.get_turret_upgrade_interval_factor(upgrade_level)
 	if _fire_system() == null:
 		return base * _burst_interval_multiplier()
 	return base
@@ -520,6 +534,8 @@ func _draw() -> void:
 		"stockpile_ratio": float(_stockpile_ring_ratio),
 		"stockpile_ready": bool(_stockpile_ring_ready),
 		"stockpile_ready_flash": float(stockpile_ready_flash),
+		"upgrade_level": int(upgrade_level),
+		"upgrade_flash": float(upgrade_flash),
 	})
 	if show_lab_aim and not is_destroyed:
 		var r := float(GameConfig.TURRET_RADIUS)

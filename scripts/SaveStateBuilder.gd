@@ -47,7 +47,7 @@ static func build_entity_states(combat_turrets: Dictionary, battlefield) -> Arra
 		if turret == null or not is_instance_valid(turret):
 			continue
 		var local_position: Vector2 = battlefield.to_local(turret.global_position) if battlefield != null else turret.global_position
-		result.append({
+		var entity_row: Dictionary = {
 			"entity_id": entity_id,
 			"faction_id": int(turret.faction_id),
 			"position": [local_position.x, local_position.y],
@@ -64,7 +64,12 @@ static func build_entity_states(combat_turrets: Dictionary, battlefield) -> Arra
 			"turret_burst_locked": bool(turret.burst_locked),
 			"turret_burst_progress_emit_timer": float(turret.burst_progress_emit_timer),
 			"turret_burst_last_reported_remaining": int(turret.burst_last_reported_remaining),
-		})
+		}
+		# F2-C1: written only when upgraded so existing entity save shapes stay
+		# byte-identical for non-upgraded matches.
+		if int(turret.upgrade_level) > 0:
+			entity_row["turret_upgrade_level"] = int(turret.upgrade_level)
+		result.append(entity_row)
 	return result
 
 

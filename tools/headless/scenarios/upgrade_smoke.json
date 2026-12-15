@@ -1,0 +1,41 @@
+{
+  "name": "upgrade_smoke",
+  "seed": 1798343750367,
+  "seconds": 40,
+  "rule": "standard",
+  "play_mode": "spectate",
+  "actions": [
+    {
+      "tick": 600,
+      "type": "add_materials",
+      "faction": 0,
+      "amount": 90
+    },
+    {
+      "tick": 610,
+      "type": "upgrade_turret",
+      "faction": 0,
+      "target": "primary"
+    },
+    {
+      "tick": 620,
+      "type": "upgrade_turret",
+      "faction": 0,
+      "target": "primary"
+    },
+    {
+      "tick": 900,
+      "type": "add_inventory",
+      "faction": 0,
+      "amount": 600
+    },
+    {
+      "tick": 1500,
+      "type": "snapshot"
+    },
+    {
+      "tick": 2100,
+      "type": "snapshot"
+    }
+  ]
+}
