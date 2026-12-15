@@ -20,7 +20,7 @@ const BLAST_RECOVERY_TICKS: int = 1800
 
 enum Controller { SCRIPT = 0, HUMAN = 1, AI = 2 }
 enum Personality { ASSAULT = 0, ECONOMY = 1, BLAST = 2, DEFENSE = 3 }
-enum Goal { PRODUCE = 0, INVEST_BALL = 1, USE_BLAST = 2, BUILD_AUXILIARY = 3 }
+enum Goal { PRODUCE = 0, INVEST_BALL = 1, USE_BLAST = 2, BUILD_AUXILIARY = 3, UPGRADE_TURRET = 4 }
 enum Action {
 	NONE = 0,
 	SWITCH_PRODUCTION = 1,
@@ -29,6 +29,7 @@ enum Action {
 	BUY_BALL = 4,
 	BUY_BLAST = 5,
 	BUILD_AUXILIARY = 6,
+	UPGRADE_TURRET = 7,
 }
 
 var controller_kind: Array = [0, 0, 0, 0]
@@ -90,7 +91,7 @@ static func validate_state(data, max_tick: int = -1) -> Dictionary:
 		if not _is_int(persona) or int(persona) < 0 or int(persona) > int(Personality.DEFENSE):
 			return {"ok": false, "error": "ai_state personality"}
 		var goal_value = goals[faction]
-		if not _is_int(goal_value) or int(goal_value) < 0 or int(goal_value) > int(Goal.BUILD_AUXILIARY):
+		if not _is_int(goal_value) or int(goal_value) < 0 or int(goal_value) > int(Goal.UPGRADE_TURRET):
 			return {"ok": false, "error": "ai_state goal"}
 		var started_tick = started[faction]
 		if not _is_int(started_tick) or int(started_tick) < 0:
@@ -101,7 +102,7 @@ static func validate_state(data, max_tick: int = -1) -> Dictionary:
 		if int(decision_tick) >= 0 and int(decision_tick) % 60 != 0:
 			return {"ok": false, "error": "ai_state decision phase"}
 		var failed_action = failed[faction]
-		if not _is_int(failed_action) or int(failed_action) < 0 or int(failed_action) > int(Action.BUILD_AUXILIARY):
+		if not _is_int(failed_action) or int(failed_action) < 0 or int(failed_action) > int(Action.UPGRADE_TURRET):
 			return {"ok": false, "error": "ai_state failed action"}
 		var retry_tick = retry[faction]
 		if not _is_int(retry_tick) or int(retry_tick) < 0:

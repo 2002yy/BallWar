@@ -9,7 +9,8 @@ class_name DevelopmentState
 # independently.
 #
 # The two accounts are independent and never convert into each other: reserve
-# buys control balls / lucky blasts, materials build one auxiliary turret.
+# buys control balls / lucky blasts, materials build one auxiliary turret and,
+# in the new fire economy (materials_after_build), upgrade built turrets.
 
 enum Mode { PRODUCTION = 0, RESERVE = 1, CONSTRUCTION = 2 }
 
@@ -32,6 +33,13 @@ var construction: ConstructionState = null
 # adopt a different economy price.
 var add_ball_price: int = COMBINED_DEFAULT_ADD_BALL_PRICE
 var lucky_blast_price: int = COMBINED_DEFAULT_LUCKY_BLAST_PRICE
+# F2-C1: new fire pipeline only (formal matches with a fire_system block, set by
+# Main). True decouples material production from the auxiliary-built state so a
+# built faction can still enter CONSTRUCTION to fund turret upgrades. Classic /
+# debug-lab economies keep false (old rule: built faction permanently leaves
+# materials mode). Not persisted separately: the save's fire_system block is the
+# pipeline marker; historical saves without it restore with false.
+var materials_after_build: bool = false
 
 var _modes: Array[int] = [0, 0, 0, 0]
 
@@ -123,12 +131,15 @@ func is_built(faction: int) -> bool:
 	return _valid_faction(faction) and construction != null and construction.auxiliary_id(faction) != 0
 
 
-# A built faction keeps its auxiliary id forever, even after it is destroyed.
-# CONSTRUCTION is therefore permanently closed for that faction.
+# A built faction keeps its auxiliary id forever, even after it is destroyed,
+# so it can never build a second auxiliary. Legacy economy: CONSTRUCTION is
+# permanently closed for that faction. New fire economy (materials_after_build):
+# it may still enter CONSTRUCTION to gather materials for turret upgrades; the
+# build entry itself still rejects a second auxiliary.
 func can_enter(faction: int, target: int) -> bool:
 	if not _valid_faction(faction) or target < MODE_MIN or target > MODE_MAX:
 		return false
-	if target == int(Mode.CONSTRUCTION) and is_built(faction):
+	if target == int(Mode.CONSTRUCTION) and is_built(faction) and not materials_after_build:
 		return false
 	return true
 
@@ -150,6 +161,10 @@ func material_balance(faction: int) -> int:
 
 func auxiliary_id(faction: int) -> int:
 	return construction.auxiliary_id(faction) if construction != null else 0
+
+
+func spend_material(faction: int, amount: int) -> bool:
+	return construction.spend(faction, amount) if construction != null else false
 
 
 func blast_state_text() -> String:
@@ -213,21 +228,23 @@ func import_state(data: Dictionary) -> bool:
 			return false
 	if not bool(ReserveEconomy.parse_signed_state(raw_blast).get("ok", false)):
 		return false
-	# A built faction must not be in CONSTRUCTION, matching the live-switch rule.
+	# Legacy economy: a built faction must not be in CONSTRUCTION, matching the
+	# live-switch rule. New fire economy: it may be, to gather upgrade materials.
 	for faction in range(FACTION_COUNT):
-		if int(auxiliary_ids[faction]) > 0 and int(modes[faction]) == int(Mode.CONSTRUCTION):
+		if int(auxiliary_ids[faction]) > 0 and int(modes[faction]) == int(Mode.CONSTRUCTION) and not materials_after_build:
 			return false
 
 	var gate_enabled: Array = []
 	for faction in range(FACTION_COUNT):
 		gate_enabled.append(
-			int(modes[faction]) == int(Mode.CONSTRUCTION) and int(auxiliary_ids[faction]) == 0
+			int(modes[faction]) == int(Mode.CONSTRUCTION) \
+				and (materials_after_build or int(auxiliary_ids[faction]) == 0)
 		)
 	if not construction.import_state({
 		"balances": material_balances.duplicate(),
 		"auxiliary_ids": auxiliary_ids.duplicate(),
 		"gate_enabled": gate_enabled,
-	}):
+	}, materials_after_build):
 		return false
 	if not reserve.import_state({
 		"preset": int(ReserveEconomy.PricePreset.HALF_PRICE),

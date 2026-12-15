@@ -1145,7 +1145,8 @@ func set_development_mode(faction_id: int, target: int, actor: int = 0) -> bool:
 	var chamber = runtime.chambers.get(faction_id)
 	if chamber == null or not is_instance_valid(chamber) or chamber.is_damaged:
 		return false
-	if target == int(DevelopmentState.Mode.CONSTRUCTION) and runtime.development.is_built(faction_id):
+	if target == int(DevelopmentState.Mode.CONSTRUCTION) and runtime.development.is_built(faction_id) \
+		and not runtime.development.materials_after_build:
 		return false
 	if not runtime.development.set_mode(faction_id, target):
 		return false
@@ -1687,6 +1688,86 @@ func get_faction_reserve_target(faction_id: int) -> int:
 	return runtime.fire_system.get_reserve_target(faction_id) if runtime.fire_system != null else 0
 
 
+# F2-C1 turret upgrade: per-entity, paid in construction materials, same actor
+# rule for player and AI. Only the regular fire interval changes (Turret reads
+# upgrade_level in _next_burst_interval); chamber production, the flood budget
+# and bullet damage are untouched.
+func upgrade_turret(entity_id: int, faction_id: int, actor: int = 0) -> Dictionary:
+	if is_game_over or _restore_barrier_active or is_simulation_frozen():
+		return {"ok": false, "reason": "inactive", "cost": 0, "level": 0}
+	if faction_id < 0 or faction_id > 3 or not _actor_allowed(faction_id, actor):
+		return {"ok": false, "reason": "actor", "cost": 0, "level": 0}
+	if runtime.fire_system == null:
+		return {"ok": false, "reason": "legacy_pipeline", "cost": 0, "level": 0}
+	var development: DevelopmentState = runtime.development
+	if development == null:
+		return {"ok": false, "reason": "no_economy", "cost": 0, "level": 0}
+	var turret = null
+	if not runtime.combat_turrets.is_empty():
+		turret = runtime.combat_turrets.get(entity_id)
+	else:
+		turret = runtime.turrets.get(faction_id)
+	if turret == null or not is_instance_valid(turret) or bool(turret.is_destroyed):
+		return {"ok": false, "reason": "no_turret", "cost": 0, "level": 0}
+	if int(turret.faction_id) != faction_id:
+		return {"ok": false, "reason": "wrong_faction", "cost": 0, "level": 0}
+	var level: int = int(turret.upgrade_level)
+	if level >= GameConfig.TURRET_UPGRADE_MAX_LEVEL:
+		return {"ok": false, "reason": "max_level", "cost": 0, "level": level}
+	var cost: int = GameConfig.get_turret_upgrade_cost(level)
+	if development.material_balance(faction_id) < cost:
+		return {"ok": false, "reason": "materials", "cost": cost, "level": level}
+	if not development.spend_material(faction_id, cost):
+		return {"ok": false, "reason": "spend_failed", "cost": cost, "level": level}
+	turret.upgrade_level = level + 1
+	turret.upgrade_flash = 1.0
+	turret.queue_redraw()
+	_war_review_record("turret_upgrade", faction_id, "entity=%d level=%d cost=%d" % [entity_id, int(turret.upgrade_level), cost], entity_id, {"level": int(turret.upgrade_level), "cost": cost})
+	_refresh_add_ball_button(faction_id)
+	return {"ok": true, "reason": "", "cost": cost, "level": int(turret.upgrade_level)}
+
+
+func get_turret_upgrade_level(entity_id: int) -> int:
+	if runtime == null or runtime.combat_turrets.is_empty():
+		return 0
+	var turret = runtime.combat_turrets.get(entity_id)
+	if turret == null or not is_instance_valid(turret):
+		return 0
+	return int(turret.upgrade_level)
+
+
+# F2-C1 AI investment intent lives in the shared planner (Goal.UPGRADE_TURRET):
+# the AI first decides building vs upgrading vs other goals, then accumulates
+# materials in CONSTRUCTION mode for the chosen intent. This helper only picks
+# the lowest-level live upgradeable turret (auxiliary first on ties) for the
+# executor.
+func _ai_pick_upgrade_target(faction_id: int, aux_id: int) -> Dictionary:
+	if runtime.turret_roster == null:
+		return {"entity_id": 0, "level": -1, "cost": 0}
+	var live_ids: Array[int] = runtime.turret_roster.live_ids(faction_id)
+	var best_id: int = 0
+	var best_level: int = 999
+	for entity_id in live_ids:
+		var turret = runtime.combat_turrets.get(entity_id)
+		if turret == null or not is_instance_valid(turret) or bool(turret.is_destroyed):
+			continue
+		if int(turret.faction_id) != faction_id:
+			continue
+		var level: int = int(turret.upgrade_level)
+		if level >= GameConfig.TURRET_UPGRADE_MAX_LEVEL:
+			continue
+		if level < best_level or (level == best_level and entity_id == aux_id):
+			best_level = level
+			best_id = entity_id
+	if best_id <= 0:
+		return {"entity_id": 0, "level": -1, "cost": 0}
+	return {
+		"entity_id": best_id,
+		"level": best_level,
+		"cost": GameConfig.get_turret_upgrade_cost(best_level),
+	}
+
+
 func _maybe_ai_fire_flood(faction_id: int) -> void:
 	if runtime.fire_system == null:
 		return
@@ -1817,9 +1898,16 @@ func _construction_materials_reward(faction_id: int) -> int:
 		return 0
 	if runtime.turret_roster == null or runtime.turret_roster.live_ids(faction_id).is_empty():
 		return 0
-	if state.auxiliary_id(faction_id) != 0:
+	# Legacy construction/lab economy: a built faction can no longer gather.
+	# New fire economy (F2-C1): materials stay producible after the auxiliary is
+	# built, because they are also the turret upgrade currency.
+	if state.auxiliary_id(faction_id) != 0 and not _materials_after_build_enabled():
 		return 0
 	return state.claim_multiplier_materials(faction_id)
+
+
+func _materials_after_build_enabled() -> bool:
+	return runtime.fire_system != null or (runtime.development != null and runtime.development.materials_after_build)
 
 
 func _toggle_construction_gate(faction_id: int) -> bool:
@@ -2780,7 +2868,8 @@ func battle_snapshot() -> BattleSnapshot:
 		runtime.telemetry,
 		is_game_over,
 		runtime.selected_next_turret,
-		runtime.last_dispatched_turret
+		runtime.last_dispatched_turret,
+		runtime.fire_system
 	)
 
 
@@ -3734,6 +3823,43 @@ func _execute_ai_goal(faction_id: int, goal: int, snapshot: BattleSnapshot) -> D
 				return {"action": int(FactionAIState.Action.BUILD_AUXILIARY), "ok": true, "reason": "built", "cost": ConstructionState.COST}
 			return _ai_failure(faction_id, int(FactionAIState.Action.BUILD_AUXILIARY), _construction_build_block(faction_id))
 
+		int(FactionAIState.Goal.UPGRADE_TURRET):
+			if runtime.fire_system == null:
+				return {"action": action, "ok": false, "reason": "no_fire_mode"}
+			var aux_id: int = int(development.auxiliary_id(faction_id))
+			# Building keeps priority: never spend upgrade materials before the
+			# auxiliary exists.
+			if aux_id <= 0:
+				return {"action": action, "ok": false, "reason": "need_auxiliary"}
+			var target: Dictionary = _ai_pick_upgrade_target(faction_id, aux_id)
+			var target_id: int = int(target.get("entity_id", 0))
+			var target_cost: int = int(target.get("cost", 0))
+			if target_id <= 0 or target_cost <= 0:
+				return {"action": action, "ok": false, "reason": "maxed"}
+			if mode != int(DevelopmentState.Mode.CONSTRUCTION) \
+				and runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.SWITCH_CONSTRUCTION), match_tick):
+				return {"action": action, "ok": false, "reason": "switch_backoff"}
+			if mode != int(DevelopmentState.Mode.CONSTRUCTION):
+				if not set_development_mode(faction_id, int(DevelopmentState.Mode.CONSTRUCTION), int(FactionAIState.Controller.AI)):
+					return _ai_failure(faction_id, int(FactionAIState.Action.SWITCH_CONSTRUCTION), "switch_failed")
+				mode = int(DevelopmentState.Mode.CONSTRUCTION)
+				action = int(FactionAIState.Action.SWITCH_CONSTRUCTION)
+			if development.material_balance(faction_id) < target_cost:
+				return {"action": action, "ok": true, "reason": "accumulating", "cost": target_cost}
+			if runtime.ai_state.failure_blocks(faction_id, int(FactionAIState.Action.UPGRADE_TURRET), match_tick):
+				return {"action": action, "ok": false, "reason": "upgrade_backoff"}
+			var upgraded: Dictionary = upgrade_turret(target_id, faction_id, int(FactionAIState.Controller.AI))
+			if bool(upgraded.get("ok", false)):
+				return {
+					"action": int(FactionAIState.Action.UPGRADE_TURRET),
+					"ok": true,
+					"reason": "upgraded",
+					"cost": int(upgraded.get("cost", target_cost)),
+					"entity_id": target_id,
+					"level": int(upgraded.get("level", int(target.get("level", 0)) + 1)),
+				}
+			return _ai_failure(faction_id, int(FactionAIState.Action.UPGRADE_TURRET), str(upgraded.get("reason", "upgrade_failed")))
+
 	return {"action": action, "ok": false, "reason": "unknown_goal"}
 
 
@@ -3926,6 +4052,11 @@ func _ensure_fire_system() -> void:
 	runtime.fire_system.event_sink = Callable(self, "_on_fire_flood_event")
 	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
 		runtime.bullet_pool.fire_system = runtime.fire_system
+	# F2-C1: the new fire pipeline decouples material production from the
+	# auxiliary-built state (upgrades need materials too). Classic/lab matches
+	# never call this and keep the old economy rule.
+	if runtime.development != null:
+		runtime.development.materials_after_build = true
 
 
 # War-review ledger: flood reserve / fired / cancel are recorded at the exact
@@ -3957,6 +4088,10 @@ func _restore_fire_system(block) -> bool:
 	runtime.fire_system.event_sink = Callable(self, "_on_fire_flood_event")
 	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
 		runtime.bullet_pool.fire_system = runtime.fire_system
+	# New-pipeline save: material production stays open after the auxiliary is
+	# built. A save without this block is restored on the legacy economy.
+	if runtime.development != null:
+		runtime.development.materials_after_build = true
 	return true
 
 
@@ -4219,6 +4354,12 @@ func _restore_development_state(data: Dictionary) -> bool:
 		return false
 	var development := DevelopmentState.new(int(data.get("match_seed", -1)))
 	development.construction.set_max_auxiliary_id(MapRules.auxiliary_max_id(str(data.get("map_id", MapRules.DEFAULT_MAP))))
+	# The save's fire_system block is the new-pipeline marker (validated by the
+	# codec): only those saves may keep a built faction in CONSTRUCTION / gather
+	# materials after building. Historical saves restore on the legacy economy.
+	var raw_fire_block = data.get("fire_system", null)
+	var has_fire_block: bool = raw_fire_block is Dictionary and not (raw_fire_block as Dictionary).is_empty()
+	development.materials_after_build = has_fire_block
 	if not development.import_state(block):
 		return false
 	# Auxiliary ids must line up with the restored stable entity IDs before any
@@ -4243,7 +4384,8 @@ func _restore_development_state(data: Dictionary) -> bool:
 			var aux = runtime.combat_turrets.get(aux_id)
 			if aux == null or not is_instance_valid(aux) or int(aux.faction_id) != faction_id:
 				return false
-			if development.mode(faction_id) == int(DevelopmentState.Mode.CONSTRUCTION):
+			if development.mode(faction_id) == int(DevelopmentState.Mode.CONSTRUCTION) \
+				and not development.materials_after_build:
 				return false
 		var chamber = runtime.chambers.get(faction_id)
 		if chamber == null or not is_instance_valid(chamber):

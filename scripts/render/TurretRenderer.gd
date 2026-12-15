@@ -21,6 +21,7 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 		_draw_pinball(c, s, radius)
 
 	_draw_stockpile_ring(c, s, radius)
+	_draw_upgrade_markers(c, s, radius)
 	_draw_health_bar(c, s, radius)
 
 
@@ -303,3 +304,37 @@ static func _draw_stockpile_ring(c: CanvasItem, s: Dictionary, r: float) -> void
 		if flash > 0.0:
 			c.draw_arc(Vector2.ZERO, ring_radius + 3.0, 0.0, TAU, 40, Color(color.lightened(0.6), 0.55 * flash), 3.0, true)
 		c.draw_arc(Vector2.ZERO, ring_radius, -PI * 0.5 - 0.12, -PI * 0.5 + 0.12, 8, Color(1.0, 1.0, 1.0, 0.85), 2.0, true)
+
+
+# F2-C1 turret upgrade feedback: persistent level look (upgrade count 1/2 =
+# displayed Lv.2/Lv.3): bright armour trim arcs, an outer ring for Lv.3 and one
+# pip per upgrade step at the bottom arc, plus a one-shot expanding ring while
+# upgrade_flash decays. Presentation only; collision geometry never changes.
+static func _draw_upgrade_markers(c: CanvasItem, s: Dictionary, r: float) -> void:
+	var level: int = clampi(int(s.get("upgrade_level", 0)), 0, GameConfig.TURRET_UPGRADE_MAX_LEVEL)
+	var flash: float = clampf(float(s.get("upgrade_flash", 0.0)), 0.0, 1.0)
+	var color: Color = s.get("color", Color.WHITE)
+	if level >= 1:
+		# Armour trim: four bright clamps make an upgraded hull readable at a glance.
+		var trim: Color = color.lightened(0.55)
+		for i in 4:
+			var center: float = PI * 0.25 + float(i) * PI * 0.5
+			c.draw_arc(Vector2.ZERO, r * 1.08, center - 0.34, center + 0.34, 10, Color(0.0, 0.0, 0.0, 0.6), 3.2, true)
+			c.draw_arc(Vector2.ZERO, r * 1.08, center - 0.34, center + 0.34, 10, Color(trim, 0.95), 1.9, true)
+	if level >= 2:
+		# Lv.3: full outer ring + brighter core collar.
+		c.draw_arc(Vector2.ZERO, r * 1.16, 0.0, TAU, 36, Color(0.0, 0.0, 0.0, 0.5), 3.0, true)
+		c.draw_arc(Vector2.ZERO, r * 1.16, 0.0, TAU, 36, Color(color.lightened(0.65), 0.9), 1.8, true)
+		c.draw_arc(Vector2.ZERO, r * 0.62, 0.0, TAU, 24, Color(color.lightened(0.75), 0.55), 1.6, true)
+	if level > 0:
+		for i in level:
+			var angle: float = PI * 0.5 + (float(i) - float(level - 1) * 0.5) * 0.34
+			var p: Vector2 = Vector2.RIGHT.rotated(angle) * (r * 1.24)
+			c.draw_circle(p, 3.4, Color(0.0, 0.0, 0.0, 0.75))
+			c.draw_circle(p, 2.6, Color(color.lightened(0.55), 0.98))
+			c.draw_circle(p + Vector2(-0.6, -0.7), 1.0, Color(1.0, 1.0, 1.0, 0.95))
+	if flash > 0.0:
+		var grow: float = 1.0 - flash
+		var ring_radius: float = r * (1.25 + 0.95 * grow)
+		c.draw_arc(Vector2.ZERO, ring_radius, 0.0, TAU, 32, Color(color.lightened(0.65), 0.75 * flash), 2.6, true)
+		c.draw_arc(Vector2.ZERO, r * (1.05 + 0.25 * grow), 0.0, TAU, 24, Color(1.0, 1.0, 1.0, 0.45 * flash), 1.6, true)

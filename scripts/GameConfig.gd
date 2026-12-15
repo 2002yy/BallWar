@@ -57,6 +57,24 @@ const FIRE_FLOOD_TURRET_DAMAGE: bool = true
 # 0 = continuous fire. Candidates are experiment values, not frozen.
 const FIRE_RESERVE_TARGET_DEFAULT: int = 512
 const FIRE_RESERVE_TARGET_OPTIONS: Array[int] = [0, 256, 512, 1024]
+# F2-C1 per-entity turret upgrade. Internal level 0/1/2 = displayed Lv.1/2/3.
+# Base cadence is about 30 shots/s; Lv.2 = 45/s (+50% rate -> interval x2/3),
+# Lv.3 = 60/s (+100% rate -> interval x0.5). Costs in construction materials:
+# Lv.1->2 = 30, Lv.2->3 = 60 (cheaper than a 50-material auxiliary on purpose:
+# gradual investment vs a new firing direction + survival). Candidates only.
+const TURRET_UPGRADE_MAX_LEVEL: int = 2
+const TURRET_UPGRADE_COSTS: Array[int] = [0, 30, 60]
+const TURRET_UPGRADE_INTERVAL_FACTORS: Array[float] = [1.0, 0.6666667, 0.5]
+
+
+static func get_turret_upgrade_cost(current_level: int) -> int:
+	if current_level < 0 or current_level >= TURRET_UPGRADE_MAX_LEVEL:
+		return 0
+	return TURRET_UPGRADE_COSTS[current_level + 1]
+
+
+static func get_turret_upgrade_interval_factor(level: int) -> float:
+	return TURRET_UPGRADE_INTERVAL_FACTORS[clampi(level, 0, TURRET_UPGRADE_MAX_LEVEL)]
 
 const GAME_MODE_BASIC: String = "基础模式"
 const GAME_MODE_OCCUPATION: String = "占领模式"

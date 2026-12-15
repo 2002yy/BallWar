@@ -93,6 +93,15 @@ func commit_build(faction: int, entity_id: int) -> bool:
 	return true
 
 
+# F2-C1: spend construction materials for a non-build purchase (turret upgrade).
+# Returns false without mutating when the balance is insufficient.
+func spend(faction: int, amount: int) -> bool:
+	if not _valid_faction(faction) or amount < 0 or balance(faction) < amount:
+		return false
+	_balances[faction] -= amount
+	return true
+
+
 func export_state() -> Dictionary:
 	return {
 		"balances": _balances.duplicate(),
@@ -101,7 +110,11 @@ func export_state() -> Dictionary:
 	}
 
 
-func import_state(data: Dictionary) -> bool:
+# F2-C1: in the new fire economy materials stay useful after the auxiliary is
+# built (turret upgrades), so the derived materials gate may stay open for a
+# built faction (allow_built_gate). The one-auxiliary limit is unchanged:
+# plan_build/commit_build still reject a second auxiliary.
+func import_state(data: Dictionary, allow_built_gate: bool = false) -> bool:
 	if not data is Dictionary:
 		return false
 	var balances = data.get("balances", [])
@@ -123,7 +136,7 @@ func import_state(data: Dictionary) -> bool:
 		if not value is bool:
 			return false
 	for index in range(4):
-		if int(auxiliary_ids[index]) > 0 and bool(gate_enabled[index]):
+		if int(auxiliary_ids[index]) > 0 and bool(gate_enabled[index]) and not allow_built_gate:
 			return false
 	_balances.clear()
 	_auxiliary_ids.clear()

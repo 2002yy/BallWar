@@ -85,7 +85,8 @@ static func capture(
 	telemetry,
 	is_game_over_value: bool,
 	selected_next: Dictionary = {},
-	last_dispatched: Dictionary = {}
+	last_dispatched: Dictionary = {},
+	fire_system = null
 ) -> BattleSnapshot:
 	var snapshot_tick_value: int = maxi(0, snapshot_tick)
 	var counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
@@ -107,7 +108,7 @@ static func capture(
 	for faction in range(FACTION_COUNT):
 		factions.append(_faction_state(
 			faction, counts, chambers, roster, development, telemetry,
-			grid * grid, snapshot_tick_value, selected_next, last_dispatched
+			grid * grid, snapshot_tick_value, selected_next, last_dispatched, fire_system
 		))
 	return create(snapshot_tick_value, grid, is_game_over_value, factions, window)
 
@@ -122,7 +123,8 @@ static func _faction_state(
 	total_cells: int,
 	_state_tick: int,
 	selected_next: Dictionary,
-	last_dispatched: Dictionary
+	last_dispatched: Dictionary,
+	fire_system = null
 ) -> Dictionary:
 	var chamber = chambers.get(faction, null) if chambers is Dictionary else null
 	var live_ids: Array = []
@@ -205,6 +207,26 @@ static func _faction_state(
 		add_ball_price = int(development.add_ball_price)
 		lucky_blast_price = int(development.lucky_blast_price)
 
+	# F2-C1: fire pipeline / upgrade summary for the AI planner.
+	var fire_mode: bool = fire_system != null
+	var fire_inventory: int = 0
+	var fire_reserve_target: int = 0
+	if fire_mode:
+		fire_inventory = int(fire_system.inventory[faction])
+		fire_reserve_target = int(fire_system.reserve_target[faction])
+	var upgrade_level_min: int = -1
+	if fire_mode and roster != null and is_instance_valid(roster):
+		for entity_id in live_ids:
+			var entity = roster.entity(int(entity_id))
+			if entity == null or not is_instance_valid(entity):
+				continue
+			var level: int = int(entity.get("upgrade_level")) if entity.get("upgrade_level") != null else 0
+			if level >= GameConfig.TURRET_UPGRADE_MAX_LEVEL:
+				continue
+			if upgrade_level_min < 0 or level < upgrade_level_min:
+				upgrade_level_min = level
+	var upgrade_cost: int = GameConfig.get_turret_upgrade_cost(upgrade_level_min) if upgrade_level_min >= 0 else 0
+
 	return {
 		"faction_id": faction,
 		"alive": live_count > 0,
@@ -240,4 +262,9 @@ static func _faction_state(
 		"shots_delta_ok": bool(shots_delta.get("ok", false)),
 		"shots_delta_full": bool(shots_delta.get("full", false)),
 		"buildable": buildable,
+		"fire_mode": fire_mode,
+		"fire_inventory": fire_inventory,
+		"fire_reserve_target": fire_reserve_target,
+		"upgrade_level_min": upgrade_level_min,
+		"upgrade_cost": upgrade_cost,
 	}

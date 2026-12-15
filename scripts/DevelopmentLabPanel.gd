@@ -12,6 +12,8 @@ var _blast_buttons: Array = []
 var _build_buttons: Array = []
 var _flood_buttons: Array = []
 var _policy_buttons: Array = []
+var _upgrade_primary_buttons: Array = []
+var _upgrade_aux_buttons: Array = []
 var _controller_buttons: Array = []
 var _observer_buttons: Array = []
 var _refresh_timer: float = 0.0
@@ -21,7 +23,7 @@ var _formal_status_label: Label = null
 var _war_review_button: Button = null
 
 const MODE_LABELS: Array[String] = ["生产", "储备", "建设"]
-const GOAL_LABELS: Array[String] = ["生产", "投资加球", "准备爆炸", "建设炮台"]
+const GOAL_LABELS: Array[String] = ["生产", "投资加球", "准备爆炸", "建设炮台", "升级炮台"]
 const ACCENT := Color(0.46, 0.78, 0.96)
 const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 
@@ -141,6 +143,30 @@ func _build() -> void:
 			policy_row.add_child(policy_button)
 			_policy_buttons.append(policy_button)
 		box.add_child(policy_row)
+
+	# F2-C1 upgrade row: per faction one button for the primary turret and one
+	# for the auxiliary entity (disabled until built). Pays construction materials.
+	if _main.runtime != null and _main.runtime.fire_system != null and _main.runtime.development != null:
+		var upgrade_row := HBoxContainer.new()
+		upgrade_row.add_theme_constant_override("separation", 4)
+		var upgrade_label := Label.new()
+		upgrade_label.text = "升级"
+		upgrade_label.custom_minimum_size = Vector2(36, 0)
+		upgrade_row.add_child(upgrade_label)
+		for faction in range(4):
+			var primary_btn := Button.new()
+			primary_btn.text = "主Lv1"
+			primary_btn.custom_minimum_size = Vector2(72, 0)
+			primary_btn.pressed.connect(_on_upgrade.bind(faction, false))
+			upgrade_row.add_child(primary_btn)
+			_upgrade_primary_buttons.append(primary_btn)
+			var aux_btn := Button.new()
+			aux_btn.text = "副—"
+			aux_btn.custom_minimum_size = Vector2(72, 0)
+			aux_btn.pressed.connect(_on_upgrade.bind(faction, true))
+			upgrade_row.add_child(aux_btn)
+			_upgrade_aux_buttons.append(aux_btn)
+		box.add_child(upgrade_row)
 
 	for faction_id in range(4):
 		var row := HBoxContainer.new()
@@ -270,7 +296,9 @@ func _refresh() -> void:
 		var mode_row: Array = _mode_buttons[faction_id]
 		for mode_value in range(3):
 			var mode_button: Button = mode_row[mode_value]
-			var blocked_build: bool = mode_value == int(DevelopmentState.Mode.CONSTRUCTION) and aux_id > 0
+			# New fire economy: a built faction may still enter CONSTRUCTION to
+			# gather materials for upgrades (DevelopmentState owns the rule).
+			var blocked_build: bool = not development.can_enter(faction_id, mode_value)
 			mode_button.disabled = human_blocked or blocked_switch or mode_value == current or blocked_build
 			mode_button.text = MODE_LABELS[mode_value]
 
@@ -293,6 +321,32 @@ func _refresh() -> void:
 			var reserve_target: int = _main.get_faction_reserve_target(faction_id)
 			policy_button.disabled = human_blocked or blocked_switch
 			policy_button.text = "%s:%s" % [GameConfig.faction_nickname(faction_id), ("蓄%d" % reserve_target) if reserve_target > 0 else "持续"]
+
+		if faction_id < _upgrade_primary_buttons.size():
+			var dev: DevelopmentState = _main.runtime.development
+			var mats: int = dev.material_balance(faction_id)
+			var rep = _main.runtime.turrets.get(faction_id)
+			var rep_ok: bool = rep != null and is_instance_valid(rep)
+			var p_btn: Button = _upgrade_primary_buttons[faction_id]
+			var p_level: int = int(rep.upgrade_level) if rep_ok else 0
+			var p_cost: int = GameConfig.get_turret_upgrade_cost(p_level)
+			p_btn.text = "主Lv%d" % (p_level + 1)
+			p_btn.tooltip_text = ("升级主炮台到 Lv.%d：%d 建材" % [p_level + 2, p_cost]) if p_cost > 0 else "已满级"
+			p_btn.disabled = human_blocked or blocked_switch or not rep_ok or bool(rep.is_destroyed) or p_cost <= 0 or mats < p_cost
+			var upgrade_aux_id: int = dev.auxiliary_id(faction_id)
+			var a_btn: Button = _upgrade_aux_buttons[faction_id]
+			if upgrade_aux_id <= 0:
+				a_btn.text = "副—"
+				a_btn.tooltip_text = "未建副炮台"
+				a_btn.disabled = true
+			else:
+				var upgrade_aux = _main.runtime.combat_turrets.get(upgrade_aux_id)
+				var aux_ok: bool = upgrade_aux != null and is_instance_valid(upgrade_aux)
+				var a_level: int = int(upgrade_aux.upgrade_level) if aux_ok else 0
+				var a_cost: int = GameConfig.get_turret_upgrade_cost(a_level)
+				a_btn.text = "副Lv%d" % (a_level + 1)
+				a_btn.tooltip_text = ("升级副炮台到 Lv.%d：%d 建材" % [a_level + 2, a_cost]) if a_cost > 0 else "已满级"
+				a_btn.disabled = human_blocked or blocked_switch or not aux_ok or bool(upgrade_aux.is_destroyed) or a_cost <= 0 or mats < a_cost
 
 		if faction_id < _flood_buttons.size():
 			var flood_button: Button = _flood_buttons[faction_id]
@@ -377,6 +431,20 @@ func _on_policy(faction_id: int) -> void:
 	if _main != null and is_instance_valid(_main):
 		var next: bool = not _main.is_faction_stockpiling(faction_id)
 		_main.set_fire_policy(faction_id, int(FactionAIState.Controller.HUMAN), next)
+
+
+func _on_upgrade(faction_id: int, auxiliary: bool) -> void:
+	if _main == null or not is_instance_valid(_main) or _main.runtime.development == null:
+		return
+	var entity_id: int = 0
+	if auxiliary:
+		entity_id = _main.runtime.development.auxiliary_id(faction_id)
+	else:
+		var rep = _main.runtime.turrets.get(faction_id)
+		if rep != null and is_instance_valid(rep) and _main.runtime.turret_roster != null:
+			entity_id = int(_main.runtime.turret_roster.id_of(rep))
+	if entity_id > 0:
+		_main.upgrade_turret(entity_id, faction_id, int(FactionAIState.Controller.HUMAN))
 
 
 func _on_build(faction_id: int) -> void:
