@@ -119,7 +119,7 @@ func _run() -> void:
 			_scenario_error("scenario action needs tick and type")
 			return
 		var action_type: String = str(entry.get("type", ""))
-		if not action_type in ["add_inventory", "flood", "cancel_flood", "kill_faction", "save", "load", "snapshot"]:
+		if not action_type in ["add_inventory", "flood", "cancel_flood", "set_stockpile", "kill_faction", "save", "load", "snapshot"]:
 			_scenario_error("unknown scenario action type: %s" % action_type)
 			return
 		if int(entry.get("tick", -1)) < 0:
@@ -295,6 +295,14 @@ func _run_action(action: Dictionary) -> Dictionary:
 			if fs == null:
 				return {"tick": tick, "type": kind, "ok": false, "error": "no fire system"}
 			result["unspent"] = fs.cancel_flood(faction)
+		"set_stockpile":
+			if fs == null:
+				return {"tick": tick, "type": kind, "ok": false, "error": "no fire system"}
+			var enabled: bool = bool(action.get("enabled", true))
+			var policy_actor: int = int(_main.runtime.ai_state.controller_kind[faction])
+			var policy_ok: bool = _main.set_fire_policy(faction, policy_actor, enabled)
+			result["ok"] = policy_ok
+			result["enabled"] = enabled
 		"kill_faction":
 			var killed: int = 0
 			for entity_id in _main.runtime.turret_roster.live_ids(faction):

@@ -30,6 +30,8 @@ func _run() -> void:
 	_test_inventory_unit(t)
 	_test_flood_unit(t)
 	await _test_integration(t)
+	_test_stockpile_unit(t)
+	await _test_stockpile_integration(t)
 	await _test_pool_ceiling(t)
 	_test_restore_roundtrip(t)
 	_test_validation(t)
@@ -248,7 +250,7 @@ func _test_validation(t: TestAssert) -> void:
 	t.that(bool(FireSystemScript.validate_state(valid).get("ok", false)), "F2 exported state validates")
 	t.that(not bool(FireSystemScript.validate_state("nope").get("ok", true)), "F2 validation rejects non-dictionary")
 	var bad_version: Dictionary = valid.duplicate(true)
-	bad_version["version"] = 2
+	bad_version["version"] = 3
 	t.that(not bool(FireSystemScript.validate_state(bad_version).get("ok", true)), "F2 validation rejects wrong version")
 	var bad_rows: Dictionary = valid.duplicate(true)
 	bad_rows["factions"].pop_back()
@@ -403,6 +405,83 @@ func _test_historical_formal_legacy(t: TestAssert) -> void:
 			await physics_frame
 		t.that(not bool(chamber.is_locked), "F2 legacy unlock signal reaches the restored chamber")
 	SaveFlowController._remove_if_exists(save_path)
+
+
+func _test_stockpile_unit(t: TestAssert) -> void:
+	var fs = FireSystemScript.new()
+	fs.add(0, 100)
+	t.that(not fs.is_stockpiling(0), "F2-C0 default policy is continuous fire")
+	t.that(fs.draw(0), "F2-C0 continuous fire draws")
+	fs.set_stockpile(0, true)
+	t.that(fs.is_stockpiling(0), "F2-C0 stockpile toggles on")
+	t.that(not fs.has_inventory(0), "F2-C0 stockpile reports no drawable inventory")
+	t.that(not fs.draw(0), "F2-C0 stockpile blocks turret draws")
+	t.eq(int(fs.inventory[0]), 99, "F2-C0 stockpile keeps the inventory")
+	t.that(bool(fs.can_cast_flood(0).get("ok", false)), "F2-C0 flood is still castable while stockpiling")
+	fs.set_stockpile(0, false)
+	t.that(fs.draw(0), "F2-C0 continuous fire resumes after stockpile")
+	t.eq(int(fs.inventory[0]), 98, "F2-C0 stockpile does not lose fire")
+	t.that(not fs.set_stockpile(9, true), "F2-C0 stockpile rejects a bad faction")
+	# Save validation: v2 carries stockpile; v1 (no stockpile) still validates.
+	fs.set_stockpile(2, true)
+	var exported: Dictionary = fs.export_state()
+	t.eq(int(exported.get("version", 0)), 2, "F2-C0 exports save version 2")
+	t.that(bool(FireSystemScript.validate_state(exported).get("ok", false)), "F2-C0 v2 state validates")
+	var restored = FireSystemScript.new()
+	t.that(restored.import_state(exported), "F2-C0 v2 state imports")
+	t.that(restored.is_stockpiling(2) and not restored.is_stockpiling(0), "F2-C0 restore keeps the fire policy")
+	var v1: Dictionary = exported.duplicate(true)
+	v1["version"] = 1
+	for row in v1["factions"]:
+		row.erase("stockpile")
+	t.that(bool(FireSystemScript.validate_state(v1).get("ok", false)), "F2-C0 v1 state without stockpile validates")
+	var imported_v1 = FireSystemScript.new()
+	t.that(imported_v1.import_state(v1), "F2-C0 v1 state imports")
+	t.that(not imported_v1.is_stockpiling(2), "F2-C0 v1 state defaults to continuous fire")
+	var bad_policy: Dictionary = exported.duplicate(true)
+	bad_policy["factions"][0]["stockpile"] = "yes"
+	t.that(not bool(FireSystemScript.validate_state(bad_policy).get("ok", true)), "F2-C0 validation rejects a non-bool policy")
+	var bad_policy_v1: Dictionary = v1.duplicate(true)
+	bad_policy_v1["factions"][0]["stockpile"] = "yes"
+	t.that(not bool(FireSystemScript.validate_state(bad_policy_v1).get("ok", true)), "F2-C0 validation rejects a malformed policy even in v1")
+	var bad_version: Dictionary = exported.duplicate(true)
+	bad_version["version"] = 3
+	t.that(not bool(FireSystemScript.validate_state(bad_version).get("ok", true)), "F2-C0 validation rejects an unknown version")
+
+
+func _test_stockpile_integration(t: TestAssert) -> void:
+	var ok: bool = await _start()
+	t.that(ok, "F2-C0 formal match starts")
+	if not ok:
+		return
+	var fs = _main.runtime.fire_system
+	fs.add(0, 100)
+	t.that(not _main.set_fire_policy(0, int(FactionAIState.Controller.HUMAN), true),
+		"F2-C0 an AI faction rejects a human policy toggle")
+	t.that(_main.set_fire_policy(0, int(FactionAIState.Controller.AI), true), "F2-C0 AI actor can set stockpile")
+	t.that(_main.is_faction_stockpiling(0), "F2-C0 policy is visible through Main")
+	var drawn_before: int = int(fs.drawn_total[0])
+	for i in range(15):
+		await physics_frame
+	t.eq(int(fs.drawn_total[0]), drawn_before, "F2-C0 stockpiling turrets fire nothing from the pool")
+	var inventory_before_cast: int = int(fs.inventory[0])
+	var cast: Dictionary = _main._request_fire_flood(0, int(FactionAIState.Controller.AI))
+	t.that(bool(cast.get("ok", false)), "F2-C0 flood casts while stockpiling")
+	fs.tick(0.6, _main)
+	fs.tick(0.6, _main)
+	t.that(int(fs.flood_emitted_total[0]) > 0, "F2-C0 flood emits from stockpiled inventory")
+	t.that(int(fs.inventory[0]) < inventory_before_cast, "F2-C0 flood consumes stockpiled fire")
+	t.eq(int(fs.drawn_total[0]), drawn_before, "F2-C0 stockpile stays closed during the flood")
+	t.eq(fs.conservation_gap(0), 0, "F2-C0 conservation holds across stockpile and flood")
+	fs.cancel_flood(0)
+	fs.flood_cooldown[0] = 0.0
+	t.that(_main.set_fire_policy(0, int(FactionAIState.Controller.AI), false), "F2-C0 continuous fire can be restored")
+	var guard: int = 0
+	while int(fs.drawn_total[0]) <= drawn_before and guard < 180:
+		guard += 1
+		await physics_frame
+	t.that(int(fs.drawn_total[0]) > drawn_before, "F2-C0 turrets draw again after stockpile ends")
+	t.eq(fs.conservation_gap(0), 0, "F2-C0 conservation holds after resume")
 
 
 func _test_pool_ceiling(t: TestAssert) -> void:

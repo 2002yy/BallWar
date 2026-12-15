@@ -11,6 +11,7 @@ var _ball_buttons: Array = []
 var _blast_buttons: Array = []
 var _build_buttons: Array = []
 var _flood_buttons: Array = []
+var _policy_buttons: Array = []
 var _controller_buttons: Array = []
 var _observer_buttons: Array = []
 var _refresh_timer: float = 0.0
@@ -122,6 +123,24 @@ func _build() -> void:
 		restart.pressed.connect(func(): _main.restart_formal_match())
 		action_row.add_child(restart)
 		box.add_child(action_row)
+
+	# F2-C0 fire policy row: compact (label + four faction buttons) so it does not
+	# widen the panel. Only shown when the match runs the shared-inventory pipeline.
+	if _main.runtime != null and _main.runtime.fire_system != null:
+		var policy_row := HBoxContainer.new()
+		policy_row.add_theme_constant_override("separation", 4)
+		var policy_label := Label.new()
+		policy_label.text = "火力"
+		policy_label.custom_minimum_size = Vector2(36, 0)
+		policy_row.add_child(policy_label)
+		for faction in range(4):
+			var policy_button := Button.new()
+			policy_button.text = "%s:持续" % GameConfig.faction_nickname(faction)
+			policy_button.custom_minimum_size = Vector2(80, 0)
+			policy_button.pressed.connect(_on_policy.bind(faction))
+			policy_row.add_child(policy_button)
+			_policy_buttons.append(policy_button)
+		box.add_child(policy_row)
 
 	for faction_id in range(4):
 		var row := HBoxContainer.new()
@@ -269,6 +288,12 @@ func _refresh() -> void:
 
 		# F2-E: Fire Flood button. It only reflects FireSystem state; the cast
 		# itself goes through Main so permissions and the review log stay in one place.
+		if faction_id < _policy_buttons.size():
+			var policy_button: Button = _policy_buttons[faction_id]
+			var stockpiling: bool = _main.is_faction_stockpiling(faction_id)
+			policy_button.disabled = human_blocked or blocked_switch
+			policy_button.text = "%s:%s" % [GameConfig.faction_nickname(faction_id), "积蓄" if stockpiling else "持续"]
+
 		if faction_id < _flood_buttons.size():
 			var flood_button: Button = _flood_buttons[faction_id]
 			var fire_system = _main.runtime.fire_system
@@ -346,6 +371,12 @@ func _on_blast(faction_id: int) -> void:
 func _on_flood(faction_id: int) -> void:
 	if _main != null and is_instance_valid(_main):
 		_main._request_fire_flood(faction_id, int(FactionAIState.Controller.HUMAN))
+
+
+func _on_policy(faction_id: int) -> void:
+	if _main != null and is_instance_valid(_main):
+		var next: bool = not _main.is_faction_stockpiling(faction_id)
+		_main.set_fire_policy(faction_id, int(FactionAIState.Controller.HUMAN), next)
 
 
 func _on_build(faction_id: int) -> void:

@@ -20,6 +20,7 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 	else:
 		_draw_pinball(c, s, radius)
 
+	_draw_stockpile_ring(c, s, radius)
 	_draw_health_bar(c, s, radius)
 
 
@@ -273,3 +274,22 @@ static func _draw_health_bar(c: CanvasItem, s: Dictionary, r: float) -> void:
 	for i in range(1, 4):
 		var x: float = origin.x + w * float(i) / 4.0
 		c.draw_line(Vector2(x, origin.y), Vector2(x, origin.y + h), Color(0.0, 0.0, 0.0, 0.65), 1.0)
+
+
+# F2-C0 stockpile ring: only drawn while the faction is stockpiling. The ring
+# fills clockwise from 12 o'clock with the fraction of inventory cap held; it
+# is presentation-only (values come from the snapshot) and uses no extra nodes.
+static func _draw_stockpile_ring(c: CanvasItem, s: Dictionary, r: float) -> void:
+	if not bool(s.get("stockpile_enabled", false)):
+		return
+	var color: Color = s.get("color", Color.WHITE)
+	var ratio: float = clampf(float(s.get("stockpile_ratio", 0.0)), 0.0, 1.0)
+	var ring_radius: float = r * 1.36
+	c.draw_arc(Vector2.ZERO, ring_radius, 0.0, TAU, 40, Color(0.0, 0.0, 0.0, 0.45), 3.4, true)
+	c.draw_arc(Vector2.ZERO, ring_radius, 0.0, TAU, 40, Color(color, 0.18), 1.8, true)
+	if ratio > 0.001:
+		var start: float = -PI * 0.5
+		c.draw_arc(Vector2.ZERO, ring_radius, start, start + TAU * ratio, 40, Color(0.0, 0.0, 0.0, 0.55), 3.4, true)
+		c.draw_arc(Vector2.ZERO, ring_radius, start, start + TAU * ratio, 40, Color(color.lightened(0.25), 0.95), 2.0, true)
+		var tip: Vector2 = Vector2.RIGHT.rotated(start + TAU * ratio) * ring_radius
+		c.draw_circle(tip, 2.2, Color(color.lightened(0.55), 0.98))

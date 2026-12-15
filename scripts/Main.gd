@@ -1654,6 +1654,30 @@ func _request_fire_flood(faction_id: int, actor: int = 0) -> Dictionary:
 	return result
 
 
+# F2-C0 fire policy toggle: false = continuous fire (turrets draw from the
+# shared inventory every tick), true = stockpile (turrets hold fire until the
+# player/AI releases a flood or switches back). Same actor check as every other
+# faction action; the inventory and its conservation rules are unchanged.
+func set_fire_policy(faction_id: int, actor: int, stockpile_enabled: bool) -> bool:
+	if runtime.fire_system == null or is_game_over or _restore_barrier_active or is_simulation_frozen():
+		return false
+	if faction_id < 0 or faction_id > 3:
+		return false
+	if not _actor_allowed(faction_id, actor):
+		return false
+	var turret = runtime.turrets.get(faction_id)
+	if turret == null or not is_instance_valid(turret) or bool(turret.is_destroyed):
+		return false
+	if not runtime.fire_system.set_stockpile(faction_id, stockpile_enabled):
+		return false
+	_refresh_add_ball_button(faction_id)
+	return true
+
+
+func is_faction_stockpiling(faction_id: int) -> bool:
+	return runtime.fire_system != null and runtime.fire_system.is_stockpiling(faction_id)
+
+
 func _maybe_ai_fire_flood(faction_id: int) -> void:
 	if runtime.fire_system == null:
 		return
