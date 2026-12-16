@@ -44,8 +44,15 @@ func _run() -> void:
 
 
 func _run_map(map_id: String, shot_dir: String) -> void:
+	var fc: int = MapRules.faction_count(map_id)
+	var ctrls: Array = []
+	var personas: Array = []
+	for fi in range(fc):
+		ctrls.append(1 if fi == 0 else 2)
+		personas.append(fi % 4)
+	var map_grid: int = MapRules.default_grid_size(map_id)
 	var config := FormalMatchConfigScript.make(
-		"command", 0, [1, 2, 2, 2], [0, 1, 2, 3], 20001, GRID,
+		"command", 0, ctrls, personas, 20001, map_grid,
 		"elimination", 15, 0, 2, 5, true,
 		map_id, MapRules.DEFAULT_VERSION, MapRules.TERRITORY_CLASSIC
 	)

@@ -68,8 +68,14 @@ func _load_scenario() -> Dictionary:
 func _config(scenario: Dictionary) -> Dictionary:
 	var play_mode: String = str(scenario.get("play_mode", "spectate"))
 	var human_faction: int = int(scenario.get("human_faction", -1))
-	var controllers: Array = [2, 2, 2, 2]
-	if play_mode == "command" and human_faction >= 0:
+	var map_id: String = str(scenario.get("map_id", MapRules.CLASSIC_PLAINS))
+	var faction_count: int = MapRules.faction_count(map_id)
+	var controllers: Array = []
+	var personalities: Array = []
+	for faction in range(faction_count):
+		controllers.append(2)
+		personalities.append(faction % 4)
+	if play_mode == "command" and human_faction >= 0 and human_faction < faction_count:
 		controllers[human_faction] = 1
 	var rule: String = str(scenario.get("rule", "standard"))
 	var event_id: String = str(scenario.get("event_id", ""))
@@ -86,10 +92,10 @@ func _config(scenario: Dictionary) -> Dictionary:
 		event_width = 0
 	var aggregation_weight: int = int(scenario.get("aggregation", GameConfig.FIRE_AGGREGATION_WEIGHT_DEFAULT))
 	var config: Dictionary = FormalMatchConfigScript.make(
-		play_mode, human_faction, controllers, [0, 1, 2, 3],
-		int(scenario.get("seed", 1798343750367)), int(scenario.get("grid", 40)),
+		play_mode, human_faction, controllers, personalities,
+		int(scenario.get("seed", 1798343750367)), int(scenario.get("grid", MapRules.default_grid_size(map_id))),
 		"elimination", 15, 0, 2, 5, true,
-		MapRules.CLASSIC_PLAINS, MapRules.DEFAULT_VERSION, MapRules.TERRITORY_CLASSIC,
+		map_id, MapRules.DEFAULT_VERSION, MapRules.TERRITORY_CLASSIC,
 		rule, event_id, event_version, preview_tick, apply_tick, event_width
 	)
 	config["fire_aggregation_weight"] = aggregation_weight
@@ -133,7 +139,8 @@ func _run() -> void:
 
 	_main = MainScene.new()
 	_main.name = "HeadlessRunner"
-	_main.selected_grid_size = int(scenario.get("grid", 40))
+	var scenario_map_id: String = str(scenario.get("map_id", MapRules.CLASSIC_PLAINS))
+	_main.selected_grid_size = int(scenario.get("grid", MapRules.default_grid_size(scenario_map_id)))
 	_main.selected_palette_name = "经典"
 	_main.selected_quality_name = GameConfig.QUALITY_MEDIUM
 	_main.selected_game_mode_name = GameConfig.GAME_MODE_BASIC
@@ -202,7 +209,8 @@ func _run() -> void:
 	var fs = _main.runtime.fire_system
 	var pool = _main.runtime.bullet_pool
 	var per_faction: Array = []
-	for faction in range(4):
+	var report_fc: int = int(fs.faction_count) if fs != null else int(_main.runtime.faction_count)
+	for faction in range(report_fc):
 		var produced: int = int(fs.accepted_total[faction]) if fs != null else 0
 		var regular: int = int(fs.drawn_total[faction]) if fs != null else 0
 		var flood: int = int(fs.flood_emitted_total[faction]) if fs != null else 0
@@ -422,8 +430,8 @@ func _run_action(action: Dictionary) -> Dictionary:
 				var rfs = _main.runtime.fire_system
 				var inventory_delta: int = 0
 				var state_ok: bool = true
-				if rfs != null and _last_save_snapshot.get("inventory", []).size() == 4:
-					for f in range(4):
+				if rfs != null and _last_save_snapshot.get("inventory", []).size() == int(rfs.faction_count):
+					for f in range(int(rfs.faction_count)):
 						var saved_inv: int = int(_last_save_snapshot["inventory"][f])
 						inventory_delta = maxi(inventory_delta, absi(int(rfs.inventory[f]) - saved_inv))
 						if bool(_last_save_snapshot["flood_active"][f]) != bool(rfs.flood_active[f]) \
@@ -431,10 +439,10 @@ func _run_action(action: Dictionary) -> Dictionary:
 							# A cast may only be finished if it was already nearly done; otherwise
 							# the restored state does not match the save.
 							state_ok = false
-						if _last_save_snapshot.get("emit_accum", []).size() == 4 \
+						if _last_save_snapshot.get("emit_accum", []).size() == int(rfs.faction_count) \
 							and int(_last_save_snapshot["emit_accum"][f]) != int(rfs.emit_accum[f]):
 							state_ok = false
-						if _last_save_snapshot.get("flood_emit_budget", []).size() == 4 \
+						if _last_save_snapshot.get("flood_emit_budget", []).size() == int(rfs.faction_count) \
 							and int(_last_save_snapshot["flood_emit_budget"][f]) != int(rfs.flood_emit_budget[f]):
 							state_ok = false
 				if rfs == null or int(_last_save_snapshot.get("aggregation_weight", 1)) != int(rfs.aggregation_weight):
@@ -455,7 +463,7 @@ func _run_action(action: Dictionary) -> Dictionary:
 			var health: Dictionary = {}
 			var live: Dictionary = {}
 			var roster = _main.runtime.turret_roster
-			for f in range(4):
+			for f in range(int(_main.runtime.faction_count)):
 				var hp: int = 0
 				var count_alive: int = 0
 				for entity_id in (roster.live_ids(f) if roster != null else []):
@@ -473,10 +481,11 @@ func _run_action(action: Dictionary) -> Dictionary:
 			var lg_export = _main.runtime.local_gravity.export_state() if _main.runtime.local_gravity != null else {}
 			result["local_gravity"] = lg_export
 			var reserve_econ = _main._active_reserve_economy()
-			result["reserve_balances"] = [
-				int(reserve_econ.balance(0)), int(reserve_econ.balance(1)),
-				int(reserve_econ.balance(2)), int(reserve_econ.balance(3)),
-			] if reserve_econ != null else []
+			var reserve_out: Array = []
+			if reserve_econ != null:
+				for rf in range(int(_main.runtime.faction_count)):
+					reserve_out.append(int(reserve_econ.balance(rf)))
+			result["reserve_balances"] = reserve_out
 		_:
 			result["ok"] = false
 			result["error"] = "unknown action %s" % kind
@@ -495,7 +504,7 @@ func _check_invariants() -> Array:
 	var pool = _main.runtime.bullet_pool
 	if fs != null:
 		var cap: int = fs.inventory_cap()
-		for faction in range(4):
+		for faction in range(int(fs.faction_count)):
 			var inventory: int = int(fs.inventory[faction])
 			if inventory < 0 or inventory > cap:
 				failures.append("inventory out of range f=%d v=%d" % [faction, inventory])
@@ -535,7 +544,7 @@ func _check_invariants() -> Array:
 			if br < 1 or br > bw:
 				failures.append("bullet remaining_fire invalid %d/%d" % [br, bw])
 	var counts: Dictionary = _main.runtime.battlefield.count_cells_by_team()
-	var area: int = int(_main.runtime.battlefield.grid_size) * int(_main.runtime.battlefield.grid_size)
+	var area: int = int(_main.runtime.battlefield.total_cells())
 	var total: int = 0
 	for key in counts.keys():
 		var cells: int = int(counts[key])
@@ -549,7 +558,7 @@ func _check_invariants() -> Array:
 		var live_factions: Array = roster.live_factions()
 		if not bool(_main.is_game_over) and int(_main.match_tick) > 5 and live_factions.size() < 2:
 			failures.append("running war has fewer than two live factions: %s" % str(live_factions))
-		for faction in range(4):
+		for faction in range(int(_main.runtime.faction_count)):
 			var is_live: bool = faction in live_factions
 			var representative = _main.runtime.turrets.get(faction)
 			if is_live and (representative == null or not is_instance_valid(representative) or bool(representative.is_destroyed)):

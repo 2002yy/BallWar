@@ -5,7 +5,14 @@ const ChamberSaveAdapterScript = preload("res://scripts/ChamberSaveAdapter.gd")
 
 static func build_faction_states(chambers: Dictionary, turrets: Dictionary) -> Array:
 	var factions: Array = []
-	for faction_id in [GameConfig.Faction.BLUE, GameConfig.Faction.RED, GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]:
+	var faction_ids: Array = []
+	for raw_id in chambers.keys():
+		faction_ids.append(int(raw_id))
+	for raw_id in turrets.keys():
+		if not faction_ids.has(int(raw_id)):
+			faction_ids.append(int(raw_id))
+	faction_ids.sort()
+	for faction_id in faction_ids:
 		var chamber = chambers.get(faction_id)
 		if chamber == null or not is_instance_valid(chamber):
 			chamber = null

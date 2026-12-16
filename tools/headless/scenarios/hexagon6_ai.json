@@ -1,0 +1,11 @@
+{
+  "name": "hexagon6_ai",
+  "map_id": "hexagon_6",
+  "grid": 60,
+  "seed": 20101,
+  "seconds": 1500,
+  "play_mode": "spectate",
+  "aggregation": 1,
+  "invariants": false,
+  "actions": []
+}

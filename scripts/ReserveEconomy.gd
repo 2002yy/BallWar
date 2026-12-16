@@ -17,7 +17,8 @@ const INT64_MAX_TEXT: String = "9223372036854775807"
 const INT64_MIN_MAGNITUDE_TEXT: String = "9223372036854775808"
 const INT64_MIN_VALUE: int = -9223372036854775807 - 1
 
-var _balances: Array[int] = [0, 0, 0, 0]
+var faction_count: int = 4
+var _balances: Array = [0, 0, 0, 0]
 var _blast_random := RandomNumberGenerator.new()
 var _preset: int = 0
 var _income_model: int = int(IncomeModel.PENDING_DIVERT)
@@ -29,14 +30,23 @@ var _add_ball_cost_override: int = 0
 var _lucky_blast_cost_override: int = 0
 
 
-func _init(match_seed: int, preset: int = int(PricePreset.STANDARD), income_model: int = int(IncomeModel.PENDING_DIVERT)) -> void:
+func _init(match_seed: int, preset: int = int(PricePreset.STANDARD), income_model: int = int(IncomeModel.PENDING_DIVERT), count: int = 4) -> void:
 	_preset = int(preset)
 	_income_model = int(income_model)
 	_blast_random.seed = match_seed ^ LUCKY_BLAST_SEED_SALT
+	set_faction_count(count)
+
+
+func set_faction_count(count: int) -> void:
+	faction_count = clampi(count, 2, 8)
+	var old: Array = _balances.duplicate()
+	_balances = []
+	for i in range(faction_count):
+		_balances.append(int(old[i]) if i < old.size() else 0)
 
 
 func _valid_faction(faction: int) -> bool:
-	return faction >= 0 and faction < 4
+	return faction >= 0 and faction < faction_count
 
 
 func balance(faction: int) -> int:
@@ -163,11 +173,12 @@ static func parse_signed_state(text: String) -> Dictionary:
 	return {"ok": true, "value": -magnitude if negative else magnitude}
 
 
-func import_state(data: Dictionary) -> bool:
+func import_state(data: Dictionary, expected_count: int = -1) -> bool:
 	# Validate the whole block before assigning. No draws, no purchases, no
 	# conversion replay: restore is pure state assignment.
 	if not data is Dictionary:
 		return false
+	var target_count: int = faction_count if expected_count <= 0 else clampi(expected_count, 2, 8)
 	var preset = data.get("preset", -1)
 	var income_model = data.get("income_model", int(IncomeModel.PENDING_DIVERT))
 	var balances = data.get("balances", [])
@@ -181,7 +192,7 @@ func import_state(data: Dictionary) -> bool:
 	if not raw_state is String:
 		return false
 	var state_text: String = raw_state
-	if not balances is Array or (balances as Array).size() != 4:
+	if not balances is Array or (balances as Array).size() != target_count:
 		return false
 	for value in balances:
 		if not value is int or int(value) < 0 or int(value) > CAPACITY:
@@ -191,8 +202,10 @@ func import_state(data: Dictionary) -> bool:
 		return false
 	_preset = int(preset)
 	_income_model = int(income_model)
-	for index in range(4):
-		_balances[index] = int(balances[index])
+	faction_count = target_count
+	_balances = []
+	for index in range(faction_count):
+		_balances.append(int(balances[index]))
 	_blast_random.state = int(parsed_state.get("value", 0))
 	_busy = false
 	return true

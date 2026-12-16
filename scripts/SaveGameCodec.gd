@@ -504,6 +504,8 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 	var grid_size: int = int(clean.get("grid_size", 40))
 	var cell_size: int = Battlefield.cell_size_for_grid(grid_size)
 	var board_size: float = float(grid_size * cell_size)
+	var fc: int = _expected_factions(clean)
+	var map_shape: String = MapRules.shape_id(_save_map_id(clean))
 	var construction_aux_max: int = ceili(float(GameConfig.get_turret_max_health(grid_size)) / 2.0)
 	var facility_max: int = GameConfig.get_turret_max_health(grid_size)
 	var aux_max: int = MapRules.auxiliary_max_id(str(clean.get("map_id", MapRules.DEFAULT_MAP)))
@@ -513,19 +515,23 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 	var entity_destroyed: Dictionary = {}
 	var entity_positions: Array = []
 	if wants_multi:
-		var expected_entities: int = 6 if facility_mode else 8
+		var expected_entities: int = 6 if facility_mode else fc * 2
 		var entities = clean.get("combat_entities", [])
 		if construction_mode:
-			var min_entities: int = 6 if facility_map else 4
-			var max_entities: int = 10 if facility_map else 8
+			var min_entities: int = 6 if facility_map else fc
+			var max_entities: int = 10 if facility_map else aux_max
 			if not entities is Array or entities.size() < min_entities or entities.size() > max_entities:
 				return {"ok": false, "error": "construction entity list size"}
 		elif not entities is Array or entities.size() != expected_entities:
 			return {"ok": false, "error": "combat entity list size"}
 		var max_id: int = 0
-		var faction_counts: Array[int] = [0, 0, 0, 0]
-		var faction_has_live: Array[bool] = [false, false, false, false]
-		var auxiliary_counts: Array[int] = [0, 0, 0, 0]
+		var faction_counts: Array[int] = []
+		var faction_has_live: Array[bool] = []
+		var auxiliary_counts: Array[int] = []
+		for _f in range(fc):
+			faction_counts.append(0)
+			faction_has_live.append(false)
+			auxiliary_counts.append(0)
 		for row in entities:
 			if not row is Dictionary:
 				return {"ok": false, "error": "combat entity row"}
@@ -540,10 +546,15 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				return {"ok": false, "error": "duplicate combat entity id"}
 			seen_ids[entity_id] = true
 			max_id = maxi(max_id, int(entity_id))
-			if not faction_id is int or faction_id < (-1 if (facility_mode or facility_map) else 0) or faction_id > 3:
+			if not faction_id is int or faction_id < (-1 if (facility_mode or facility_map) else 0) or faction_id >= fc:
 				return {"ok": false, "error": "combat entity faction"}
 			if not position is Array or position.size() != 2 or not is_finite(float(position[0])) or not is_finite(float(position[1])):
 				return {"ok": false, "error": "combat entity position"}
+			if map_shape != "":
+				var rel_x: float = (float(position[0]) / board_size) * 2.0 - 1.0
+				var rel_y: float = (float(position[1]) / board_size) * 2.0 - 1.0
+				if not MapDefinition.polygon_contains(map_shape, Vector2(rel_x, rel_y), 0.0001):
+					return {"ok": false, "error": "combat entity outside map shape"}
 			if not max_health is int or max_health <= 0 or not health is int or health < 0 or health > max_health:
 				return {"ok": false, "error": "combat entity health"}
 			if not row.get("turret_destroyed") is bool:
@@ -582,11 +593,11 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 			# Fixed entity modes: IDs 1..4 are primaries and ID-faction is part of
 			# the contract, not an incidental saved value. facility_multi adds two
 			# fixed slots (5,6) whose owner may be neutral or any live faction.
-			if int(entity_id) <= 4 and int(faction_id) != int(entity_id) - 1:
+			if int(entity_id) <= fc and int(faction_id) != int(entity_id) - 1:
 				return {"ok": false, "error": "primary entity faction mapping"}
 			if facility_mode and int(entity_id) > 6:
 				return {"ok": false, "error": "facility entity id"}
-			if construction_mode and int(entity_id) > 4:
+			if construction_mode and int(entity_id) > fc:
 				if facility_map and int(entity_id) <= 6:
 					# G4-A lifecycle, not a full-health snapshot: a neutral
 					# facility waits at full HP with no queue; an owned facility
@@ -616,7 +627,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 					elif destroyed and not queue_empty:
 						return {"ok": false, "error": "destroyed construction facility must not keep a fire queue"}
 				else:
-					var aux_min_id: int = 6 if facility_map else 4
+					var aux_min_id: int = 6 if facility_map else fc
 					if int(entity_id) <= aux_min_id or int(entity_id) > aux_max or int(faction_id) < 0:
 						return {"ok": false, "error": "construction auxiliary id"}
 					auxiliary_counts[int(faction_id)] += 1
@@ -644,7 +655,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 			entity_positions.append([Vector2(float(position[0]), float(position[1])), int(faction_id), int(entity_id)])
 		if construction_mode:
 			var max_faction_entities: int = 4 if facility_map else 2
-			for faction_id in range(4):
+			for faction_id in range(fc):
 				if faction_counts[faction_id] < 1 or faction_counts[faction_id] > max_faction_entities:
 					return {"ok": false, "error": "construction faction entity count"}
 			if int(max_id) != entities.size():
@@ -652,7 +663,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 			for entity_id in range(1, int(max_id) + 1):
 				if not seen_ids.has(entity_id):
 					return {"ok": false, "error": "construction entity id gap"}
-			for primary_id in range(1, 5):
+			for primary_id in range(1, fc + 1):
 				if not seen_ids.has(primary_id):
 					return {"ok": false, "error": "missing primary entity"}
 			if facility_map:
@@ -660,20 +671,20 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 					if not seen_ids.has(facility_id):
 						return {"ok": false, "error": "missing facility entity"}
 		elif facility_mode:
-			for faction_id in range(4):
+			for faction_id in range(fc):
 				if faction_counts[faction_id] < 1 or faction_counts[faction_id] > 3:
 					return {"ok": false, "error": "faction entity count"}
-			for primary_id in range(1, 5):
+			for primary_id in range(1, fc + 1):
 				if not seen_ids.has(primary_id):
 					return {"ok": false, "error": "missing primary entity"}
 			for facility_id in range(5, 7):
 				if not seen_ids.has(facility_id):
 					return {"ok": false, "error": "missing facility entity"}
 		else:
-			for faction_id in range(4):
+			for faction_id in range(fc):
 				if faction_counts[faction_id] != 2:
 					return {"ok": false, "error": "faction entity count"}
-			for primary_id in range(1, 5):
+			for primary_id in range(1, fc + 1):
 				if not seen_ids.has(primary_id):
 					return {"ok": false, "error": "missing primary entity"}
 		var next_id = clean.get("next_entity_id", max_id + 1)
@@ -685,7 +696,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 		var reps = clean.get("representative_entity_ids", {})
 		if not reps is Dictionary:
 			return {"ok": false, "error": "representative_entity_ids shape"}
-		for faction_id in range(4):
+		for faction_id in range(fc):
 			var rep_id = reps.get(str(faction_id), null)
 			if not rep_id is int or not entity_faction.has(rep_id) or int(entity_faction[rep_id]) != faction_id:
 				return {"ok": false, "error": "representative faction mismatch"}
@@ -700,7 +711,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 			for faction_key in raw.keys():
 				var fid: int = int(str(faction_key))
 				var turret_id: int = int(raw[faction_key])
-				if fid < 0 or fid > 3 or turret_id < 0 or turret_id > TurretRoster.MAX_ENTITY_ID:
+				if fid < 0 or fid >= fc or turret_id < 0 or turret_id > TurretRoster.MAX_ENTITY_ID:
 					return {"ok": false, "error": "%s value" % key}
 				if turret_id > 0:
 					if not entity_faction.has(turret_id):
@@ -718,11 +729,11 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 			var balances = state_block.get("balances", [])
 			var auxiliary_ids = state_block.get("auxiliary_ids", [])
 			var gate_enabled = state_block.get("gate_enabled", [])
-			if not balances is Array or (balances as Array).size() != 4:
+			if not balances is Array or (balances as Array).size() != fc:
 				return {"ok": false, "error": "construction balances"}
-			if not auxiliary_ids is Array or (auxiliary_ids as Array).size() != 4:
+			if not auxiliary_ids is Array or (auxiliary_ids as Array).size() != fc:
 				return {"ok": false, "error": "construction auxiliary_ids"}
-			if not gate_enabled is Array or (gate_enabled as Array).size() != 4:
+			if not gate_enabled is Array or (gate_enabled as Array).size() != fc:
 				return {"ok": false, "error": "construction gate_enabled"}
 			for value in balances:
 				if not value is int or int(value) < 0 or int(value) > ConstructionState.CAPACITY:
@@ -731,7 +742,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				if not value is bool:
 					return {"ok": false, "error": "construction gate"}
 			var referenced: Dictionary = {}
-			for faction_id in range(4):
+			for faction_id in range(fc):
 				var aux_id = auxiliary_ids[faction_id]
 				if not aux_id is int or int(aux_id) < 0 or int(aux_id) > ConstructionState.MAX_AUXILIARY_ID:
 					return {"ok": false, "error": "construction auxiliary id"}
@@ -739,7 +750,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 					continue
 				if not entity_faction.has(int(aux_id)) or int(entity_faction[int(aux_id)]) != faction_id:
 					return {"ok": false, "error": "construction auxiliary faction"}
-				if int(aux_id) <= 4:
+				if int(aux_id) <= fc:
 					return {"ok": false, "error": "construction auxiliary is primary"}
 				if referenced.has(int(aux_id)):
 					return {"ok": false, "error": "construction duplicate auxiliary"}
@@ -747,7 +758,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				if bool(gate_enabled[faction_id]):
 					return {"ok": false, "error": "built faction still gathering"}
 			for entity_id in entity_faction.keys():
-				if int(entity_id) > 4 and not referenced.has(int(entity_id)):
+				if int(entity_id) > fc and not referenced.has(int(entity_id)):
 					return {"ok": false, "error": "construction orphan auxiliary"}
 			var factions = clean.get("factions", [])
 			if not factions is Array:
@@ -859,6 +870,11 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 		var position: Vector2 = entry[0]
 		if position.x < 0.0 or position.y < 0.0 or position.x > board_size or position.y > board_size:
 			return {"ok": false, "error": "entity outside board"}
+		if map_shape != "":
+			var rel_x: float = (position.x / board_size) * 2.0 - 1.0
+			var rel_y: float = (position.y / board_size) * 2.0 - 1.0
+			if not MapDefinition.polygon_contains(map_shape, Vector2(rel_x, rel_y), 0.0001):
+				return {"ok": false, "error": "entity outside map shape"}
 		for wall in wall_rects:
 			var nearest: Vector2 = position.clamp(wall.position, wall.end)
 			if nearest.distance_squared_to(position) <= GameConfig.TURRET_RADIUS * GameConfig.TURRET_RADIUS:
@@ -901,7 +917,8 @@ static func _validate_development_state_block(clean: Dictionary, entity_faction:
 		return {"ok": false, "error": "development_state missing"}
 	var aux_max: int = MapRules.auxiliary_max_id(_save_map_id(clean))
 	var facility_map: bool = MapRules.facility_layout(_save_map_id(clean)) != ""
-	var aux_min_id: int = 6 if facility_map else 4
+	var fc: int = _expected_factions(clean)
+	var aux_min_id: int = 6 if facility_map else fc
 	# F2-C1: the new fire pipeline (fire_system block present) keeps material
 	# production usable after the auxiliary is built, so a built faction may be
 	# in CONSTRUCTION to fund upgrades. Historical saves without that block keep
@@ -913,13 +930,13 @@ static func _validate_development_state_block(clean: Dictionary, entity_faction:
 	var material_balances = block.get("material_balances", [])
 	var auxiliary_ids = block.get("auxiliary_ids", [])
 	var raw_blast = block.get("blast_state", null)
-	if not modes is Array or (modes as Array).size() != 4:
+	if not modes is Array or (modes as Array).size() != fc:
 		return {"ok": false, "error": "development modes"}
-	if not reserve_balances is Array or (reserve_balances as Array).size() != 4:
+	if not reserve_balances is Array or (reserve_balances as Array).size() != fc:
 		return {"ok": false, "error": "development reserve balances"}
-	if not material_balances is Array or (material_balances as Array).size() != 4:
+	if not material_balances is Array or (material_balances as Array).size() != fc:
 		return {"ok": false, "error": "development material balances"}
-	if not auxiliary_ids is Array or (auxiliary_ids as Array).size() != 4:
+	if not auxiliary_ids is Array or (auxiliary_ids as Array).size() != fc:
 		return {"ok": false, "error": "development auxiliary ids"}
 	if not raw_blast is String:
 		return {"ok": false, "error": "development blast state type"}
@@ -938,7 +955,7 @@ static func _validate_development_state_block(clean: Dictionary, entity_faction:
 	if not bool(parsed_prices.get("ok", false)):
 		return {"ok": false, "error": "development price pair"}
 	var referenced: Dictionary = {}
-	for faction_id in range(4):
+	for faction_id in range(fc):
 		var aux_id = auxiliary_ids[faction_id]
 		if not aux_id is int or int(aux_id) < 0 or int(aux_id) > aux_max:
 			return {"ok": false, "error": "development auxiliary id"}
@@ -946,7 +963,7 @@ static func _validate_development_state_block(clean: Dictionary, entity_faction:
 			return {"ok": false, "error": "development auxiliary id range"}
 		var mode_value: int = int(modes[faction_id])
 		if int(aux_id) > 0:
-			if int(aux_id) <= 4:
+			if int(aux_id) <= fc:
 				return {"ok": false, "error": "development auxiliary is primary"}
 			if not entity_faction.has(int(aux_id)) or int(entity_faction[int(aux_id)]) != faction_id:
 				return {"ok": false, "error": "development auxiliary faction"}
@@ -956,7 +973,7 @@ static func _validate_development_state_block(clean: Dictionary, entity_faction:
 			if mode_value == int(DevelopmentState.Mode.CONSTRUCTION) and not fire_mode:
 				return {"ok": false, "error": "built faction still construction"}
 	for entity_id in entity_faction.keys():
-		if int(entity_id) > 4 and not referenced.has(int(entity_id)):
+		if int(entity_id) > fc and not referenced.has(int(entity_id)):
 			if facility_map and int(entity_id) <= 6:
 				continue
 			return {"ok": false, "error": "development orphan auxiliary"}
@@ -997,6 +1014,7 @@ static func validate_reserve_state(clean: Dictionary) -> Dictionary:
 	var income_model = block.get("income_model", int(ReserveEconomy.IncomeModel.PENDING_DIVERT))
 	var balances = block.get("balances", [])
 	var gates = block.get("gates", [])
+	var fc_reserve: int = _expected_factions(clean)
 	var raw_blast = block.get("blast_state", null)
 	if not preset is int or int(preset) < 0 or int(preset) > 1:
 		return {"ok": false, "error": "reserve preset"}
@@ -1006,12 +1024,12 @@ static func validate_reserve_state(clean: Dictionary) -> Dictionary:
 	if not raw_blast is String:
 		return {"ok": false, "error": "reserve blast state type"}
 	var blast_state: String = raw_blast
-	if not balances is Array or (balances as Array).size() != 4:
+	if not balances is Array or (balances as Array).size() != fc_reserve:
 		return {"ok": false, "error": "reserve balances"}
 	for value in balances:
 		if not value is int or int(value) < 0 or int(value) > 400:
 			return {"ok": false, "error": "reserve balance"}
-	if not gates is Array or (gates as Array).size() != 4:
+	if not gates is Array or (gates as Array).size() != fc_reserve:
 		return {"ok": false, "error": "reserve gates"}
 	for value in gates:
 		if not value is bool:
@@ -1037,13 +1055,15 @@ static func validate_battle_telemetry_block(clean: Dictionary) -> Dictionary:
 	if not has_block:
 		return {"ok": true}
 	var block = clean.get("battle_telemetry")
-	var check: Dictionary = BattleTelemetry.validate_state(block)
+	var fc_tel: int = _expected_factions(clean)
+	var check: Dictionary = BattleTelemetry.validate_state(block, fc_tel)
 	if not bool(check.get("ok", false)):
 		return {"ok": false, "error": str(check.get("error", "battle telemetry"))}
 	# A sampled territory count can never exceed the board it was taken from, and
 	# the four factions together cannot cover more cells than exist.
 	var grid_size: int = int(clean.get("grid_size", 40))
-	var max_cells: int = grid_size * grid_size
+	var map_shape_tel: String = MapRules.shape_id(_save_map_id(clean))
+	var max_cells: int = MapDefinition.mask_cell_count(map_shape_tel, grid_size) if map_shape_tel != "" else grid_size * grid_size
 	for entry in (block as Dictionary).get("samples", []):
 		var total: int = 0
 		for value in (entry as Dictionary).get("territory", []):
@@ -1072,13 +1092,14 @@ static func validate_ai_state_block(clean: Dictionary) -> Dictionary:
 	if clean.has("match_tick") and clean.get("match_tick") is int:
 		max_tick = int(clean.get("match_tick"))
 	var block = clean.get("ai_state")
-	var check: Dictionary = FactionAIState.validate_state(block, max_tick)
+	var fc_ai: int = _expected_factions(clean)
+	var check: Dictionary = FactionAIState.validate_state(block, max_tick, fc_ai)
 	if not bool(check.get("ok", false)):
 		return {"ok": false, "error": str(check.get("error", "ai_state"))}
 	var state: Dictionary = block
 	var any_ai: bool = false
 	var last_decided: bool = false
-	for faction in range(4):
+	for faction in range(fc_ai):
 		if int(state["controller_kind"][faction]) == int(FactionAIState.Controller.AI):
 			any_ai = true
 		if int(state["last_decision_tick"][faction]) >= 0:
@@ -1095,7 +1116,7 @@ static func validate_ai_state_block(clean: Dictionary) -> Dictionary:
 			if not samples is Array or (samples as Array).is_empty():
 				return {"ok": false, "error": "active AI without observed history"}
 		if max_tick >= 0:
-			for faction in range(4):
+			for faction in range(fc_ai):
 				if int(state["retry_after_tick"][faction]) > max_tick + FactionAIPlanner.FAILURE_BACKOFF_TICKS:
 					return {"ok": false, "error": "ai_state retry beyond the backoff bound"}
 	return {"ok": true}
@@ -1258,7 +1279,7 @@ static func validate_central_collapse_block(clean: Dictionary) -> Dictionary:
 static func validate_fire_system_block(clean: Dictionary) -> Dictionary:
 	if not clean.has("fire_system"):
 		return {"ok": true}
-	var check: Dictionary = FireSystem.validate_state(clean.get("fire_system"))
+	var check: Dictionary = FireSystem.validate_state(clean.get("fire_system"), _expected_factions(clean))
 	if not bool(check.get("ok", false)):
 		return {"ok": false, "error": str(check.get("error", "invalid"))}
 	return {"ok": true}
@@ -1343,6 +1364,19 @@ static func validate_local_gravity_block(clean: Dictionary) -> Dictionary:
 	)
 	if not bool(check.get("ok", false)):
 		return {"ok": false, "error": "local gravity block invalid: %s" % str(check.get("error", "unknown"))}
+	var lg_shape: String = MapRules.shape_id(_save_map_id(clean))
+	if lg_shape != "":
+		var lg_fields = block.get("fields", {})
+		if lg_fields is Dictionary:
+			for key in (lg_fields as Dictionary).keys():
+				var raw_center = (lg_fields as Dictionary)[key].get("center", [])
+				if raw_center is Array and (raw_center as Array).size() == 2:
+					var rel := Vector2(
+						float(raw_center[0]) / map_size * 2.0 - 1.0,
+						float(raw_center[1]) / map_size * 2.0 - 1.0
+					)
+					if not MapDefinition.polygon_contains(lg_shape, rel, 0.0001):
+						return {"ok": false, "error": "local gravity center outside map shape"}
 	# Active fields may only belong to living factions (same alive source as D1).
 	var alive: Array = []
 	for i in range(expected_count):
@@ -1410,7 +1444,8 @@ static func validate_global_event_block(clean: Dictionary) -> Dictionary:
 	var block = clean.get("global_event")
 	if not block is Dictionary or (block as Dictionary).is_empty():
 		return {"ok": false, "error": "global event is not a non-empty dictionary"}
-	var shared_check: Dictionary = GlobalPhaseEventScript.validate_state(block, int(clean.get("match_tick", -1)))
+	var fc_event: int = _expected_factions(clean)
+	var shared_check: Dictionary = GlobalPhaseEventScript.validate_state(block, int(clean.get("match_tick", -1)), fc_event)
 	if not bool(shared_check.get("ok", false)):
 		return shared_check
 	var version = block.get("version", null)
@@ -1449,24 +1484,26 @@ static func validate_global_event_block(clean: Dictionary) -> Dictionary:
 	if bool(triggered):
 		if int(triggered_tick) < int(preview) or int(triggered_tick) < int(apply) or (match_tick >= 0 and int(triggered_tick) > match_tick):
 			return {"ok": false, "error": "trigger tick out of range"}
-		if (factions as Dictionary).size() != 4:
-			return {"ok": false, "error": "triggered event needs four faction records"}
-		for expected in ["0", "1", "2", "3"]:
-			if not (factions as Dictionary).has(expected):
+		if (factions as Dictionary).size() != fc_event:
+			return {"ok": false, "error": "triggered event needs one record per faction"}
+		for expected_index in range(fc_event):
+			if not (factions as Dictionary).has(str(expected_index)):
 				return {"ok": false, "error": "global event faction keys"}
 	else:
 		if int(triggered_tick) != -1:
 			return {"ok": false, "error": "untriggered event has a trigger tick"}
 		if not (factions as Dictionary).is_empty():
 			return {"ok": false, "error": "untriggered event has faction records"}
-	var queue_counts: Array[int] = [0, 0, 0, 0]
+	var queue_counts: Array[int] = []
+	for _f in range(fc_event):
+		queue_counts.append(0)
 	var faction_rows = clean.get("factions", [])
 	if faction_rows is Array:
 		for row in faction_rows:
 			if not row is Dictionary:
 				continue
 			var fid = row.get("faction_id", -1)
-			if not fid is int or int(fid) < 0 or int(fid) > 3:
+			if not fid is int or int(fid) < 0 or int(fid) >= fc_event:
 				continue
 			for modifier in row.get("queued_round_modifiers", []):
 				if modifier is Dictionary and str((modifier as Dictionary).get("type", "")) == "add_ball" \
@@ -1501,6 +1538,13 @@ static func validate_global_event_block(clean: Dictionary) -> Dictionary:
 		if count > 1:
 			return {"ok": false, "error": "duplicate industrialization queue items"}
 	return {"ok": true}
+
+
+static func _expected_factions(clean: Dictionary) -> int:
+	var identity: Dictionary = MapRules.parse_save_identity(clean)
+	if not bool(identity.get("ok", false)):
+		return 4
+	return MapRules.faction_count(str(identity.get("map_id", MapRules.DEFAULT_MAP)))
 
 
 static func _save_map_id(clean: Dictionary) -> String:
@@ -1626,7 +1670,7 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 		# must carry it; otherwise a corrupt payload would silently restore the
 		# default quadrants.
 		if is_modern:
-			clean["_invalid_reason"] = "现代存档缺少领土网格"
+			clean["_invalid_reason"] = "modern save missing owner grid"
 			return clean
 	else:
 		var owners_ok: bool = owners is Array and owners.size() == grid_size
@@ -1636,28 +1680,55 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 					owners_ok = false
 					break
 		if not owners_ok:
-			clean["_invalid_reason"] = "存档领土网格损坏"
+			clean["_invalid_reason"] = "save owner grid shape"
 			return clean
 		var allow_neutral: bool = MapRules.territory_allows_neutral(_save_territory_rule(clean))
-		var max_owner: int = 4 if allow_neutral else 3
-		var faction_counts: Array[int] = [0, 0, 0, 0]
+		var map_id_owner: String = _save_map_id(clean)
+		var fc_owner: int = _expected_factions(clean)
+		var shape_owner: String = MapRules.shape_id(map_id_owner)
+		var neutral_owner_value: int = 4 if fc_owner <= 4 else 8
+		var max_owner: int = neutral_owner_value if allow_neutral else fc_owner - 1
+		if shape_owner != "" and allow_neutral:
+			clean["_invalid_reason"] = "polygon map cannot use neutral owner"
+			return clean
+		var faction_counts: Array[int] = []
+		for _f in range(fc_owner):
+			faction_counts.append(0)
 		var neutral_cells: int = 0
+		var effective_total: int = 0
+		var mask: Array = MapDefinition.effective_mask(shape_owner, grid_size) if shape_owner != "" else []
 		for x in range(grid_size):
 			for y in range(grid_size):
 				var raw_owner = owners[x][y]
 				if not raw_owner is int:
-					clean["_invalid_reason"] = "存档领土归属类型损坏"
+					clean["_invalid_reason"] = "save owner value type"
 					return clean
 				var owner_value: int = int(raw_owner)
+				if shape_owner != "":
+					var inside: bool = bool(mask[x][y])
+					if not inside:
+						if owner_value != MapDefinition.CELL_EXCLUDED:
+							clean["_invalid_reason"] = "save excluded cell owned %d" % owner_value
+							return clean
+						continue
+					effective_total += 1
+				else:
+					effective_total += 1
 				if owner_value < 0 or owner_value > max_owner:
-					clean["_invalid_reason"] = "存档领土归属非法：%d" % owner_value
+					clean["_invalid_reason"] = "save owner out of range %d" % owner_value
 					return clean
-				if owner_value == 4:
+				if owner_value == neutral_owner_value:
 					neutral_cells += 1
 				else:
+					if owner_value >= fc_owner:
+						clean["_invalid_reason"] = "save owner faction out of range %d" % owner_value
+						return clean
 					faction_counts[owner_value] += 1
-		if neutral_cells + faction_counts[0] + faction_counts[1] + faction_counts[2] + faction_counts[3] != grid_size * grid_size:
-			clean["_invalid_reason"] = "存档领土计数与地图面积不一致"
+		var owned_total: int = neutral_cells
+		for c in faction_counts:
+			owned_total += c
+		if owned_total != effective_total:
+			clean["_invalid_reason"] = "save territory counts disagree with map area"
 			return clean
 
 	var bullets = clean.get("bullets", [])
@@ -1688,11 +1759,12 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 					})
 					if fixed_history.size() >= 24:
 						break
+		var event_fc_owner: int = _expected_factions(clean)
 		clean["event_state"] = {
 			"event_roulette_enabled": bool(event_state.get("event_roulette_enabled", true)),
 			"next_event_time_left": maxf(0.0, float(event_state.get("next_event_time_left", 0.0))),
 			"current_event_interval": maxf(0.0, float(event_state.get("current_event_interval", 0.0))),
-			"last_event_faction": clampi(int(event_state.get("last_event_faction", -1)), -1, 3),
+			"last_event_faction": clampi(int(event_state.get("last_event_faction", -1)), -1, event_fc_owner - 1),
 			"last_event_effect": str(event_state.get("last_event_effect", "")),
 			"reroll_count": clampi(int(event_state.get("reroll_count", 0)), 0, MAX_EVENT_REROLL_COUNT),
 			"event_history": fixed_history,
@@ -1709,7 +1781,7 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 			var pending_faction: int = int(pending_faction_raw) if (pending_faction_raw is int or pending_faction_raw is float) else -1
 			var pending_effect: String = str((pending_state as Dictionary).get("final_effect", ""))
 			# 非法阵营不钳到别的阵营，直接丢掉待生效事件（严格校验已在读取阶段拒绝）。
-			if pending_faction >= 0 and pending_faction <= 3 and pending_effect != "":
+			if pending_faction >= 0 and pending_faction < _expected_factions(clean) and pending_effect != "":
 				clean["event_state"]["is_presenting_event"] = true
 				clean["event_state"]["presentation_time_left"] = maxf(0.0, float(event_state.get("presentation_time_left", 0.0)))
 				clean["event_state"]["pending_event"] = {
@@ -1727,7 +1799,8 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 			if not (state is Dictionary):
 				continue
 			var fixed = state.duplicate(true)
-			fixed["faction_id"] = clampi(int(fixed.get("faction_id", 0)), 0, 3)
+			var fixed_fc_owner: int = _expected_factions(clean)
+			fixed["faction_id"] = clampi(int(fixed.get("faction_id", 0)), 0, fixed_fc_owner - 1)
 			fixed["chamber_pending_count"] = clampi(int(fixed.get("chamber_pending_count", 1)), 1, GameConfig.get_max_pending_count())
 			fixed["chamber_locked_remaining"] = clampi(int(fixed.get("chamber_locked_remaining", 0)), 0, GameConfig.get_max_pending_count())
 			fixed["chamber_jammed_time_left"] = maxf(0.0, float(fixed.get("chamber_jammed_time_left", 0.0)))

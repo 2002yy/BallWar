@@ -51,7 +51,8 @@ func set_war_review_available(available: bool) -> void:
 func _build() -> void:
 	var panel := PanelContainer.new()
 	panel.position = Vector2(16, 84)
-	panel.custom_minimum_size = Vector2(780, 0)
+	var panel_fc: int = int(_main.runtime.faction_count)
+	panel.custom_minimum_size = Vector2(820 if panel_fc > 4 else 780, 0)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.04, 0.07, 0.09, 0.92)
 	style.border_color = Color(0.46, 0.78, 0.96, 0.9)
@@ -117,10 +118,10 @@ func _build() -> void:
 		observe_label.text = "观察"
 		observe_label.custom_minimum_size = Vector2(36, 0)
 		observe_row.add_child(observe_label)
-		for faction in range(4):
+		for faction in range(int(_main.runtime.faction_count)):
 			var observe_button := Button.new()
 			observe_button.text = GameConfig.faction_nickname(faction)
-			observe_button.custom_minimum_size = Vector2(54, 0)
+			observe_button.custom_minimum_size = Vector2(46 if int(_main.runtime.faction_count) > 4 else 54, 0)
 			observe_button.pressed.connect(_on_observe.bind(faction))
 			observe_row.add_child(observe_button)
 			_observer_buttons.append(observe_button)
@@ -142,10 +143,10 @@ func _build() -> void:
 		policy_label.text = "火力"
 		policy_label.custom_minimum_size = Vector2(36, 0)
 		policy_row.add_child(policy_label)
-		for faction in range(4):
+		for faction in range(int(_main.runtime.faction_count)):
 			var policy_button := Button.new()
 			policy_button.text = "%s:持续" % GameConfig.faction_nickname(faction)
-			policy_button.custom_minimum_size = Vector2(80, 0)
+			policy_button.custom_minimum_size = Vector2(66 if int(_main.runtime.faction_count) > 4 else 80, 0)
 			policy_button.pressed.connect(_on_policy.bind(faction))
 			policy_row.add_child(policy_button)
 			_policy_buttons.append(policy_button)
@@ -160,16 +161,16 @@ func _build() -> void:
 		upgrade_label.text = "升级"
 		upgrade_label.custom_minimum_size = Vector2(36, 0)
 		upgrade_row.add_child(upgrade_label)
-		for faction in range(4):
+		for faction in range(int(_main.runtime.faction_count)):
 			var primary_btn := Button.new()
 			primary_btn.text = "主Lv1"
-			primary_btn.custom_minimum_size = Vector2(72, 0)
+			primary_btn.custom_minimum_size = Vector2(54 if int(_main.runtime.faction_count) > 4 else 72, 0)
 			primary_btn.pressed.connect(_on_upgrade.bind(faction, false))
 			upgrade_row.add_child(primary_btn)
 			_upgrade_primary_buttons.append(primary_btn)
 			var aux_btn := Button.new()
 			aux_btn.text = "副—"
-			aux_btn.custom_minimum_size = Vector2(72, 0)
+			aux_btn.custom_minimum_size = Vector2(54 if int(_main.runtime.faction_count) > 4 else 72, 0)
 			aux_btn.pressed.connect(_on_upgrade.bind(faction, true))
 			upgrade_row.add_child(aux_btn)
 			_upgrade_aux_buttons.append(aux_btn)
@@ -186,7 +187,7 @@ func _build() -> void:
 		diplo_label.custom_minimum_size = Vector2(36, 0)
 		diplo_row.add_child(diplo_label)
 		_diplomacy_target = OptionButton.new()
-		for faction in range(4):
+		for faction in range(int(_main.runtime.faction_count)):
 			_diplomacy_target.add_item(GameConfig.faction_nickname(faction), faction)
 		_diplomacy_target.select(1)
 		diplo_row.add_child(_diplomacy_target)
@@ -216,7 +217,7 @@ func _build() -> void:
 		_diplomacy_terms_label.visible = false
 		box.add_child(_diplomacy_terms_label)
 
-	for faction_id in range(4):
+	for faction_id in range(int(_main.runtime.faction_count)):
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 6)
 		box.add_child(row)
@@ -228,7 +229,7 @@ func _build() -> void:
 		row.add_child(name_label)
 
 		var info := Label.new()
-		info.custom_minimum_size = Vector2(250, 0)
+		info.custom_minimum_size = Vector2(190 if int(_main.runtime.faction_count) > 4 else 250, 0)
 		info.add_theme_font_size_override("font_size", 12)
 		info.add_theme_color_override("font_color", Color(0.84, 0.92, 0.96))
 		row.add_child(info)
@@ -238,7 +239,7 @@ func _build() -> void:
 		for mode_value in range(3):
 			var mode_button := Button.new()
 			mode_button.text = MODE_LABELS[mode_value]
-			mode_button.custom_minimum_size = Vector2(46, 0)
+			mode_button.custom_minimum_size = Vector2(38 if int(_main.runtime.faction_count) > 4 else 46, 0)
 			mode_button.pressed.connect(_on_mode.bind(faction_id, mode_value))
 			row.add_child(mode_button)
 			mode_row.append(mode_button)
@@ -246,28 +247,28 @@ func _build() -> void:
 
 		var ball := Button.new()
 		ball.text = "加球"
-		ball.custom_minimum_size = Vector2(62, 0)
+		ball.custom_minimum_size = Vector2(52 if int(_main.runtime.faction_count) > 4 else 62, 0)
 		ball.pressed.connect(_on_ball.bind(faction_id))
 		row.add_child(ball)
 		_ball_buttons.append(ball)
 
 		var blast := Button.new()
 		blast.text = "爆炸"
-		blast.custom_minimum_size = Vector2(62, 0)
+		blast.custom_minimum_size = Vector2(52 if int(_main.runtime.faction_count) > 4 else 62, 0)
 		blast.pressed.connect(_on_blast.bind(faction_id))
 		row.add_child(blast)
 		_blast_buttons.append(blast)
 
 		var build := Button.new()
 		build.text = "建造"
-		build.custom_minimum_size = Vector2(60, 0)
+		build.custom_minimum_size = Vector2(48 if int(_main.runtime.faction_count) > 4 else 60, 0)
 		build.pressed.connect(_on_build.bind(faction_id))
 		row.add_child(build)
 		_build_buttons.append(build)
 
 		var flood := Button.new()
 		flood.text = "泄洪"
-		flood.custom_minimum_size = Vector2(62, 0)
+		flood.custom_minimum_size = Vector2(52 if int(_main.runtime.faction_count) > 4 else 62, 0)
 		flood.pressed.connect(_on_flood.bind(faction_id))
 		row.add_child(flood)
 		_flood_buttons.append(flood)
@@ -275,7 +276,7 @@ func _build() -> void:
 		if _formal_mode and _main.runtime != null and _main.runtime.local_gravity != null:
 			var gravity := Button.new()
 			gravity.text = "引力"
-			gravity.custom_minimum_size = Vector2(46, 0)
+			gravity.custom_minimum_size = Vector2(40 if int(_main.runtime.faction_count) > 4 else 46, 0)
 			gravity.pressed.connect(_on_gravity.bind(faction_id))
 			row.add_child(gravity)
 			_gravity_buttons.append(gravity)
@@ -283,7 +284,7 @@ func _build() -> void:
 		if _formal_mode:
 			var controller := Button.new()
 			controller.text = "AI"
-			controller.custom_minimum_size = Vector2(58, 0)
+			controller.custom_minimum_size = Vector2(46 if int(_main.runtime.faction_count) > 4 else 58, 0)
 			controller.pressed.connect(_on_toggle_controller.bind(faction_id))
 			row.add_child(controller)
 			_controller_buttons.append(controller)
@@ -308,7 +309,7 @@ func _refresh() -> void:
 	if economy == null:
 		return
 	var blocked_switch: bool = _main.is_game_over or _main._restore_barrier_active
-	for faction_id in range(4):
+	for faction_id in range(int(_main.runtime.faction_count)):
 		var current: int = development.mode(faction_id)
 		var chamber = _main.runtime.chambers.get(faction_id)
 		var ball_count: int = chamber.balls.size() if chamber != null and is_instance_valid(chamber) else 0
@@ -594,7 +595,7 @@ func _diplomacy_human_actor() -> int:
 		return -1
 	if _human_faction >= 0 and int(_main.runtime.ai_state.controller_kind[_human_faction]) == int(FactionAIState.Controller.HUMAN):
 		return _human_faction
-	for faction_id in range(4):
+	for faction_id in range(int(_main.runtime.faction_count)):
 		if int(_main.runtime.ai_state.controller_kind[faction_id]) == int(FactionAIState.Controller.HUMAN):
 			return faction_id
 	return -1

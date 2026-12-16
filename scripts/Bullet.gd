@@ -160,7 +160,7 @@ func replace_trail_points(points: Array) -> void:
 	queue_redraw()
 
 func restore_from_state(state: Dictionary, new_battlefield, new_target_turrets = {}) -> void:
-	var restored_faction_id: int = clampi(int(state.get("faction_id", 0)), 0, 3)
+	var restored_faction_id: int = clampi(int(state.get("faction_id", 0)), 0, 7)
 	var stored_position: Vector2 = SaveGameCodec.arr_to_vec2(state.get("position", [0, 0]), Vector2.ZERO)
 	var has_battlefield_space: bool = is_instance_valid(new_battlefield) and state.get("position_space") == SaveGameCodec.BULLET_BATTLEFIELD_SPACE
 	var restored_position: Vector2 = new_battlefield.to_global(stored_position) if has_battlefield_space else stored_position
@@ -262,27 +262,43 @@ func step_tick(delta: float) -> void:
 	var next_position = global_position + direction * speed * delta
 	var local_position = battlefield.to_local(next_position)
 	var bounced = false
+	var map_shape: String = ""
+	if battlefield != null and battlefield.get("shape_id") != null:
+		map_shape = str(battlefield.get("shape_id"))
+	if map_shape != "" and battlefield.has_method("bounce_polygon_point"):
+		# M1 polygon boundary: reflect against regular-polygon edges, never
+		# entering the excluded mask region. Convex reflection preserves speed.
+		var poly_bounce: Dictionary = battlefield.bounce_polygon_point(local_position, direction)
+		local_position = poly_bounce.get("position", local_position)
+		direction = poly_bounce.get("direction", direction)
+		bounced = bool(poly_bounce.get("bounced", false))
+		next_position = battlefield.to_global(local_position)
+	else:
+		if local_position.x < 0.0:
+			local_position.x = 0.0
+			direction.x = absf(direction.x)
+			bounced = true
+		elif local_position.x > map_size:
+			local_position.x = map_size
+			direction.x = -absf(direction.x)
+			bounced = true
 
-	if local_position.x < 0.0:
-		local_position.x = 0.0
-		direction.x = abs(direction.x)
-		bounced = true
-	elif local_position.x > map_size:
-		local_position.x = map_size
-		direction.x = -abs(direction.x)
-		bounced = true
-
-	if local_position.y < 0.0:
-		local_position.y = 0.0
-		direction.y = abs(direction.y)
-		bounced = true
-	elif local_position.y > map_size:
-		local_position.y = map_size
-		direction.y = -abs(direction.y)
-		bounced = true
+		if local_position.y < 0.0:
+			local_position.y = 0.0
+			direction.y = absf(direction.y)
+			bounced = true
+		elif local_position.y > map_size:
+			local_position.y = map_size
+			direction.y = -absf(direction.y)
+			bounced = true
 
 	if bounced:
-		direction = _stabilize_bounce_direction(direction).normalized()
+		if map_shape != "":
+			# Polygon reflection keeps the exact geometric angle; the square-map
+			# corner tangent clamp is intentionally classic-only.
+			direction = direction.normalized()
+		else:
+			direction = _stabilize_bounce_direction(direction).normalized()
 
 	# Wall layer runs before turret hits and cell capture: permanent walls
 	# reflect, breakable walls take damage and consume the bullet. Walls never

@@ -10,20 +10,39 @@ const MATERIAL_REWARD: int = 10
 const MAX_AUXILIARY_ID: int = 8
 
 var max_auxiliary_id: int = MAX_AUXILIARY_ID
-var _balances: Array[int] = [0, 0, 0, 0]
-var _auxiliary_ids: Array[int] = [0, 0, 0, 0]
-var _gate_enabled: Array[bool] = [false, false, false, false]
+var faction_count: int = 4
+var _balances: Array = [0, 0, 0, 0]
+var _auxiliary_ids: Array = [0, 0, 0, 0]
+var _gate_enabled: Array = [false, false, false, false]
+
+
+func _init(count: int = 4) -> void:
+	set_faction_count(count)
+
+
+func set_faction_count(count: int) -> void:
+	faction_count = clampi(count, 2, 8)
+	var old_balances: Array = _balances.duplicate()
+	var old_aux: Array = _auxiliary_ids.duplicate()
+	var old_gates: Array = _gate_enabled.duplicate()
+	_balances = []
+	_auxiliary_ids = []
+	_gate_enabled = []
+	for i in range(faction_count):
+		_balances.append(int(old_balances[i]) if i < old_balances.size() else 0)
+		_auxiliary_ids.append(int(old_aux[i]) if i < old_aux.size() else 0)
+		_gate_enabled.append(bool(old_gates[i]) if i < old_gates.size() else false)
 
 
 func set_max_auxiliary_id(value: int) -> bool:
-	if value < MAX_AUXILIARY_ID or value > 10:
+	if value < MAX_AUXILIARY_ID or value > 16:
 		return false
 	max_auxiliary_id = value
 	return true
 
 
 func _valid_faction(faction: int) -> bool:
-	return faction >= 0 and faction < 4
+	return faction >= 0 and faction < faction_count
 
 
 func balance(faction: int) -> int:
@@ -83,7 +102,7 @@ func plan_build(faction: int, allowed: bool) -> Dictionary:
 func commit_build(faction: int, entity_id: int) -> bool:
 	if not _valid_faction(faction) or auxiliary_id(faction) != 0:
 		return false
-	if entity_id <= 4 or entity_id > max_auxiliary_id or _auxiliary_ids.has(entity_id):
+	if entity_id <= faction_count or entity_id > max_auxiliary_id or _auxiliary_ids.has(entity_id):
 		return false
 	if balance(faction) < COST:
 		return false
@@ -114,17 +133,18 @@ func export_state() -> Dictionary:
 # built (turret upgrades), so the derived materials gate may stay open for a
 # built faction (allow_built_gate). The one-auxiliary limit is unchanged:
 # plan_build/commit_build still reject a second auxiliary.
-func import_state(data: Dictionary, allow_built_gate: bool = false) -> bool:
+func import_state(data: Dictionary, allow_built_gate: bool = false, expected_count: int = -1) -> bool:
 	if not data is Dictionary:
 		return false
+	var target_count: int = faction_count if expected_count <= 0 else clampi(expected_count, 2, 8)
 	var balances = data.get("balances", [])
 	var auxiliary_ids = data.get("auxiliary_ids", [])
 	var gate_enabled = data.get("gate_enabled", [])
-	if not balances is Array or (balances as Array).size() != 4:
+	if not balances is Array or (balances as Array).size() != target_count:
 		return false
-	if not auxiliary_ids is Array or (auxiliary_ids as Array).size() != 4:
+	if not auxiliary_ids is Array or (auxiliary_ids as Array).size() != target_count:
 		return false
-	if not gate_enabled is Array or (gate_enabled as Array).size() != 4:
+	if not gate_enabled is Array or (gate_enabled as Array).size() != target_count:
 		return false
 	for value in balances:
 		if not value is int or int(value) < 0 or int(value) > CAPACITY:
@@ -135,13 +155,14 @@ func import_state(data: Dictionary, allow_built_gate: bool = false) -> bool:
 	for value in gate_enabled:
 		if not value is bool:
 			return false
-	for index in range(4):
+	for index in range(target_count):
 		if int(auxiliary_ids[index]) > 0 and bool(gate_enabled[index]) and not allow_built_gate:
 			return false
+	faction_count = target_count
 	_balances.clear()
 	_auxiliary_ids.clear()
 	_gate_enabled.clear()
-	for index in range(4):
+	for index in range(faction_count):
 		_balances.append(int(balances[index]))
 		_auxiliary_ids.append(int(auxiliary_ids[index]))
 		_gate_enabled.append(bool(gate_enabled[index]))

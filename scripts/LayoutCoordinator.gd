@@ -58,34 +58,46 @@ static func get_cell_size(grid_size: int) -> float:
 static func get_chamber_base_size() -> Vector2:
 	return Vector2(115.0, 286.0)
 
-static func calculate_layout(grid_size: int, viewport_size: Vector2, is_mobile: bool = false) -> Dictionary:
+static func calculate_layout(grid_size: int, viewport_size: Vector2, is_mobile: bool = false, faction_count: int = 4, map_id: String = MapRules.DEFAULT_MAP) -> Dictionary:
 	var cell_size: float = get_cell_size(grid_size)
 	var profile := LayoutProfiles.get_profile(grid_size)
 	var map_pixel_size: float = float(grid_size) * cell_size
 	var bf_x: float = (viewport_size.x - map_pixel_size) * 0.5
 	var bf_y: float = profile.get("map_y", 96.0)
 	var bf_rect := Rect2(Vector2(bf_x, bf_y), Vector2(map_pixel_size, map_pixel_size))
-
-	var turret_positions := _calculate_turret_positions(bf_rect)
+	var count: int = clampi(faction_count, 2, 8)
+	var shape_id: String = MapRules.shape_id(map_id)
+	var classic_layout: bool = count == 4 and shape_id == ""
 
 	var chamber_base_size := get_chamber_base_size()
 	var chamber_scale: float = profile.get("chamber_scale", 0.80)
-	var chamber_size := chamber_base_size * chamber_scale
 	var chamber_gap: float = profile.get("chamber_gap", 10.0)
-	var chamber_positions := _calculate_chamber_positions(bf_rect, turret_positions, chamber_size, chamber_gap)
-	# Blend profile manual Y values with calculated positions:
-	# profile values have been hand-tuned per grid size; only override if
-	# they would cause the chamber to overlap the battlefield vertically.
-	var profile_top_y: float = profile.get("left_chamber_y_top", chamber_positions[GameConfig.Faction.BLUE].y)
-	var profile_bottom_y: float = profile.get("left_chamber_y_bottom", chamber_positions[GameConfig.Faction.GREEN].y)
-	var calc_top_y: float = chamber_positions[GameConfig.Faction.BLUE].y
-	var calc_bottom_y: float = chamber_positions[GameConfig.Faction.GREEN].y
-	var top_y: float = minf(profile_top_y, calc_top_y)
-	var bottom_y: float = maxf(profile_bottom_y, calc_bottom_y)
-	chamber_positions[GameConfig.Faction.BLUE] = Vector2(chamber_positions[GameConfig.Faction.BLUE].x, top_y)
-	chamber_positions[GameConfig.Faction.RED] = Vector2(chamber_positions[GameConfig.Faction.RED].x, top_y)
-	chamber_positions[GameConfig.Faction.GREEN] = Vector2(chamber_positions[GameConfig.Faction.GREEN].x, bottom_y)
-	chamber_positions[GameConfig.Faction.YELLOW] = Vector2(chamber_positions[GameConfig.Faction.YELLOW].x, bottom_y)
+	if not classic_layout and count > 4:
+		# 6/8-player layouts: three/four chambers per side must fit 720 px high.
+		chamber_scale = minf(chamber_scale, 0.54 if count > 6 else 0.58)
+		chamber_gap = minf(chamber_gap, 4.0)
+	var chamber_size := chamber_base_size * chamber_scale
+	var turret_positions: Dictionary
+	var chamber_positions: Dictionary
+	if classic_layout:
+		turret_positions = _calculate_turret_positions(bf_rect)
+		chamber_positions = _calculate_chamber_positions(bf_rect, turret_positions, chamber_size, chamber_gap)
+		# Blend profile manual Y values with calculated positions:
+		# profile values have been hand-tuned per grid size; only override if
+		# they would cause the chamber to overlap the battlefield vertically.
+		var profile_top_y: float = profile.get("left_chamber_y_top", chamber_positions[GameConfig.Faction.BLUE].y)
+		var profile_bottom_y: float = profile.get("left_chamber_y_bottom", chamber_positions[GameConfig.Faction.GREEN].y)
+		var calc_top_y: float = chamber_positions[GameConfig.Faction.BLUE].y
+		var calc_bottom_y: float = chamber_positions[GameConfig.Faction.GREEN].y
+		var top_y: float = minf(profile_top_y, calc_top_y)
+		var bottom_y: float = maxf(profile_bottom_y, calc_bottom_y)
+		chamber_positions[GameConfig.Faction.BLUE] = Vector2(chamber_positions[GameConfig.Faction.BLUE].x, top_y)
+		chamber_positions[GameConfig.Faction.RED] = Vector2(chamber_positions[GameConfig.Faction.RED].x, top_y)
+		chamber_positions[GameConfig.Faction.GREEN] = Vector2(chamber_positions[GameConfig.Faction.GREEN].x, bottom_y)
+		chamber_positions[GameConfig.Faction.YELLOW] = Vector2(chamber_positions[GameConfig.Faction.YELLOW].x, bottom_y)
+	else:
+		turret_positions = _calculate_polygon_turret_positions(bf_rect, shape_id, count)
+		chamber_positions = _calculate_dynamic_chamber_positions(bf_rect, chamber_size, chamber_gap, viewport_size, count)
 
 	var button_size: Vector2 = profile.get("button_size", Vector2(88.0, 46.0))
 	if is_mobile:
@@ -105,6 +117,9 @@ static func calculate_layout(grid_size: int, viewport_size: Vector2, is_mobile: 
 		"viewport_size": viewport_size,
 		"grid_size": grid_size,
 		"is_mobile": is_mobile,
+		"faction_count": count,
+		"shape_id": shape_id,
+		"map_id": map_id,
 		"cell_size": cell_size,
 		"safe_margin": SAFE_MARGIN,
 		"battlefield_rect": bf_rect,
@@ -131,6 +146,46 @@ static func _calculate_turret_positions(bf_rect: Rect2) -> Dictionary:
 		c["bottom_left"]: bf_rect.position + Vector2(m, size - m),
 		c["bottom_right"]: bf_rect.position + Vector2(size - m, size - m),
 	}
+
+# M1: continuous edge-midpoint turret anchors for regular polygon maps.
+static func _calculate_polygon_turret_positions(bf_rect: Rect2, shape_id: String, faction_count: int) -> Dictionary:
+	var result: Dictionary = {}
+	if shape_id != "":
+		var map_px: float = bf_rect.size.x
+		var points: Array = MapDefinition.edge_midpoints_local(shape_id, map_px, 0.08)
+		for faction in range(faction_count):
+			if faction < points.size():
+				result[faction] = bf_rect.position + (points[faction] as Vector2)
+		return result
+	# Generic non-classic fallback: spread anchors around the board border.
+	for faction in range(faction_count):
+		var angle: float = float(faction) * TAU / float(maxi(1, faction_count))
+		result[faction] = bf_rect.position + bf_rect.size * 0.5 + Vector2(cos(angle), sin(angle)) * (bf_rect.size.x * 0.42)
+	return result
+
+
+static func _calculate_dynamic_chamber_positions(bf_rect: Rect2, chamber_size: Vector2, chamber_gap: float, viewport_size: Vector2, faction_count: int) -> Dictionary:
+	var result: Dictionary = {}
+	var left_x: float = clampf(bf_rect.position.x - chamber_size.x - chamber_gap, SIDE_MARGIN, viewport_size.x - chamber_size.x - SIDE_MARGIN)
+	var right_x: float = clampf(bf_rect.position.x + bf_rect.size.x + chamber_gap, SIDE_MARGIN, viewport_size.x - chamber_size.x - SIDE_MARGIN)
+	var left_count: int = int(ceil(float(faction_count) * 0.5))
+	var right_count: int = faction_count - left_count
+	var top: float = 58.0
+	var bottom: float = viewport_size.y - 10.0
+	var available: float = maxf(chamber_size.y, bottom - top)
+	for faction in range(faction_count):
+		var is_left: bool = faction % 2 == 0
+		var row: int = faction / 2
+		var rows: int = left_count if is_left else right_count
+		var spacing: float = 8.0
+		if rows > 1:
+			spacing = clampf((available - chamber_size.y * float(rows)) / float(rows - 1), 4.0, 24.0)
+		var column_height: float = chamber_size.y * float(rows) + spacing * float(rows - 1)
+		var column_top: float = top + maxf(0.0, (bottom - top - column_height) * 0.5)
+		var y: float = clampf(column_top + float(row) * (chamber_size.y + spacing), 54.0, maxf(54.0, viewport_size.y - chamber_size.y - 8.0))
+		result[faction] = Vector2(left_x if is_left else right_x, y)
+	return result
+
 
 static func _calculate_chamber_positions(bf_rect: Rect2, turret_positions: Dictionary, chamber_size: Vector2, chamber_gap: float) -> Dictionary:
 	var blue_turret: Vector2 = turret_positions.get(GameConfig.Faction.BLUE, Vector2.ZERO)
@@ -166,7 +221,7 @@ static func _calculate_add_ball_positions(chamber_positions: Dictionary, chamber
 		var chamber_pos: Vector2 = chamber_positions[faction_id]
 		var y_pos: float = chamber_pos.y + chamber_size.y * 0.5 - button_size.y * 0.5
 		var x_pos: float
-		if faction_id == GameConfig.Faction.BLUE or faction_id == GameConfig.Faction.GREEN:
+		if int(faction_id) % 2 == 0:
 			x_pos = chamber_pos.x - button_size.x - button_gap
 		else:
 			x_pos = chamber_pos.x + chamber_size.x + button_gap

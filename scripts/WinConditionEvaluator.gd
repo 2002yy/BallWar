@@ -20,12 +20,12 @@ static func evaluate_basic_alive_factions(alive_ids: Array) -> Dictionary:
 		return _result(true, -1, true, "终局", "basic")
 	return _result(false, -1, false, "", "basic")
 
-static func evaluate_occupation(owner_counts: Dictionary, total_cells: int, target_percent: int) -> Dictionary:
+static func evaluate_occupation(owner_counts: Dictionary, total_cells: int, target_percent: int, faction_count: int = 4) -> Dictionary:
 	var best_id: int = -1
 	var best_count: int = -1
 	var tied: bool = false
 	var total: int = 0
-	for faction_id in [GameConfig.Faction.BLUE, GameConfig.Faction.RED, GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]:
+	for faction_id in range(faction_count):
 		var count: int = int(owner_counts.get(faction_id, 0))
 		total += count
 		if count > best_count:
@@ -45,14 +45,14 @@ static func evaluate_occupation(owner_counts: Dictionary, total_cells: int, targ
 		return _result(true, best_id, false, "占领达成", "occupation")
 	return _result(false, -1, false, "", "occupation")
 
-static func evaluate_timed(owner_counts: Dictionary, time_expired: bool) -> Dictionary:
+static func evaluate_timed(owner_counts: Dictionary, time_expired: bool, faction_count: int = 4) -> Dictionary:
 	if not time_expired:
 		return _result(false, -1, false, "", "timed")
 
 	var best_id: int = -1
 	var best_count: int = -1
 	var tied: bool = false
-	for faction_id in [GameConfig.Faction.BLUE, GameConfig.Faction.RED, GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]:
+	for faction_id in range(faction_count):
 		var count: int = int(owner_counts.get(faction_id, 0))
 		if count > best_count:
 			best_count = count
@@ -64,14 +64,14 @@ static func evaluate_timed(owner_counts: Dictionary, time_expired: bool) -> Dict
 		return _result(true, -1, true, "时间到", "timed")
 	return _result(true, best_id, false, "时间到", "timed")
 
-static func evaluate(mode_name: String, turrets: Dictionary, owner_counts: Dictionary, total_cells: int, time_expired: bool, roster: TurretRoster = null) -> Dictionary:
+static func evaluate(mode_name: String, turrets: Dictionary, owner_counts: Dictionary, total_cells: int, time_expired: bool, roster: TurretRoster = null, faction_count: int = 4) -> Dictionary:
 	match mode_name:
 		GameConfig.GAME_MODE_BASIC:
 			return evaluate_basic_alive_factions(roster.live_factions()) if roster != null else evaluate_basic(turrets)
 		GameConfig.GAME_MODE_OCCUPATION:
-			return evaluate_occupation(owner_counts, maxi(total_cells, 1), GameConfig.get_occupation_target_percent())
+			return evaluate_occupation(owner_counts, maxi(total_cells, 1), GameConfig.get_occupation_target_percent(), faction_count)
 		GameConfig.GAME_MODE_TIMED:
-			return evaluate_timed(owner_counts, time_expired)
+			return evaluate_timed(owner_counts, time_expired, faction_count)
 		GameConfig.GAME_MODE_WILD:
 			return evaluate_basic_alive_factions(roster.live_factions()) if roster != null else evaluate_basic(turrets)
 	return _result(false, -1, false, "", "")

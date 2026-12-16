@@ -39,13 +39,90 @@ func setup(main) -> void:
 	_main = main
 	layer = 120
 	_build()
+	_apply_map_selection()
 	_refresh_visibility()
-	_refresh_map_preview()
 
 
 func _on_map_selected(index: int) -> void:
 	if index < 0 or index >= _map_ids.size():
 		return
+	_apply_map_selection()
+
+
+func _selected_map_id() -> String:
+	if _map_option == null or _map_ids.is_empty():
+		return MapRules.CLASSIC_PLAINS
+	var index: int = _map_option.selected
+	if index < 0 or index >= _map_ids.size():
+		return MapRules.CLASSIC_PLAINS
+	return _map_ids[index]
+
+
+func _rebuild_faction_options(faction_count: int) -> void:
+	if _faction_option == null:
+		return
+	var keep: int = _faction_option.get_selected_id()
+	_faction_option.clear()
+	for faction in range(faction_count):
+		_faction_option.add_item(FormalMatchConfigScript.faction_name(faction), faction)
+	if keep < 0 or keep >= faction_count:
+		keep = 0
+	_faction_option.select(keep)
+
+
+func _rebuild_grid_options(map_id: String) -> void:
+	if _grid_option == null:
+		return
+	var allowed: Array = MapRules.allowed_grid_sizes(map_id)
+	var default_grid: int = MapRules.default_grid_size(map_id)
+	_grid_option.clear()
+	var selected_index: int = 0
+	for idx in range(allowed.size()):
+		var grid_value: int = int(allowed[idx])
+		_grid_option.add_item("%d\u00d7%d" % [grid_value, grid_value], grid_value)
+		if grid_value == default_grid:
+			selected_index = idx
+	if allowed.size() > 0:
+		_grid_option.select(selected_index)
+
+
+func _rebuild_lab_rows(faction_count: int) -> void:
+	if _lab_box == null:
+		return
+	for child in _lab_box.get_children():
+		_lab_box.remove_child(child)
+		child.queue_free()
+	_controller_options.clear()
+	_personality_options.clear()
+	var persona_labels: Array = ["\u5f3a\u653b", "\u7ecf\u6d4e", "\u6838\u5f39", "\u9632\u5b88"]
+	for faction in range(faction_count):
+		var row := HBoxContainer.new()
+		var name_label := Label.new()
+		name_label.text = FormalMatchConfigScript.faction_name(faction)
+		name_label.custom_minimum_size = Vector2(42, 0)
+		name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction).lightened(0.35))
+		row.add_child(name_label)
+		var controller := OptionButton.new()
+		controller.add_item("AI", int(FactionAIState.Controller.AI))
+		controller.add_item("HUMAN", int(FactionAIState.Controller.HUMAN))
+		controller.select(0)
+		row.add_child(controller)
+		_controller_options.append(controller)
+		var personality := OptionButton.new()
+		for persona in range(4):
+			personality.add_item(str(persona_labels[persona]), persona)
+		personality.select(faction % 4)
+		row.add_child(personality)
+		_personality_options.append(personality)
+		_lab_box.add_child(row)
+
+
+func _apply_map_selection() -> void:
+	var map_id: String = _selected_map_id()
+	var faction_count: int = MapRules.faction_count(map_id)
+	_rebuild_faction_options(faction_count)
+	_rebuild_grid_options(map_id)
+	_rebuild_lab_rows(faction_count)
 	_refresh_map_preview()
 
 
@@ -126,6 +203,7 @@ func _build() -> void:
 		_faction_option.add_item(FormalMatchConfigScript.faction_name(faction), faction)
 	_faction_option.select(0)
 	_faction_row.add_child(_faction_option)
+	_rebuild_faction_options(MapRules.faction_count(MapRules.CLASSIC_PLAINS))
 	box.add_child(_faction_row)
 
 	var map_row := HBoxContainer.new()
@@ -173,9 +251,7 @@ func _build() -> void:
 	var grid_row := HBoxContainer.new()
 	grid_row.add_child(_label("地图尺寸"))
 	_grid_option = OptionButton.new()
-	for grid in FormalMatchConfigScript.ALLOWED_GRIDS:
-		_grid_option.add_item("%d×%d" % [grid, grid], grid)
-	_grid_option.select(2)
+	_rebuild_grid_options(MapRules.CLASSIC_PLAINS)
 	_grid_option.item_selected.connect(func(_index): _refresh_map_preview())
 	grid_row.add_child(_grid_option)
 	box.add_child(grid_row)
@@ -238,26 +314,7 @@ func _build() -> void:
 	_lab_box = VBoxContainer.new()
 	_lab_box.add_theme_constant_override("separation", 4)
 	box.add_child(_lab_box)
-	for faction in range(4):
-		var row := HBoxContainer.new()
-		var name_label := Label.new()
-		name_label.text = FormalMatchConfigScript.faction_name(faction)
-		name_label.custom_minimum_size = Vector2(42, 0)
-		name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction).lightened(0.35))
-		row.add_child(name_label)
-		var controller := OptionButton.new()
-		controller.add_item("AI", int(FactionAIState.Controller.AI))
-		controller.add_item("HUMAN", int(FactionAIState.Controller.HUMAN))
-		controller.select(0)
-		row.add_child(controller)
-		_controller_options.append(controller)
-		var personality := OptionButton.new()
-		for persona in range(4):
-			personality.add_item(["强攻", "经济", "爆破", "防御"][persona], persona)
-		personality.select(faction)
-		row.add_child(personality)
-		_personality_options.append(personality)
-		_lab_box.add_child(row)
+	_rebuild_lab_rows(MapRules.faction_count(MapRules.CLASSIC_PLAINS))
 
 	_status = Label.new()
 	_status.add_theme_font_size_override("font_size", 12)
@@ -332,6 +389,7 @@ func _refresh_rule_visibility() -> void:
 			var classic_index: int = _map_ids.find(MapRules.CLASSIC_PLAINS)
 			if classic_index >= 0:
 				_map_option.select(classic_index)
+				_apply_map_selection()
 		_map_option.disabled = dynamic
 	_refresh_map_preview()
 
@@ -342,19 +400,29 @@ func _random_seed() -> int:
 
 func _on_start() -> void:
 	var mode: String = _mode()
-	var controllers: Array = [2, 2, 2, 2]
-	var personalities: Array = [0, 1, 2, 3]
+	var rule_preset: String = _rule()
+	var dynamic: bool = rule_preset == FormalMatchConfigScript.RULE_DYNAMIC
+	var map_id: String = MapRules.CLASSIC_PLAINS if dynamic \
+		else (_map_ids[_map_option.selected] if not _map_ids.is_empty() else MapRules.CLASSIC_PLAINS)
+	var faction_count: int = MapRules.faction_count(map_id)
+	var controllers: Array = []
+	var personalities: Array = []
+	for faction in range(faction_count):
+		controllers.append(int(FactionAIState.Controller.AI))
+		personalities.append(faction % 4)
 	var human_faction: int = -1
 	if mode == FormalMatchConfigScript.PLAY_SPECTATE:
 		human_faction = -1
 	elif mode == FormalMatchConfigScript.PLAY_COMMAND:
-		human_faction = _faction_option.get_selected_id()
+		human_faction = clampi(_faction_option.get_selected_id(), 0, faction_count - 1)
 		controllers[human_faction] = int(FactionAIState.Controller.HUMAN)
 	else:
 		human_faction = -1
-		for faction in range(4):
-			controllers[faction] = _controller_options[faction].get_selected_id()
-			personalities[faction] = _personality_options[faction].get_selected_id()
+		for faction in range(faction_count):
+			if faction < _controller_options.size():
+				controllers[faction] = _controller_options[faction].get_selected_id()
+			if faction < _personality_options.size():
+				personalities[faction] = _personality_options[faction].get_selected_id()
 			if int(controllers[faction]) == int(FactionAIState.Controller.HUMAN) and human_faction < 0:
 				human_faction = faction
 	var observed: int = human_faction if human_faction >= 0 else 0
@@ -369,10 +437,6 @@ func _on_start() -> void:
 		_status.text = "种子必须是整数"
 		return
 	var slot: int = _slot_option.get_selected_id()
-	var rule_preset: String = _rule()
-	var dynamic: bool = rule_preset == FormalMatchConfigScript.RULE_DYNAMIC
-	var map_id: String = MapRules.CLASSIC_PLAINS if dynamic \
-		else (_map_ids[_map_option.selected] if not _map_ids.is_empty() else MapRules.CLASSIC_PLAINS)
 	var territory_rule: String = MapRules.TERRITORY_CLASSIC
 	# G5-E4-C: a dynamic match starts unresolved. Main.start_formal_match() draws
 	# the single event from the seed before the config is validated.

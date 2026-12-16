@@ -394,6 +394,8 @@ static func validate(config) -> Dictionary:
 	var grid_size: int = int(grid_raw)
 	if not ALLOWED_GRIDS.has(grid_size):
 		return {"ok": false, "error": "formal grid", "config": {}}
+	if not MapRules.allowed_grid_sizes(map_id).has(grid_size):
+		return {"ok": false, "error": "formal map grid", "config": {}}
 	var win_raw = config.get("win_condition", WIN_ELIMINATION)
 	if not win_raw is String:
 		return {"ok": false, "error": "formal win condition type", "config": {}}
@@ -418,6 +420,8 @@ static func validate(config) -> Dictionary:
 	var territory_rule: String = str(territory_raw)
 	if not MapRules.territory_rule_known(territory_rule):
 		return {"ok": false, "error": "formal territory rule", "config": {}}
+	if MapRules.uses_polygon_layout(map_id) and territory_rule == MapRules.TERRITORY_NEUTRAL_EXPERIMENT:
+		return {"ok": false, "error": "polygon maps cannot use neutral territory rule", "config": {}}
 	var rule_raw = config.get("rule_preset", RULE_STANDARD)
 	if not rule_raw is String:
 		return {"ok": false, "error": "formal rule preset type", "config": {}}
@@ -463,12 +467,17 @@ static func validate(config) -> Dictionary:
 		if event_pool_version != 0:
 			return {"ok": false, "error": "standard war cannot carry an event pool", "config": {}}
 	else:
-		# Dynamic v1 is only verified on classic plains; each event keeps its own
-		# frozen window and territory rule. The lab entries keep free timing.
-		if map_id != MapRules.CLASSIC_PLAINS:
-			return {"ok": false, "error": "dynamic war is only verified on classic plains", "config": {}}
+		# Dynamic v1: industrialization is map-neutral and follows the effective
+		# map range on polygon maps too; central collapse / gravity lens remain
+		# verified on classic plains only.
+		if map_id != MapRules.CLASSIC_PLAINS and event_id != EVENT_INDUSTRIALIZATION:
+			return {"ok": false, "error": "dynamic war event is only verified on classic plains", "config": {}}
+		if map_id != MapRules.CLASSIC_PLAINS and event_id == EVENT_INDUSTRIALIZATION and not MapRules.uses_polygon_layout(map_id):
+			return {"ok": false, "error": "industrialization first release is classic plains or polygon maps only", "config": {}}
 		match event_id:
 			EVENT_CENTRAL_COLLAPSE:
+				if map_id != MapRules.CLASSIC_PLAINS:
+					return {"ok": false, "error": "central collapse is classic plains only", "config": {}}
 				if event_version != EVENT_VERSION_CENTRAL:
 					return {"ok": false, "error": "dynamic war event identity", "config": {}}
 				if territory_rule != MapRules.TERRITORY_NEUTRAL_EXPERIMENT:
@@ -490,6 +499,8 @@ static func validate(config) -> Dictionary:
 				if event_width != 0 or end_tick != 0:
 					return {"ok": false, "error": "industrialization has no width or end window", "config": {}}
 			EVENT_GRAVITY_LENS:
+				if map_id != MapRules.CLASSIC_PLAINS:
+					return {"ok": false, "error": "gravity lens is classic plains only", "config": {}}
 				if event_version != EVENT_VERSION_GRAVITY:
 					return {"ok": false, "error": "dynamic war event identity", "config": {}}
 				if territory_rule != MapRules.TERRITORY_CLASSIC:

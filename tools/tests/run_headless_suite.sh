@@ -175,6 +175,8 @@ DEFAULT_RUNNERS=(
 	BattleTelemetryTestRunner
 	FactionAITestRunner
 	FormalMatchTestRunner
+	Hexagon6TestRunner
+	MapDefinitionTestRunner
 	GlobalPhaseEventTestRunner
 	NeutralTerritoryTestRunner
 	BorderFacilityTestRunner

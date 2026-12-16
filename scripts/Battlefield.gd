@@ -9,11 +9,22 @@ const FortressRendererScript = preload("res://scripts/render/FortressRenderer.gd
 var grid_size: int = GameConfig.GRID_SIZE
 var cell_size: int = GameConfig.CELL_SIZE
 var owners: Array = []
-# G5-C2: faction counts stay 0-3; owner=4 is territory-only and tracked by a
-# scalar counter, not by a second owner grid or a fifth faction entry.
+# M1: dynamic faction count and map shape. Classic maps leave shape_id empty
+# (all cells effective, historical quadrant layout); polygon maps use the
+# effective mask + MapDefinition partition and bounce off the polygon boundary.
+var faction_count: int = 4
+var shape_id: String = ""
+var map_id: String = MapRules.DEFAULT_MAP
+var effective_mask: Array = []
+var effective_cell_count: int = 0
 var owner_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
 var neutral_count: int = 0
 const NEUTRAL_OWNER: int = 4
+const CELL_EXCLUDED: int = -1
+
+
+func neutral_owner_id() -> int:
+	return NEUTRAL_OWNER if faction_count <= 4 else 8
 # Walls are a separate collision layer. They never write owners and never move
 # the score denominator; the match keeps counting the full grid.
 var fortress = null
@@ -82,12 +93,33 @@ static func cell_size_for_grid(grid_size: int) -> int:
 			return GameConfig.CELL_SIZE
 
 
-func configure(new_grid_size: int) -> void:
+func configure(new_grid_size: int, new_shape_id: String = "", new_faction_count: int = 4, new_map_id: String = MapRules.DEFAULT_MAP) -> void:
 	grid_size = new_grid_size
 	cell_size = cell_size_for_grid(grid_size)
+	shape_id = new_shape_id
+	faction_count = clampi(new_faction_count, 2, 8)
+	map_id = new_map_id
+	_rebuild_effective_mask()
 	_ensure_decor_layer()
-	decor_layer.configure(grid_size, cell_size)
+	decor_layer.configure(grid_size, cell_size, shape_id)
 	decor_layer.apply_visual_settings()
+
+
+func _rebuild_effective_mask() -> void:
+	effective_mask = []
+	effective_cell_count = 0
+	if shape_id != "":
+		effective_mask = MapDefinition.effective_mask(shape_id, grid_size)
+	else:
+		for x in range(grid_size):
+			var column: Array[bool] = []
+			for y in range(grid_size):
+				column.append(true)
+			effective_mask.append(column)
+	for x in range(grid_size):
+		for y in range(grid_size):
+			if bool(effective_mask[x][y]):
+				effective_cell_count += 1
 
 func apply_quality_style() -> void:
 	_ensure_decor_layer()
@@ -131,13 +163,26 @@ func _ready() -> void:
 	_ensure_decor_layer()
 	decor_layer.configure(grid_size, cell_size)
 	decor_layer.apply_visual_settings()
-	reset_quadrants()
+	if effective_mask.is_empty():
+		_rebuild_effective_mask()
+	if shape_id != "":
+		reset_polygon_territory()
+	else:
+		reset_quadrants()
 	queue_redraw()
 	scores_changed.emit(count_cells_by_team())
 
+
+func _empty_owner_counts() -> Dictionary:
+	var counts: Dictionary = {}
+	for f in range(faction_count):
+		counts[f] = 0
+	return counts
+
+
 func reset_quadrants() -> void:
 	owners.clear()
-	owner_counts = {0: 0, 1: 0, 2: 0, 3: 0}
+	owner_counts = _empty_owner_counts()
 	neutral_count = 0
 	var half_grid: int = grid_size >> 1
 	for x in range(grid_size):
@@ -151,13 +196,35 @@ func reset_quadrants() -> void:
 			elif x >= half_grid and y >= half_grid:
 				f = GameConfig.Faction.YELLOW
 			col.append(f)
-			owner_counts[f] += 1
+			owner_counts[f] = int(owner_counts.get(f, 0)) + 1
 		owners.append(col)
 	_rebuild_cell_texture()
+
+
+# M1 polygon initial territory: balanced connected sectors from MapDefinition.
+# Excluded cells carry CELL_EXCLUDED (-1), never neutral owner 4.
+func reset_polygon_territory() -> bool:
+	if shape_id == "":
+		return false
+	var partition: Dictionary = MapDefinition.partition_cells(shape_id, grid_size, faction_count)
+	if not bool(partition.get("ok", false)):
+		return false
+	owners = (partition.get("owners", []) as Array).duplicate(true)
+	owner_counts = _empty_owner_counts()
+	neutral_count = 0
+	for x in range(grid_size):
+		for y in range(grid_size):
+			var owner: int = int(owners[x][y])
+			if owner >= 0:
+				owner_counts[owner] = int(owner_counts.get(owner, 0)) + 1
+	_rebuild_cell_texture()
+	return true
 
 func rebuild_owner_counts() -> bool:
 	if owners.size() != grid_size:
 		return false
+	if effective_mask.size() != grid_size:
+		_rebuild_effective_mask()
 	for x in range(grid_size):
 		if not (owners[x] is Array) or owners[x].size() != grid_size:
 			return false
@@ -166,17 +233,22 @@ func rebuild_owner_counts() -> bool:
 			if not raw is int:
 				return false
 			var cell_owner: int = int(raw)
-			if cell_owner < 0 or cell_owner > NEUTRAL_OWNER:
+			if not bool(effective_mask[x][y]):
+				if cell_owner != CELL_EXCLUDED:
+					return false
+			elif cell_owner < 0 or (cell_owner >= faction_count and cell_owner != neutral_owner_id()) or cell_owner > 8:
 				return false
-	var new_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
+	var new_counts: Dictionary = _empty_owner_counts()
 	var new_neutral: int = 0
 	for x in range(grid_size):
 		for y in range(grid_size):
+			if not bool(effective_mask[x][y]):
+				continue
 			var cell_owner: int = int(owners[x][y])
-			if cell_owner == NEUTRAL_OWNER:
+			if cell_owner == neutral_owner_id():
 				new_neutral += 1
 			else:
-				new_counts[cell_owner] += 1
+				new_counts[cell_owner] = int(new_counts.get(cell_owner, 0)) + 1
 	owner_counts = new_counts
 	neutral_count = new_neutral
 	_rebuild_cell_texture()
@@ -184,7 +256,15 @@ func rebuild_owner_counts() -> bool:
 
 
 func total_cells() -> int:
-	return grid_size * grid_size
+	return effective_cell_count if effective_cell_count > 0 else grid_size * grid_size
+
+
+func is_effective_cell(cell: Vector2i) -> bool:
+	if not is_inside(cell):
+		return false
+	if effective_mask.size() != grid_size:
+		return true
+	return bool(effective_mask[cell.x][cell.y])
 
 
 func count_neutral_cells() -> int:
@@ -192,11 +272,13 @@ func count_neutral_cells() -> int:
 
 
 func is_neutral_cell(cell: Vector2i) -> bool:
-	return is_inside(cell) and int(owners[cell.x][cell.y]) == NEUTRAL_OWNER
+	return is_effective_cell(cell) and int(owners[cell.x][cell.y]) == neutral_owner_id()
 
 
 func owner_at(cell: Vector2i) -> int:
-	return int(owners[cell.x][cell.y]) if is_inside(cell) else -1
+	if not is_inside(cell) or not is_effective_cell(cell):
+		return CELL_EXCLUDED
+	return int(owners[cell.x][cell.y])
 
 
 # G5-C1/C2 save seam: accept a full grid only when every cell is a legal owner.
@@ -204,6 +286,8 @@ func owner_at(cell: Vector2i) -> int:
 func set_owner_grid(grid: Array, allow_neutral: bool) -> bool:
 	if grid.size() != grid_size:
 		return false
+	if effective_mask.size() != grid_size:
+		_rebuild_effective_mask()
 	for x in range(grid_size):
 		if not (grid[x] is Array) or grid[x].size() != grid_size:
 			return false
@@ -212,7 +296,11 @@ func set_owner_grid(grid: Array, allow_neutral: bool) -> bool:
 			if not raw is int:
 				return false
 			var cell_owner: int = int(raw)
-			var max_owner: int = NEUTRAL_OWNER if allow_neutral else 3
+			if not bool(effective_mask[x][y]):
+				if cell_owner != CELL_EXCLUDED:
+					return false
+				continue
+			var max_owner: int = neutral_owner_id() if allow_neutral else faction_count - 1
 			if cell_owner < 0 or cell_owner > max_owner:
 				return false
 	owners = grid.duplicate(true)
@@ -228,12 +316,12 @@ func neutralize_region(cells: Array) -> int:
 		if not raw is Vector2i:
 			return 0
 		var cell: Vector2i = raw
-		if not is_inside(cell):
+		if not is_inside(cell) or not is_effective_cell(cell):
 			return 0
 		var current: int = int(owners[cell.x][cell.y])
-		if current < 0 or current > NEUTRAL_OWNER:
+		if current < 0 or (current >= faction_count and current != neutral_owner_id()):
 			return 0
-		if current == NEUTRAL_OWNER:
+		if current == neutral_owner_id():
 			continue
 		target[cell] = true
 	if target.is_empty():
@@ -247,10 +335,10 @@ func neutralize_region(cells: Array) -> int:
 	# Full validation is complete above; commit only now.
 	for cell in ordered:
 		var old: int = int(owners[cell.x][cell.y])
-		owners[cell.x][cell.y] = NEUTRAL_OWNER
+		owners[cell.x][cell.y] = neutral_owner_id()
 		owner_counts[old] -= 1
 		neutral_count += 1
-		_paint_cached_cell(cell, NEUTRAL_OWNER)
+		_paint_cached_cell(cell, neutral_owner_id())
 	_request_visual_update()
 	_request_score_emit()
 	return ordered.size()
@@ -266,7 +354,7 @@ func is_inside(cell: Vector2i) -> bool:
 # cell must currently belong to `from_faction`; validation completes before any
 # write, then counts and cached colors commit together. Returns transferred count.
 func transfer_cells(cells: Array, from_faction: int, to_faction: int) -> int:
-	if from_faction < 0 or to_faction < 0 or from_faction > 7 or to_faction > 7:
+	if from_faction < 0 or to_faction < 0 or from_faction >= faction_count or to_faction >= faction_count:
 		return 0
 	if from_faction == to_faction:
 		return 0
@@ -276,7 +364,7 @@ func transfer_cells(cells: Array, from_faction: int, to_faction: int) -> int:
 		if not raw is Vector2i:
 			return 0
 		var cell: Vector2i = raw
-		if not is_inside(cell):
+		if not is_inside(cell) or not is_effective_cell(cell):
 			return 0
 		if int(owners[cell.x][cell.y]) != from_faction:
 			return 0
@@ -308,38 +396,42 @@ func transfer_cells(cells: Array, from_faction: int, to_faction: int) -> int:
 func apply_bullet(cell: Vector2i, faction_id: int) -> String:
 	if not is_inside(cell):
 		return "OUTSIDE"
-	if faction_id < 0 or faction_id > 3:
+	if not is_effective_cell(cell):
+		return "OUTSIDE"
+	if faction_id < 0 or faction_id >= faction_count:
 		return "INVALID_FACTION"
 	var old: int = owners[cell.x][cell.y]
 	if old == faction_id:
 		return "SAME_CELL"
+	if old < 0 or (old >= faction_count and old != neutral_owner_id()):
+		return "OUTSIDE"
 	owners[cell.x][cell.y] = faction_id
-	if old == NEUTRAL_OWNER:
+	if old == neutral_owner_id():
 		neutral_count -= 1
 	else:
-		owner_counts[old] -= 1
-	owner_counts[faction_id] += 1
+		owner_counts[old] = maxi(0, int(owner_counts.get(old, 0)) - 1)
+	owner_counts[faction_id] = int(owner_counts.get(faction_id, 0)) + 1
 	_paint_cached_cell(cell, faction_id)
 	_request_visual_update()
 	_request_score_emit()
-	return "HIT_NEUTRAL_CELL" if old == NEUTRAL_OWNER else "HIT_ENEMY_CELL"
+	return "HIT_NEUTRAL_CELL" if old == neutral_owner_id() else "HIT_ENEMY_CELL"
 
 
 # Territory-only ownership change for the reserve economy. It never damages a
 # turret, never claims a facility and never touches walls; returns 1 if the
 # cell actually changed owner.
 func claim_cell(cell: Vector2i, faction_id: int) -> int:
-	if not is_inside(cell) or faction_id < 0 or faction_id > 3:
+	if not is_inside(cell) or not is_effective_cell(cell) or faction_id < 0 or faction_id >= faction_count:
 		return 0
 	var old: int = owners[cell.x][cell.y]
-	if old == faction_id:
+	if old == faction_id or old < 0 or (old >= faction_count and old != neutral_owner_id()):
 		return 0
 	owners[cell.x][cell.y] = faction_id
-	if old == NEUTRAL_OWNER:
+	if old == neutral_owner_id():
 		neutral_count -= 1
 	else:
-		owner_counts[old] -= 1
-	owner_counts[faction_id] += 1
+		owner_counts[old] = maxi(0, int(owner_counts.get(old, 0)) - 1)
+	owner_counts[faction_id] = int(owner_counts.get(faction_id, 0)) + 1
 	_paint_cached_cell(cell, faction_id)
 	_request_visual_update()
 	_request_score_emit()
@@ -384,7 +476,9 @@ func _ensure_decor_layer() -> void:
 	add_child(decor_layer)
 
 func _owner_draw_color(owner_id: int) -> Color:
-	if owner_id == NEUTRAL_OWNER:
+	if owner_id < 0:
+		return Color(0, 0, 0, 0)
+	if owner_id == neutral_owner_id():
 		var neutral := Color(0.30, 0.32, 0.36)
 		neutral.a = 0.94
 		return neutral
@@ -400,7 +494,10 @@ func _rebuild_cell_texture() -> void:
 		if not (owners[x] is Array):
 			continue
 		for y in range(grid_size):
-			cell_image.set_pixel(x, y, _owner_draw_color(int(owners[x][y])))
+			var owner_id: int = int(owners[x][y])
+			if effective_mask.size() == grid_size and not bool(effective_mask[x][y]):
+				owner_id = CELL_EXCLUDED
+			cell_image.set_pixel(x, y, _owner_draw_color(owner_id))
 	cell_texture = ImageTexture.create_from_image(cell_image)
 	cell_texture_dirty = false
 
@@ -431,6 +528,65 @@ func get_debug_metrics() -> Dictionary:
 		"redraw_pending": redraw_pending,
 	}
 
+func map_pixel_size() -> float:
+	return float(grid_size * cell_size)
+
+
+func contains_local_point(point: Vector2, margin: float = 0.0) -> bool:
+	var map_size: float = map_pixel_size()
+	if not point.is_finite():
+		return false
+	if shape_id == "":
+		return point.x >= margin and point.y >= margin \
+			and point.x <= map_size - margin and point.y <= map_size - margin
+	var half: float = map_size * 0.5
+	var center := Vector2(half, half)
+	var rel: Vector2 = (point - center) / half
+	var ap: float = MapDefinition.apothem(shape_id) - margin / half
+	if ap <= 0.0:
+		return false
+	for normal in MapDefinition.edge_normals(shape_id):
+		if rel.dot(normal) > ap + MapDefinition.GEOMETRY_EPSILON:
+			return false
+	return true
+
+
+# Reflect a polygon-map local point/direction against every violated edge plane
+# (convex regular polygon). Classic square maps keep the historical rectangular
+# path in Bullet; this helper is only used when shape_id is non-empty.
+func bounce_polygon_point(local_position: Vector2, direction: Vector2) -> Dictionary:
+	var map_size: float = map_pixel_size()
+	var half: float = map_size * 0.5
+	var center := Vector2(half, half)
+	var rel: Vector2 = (local_position - center) / half
+	var dir: Vector2 = direction
+	var normals: Array = MapDefinition.edge_normals(shape_id)
+	var ap: float = MapDefinition.apothem(shape_id)
+	var bounced: bool = false
+	for _pass in range(4):
+		var hit: bool = false
+		for normal in normals:
+			var n: Vector2 = normal
+			var signed: float = rel.dot(n)
+			if signed > ap + 0.000001:
+				var overshoot: float = signed - ap
+				rel -= n * overshoot
+				if dir.dot(n) > 0.0:
+					dir = dir - 2.0 * dir.dot(n) * n
+				hit = true
+				bounced = true
+		if not hit:
+			break
+	for normal in normals:
+		var n2: Vector2 = normal
+		var signed2: float = rel.dot(n2)
+		if signed2 > ap:
+			rel -= n2 * (signed2 - ap)
+	if dir.length_squared() > 0.0:
+		dir = dir.normalized()
+	return {"position": center + rel * half, "direction": dir, "bounced": bounced}
+
+
 func _draw() -> void:
 	redraw_calls_this_second += 1
 	var size: float = grid_size * cell_size
@@ -442,5 +598,7 @@ func _draw() -> void:
 	else:
 		for x in range(grid_size):
 			for y in range(grid_size):
+				if effective_mask.size() == grid_size and not bool(effective_mask[x][y]):
+					continue
 				var c: Color = _owner_draw_color(owners[x][y])
 				draw_rect(Rect2(x * cell_size, y * cell_size, cell_size, cell_size), c, true)

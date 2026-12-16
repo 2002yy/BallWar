@@ -16,7 +16,7 @@ func _valid_entity(turret) -> bool:
 	if typeof(turret) != TYPE_OBJECT or not is_instance_valid(turret) or not turret is Node:
 		return false
 	var faction = turret.get("faction_id")
-	return faction is int and faction >= NEUTRAL_FACTION and faction <= 3 and turret.get("is_destroyed") is bool
+	return faction is int and faction >= NEUTRAL_FACTION and faction <= 7 and turret.get("is_destroyed") is bool
 
 
 func id_of(turret: Node) -> int:
@@ -85,7 +85,7 @@ func next_live_turret(faction_id: int, after_id: int = 0) -> Node:
 
 func can_claim_neutral(turret_id: int, faction_id: int) -> bool:
 	var turret: Node = entity(turret_id)
-	return faction_id >= 0 and faction_id <= 3 and _valid_entity(turret) and not turret.get("is_destroyed") and turret.get("faction_id") == NEUTRAL_FACTION and not live_ids(faction_id).is_empty()
+	return faction_id >= 0 and faction_id <= 7 and _valid_entity(turret) and not turret.get("is_destroyed") and turret.get("faction_id") == NEUTRAL_FACTION and not live_ids(faction_id).is_empty()
 
 
 # Ownership change transaction. Membership is derived from turret.faction_id, so

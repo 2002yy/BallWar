@@ -95,6 +95,7 @@ func setup_static(controller_ref, view_size: Vector2, current_layout: Dictionary
 	top_bar_inner.position = bar_inner_rect.position - bar_bg_rect.position
 	top_bar_inner.size = bar_inner_rect.size
 	top_bar_total_width = top_bar_inner.size.x
+	_ensure_faction_segments(int(layout.get("faction_count", 4)))
 	_layout_top_bar_segments(mobile_mode)
 
 	_layout_side_buttons(view_size, mobile_mode, layout)
@@ -167,13 +168,33 @@ func _collect_top_bar_nodes() -> void:
 		GameConfig.Faction.YELLOW: get_node("TopPanel/BarBG/BarInner/YellowSegment/StateLabel"),
 	}
 
+# M1: clone the existing BlueSegment card for factions 4..7 on 6/8-player maps.
+func _ensure_faction_segments(faction_count: int) -> void:
+	var target: int = clampi(faction_count, 2, 8)
+	if top_bar_segments.is_empty():
+		return
+	var template: Panel = top_bar_segments.get(0, null) as Panel
+	for faction_id in range(4, target):
+		if top_bar_segments.has(faction_id) and is_instance_valid(top_bar_segments[faction_id]):
+			continue
+		if template == null or not is_instance_valid(template):
+			break
+		var seg: Panel = template.duplicate() as Panel
+		seg.name = "FactionSegment_%d" % faction_id
+		top_bar_inner.add_child(seg)
+		top_bar_segments[faction_id] = seg
+		top_bar_labels[faction_id] = seg.get_node_or_null("ValueLabel")
+		top_bar_name_labels[faction_id] = seg.get_node_or_null("NameLabel")
+		top_bar_state_labels[faction_id] = seg.get_node_or_null("StateLabel")
+
+
 func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
-	# O2 contract: four equal, independent cards with a real 6 px gap. The old
+	# O2 contract: equal, independent cards with a real 6 px gap. The old
 	# version sized each segment by its territory share, which is exactly what
 	# forced the fake minimum width - a card must not change size when a faction
 	# loses ground. Only the fill inside a card is proportional.
-	var factions: Array = [GameConfig.Faction.BLUE, GameConfig.Faction.RED,
-		GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]
+	var factions: Array = top_bar_segments.keys()
+	factions.sort()
 	var band: Vector2 = top_bar_inner.size
 	var count: int = factions.size()
 	var card_w: float = (band.x - CARD_GAP * float(count - 1)) / float(count)
@@ -187,7 +208,10 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 	#   3 .. 3+name_h    name (left) / percentage (right)
 	#   track_y .. +9    full track well
 	#   state_y .. +12   turret state
-	var pad_x: float = 8.0
+	var pad_x: float = 8.0 if count <= 4 else 5.0
+	var compact: bool = count > 4
+	var value_w: float = 74.0 if not compact else clampf(card_w * 0.38, 28.0, 74.0)
+	var name_w: float = maxf(0.0, card_w - pad_x * 2.0 - value_w - 2.0) if compact else maxf(0.0, card_w - 82.0)
 	var track_w: float = maxf(0.0, card_w - pad_x * 2.0)
 	var track_h: float = clampf(round(card_h * 0.21), 8.0, 10.0)
 	var state_h: float = clampf(card_h * 0.27, 11.0, 13.0)
@@ -229,20 +253,20 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 		var name_label: Label = top_bar_name_labels.get(faction_id, null)
 		if name_label != null:
 			name_label.position = Vector2(pad_x, 2.0)
-			name_label.size = Vector2(maxf(0.0, card_w - 82.0), name_h)
+			name_label.size = Vector2(name_w, name_h)
 			name_label.text = GameConfig.faction_name(faction_id)
 			name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment
 			name_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP as VerticalAlignment
-			name_label.add_theme_font_size_override("font_size", 11 if mobile_mode else 11)
+			name_label.add_theme_font_size_override("font_size", 10 if compact else 11)
 			name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.56))
 
 		var value_label: Label = top_bar_labels.get(faction_id, null)
 		if value_label != null:
-			value_label.position = Vector2(maxf(0.0, card_w - 82.0), 0.0)
-			value_label.size = Vector2(74.0, name_h + 3.0)
+			value_label.position = Vector2(maxf(0.0, card_w - pad_x - value_w), 0.0)
+			value_label.size = Vector2(value_w, name_h + 3.0)
 			value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT as HorizontalAlignment
 			value_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP as VerticalAlignment
-			value_label.add_theme_font_size_override("font_size", 17 if mobile_mode else 17)
+			value_label.add_theme_font_size_override("font_size", 14 if compact else 17)
 
 		var state_label: Label = top_bar_state_labels.get(faction_id, null)
 		if state_label != null:
@@ -250,7 +274,7 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 			state_label.size = Vector2(maxf(0.0, card_w - pad_x * 2.0), state_h)
 			state_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment
 			state_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP as VerticalAlignment
-			state_label.add_theme_font_size_override("font_size", 10 if mobile_mode else 10)
+			state_label.add_theme_font_size_override("font_size", 9 if compact else 10)
 
 		if segment.has_node("Separator"):
 			(segment.get_node("Separator") as ColorRect).visible = false
