@@ -87,7 +87,7 @@ func _run() -> void:
 	var setup = _main._formal_setup_panel
 	_check(setup != null, "formal setup panel opens")
 	if setup != null:
-		_check(setup._map_option.item_count == 6, "setup lists six formal maps")
+		_check(setup._map_option.item_count == 7, "setup lists seven formal maps")
 		var cross_index: int = setup._map_ids.find(MapRules.STRATEGIC_CROSSROADS)
 		_check(cross_index >= 0, "setup lists strategic_crossroads")
 		if cross_index >= 0:

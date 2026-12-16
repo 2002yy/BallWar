@@ -58,13 +58,26 @@ func _selected_map_id() -> String:
 	return _map_ids[index]
 
 
-func _rebuild_faction_options(faction_count: int) -> void:
+func _faction_option_label(map_id: String, faction: int) -> String:
+	var custom: bool = not MapRules.faction_setup(map_id).is_empty()
+	if custom:
+		return "%s（%s）" % [MapRules.faction_display_name(map_id, faction), FormalMatchConfigScript.faction_name(faction)]
+	return FormalMatchConfigScript.faction_name(faction)
+
+
+func _faction_row_label(map_id: String, faction: int) -> String:
+	if not MapRules.faction_setup(map_id).is_empty():
+		return MapRules.faction_display_name(map_id, faction)
+	return FormalMatchConfigScript.faction_name(faction)
+
+
+func _rebuild_faction_options(faction_count: int, map_id: String = MapRules.CLASSIC_PLAINS) -> void:
 	if _faction_option == null:
 		return
 	var keep: int = _faction_option.get_selected_id()
 	_faction_option.clear()
 	for faction in range(faction_count):
-		_faction_option.add_item(FormalMatchConfigScript.faction_name(faction), faction)
+		_faction_option.add_item(_faction_option_label(map_id, faction), faction)
 	if keep < 0 or keep >= faction_count:
 		keep = 0
 	_faction_option.select(keep)
@@ -86,7 +99,7 @@ func _rebuild_grid_options(map_id: String) -> void:
 		_grid_option.select(selected_index)
 
 
-func _rebuild_lab_rows(faction_count: int) -> void:
+func _rebuild_lab_rows(faction_count: int, map_id: String = MapRules.CLASSIC_PLAINS) -> void:
 	if _lab_box == null:
 		return
 	for child in _lab_box.get_children():
@@ -98,7 +111,7 @@ func _rebuild_lab_rows(faction_count: int) -> void:
 	for faction in range(faction_count):
 		var row := HBoxContainer.new()
 		var name_label := Label.new()
-		name_label.text = FormalMatchConfigScript.faction_name(faction)
+		name_label.text = _faction_row_label(map_id, faction)
 		name_label.custom_minimum_size = Vector2(42, 0)
 		name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction).lightened(0.35))
 		row.add_child(name_label)
@@ -120,9 +133,9 @@ func _rebuild_lab_rows(faction_count: int) -> void:
 func _apply_map_selection() -> void:
 	var map_id: String = _selected_map_id()
 	var faction_count: int = MapRules.faction_count(map_id)
-	_rebuild_faction_options(faction_count)
+	_rebuild_faction_options(faction_count, map_id)
 	_rebuild_grid_options(map_id)
-	_rebuild_lab_rows(faction_count)
+	_rebuild_lab_rows(faction_count, map_id)
 	_refresh_map_preview()
 
 
@@ -203,7 +216,7 @@ func _build() -> void:
 		_faction_option.add_item(FormalMatchConfigScript.faction_name(faction), faction)
 	_faction_option.select(0)
 	_faction_row.add_child(_faction_option)
-	_rebuild_faction_options(MapRules.faction_count(MapRules.CLASSIC_PLAINS))
+	_rebuild_faction_options(MapRules.faction_count(MapRules.CLASSIC_PLAINS), MapRules.CLASSIC_PLAINS)
 	box.add_child(_faction_row)
 
 	var map_row := HBoxContainer.new()
@@ -314,7 +327,7 @@ func _build() -> void:
 	_lab_box = VBoxContainer.new()
 	_lab_box.add_theme_constant_override("separation", 4)
 	box.add_child(_lab_box)
-	_rebuild_lab_rows(MapRules.faction_count(MapRules.CLASSIC_PLAINS))
+	_rebuild_lab_rows(MapRules.faction_count(MapRules.CLASSIC_PLAINS), MapRules.CLASSIC_PLAINS)
 
 	_status = Label.new()
 	_status.add_theme_font_size_override("font_size", 12)

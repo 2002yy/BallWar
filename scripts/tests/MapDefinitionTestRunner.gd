@@ -95,8 +95,8 @@ func _test_registry(t: TestAssert) -> void:
 	t.that(MapRules.is_formal_available(MapRules.HEXAGON_6), "M1-1 hexagon is formal-enabled")
 	t.that(MapRules.is_formal_available(MapRules.OCTAGON_8), "M1-2 octagon is formal-enabled")
 	t.that(MapRules.is_formal_available(MapRules.STRATEGIC_CROSSROADS), "M1-3 strategic crossroads is formal-enabled")
-	t.that(not MapRules.is_formal_available(MapRules.FOUR_NATIONS), "M1 four nations not formal until M1-4")
-	t.eq(MapRules.formal_map_ids().size(), 6, "M1 formal map list includes the six accepted maps")
+	t.that(MapRules.is_formal_available(MapRules.FOUR_NATIONS), "M1-4 four nations formal-enabled")
+	t.eq(MapRules.formal_map_ids().size(), 7, "M1-4 formal map list includes all seven accepted maps")
 	t.eq(MapRules.default_grid_size(MapRules.STRATEGIC_CROSSROADS), 40, "M1-3 crossroads default grid is 40x40")
 	t.eq(MapRules.allowed_grid_sizes(MapRules.STRATEGIC_CROSSROADS), [40], "M1-3 crossroads only offers 40x40")
 	t.eq(MapRules.default_grid_size(MapRules.HEXAGON_6), 60, "M1 hexagon default grid candidate is 60x60")
@@ -518,16 +518,19 @@ func _test_unimplemented_map_gate(t: TestAssert) -> void:
 			expected_formal.append(str(map_id))
 	t.eq(MapRules.formal_map_ids(), expected_formal, "M1 formal map list derives from definitions")
 	t.that(not MapRules.is_formal_available("nonexistent_map"), "M1 unknown map is not formal-available")
-	# Still-unimplemented four_nations stays rejected even by experimental entry.
+	# Unknown/unimplemented maps stay rejected by every gate (formal, experimental,
+	# save identity, formal codec and restore). four_nations is implemented in M1-4.
+	var unknown_id: String = "nonexistent_map"
+	t.that(not MapRules.is_playable_available(unknown_id), "M1 unknown map is not playable")
 	var gate_cfg := FormalMatchConfigScript.make(
 		"spectate", -1, [2, 2, 2, 2], [0, 1, 2, 3], 20001, GRID,
 		"elimination", 15, 0, 2, 5, false,
-		MapRules.FOUR_NATIONS, MapRules.DEFAULT_VERSION, MapRules.TERRITORY_CLASSIC,
+		unknown_id, 1, MapRules.TERRITORY_CLASSIC,
 		FormalMatchConfigScript.RULE_STANDARD, "", 0, 0, 0, 0
 	)
 	var gate_formal_state: Dictionary = {
-		"map_id": MapRules.FOUR_NATIONS,
-		"map_version": MapRules.DEFAULT_VERSION,
+		"map_id": unknown_id,
+		"map_version": 1,
 		"territory_rule": MapRules.TERRITORY_CLASSIC,
 		"initial_config": gate_cfg,
 		"play_mode": "spectate",
@@ -535,13 +538,13 @@ func _test_unimplemented_map_gate(t: TestAssert) -> void:
 		"observed_faction": 0,
 	}
 	var save_identity: Dictionary = MapRules.parse_save_identity({
-		"map_id": MapRules.FOUR_NATIONS,
-		"map_version": MapRules.DEFAULT_VERSION,
+		"map_id": unknown_id,
+		"map_version": 1,
 		"formal_state": gate_formal_state,
 	})
-	t.that(not bool(save_identity.get("ok", true)), "M1 unimplemented map rejected by save identity")
+	t.that(not bool(save_identity.get("ok", true)), "M1 unknown map rejected by save identity")
 	var codec_check: Dictionary = SaveGameCodec.validate_formal_state_block({"formal_state": gate_formal_state})
-	t.that(not bool(codec_check.get("ok", true)), "M1 unimplemented map rejected by formal save codec")
+	t.that(not bool(codec_check.get("ok", true)), "M1 unknown map rejected by formal save codec")
 	GameConfig.reset_runtime_defaults()
 	_main = MainScene.new()
 	_main.name = "MapDefinitionGate"
@@ -552,16 +555,16 @@ func _test_unimplemented_map_gate(t: TestAssert) -> void:
 	_main.selected_save_slot = 5
 	get_root().add_child(_main)
 	await process_frame
-	t.that(not _main.start_formal_match(gate_cfg, false), "M1 four_nations rejected by normal formal entry")
-	t.that(not _main.start_formal_match(gate_cfg, true), "M1 four_nations rejected by experimental entry flag")
-	t.that(not bool(_main.runtime.formal_mode), "M1 rejected four_nations never enters formal runtime")
+	t.that(not _main.start_formal_match(gate_cfg, false), "M1 unknown map rejected by normal formal entry")
+	t.that(not _main.start_formal_match(gate_cfg, true), "M1 unknown map rejected by experimental entry flag")
+	t.that(not bool(_main.runtime.formal_mode), "M1 rejected unknown map never enters formal runtime")
 	var classic_cfg := FormalMatchConfigScript.make("spectate", -1, [2, 2, 2, 2], [0, 1, 2, 3], 20001, 20)
 	t.that(_main.start_formal_match(classic_cfg), "M1 classic formal fixture starts for restore gate")
 	await process_frame
 	var map_before: String = str(_main.runtime.map_id)
 	var formal_before: bool = bool(_main.runtime.formal_mode)
 	var config_before: String = str(_main.runtime.formal_config.get("map_id", ""))
-	t.that(not _main._restore_formal_state(gate_formal_state), "M1 four_nations rejected by formal restore")
+	t.that(not _main._restore_formal_state(gate_formal_state), "M1 unknown map rejected by formal restore")
 	t.eq(bool(_main.runtime.formal_mode), formal_before, "M1 rejected restore leaves formal mode")
 	t.eq(str(_main.runtime.map_id), map_before, "M1 rejected restore leaves runtime map identity")
 	t.eq(str(_main.runtime.formal_config.get("map_id", "")), config_before, "M1 rejected restore leaves formal config")

@@ -226,6 +226,22 @@ func inventory_cap() -> int:
 	return GameConfig.get_faction_fire_inventory_cap()
 
 
+# M1-4 T0: map-defined starting fire inventory. It is initial state, not
+# production: accepted_total/drawn_total stay untouched and the diagnostic
+# inventory baseline moves with it so conservation_gap remains zero.
+func grant_initial_inventory(faction_id: int, amount: int) -> bool:
+	if faction_id < 0 or faction_id >= faction_count or amount < 0:
+		return false
+	if inventory[faction_id] + amount > inventory_cap():
+		return false
+	if amount == 0:
+		return true
+	inventory[faction_id] += amount
+	epoch_base_inventory[faction_id] += amount
+	inventory_peak[faction_id] = maxi(inventory_peak[faction_id], inventory[faction_id])
+	return true
+
+
 func get_aggregation_weight() -> int:
 	return aggregation_weight
 

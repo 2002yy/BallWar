@@ -49,6 +49,14 @@ func balance(faction: int) -> int:
 	return _balances[faction] if _valid_faction(faction) else 0
 
 
+# M1-4 T0: initial map resource as pure starting state (no build/spend stats).
+func set_initial_balance(faction: int, amount: int) -> bool:
+	if not _valid_faction(faction) or amount < 0 or amount > CAPACITY:
+		return false
+	_balances[faction] = amount
+	return true
+
+
 func auxiliary_id(faction: int) -> int:
 	return _auxiliary_ids[faction] if _valid_faction(faction) else 0
 

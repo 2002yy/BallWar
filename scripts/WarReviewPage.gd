@@ -17,6 +17,16 @@ const SUMMARY_GAP_SECONDS: int = 45
 var _summary: Dictionary = {}
 var _meta: Dictionary = {}
 var _on_close: Callable = Callable()
+
+
+func _faction_label(faction: int) -> String:
+	var names = _meta.get("faction_names", {})
+	if names is Dictionary:
+		if (names as Dictionary).has(faction):
+			return str((names as Dictionary)[faction])
+		if (names as Dictionary).has(str(faction)):
+			return str((names as Dictionary)[str(faction)])
+	return GameConfig.faction_nickname(faction)
 var _canvas: Control = null
 var _dim: ColorRect = null
 var _root_panel: Panel = null
@@ -248,7 +258,7 @@ func _add_chart() -> void:
 		if bool(entry.get("sampled", false)):
 			share_text = "%.0f%%" % (float(entry.get("share", 0.0)) * 100.0)
 		var name: String = "%s %s" % [
-			GameConfig.faction_nickname(int(entry.get("faction", faction))),
+			_faction_label(int(entry.get("faction", faction))),
 			share_text,
 		]
 		var label := _label(name, 12, GameConfig.faction_color(int(entry.get("faction", faction))))
@@ -303,7 +313,7 @@ func _faction_card(entry: Dictionary) -> Control:
 	var card := Panel.new()
 	card.add_theme_stylebox_override("panel", _card_style(color))
 	card.custom_minimum_size = Vector2(276.0, 100.0)
-	var name := _label(GameConfig.faction_nickname(int(entry.get("faction", 0))), 15, color)
+	var name := _label(_faction_label(int(entry.get("faction", 0))), 15, color)
 	name.position = Vector2(12.0, 6.0)
 	name.size = Vector2(120.0, 20.0)
 	card.add_child(name)
@@ -389,7 +399,7 @@ func _event_lines() -> Array:
 			lines.append([text, Color(0.96, 0.78, 0.42)])
 		elif kind == "event_reward":
 			var faction: int = int(entry.get("faction", -1))
-			var who: String = GameConfig.faction_nickname(faction) if faction >= 0 else "系统"
+			var who: String = _faction_label(faction) if faction >= 0 else "系统"
 			var status: String = str(entry.get("status", ""))
 			var amount: int = int(payload.get("amount", 0))
 			var tail: String = _status_label(status)
@@ -409,7 +419,7 @@ func _loss_text(loss) -> String:
 	for faction in range((loss as Array).size()):
 		var value: int = int((loss as Array)[faction])
 		if value > 0:
-			parts.append("%s -%d" % [GameConfig.faction_nickname(faction), value])
+			parts.append("%s -%d" % [_faction_label(faction), value])
 	return " · ".join(parts)
 
 
@@ -441,7 +451,7 @@ func _add_timeline() -> void:
 			SummaryScript.kind_label(str(entry.get("kind", "")))]
 		var faction: int = int(entry.get("faction", -1))
 		if faction >= 0:
-			row_text += " · %s" % GameConfig.faction_nickname(faction)
+			row_text += " · %s" % _faction_label(faction)
 		var detail: String = str(entry.get("detail", ""))
 		if detail != "":
 			row_text += " · %s" % _friendly_detail(str(entry.get("kind", "")), detail)
@@ -476,7 +486,7 @@ func _end_text() -> String:
 	if bool(end.get("draw", false)):
 		return "终局 · 平局"
 	var faction: int = int(end.get("faction", -1))
-	var who: String = GameConfig.faction_nickname(faction) if faction >= 0 else "未知阵营"
+	var who: String = _faction_label(faction) if faction >= 0 else "未知阵营"
 	return "终局 · %s 获胜 · %s" % [who, _clock(int(end.get("second", 0)))]
 
 

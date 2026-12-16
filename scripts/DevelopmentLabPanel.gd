@@ -48,6 +48,14 @@ func set_war_review_available(available: bool) -> void:
 		_war_review_button.visible = bool(available)
 
 
+func _faction_label(faction_id: int) -> String:
+	if faction_id >= 0 and _main != null and _main.runtime != null:
+		var map_id: String = str(_main.runtime.map_id)
+		if not MapRules.faction_setup(map_id).is_empty():
+			return MapRules.faction_display_name(map_id, faction_id)
+	return GameConfig.faction_nickname(faction_id)
+
+
 func _build() -> void:
 	var panel := PanelContainer.new()
 	panel.position = Vector2(16, 84)
@@ -121,7 +129,7 @@ func _build() -> void:
 		observe_row.add_child(observe_label)
 		for faction in range(int(_main.runtime.faction_count)):
 			var observe_button := Button.new()
-			observe_button.text = GameConfig.faction_nickname(faction)
+			observe_button.text = _faction_label(faction)
 			observe_button.custom_minimum_size = Vector2(42 if dense else (46 if int(_main.runtime.faction_count) > 4 else 54), 0)
 			observe_button.pressed.connect(_on_observe.bind(faction))
 			observe_row.add_child(observe_button)
@@ -146,7 +154,7 @@ func _build() -> void:
 		policy_row.add_child(policy_label)
 		for faction in range(int(_main.runtime.faction_count)):
 			var policy_button := Button.new()
-			policy_button.text = "%s:持续" % GameConfig.faction_nickname(faction)
+			policy_button.text = "%s:持续" % _faction_label(faction)
 			policy_button.custom_minimum_size = Vector2(60 if dense else (66 if int(_main.runtime.faction_count) > 4 else 80), 0)
 			if dense:
 				policy_button.add_theme_font_size_override("font_size", 10)
@@ -195,7 +203,7 @@ func _build() -> void:
 		diplo_row.add_child(diplo_label)
 		_diplomacy_target = OptionButton.new()
 		for faction in range(int(_main.runtime.faction_count)):
-			_diplomacy_target.add_item(GameConfig.faction_nickname(faction), faction)
+			_diplomacy_target.add_item(_faction_label(faction), faction)
 		_diplomacy_target.select(1)
 		diplo_row.add_child(_diplomacy_target)
 		_diplomacy_propose_btn = Button.new()
@@ -230,7 +238,7 @@ func _build() -> void:
 		box.add_child(row)
 
 		var name_label := Label.new()
-		name_label.text = GameConfig.faction_nickname(faction_id)
+		name_label.text = _faction_label(faction_id)
 		name_label.custom_minimum_size = Vector2(36, 0)
 		name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.35))
 		row.add_child(name_label)
@@ -361,13 +369,13 @@ func _refresh() -> void:
 			var dsum: Dictionary = _main.get_diplomacy_summary(faction_id)
 			if int(dsum.get("ally", -1)) >= 0:
 				info.text += " · 盟%s%s" % [
-					GameConfig.faction_nickname(int(dsum.get("ally", -1))),
+					_faction_label(int(dsum.get("ally", -1))),
 					("护%d" % ceili(float(dsum.get("protection_remaining", 0)) / 60.0)) if int(dsum.get("protection_remaining", 0)) > 0 else "",
 				]
 			else:
 				info.text += " · 无盟"
 			if int(dsum.get("pending_in", -1)) >= 0:
-				info.text += " · 待复%s" % GameConfig.faction_nickname(int(dsum.get("pending_in", -1)))
+				info.text += " · 待复%s" % _faction_label(int(dsum.get("pending_in", -1)))
 		if _main.runtime.local_gravity != null:
 			var gsum: Dictionary = _main.get_local_gravity_summary(faction_id)
 			if bool(gsum.get("active", false)):
@@ -408,7 +416,7 @@ func _refresh() -> void:
 			var policy_button: Button = _policy_buttons[faction_id]
 			var reserve_target: int = _main.get_faction_reserve_target(faction_id)
 			policy_button.disabled = human_blocked or blocked_switch
-			policy_button.text = "%s:%s" % [GameConfig.faction_nickname(faction_id), ("蓄%d" % reserve_target) if reserve_target > 0 else "持续"]
+			policy_button.text = "%s:%s" % [_faction_label(faction_id), ("蓄%d" % reserve_target) if reserve_target > 0 else "持续"]
 
 		if faction_id < _upgrade_primary_buttons.size():
 			var dev: DevelopmentState = _main.runtime.development
@@ -526,7 +534,7 @@ func _refresh() -> void:
 				var in_rem_sec: float = float(in_terms.get("remaining_ticks", 0)) / 60.0
 				_diplomacy_terms_label.visible = true
 				_diplomacy_terms_label.text = "收到 %s 提案：割让 %d 格 · 保护期 %d 秒 · 剩余响应 %.1f 秒" % [
-					GameConfig.faction_nickname(incoming_proposer), in_cells,
+					_faction_label(incoming_proposer), in_cells,
 					int(round(in_prot_sec)), in_rem_sec,
 				]
 				_diplomacy_accept_btn.text = "接受(%d格)" % in_cells
@@ -538,7 +546,7 @@ func _refresh() -> void:
 				var out_rem_sec: float = float(out_terms.get("remaining_ticks", 0)) / 60.0
 				_diplomacy_terms_label.visible = true
 				_diplomacy_terms_label.text = "已向 %s 提议：补偿 %d 格 · 保护期 %d 秒 · 剩余响应 %.1f 秒" % [
-					GameConfig.faction_nickname(outgoing_target), out_cells,
+					_faction_label(outgoing_target), out_cells,
 					int(round(out_prot_sec)), out_rem_sec,
 				]
 			else:

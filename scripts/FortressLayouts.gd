@@ -7,13 +7,14 @@ class_name FortressLayouts
 # empty spec list selects that legacy construction. B/C/D are experimental and
 # never enter the normal map pool.
 
-const IDS: Array[String] = ["A", "B", "B1", "C", "D"]
+const IDS: Array[String] = ["A", "B", "B1", "C", "D", "four_nations"]
 
 const LABELS := {
 	"A": "分散墙体（基线）",
 	"B": "边境工事（实验，贴边）",
 	"B1": "边境工事（内缩一格）",
 	"strategic_crossroads": "战略十字路口（永久墙/可破坏闸口）",
+	"four_nations": "四国纷争（要塞永久墙）",
 	"C": "中央要塞",
 	"D": "分区战场",
 }
@@ -29,6 +30,8 @@ static func specs(layout_id: String, grid_size: int) -> Array:
 	match layout_id:
 		"strategic_crossroads":
 			return _strategic_crossroads_layout(grid_size)
+		"four_nations":
+			return _four_nations_layout(grid_size)
 		"B":
 			return _border_layout(grid_size)
 		"B1":
@@ -58,6 +61,17 @@ static func _strategic_crossroads_layout(grid_size: int) -> Array:
 		_spec(Vector2i(19, 24), Vector2i(2, 2), true),
 		_spec(Vector2i(7, 19), Vector2i(7, 2), false),
 		_spec(Vector2i(14, 19), Vector2i(2, 2), true),
+	]
+
+
+# M1-4: fortress permanent defensive walls. East wall (12,3) 2x7 and south
+# wall (3,16) 7x2; both inside fortress territory and open toward the centre.
+static func _four_nations_layout(grid_size: int) -> Array:
+	if grid_size != 40:
+		return []
+	return [
+		_spec(Vector2i(12, 3), Vector2i(2, 7), false),
+		_spec(Vector2i(3, 16), Vector2i(7, 2), false),
 	]
 
 

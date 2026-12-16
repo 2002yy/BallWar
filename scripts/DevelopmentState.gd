@@ -179,6 +179,27 @@ func spend_reserve(faction: int, amount: int) -> bool:
 	return reserve.spend(faction, amount) if reserve != null else false
 
 
+# M1-4 T0: apply map-defined starting reserve/material balances without
+# purchases, gate hits or any other production/purchase statistics.
+func apply_initial_resources(faction: int, resources: Dictionary) -> bool:
+	if not _valid_faction(faction) or reserve == null or construction == null or not resources is Dictionary:
+		return false
+	for key in resources.keys():
+		if not (key in ["reserve", "materials", "fire_inventory"]):
+			return false
+	var reserve_amount = resources.get("reserve", 0)
+	var material_amount = resources.get("materials", 0)
+	if not (reserve_amount is int) or int(reserve_amount) < 0 or int(reserve_amount) > ReserveEconomy.CAPACITY:
+		return false
+	if not (material_amount is int) or int(material_amount) < 0 or int(material_amount) > ConstructionState.CAPACITY:
+		return false
+	if not reserve.set_initial_balance(faction, int(reserve_amount)):
+		return false
+	if not construction.set_initial_balance(faction, int(material_amount)):
+		return false
+	return true
+
+
 func blast_state_text() -> String:
 	if reserve == null:
 		return "0"

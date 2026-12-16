@@ -447,7 +447,7 @@ func _process(delta: float) -> void:
 	hud_meta_update_timer -= delta
 	if hud_meta_update_timer <= 0.0:
 		hud_meta_update_timer = HUD_META_UPDATE_INTERVAL
-		RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count)
+		RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count, _faction_display_names())
 
 	UIAnimationController.animate_menu_and_title(
 		ui_time,
@@ -2577,9 +2577,14 @@ func _on_scores_changed(counts: Dictionary) -> void:
 		turret_states,
 		is_mobile_layout,
 		runtime.multi_turret_lab,
-		_battlefield_total_cells()
+		_battlefield_total_cells(),
+		_faction_display_names()
 	)
-	RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count)
+	RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count, _faction_display_names())
+
+
+func _faction_display_names(nickname: bool = false) -> Dictionary:
+	return MapRules.faction_display_names(runtime.map_id, runtime.faction_count, nickname)
 
 func _show_center_banner(title_text: String, sub_text: String, accent: Color, auto_hide: bool) -> void:
 	_set_hud_ref(
@@ -3658,7 +3663,7 @@ func activate_local_gravity(faction_id: int, center_local: Vector2, actor: int =
 		_show_center_banner(
 			"局部引力",
 			"%s 发动局部引力场 · %.1f 秒" % [
-				GameConfig.faction_name(faction_id),
+				MapRules.faction_display_name(runtime.map_id, faction_id),
 				float(GameConfig.LOCAL_GRAVITY_DURATION_TICKS) / 60.0,
 			],
 			GameConfig.faction_color(faction_id).lightened(0.2),
@@ -4068,6 +4073,10 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 				push_warning("[Formal] map is not available for formal play: %s" % map_id_clean)
 			return false
 	var grid: int = int(clean.get("grid_size", 40))
+	var initial_check: Dictionary = MapRules.validate_initial_conditions(map_id_clean, grid)
+	if not bool(initial_check.get("ok", false)):
+		push_warning("[Formal] invalid map initial conditions: %s" % str(initial_check.get("error", "unknown")))
+		return false
 	var win_condition: String = str(clean.get("win_condition", FormalMatchConfigScript.WIN_ELIMINATION))
 	selected_grid_size = grid
 	selected_save_slot = clampi(int(clean.get("save_slot", selected_save_slot)), 1, SAVE_SLOT_COUNT)
@@ -4114,6 +4123,12 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 			return false
 	runtime.ai_state.profile_version = int(clean.get("ai_profile", 2))
 	if not _setup_formal_map_entities(clean):
+		return false
+	# M1-4 T0: map-defined starting balls / turret levels / resources are applied
+	# once here, at the formal new-match initialization entry. Restore never calls
+	# this path; it keeps the saved state exactly.
+	if not _apply_map_initial_setup():
+		push_warning("[Formal] map initial setup failed")
 		return false
 	if str(clean.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD)) == FormalMatchConfigScript.RULE_DYNAMIC:
 		var event_id: String = str(clean.get("event_id", ""))
@@ -4176,10 +4191,16 @@ func _formal_banner_subtitle(config: Dictionary) -> String:
 		return "动态战争 · 350 秒预告 / 360 秒中央崩塌 · 经典平原"
 	var play_mode: String = str(config.get("play_mode", ""))
 	var subtitle_factions: int = MapRules.faction_count(str(config.get("map_id", MapRules.DEFAULT_MAP)))
+	var subtitle_map: String = str(config.get("map_id", MapRules.DEFAULT_MAP))
+	var subtitle_custom: bool = not MapRules.faction_setup(subtitle_map).is_empty()
 	if play_mode == FormalMatchConfigScript.PLAY_SPECTATE:
-		return "%d 阵营自主战争 · 观察对象 %s" % [subtitle_factions, FormalMatchConfigScript.faction_name(int(config.get("observed_faction", 0)))]
+		var observed_name: String = MapRules.faction_display_name(subtitle_map, int(config.get("observed_faction", 0))) \
+			if subtitle_custom else FormalMatchConfigScript.faction_name(int(config.get("observed_faction", 0)))
+		return "%d 阵营自主战争 · 观察对象 %s" % [subtitle_factions, observed_name]
 	if play_mode == FormalMatchConfigScript.PLAY_COMMAND:
-		return "你控制 %s；其余 %d 个阵营由 AI 指挥" % [FormalMatchConfigScript.faction_name(int(config.get("human_faction", 0))), maxi(0, subtitle_factions - 1)]
+		var human_name: String = MapRules.faction_display_name(subtitle_map, int(config.get("human_faction", 0))) \
+			if subtitle_custom else FormalMatchConfigScript.faction_name(int(config.get("human_faction", 0)))
+		return "你控制 %s；其余 %d 个阵营由 AI 指挥" % [human_name, maxi(0, subtitle_factions - 1)]
 	return "战争实验室 · 自定义控制者与性格"
 
 
@@ -4221,6 +4242,52 @@ func _setup_formal_map_entities(config: Dictionary) -> bool:
 		if turret != null and is_instance_valid(turret):
 			turret.set_all_turrets(runtime.combat_turrets)
 	runtime.bullet_pool.set_tracked_turrets(runtime.combat_turrets)
+	return true
+
+
+# M1-4 T0: map-defined faction initial setup (control balls, primary turret
+# upgrade level, initial resources). Pure state assignment: no purchase, build,
+# upgrade-spend or production calls, and no map-id branches live here.
+func _apply_map_initial_setup() -> bool:
+	if not runtime.formal_mode:
+		return false
+	if runtime.map_initial_setup_applied:
+		return true
+	var entries: Array = MapRules.faction_setup(runtime.map_id)
+	if entries.is_empty():
+		runtime.map_initial_setup_applied = true
+		return true
+	for raw in entries:
+		if not raw is Dictionary:
+			return false
+		var entry: Dictionary = raw
+		var faction_id: int = int(entry.get("faction", -1))
+		if faction_id < 0 or faction_id >= runtime.faction_count:
+			return false
+		var chamber = runtime.chambers.get(faction_id)
+		if chamber == null or not is_instance_valid(chamber):
+			return false
+		if not chamber.set_initial_control_ball_count(int(entry.get("initial_control_balls", 1))):
+			return false
+		var turret = runtime.turrets.get(faction_id)
+		if turret == null or not is_instance_valid(turret):
+			return false
+		var ui_level: int = int(entry.get("turret_level", 1))
+		turret.upgrade_level = clampi(ui_level - 1, 0, GameConfig.TURRET_UPGRADE_MAX_LEVEL)
+		turret.queue_redraw()
+		var resources: Dictionary = entry.get("extra_resources", {})
+		if runtime.development != null:
+			if not runtime.development.apply_initial_resources(faction_id, resources):
+				return false
+		elif int(resources.get("reserve", 0)) != 0 or int(resources.get("materials", 0)) != 0:
+			return false
+		var initial_fire: int = int(resources.get("fire_inventory", 0))
+		if runtime.fire_system != null:
+			if not runtime.fire_system.grant_initial_inventory(faction_id, initial_fire):
+				return false
+		elif initial_fire != 0:
+			return false
+	runtime.map_initial_setup_applied = true
 	return true
 
 
@@ -4489,6 +4556,7 @@ func open_war_review() -> bool:
 		"play_mode_label": FormalMatchConfigScript.play_mode_label(str(runtime.formal_config.get("play_mode", "")))
 			if runtime.formal_mode else "经典战争",
 		"map_label": MapRules.display_name(runtime.map_id),
+		"faction_names": _faction_display_names(true),
 	}
 	var summary: Dictionary = WarReviewSummaryScript.build(runtime.war_review.records, meta)
 	_war_review_paused_before = get_tree().paused
@@ -5758,6 +5826,7 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 	var base_primaries: Dictionary = runtime.turrets.duplicate()
 	var combat: Dictionary = {}
 	var bindings: Array = []
+	var map_has_spawns: bool = not MapRules.turret_spawns(runtime.map_id).is_empty()
 	for item in normalized:
 		var entity_id: int = int(item["id"])
 		var faction_id: int = int(item["faction"])
@@ -5770,8 +5839,9 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 		if turret == null:
 			turret = Turret.new()
 			turret.facility = (facility_mode and entity_id <= 6) or (construction_mode and has_facilities and entity_id <= 6)
-			turret.aim_at_center = construction_mode and entity_id > (6 if has_facilities else fc)
 			turret.setup(faction_id, runtime.battlefield.to_global(local_position), runtime.battlefield, runtime.bullet_pool)
+			turret.aim_at_center = (construction_mode and entity_id > (6 if has_facilities else fc)) \
+				or (entity_id <= fc and map_has_spawns)
 			turret.name = "RestoredTurret_%d" % entity_id
 			turret.show_lab_aim = true
 			if runtime.match_random != null:

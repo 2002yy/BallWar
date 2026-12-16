@@ -1,0 +1,20 @@
+{
+  "name": "four_nations_ai",
+  "map_id": "four_nations",
+  "grid": 40,
+  "seed": 20303,
+  "seconds": 620,
+  "play_mode": "spectate",
+  "experimental": false,
+  "invariants": false,
+  "actions": [
+    {
+      "tick": 1800,
+      "type": "snapshot"
+    },
+    {
+      "tick": 7200,
+      "type": "snapshot"
+    }
+  ]
+}

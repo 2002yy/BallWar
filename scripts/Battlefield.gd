@@ -167,6 +167,8 @@ func _ready() -> void:
 		_rebuild_effective_mask()
 	if shape_id != "":
 		reset_polygon_territory()
+	elif MapRules.has_initial_territory_regions(map_id):
+		reset_defined_territory()
 	else:
 		reset_quadrants()
 	queue_redraw()
@@ -249,6 +251,29 @@ func apply_initial_neutral_regions() -> int:
 				owners[x][y] = neutral_owner_id()
 				changed += 1
 	return changed
+
+
+# M1-4: map-defined asymmetric initial territory. Geometry comes only from the
+# map definition; walls stay an independent layer and the denominator remains
+# the full grid area.
+func reset_defined_territory() -> bool:
+	var regions: Array = MapRules.initial_territory_regions(map_id)
+	var filled: Dictionary = MapDefinition.fill_region_owners(regions, grid_size, faction_count)
+	if not bool(filled.get("ok", false)):
+		push_error("[Battlefield] invalid map initial territory: %s" % str(filled.get("error", "unknown")))
+		reset_quadrants()
+		return false
+	owners = (filled.get("owners", []) as Array).duplicate(true)
+	owner_counts = _empty_owner_counts()
+	neutral_count = 0
+	for x in range(grid_size):
+		for y in range(grid_size):
+			var owner: int = int(owners[x][y])
+			if owner >= 0 and owner < faction_count:
+				owner_counts[owner] = int(owner_counts.get(owner, 0)) + 1
+	apply_initial_neutral_regions()
+	_rebuild_cell_texture()
+	return true
 
 
 # M1 polygon initial territory: balanced connected sectors from MapDefinition.
