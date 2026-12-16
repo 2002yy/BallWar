@@ -236,9 +236,10 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 	#   3 .. 3+name_h    name (left) / percentage (right)
 	#   track_y .. +9    full track well
 	#   state_y .. +12   turret state
-	var pad_x: float = 8.0 if count <= 4 else 5.0
+	var dense: bool = count >= 7
+	var pad_x: float = 8.0 if count <= 4 else (4.0 if dense else 5.0)
 	var compact: bool = count > 4
-	var value_w: float = 74.0 if not compact else clampf(card_w * 0.38, 28.0, 74.0)
+	var value_w: float = 74.0 if not compact else clampf(card_w * (0.36 if dense else 0.38), 26.0, 74.0)
 	var name_w: float = maxf(0.0, card_w - pad_x * 2.0 - value_w - 2.0) if compact else maxf(0.0, card_w - 82.0)
 	var track_w: float = maxf(0.0, card_w - pad_x * 2.0)
 	var track_h: float = clampf(round(card_h * 0.21), 8.0, 10.0)
@@ -285,7 +286,7 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 			name_label.text = GameConfig.faction_name(faction_id)
 			name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment
 			name_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP as VerticalAlignment
-			name_label.add_theme_font_size_override("font_size", 10 if compact else 11)
+			name_label.add_theme_font_size_override("font_size", 10 if dense else (10 if compact else 11))
 			name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.56))
 
 		var value_label: Label = top_bar_labels.get(faction_id, null)
@@ -294,7 +295,7 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 			value_label.size = Vector2(value_w, name_h + 3.0)
 			value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT as HorizontalAlignment
 			value_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP as VerticalAlignment
-			value_label.add_theme_font_size_override("font_size", 14 if compact else 17)
+			value_label.add_theme_font_size_override("font_size", 12 if dense else (14 if compact else 17))
 
 		var state_label: Label = top_bar_state_labels.get(faction_id, null)
 		if state_label != null:
@@ -302,7 +303,7 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 			state_label.size = Vector2(maxf(0.0, card_w - pad_x * 2.0), state_h)
 			state_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment
 			state_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP as VerticalAlignment
-			state_label.add_theme_font_size_override("font_size", 9 if compact else 10)
+			state_label.add_theme_font_size_override("font_size", 8 if dense else (9 if compact else 10))
 
 		if segment.has_node("Separator"):
 			(segment.get_node("Separator") as ColorRect).visible = false

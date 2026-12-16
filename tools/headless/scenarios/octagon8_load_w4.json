@@ -1,0 +1,112 @@
+{
+  "name": "octagon8_load_w4",
+  "map_id": "octagon_8",
+  "grid": 60,
+  "seed": 20202,
+  "seconds": 27,
+  "play_mode": "spectate",
+  "aggregation": 4,
+  "invariants": false,
+  "actions": [
+    {
+      "tick": 60,
+      "type": "add_inventory",
+      "faction": 0,
+      "amount": 900
+    },
+    {
+      "tick": 60,
+      "type": "add_inventory",
+      "faction": 1,
+      "amount": 900
+    },
+    {
+      "tick": 60,
+      "type": "add_inventory",
+      "faction": 2,
+      "amount": 900
+    },
+    {
+      "tick": 60,
+      "type": "add_inventory",
+      "faction": 3,
+      "amount": 900
+    },
+    {
+      "tick": 60,
+      "type": "add_inventory",
+      "faction": 4,
+      "amount": 900
+    },
+    {
+      "tick": 60,
+      "type": "add_inventory",
+      "faction": 5,
+      "amount": 900
+    },
+    {
+      "tick": 60,
+      "type": "add_inventory",
+      "faction": 6,
+      "amount": 900
+    },
+    {
+      "tick": 60,
+      "type": "add_inventory",
+      "faction": 7,
+      "amount": 900
+    },
+    {
+      "tick": 120,
+      "type": "flood",
+      "faction": 0
+    },
+    {
+      "tick": 120,
+      "type": "flood",
+      "faction": 1
+    },
+    {
+      "tick": 120,
+      "type": "flood",
+      "faction": 2
+    },
+    {
+      "tick": 120,
+      "type": "flood",
+      "faction": 3
+    },
+    {
+      "tick": 120,
+      "type": "flood",
+      "faction": 4
+    },
+    {
+      "tick": 120,
+      "type": "flood",
+      "faction": 5
+    },
+    {
+      "tick": 120,
+      "type": "flood",
+      "faction": 6
+    },
+    {
+      "tick": 120,
+      "type": "flood",
+      "faction": 7
+    },
+    {
+      "tick": 300,
+      "type": "snapshot"
+    },
+    {
+      "tick": 900,
+      "type": "snapshot"
+    },
+    {
+      "tick": 1500,
+      "type": "snapshot"
+    }
+  ]
+}

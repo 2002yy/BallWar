@@ -1,0 +1,11 @@
+{
+  "name": "octagon8_ai",
+  "map_id": "octagon_8",
+  "grid": 60,
+  "seed": 20202,
+  "seconds": 2400,
+  "play_mode": "spectate",
+  "aggregation": 1,
+  "invariants": false,
+  "actions": []
+}

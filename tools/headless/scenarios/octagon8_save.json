@@ -1,0 +1,23 @@
+{
+  "name": "octagon8_save",
+  "map_id": "octagon_8",
+  "grid": 60,
+  "seed": 20202,
+  "seconds": 12,
+  "play_mode": "spectate",
+  "invariants": true,
+  "actions": [
+    {
+      "tick": 120,
+      "type": "save"
+    },
+    {
+      "tick": 180,
+      "type": "load"
+    },
+    {
+      "tick": 240,
+      "type": "snapshot"
+    }
+  ]
+}
