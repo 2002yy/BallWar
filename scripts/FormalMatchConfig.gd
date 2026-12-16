@@ -311,11 +311,27 @@ static func validate(config) -> Dictionary:
 	var play_mode: String = str(play_raw)
 	if not PLAY_MODES.has(play_mode) or play_mode == PLAY_CLASSIC:
 		return {"ok": false, "error": "formal play mode", "config": {}}
+	# M1-0: faction slot count is derived from the map definition (4 today,
+	# 6/8 for the planned polygon maps); controllers/personalities follow it.
+	var map_raw = config.get("map_id", MapRules.DEFAULT_MAP)
+	if not map_raw is String:
+		return {"ok": false, "error": "formal map type", "config": {}}
+	var map_id: String = str(map_raw)
+	var version_raw = config.get("map_version", MapRules.DEFAULT_VERSION)
+	if not version_raw is int:
+		return {"ok": false, "error": "formal map version type", "config": {}}
+	var map_version: int = int(version_raw)
+	var map_definition: Dictionary = MapRules.resolve(map_id, map_version)
+	if map_definition.is_empty():
+		return {"ok": false, "error": "formal map identity", "config": {}}
+	var faction_count: int = int(map_definition.get("faction_count", 4))
+	if faction_count < 2 or faction_count > 8:
+		return {"ok": false, "error": "formal map faction count", "config": {}}
 	var controllers = config.get("initial_controllers", null)
 	var personalities = config.get("initial_personalities", null)
-	if not controllers is Array or (controllers as Array).size() != 4:
+	if not controllers is Array or (controllers as Array).size() != faction_count:
 		return {"ok": false, "error": "formal initial controllers", "config": {}}
-	if not personalities is Array or (personalities as Array).size() != 4:
+	if not personalities is Array or (personalities as Array).size() != faction_count:
 		return {"ok": false, "error": "formal initial personalities", "config": {}}
 	for value in controllers:
 		if not value is int or int(value) < int(FactionAIState.Controller.SCRIPT) or int(value) > int(FactionAIState.Controller.AI):
@@ -331,28 +347,28 @@ static func validate(config) -> Dictionary:
 		return {"ok": false, "error": "formal faction types", "config": {}}
 	var human_faction: int = int(human_raw)
 	var observed_faction: int = int(observed_raw)
-	if human_faction < -1 or human_faction > 3:
+	if human_faction < -1 or human_faction >= faction_count:
 		return {"ok": false, "error": "formal human faction", "config": {}}
-	if observed_faction < 0 or observed_faction > 3:
+	if observed_faction < 0 or observed_faction >= faction_count:
 		return {"ok": false, "error": "formal observed faction", "config": {}}
 	var humans: int = 0
-	for index in range(4):
+	for index in range(faction_count):
 		if int(controllers[index]) == int(FactionAIState.Controller.HUMAN):
 			humans += 1
 			if play_mode != PLAY_LAB and human_faction >= 0 and human_faction != index:
 				return {"ok": false, "error": "formal human faction mismatch", "config": {}}
 	if play_mode == PLAY_SPECTATE:
 		if humans != 0 or human_faction != -1:
-			return {"ok": false, "error": "spectate must be four AI", "config": {}}
+			return {"ok": false, "error": "spectate must be all AI", "config": {}}
 		for value in controllers:
 			if int(value) != int(FactionAIState.Controller.AI):
-				return {"ok": false, "error": "spectate must be four AI", "config": {}}
+				return {"ok": false, "error": "spectate must be all AI", "config": {}}
 	elif play_mode == PLAY_COMMAND:
-		if humans != 1 or human_faction < 0 or human_faction > 3:
+		if humans != 1 or human_faction < 0 or human_faction >= faction_count:
 			return {"ok": false, "error": "command needs exactly one human", "config": {}}
 		if int(controllers[human_faction]) != int(FactionAIState.Controller.HUMAN):
 			return {"ok": false, "error": "command human faction", "config": {}}
-		for index in range(4):
+		for index in range(faction_count):
 			if index != human_faction and int(controllers[index]) != int(FactionAIState.Controller.AI):
 				return {"ok": false, "error": "command others must be AI", "config": {}}
 	elif play_mode == PLAY_LAB:
@@ -396,17 +412,6 @@ static func validate(config) -> Dictionary:
 	var profile: int = int(profile_raw)
 	if profile < int(FactionAIState.PROFILE_LEGACY) or profile > int(FactionAIState.PROFILE_MAX):
 		return {"ok": false, "error": "formal AI profile", "config": {}}
-	var map_raw = config.get("map_id", MapRules.DEFAULT_MAP)
-	if not map_raw is String:
-		return {"ok": false, "error": "formal map type", "config": {}}
-	var map_id: String = str(map_raw)
-	var version_raw = config.get("map_version", MapRules.DEFAULT_VERSION)
-	if not version_raw is int:
-		return {"ok": false, "error": "formal map version type", "config": {}}
-	var map_version: int = int(version_raw)
-	var map_definition: Dictionary = MapRules.resolve(map_id, map_version)
-	if map_definition.is_empty():
-		return {"ok": false, "error": "formal map identity", "config": {}}
 	var territory_raw = config.get("territory_rule", MapRules.TERRITORY_CLASSIC)
 	if not territory_raw is String:
 		return {"ok": false, "error": "formal territory rule type", "config": {}}

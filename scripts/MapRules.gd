@@ -8,6 +8,11 @@ class_name MapRules
 const CLASSIC_PLAINS: String = "classic_plains"
 const BORDER_FACILITY: String = "border_facility"
 const BORDER_FORTRESS: String = "border_fortress"
+# M1 planned maps. They are registered identities/definitions but stay
+# formal-unavailable until their own slice (M1-1/M1-2/M1-4) flips the gate.
+const HEXAGON_6: String = "hexagon_6"
+const OCTAGON_8: String = "octagon_8"
+const FOUR_NATIONS: String = "four_nations"
 const DEFAULT_MAP: String = CLASSIC_PLAINS
 const DEFAULT_VERSION: int = 1
 const TERRITORY_CLASSIC: String = "classic"
@@ -39,6 +44,43 @@ const DEFINITIONS: Dictionary = {
 		"facility_layout": "",
 		"fortress_layout": "B1",
 	},
+	HEXAGON_6: {
+		"display": "正六边形·六方争霸",
+		"version": 1,
+		"entity_capacity": 12,
+		"allows_neutral": false,
+		"facility_layout": "",
+		"fortress_layout": "",
+		"faction_count": 6,
+		"shape": "hexagon_6",
+		"layout": "polygon_equal_angle_sector",
+		"formal_available": false,
+	},
+	OCTAGON_8: {
+		"display": "正八边形·八角笼",
+		"version": 1,
+		"entity_capacity": 16,
+		"allows_neutral": false,
+		"facility_layout": "",
+		"fortress_layout": "",
+		"faction_count": 8,
+		"shape": "octagon_8",
+		"layout": "polygon_equal_angle_sector",
+		"formal_available": false,
+	},
+	FOUR_NATIONS: {
+		"display": "四国纷争",
+		"version": 1,
+		"entity_capacity": 8,
+		"allows_neutral": false,
+		"facility_layout": "",
+		"fortress_layout": "",
+		"faction_count": 4,
+		"shape": "",
+		"layout": "legacy_classic",
+		"design_id": "four_nations_conflict",
+		"formal_available": false,
+	},
 }
 
 
@@ -67,6 +109,30 @@ static func version(map_id: String) -> int:
 
 static func entity_capacity(map_id: String) -> int:
 	return int(definition(map_id).get("entity_capacity", 8))
+
+
+static func faction_count(map_id: String) -> int:
+	return int(definition(map_id).get("faction_count", 4))
+
+
+static func shape_id(map_id: String) -> String:
+	return str(definition(map_id).get("shape", ""))
+
+
+static func layout_id(map_id: String) -> String:
+	return str(definition(map_id).get("layout", "legacy_classic"))
+
+
+static func design_id(map_id: String) -> String:
+	return str(definition(map_id).get("design_id", ""))
+
+
+static func uses_polygon_layout(map_id: String) -> bool:
+	return not shape_id(map_id).is_empty()
+
+
+static func planned_map_ids() -> Array[String]:
+	return [HEXAGON_6, OCTAGON_8, FOUR_NATIONS]
 
 
 # C1/C2 keep the legacy four auxiliary slots. C3 raises this to 10 (7-10) once
@@ -228,6 +294,12 @@ static func rules_summary(map_id: String) -> String:
 			return "4 主炮 + 2 中立设施（LR）+ 每方 1 座辅助塔；容量 10"
 		BORDER_FORTRESS:
 			return "4 主炮 + B1 永久反射墙 + 每方 1 座辅助塔；容量 8"
+		HEXAGON_6:
+			return "正六边形 6 方 · 60° 旋转对称 · 扇区初始领土"
+		OCTAGON_8:
+			return "正八边形 8 方 · 45° 旋转对称 · 扇区初始领土"
+		FOUR_NATIONS:
+			return "四国纷争 · 不对称 4 方设计候选（未启用）"
 		_:
 			return "4 主炮 + 每方 1 座辅助塔；无中立设施与墙体；容量 8"
 
