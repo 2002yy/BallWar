@@ -122,7 +122,7 @@ func _run() -> void:
 			_scenario_error("scenario action needs tick and type")
 			return
 		var action_type: String = str(entry.get("type", ""))
-		if not action_type in ["add_inventory", "add_materials", "flood", "cancel_flood", "set_stockpile", "upgrade_turret", "kill_faction", "save", "load", "snapshot"]:
+		if not action_type in ["add_inventory", "add_materials", "add_reserve", "flood", "cancel_flood", "set_stockpile", "upgrade_turret", "activate_local_gravity", "kill_faction", "save", "load", "snapshot"]:
 			_scenario_error("unknown scenario action type: %s" % action_type)
 			return
 		if int(entry.get("tick", -1)) < 0:
@@ -320,6 +320,27 @@ func _run_action(action: Dictionary) -> Dictionary:
 				credited += got
 			result["credited"] = credited
 			result["balance"] = int(construction.balance(faction))
+		"add_reserve":
+			var reserve_economy = _main._active_reserve_economy()
+			if reserve_economy == null:
+				return {"tick": tick, "type": kind, "ok": false, "error": "no reserve account"}
+			var target_reserve: int = mini(ReserveEconomy.CAPACITY, int(action.get("amount", 0)))
+			var reserve_now: int = int(reserve_economy.balance(faction))
+			var reserve_add: int = maxi(0, target_reserve - reserve_now)
+			if reserve_add > 0 and not reserve_economy.commit_divert(faction, reserve_add):
+				return {"tick": tick, "type": kind, "ok": false, "error": "reserve add failed"}
+			result["credited"] = reserve_add
+			result["balance"] = int(reserve_economy.balance(faction))
+		"activate_local_gravity":
+			var lg_actor: int = int(_main.runtime.ai_state.controller_kind[faction])
+			var center := Vector2(float(action.get("x", 0.0)), float(action.get("y", 0.0)))
+			var lg_result: Dictionary = _main.activate_local_gravity(faction, center, lg_actor)
+			result["ok"] = bool(lg_result.get("ok", false))
+			result["reason"] = str(lg_result.get("reason", ""))
+			result["end_tick"] = int(lg_result.get("end_tick", -1))
+			result["cooldown_until"] = int(lg_result.get("cooldown_until", -1))
+			result["cost"] = int(lg_result.get("cost", 0))
+			result["radius"] = float(lg_result.get("radius", 0.0))
 		"upgrade_turret":
 			if _main.runtime.development == null:
 				return {"tick": tick, "type": kind, "ok": false, "error": "no economy"}
@@ -376,6 +397,7 @@ func _run_action(action: Dictionary) -> Dictionary:
 					"aggregation_weight": int(fs.aggregation_weight) if fs != null else 1,
 					"emit_accum": fs.emit_accum.duplicate() if fs != null else [],
 					"flood_emit_budget": fs.flood_emit_budget.duplicate() if fs != null else [],
+					"local_gravity": _main.runtime.local_gravity.export_state() if _main.runtime.local_gravity != null else {},
 				}
 				if not bool(result["payload_ok"]):
 					result["ok"] = false
@@ -417,6 +439,10 @@ func _run_action(action: Dictionary) -> Dictionary:
 							state_ok = false
 				if rfs == null or int(_last_save_snapshot.get("aggregation_weight", 1)) != int(rfs.aggregation_weight):
 					state_ok = false
+				if _main.runtime.local_gravity != null:
+					var saved_lg = _last_save_snapshot.get("local_gravity", {})
+					if saved_lg is Dictionary and str(saved_lg) != str(_main.runtime.local_gravity.export_state()):
+						state_ok = false
 				result["inventory_delta"] = inventory_delta
 				result["state_matches_save"] = state_ok
 				# Allow a couple of simulation ticks between barrier release and this
@@ -444,6 +470,13 @@ func _run_action(action: Dictionary) -> Dictionary:
 			result["active_bullets"] = int(_main.runtime.bullet_pool.get_active_count()) if _main.runtime.bullet_pool != null else 0
 			result["inventory"] = fs.inventory.duplicate() if fs != null else []
 			result["flood_active"] = fs.flood_active.duplicate() if fs != null else []
+			var lg_export = _main.runtime.local_gravity.export_state() if _main.runtime.local_gravity != null else {}
+			result["local_gravity"] = lg_export
+			var reserve_econ = _main._active_reserve_economy()
+			result["reserve_balances"] = [
+				int(reserve_econ.balance(0)), int(reserve_econ.balance(1)),
+				int(reserve_econ.balance(2)), int(reserve_econ.balance(3)),
+			] if reserve_econ != null else []
 		_:
 			result["ok"] = false
 			result["error"] = "unknown action %s" % kind
@@ -521,6 +554,22 @@ func _check_invariants() -> Array:
 			var representative = _main.runtime.turrets.get(faction)
 			if is_live and (representative == null or not is_instance_valid(representative) or bool(representative.is_destroyed)):
 				failures.append("live faction has no representative f=%d" % faction)
+	if _main.runtime.local_gravity != null:
+		var lg = _main.runtime.local_gravity
+		var lg_tick: int = int(_main.match_tick)
+		for faction in range(int(lg.faction_count)):
+			var field = lg.fields[faction]
+			if field != null:
+				if int(field.faction_id) != faction:
+					failures.append("local gravity field owner mismatch f=%d" % faction)
+				if int(field.start_tick) > lg_tick:
+					failures.append("local gravity starts in future f=%d" % faction)
+				if int(field.end_tick) < lg_tick:
+					failures.append("expired local gravity field retained f=%d" % faction)
+				if int(lg.cooldown_until[faction]) != int(field.end_tick) + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS:
+					failures.append("local gravity active field cooldown mismatch f=%d" % faction)
+			if int(lg.cooldown_until[faction]) < 0 or int(lg.cooldown_until[faction]) > lg_tick + GameConfig.LOCAL_GRAVITY_DURATION_TICKS + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS:
+				failures.append("local gravity cooldown out of range f=%d" % faction)
 	return failures
 
 
@@ -543,6 +592,14 @@ func _digest() -> String:
 	if _main.runtime.bullet_pool != null:
 		parts.append("active=%d" % int(_main.runtime.bullet_pool.get_active_count()))
 		parts.append("serial=%d" % int(_main.runtime.bullet_pool.next_spawn_serial))
+	if _main.runtime.local_gravity != null:
+		parts.append("lg=%s" % JSON.stringify(_main.runtime.local_gravity.export_state(), "", true))
+	var lg_reserve = _main._active_reserve_economy()
+	if lg_reserve != null:
+		parts.append("reserve=%d,%d,%d,%d" % [
+			int(lg_reserve.balance(0)), int(lg_reserve.balance(1)),
+			int(lg_reserve.balance(2)), int(lg_reserve.balance(3)),
+		])
 	var roster = _main.runtime.turret_roster
 	if roster != null:
 		for key in _main.runtime.combat_turrets.keys():

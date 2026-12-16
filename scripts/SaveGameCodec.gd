@@ -20,6 +20,7 @@ const FortressLayoutsScript = preload("res://scripts/FortressLayouts.gd")
 const CentralCollapseEventScript = preload("res://scripts/CentralCollapseEvent.gd")
 const GlobalPhaseEventScript = preload("res://scripts/GlobalPhaseEvent.gd")
 const GravityFieldScript = preload("res://scripts/GravityField.gd")
+const BattlefieldScript = preload("res://scripts/Battlefield.gd")
 const WarReviewRecorderScript = preload("res://scripts/WarReviewRecorder.gd")
 const INTEGRITY_STATUS_VALID: String = "valid"
 const INTEGRITY_STATUS_MISMATCH: String = "mismatch"
@@ -1319,6 +1320,61 @@ static func validate_diplomacy_block(clean: Dictionary) -> Dictionary:
 	return {"ok": true}
 
 
+static func validate_local_gravity_block(clean: Dictionary) -> Dictionary:
+	if not clean.has("local_gravity"):
+		return {"ok": true}
+	var block = clean.get("local_gravity")
+	if not block is Dictionary or (block as Dictionary).is_empty():
+		return {"ok": false, "error": "local gravity block invalid"}
+	if not clean.has("formal_state"):
+		return {"ok": false, "error": "local gravity requires a formal match"}
+	var faction_rows = clean.get("factions", [])
+	if not faction_rows is Array or (faction_rows as Array).is_empty():
+		return {"ok": false, "error": "local gravity match factions missing"}
+	var expected_count: int = (faction_rows as Array).size()
+	var grid_size: int = int(clean.get("grid_size", 40))
+	var cell_size: float = float(BattlefieldScript.cell_size_for_grid(grid_size))
+	var map_size: float = float(grid_size) * cell_size
+	var match_tick_raw = clean.get("match_tick", -1)
+	if not match_tick_raw is int or int(match_tick_raw) < 0:
+		return {"ok": false, "error": "local gravity requires match tick"}
+	var check: Dictionary = LocalGravitySystem.validate_state(
+		block, expected_count, map_size, cell_size, int(match_tick_raw)
+	)
+	if not bool(check.get("ok", false)):
+		return {"ok": false, "error": "local gravity block invalid: %s" % str(check.get("error", "unknown"))}
+	# Active fields may only belong to living factions (same alive source as D1).
+	var alive: Array = []
+	for i in range(expected_count):
+		alive.append(false)
+	var entities = clean.get("combat_entities", null)
+	if entities is Array and not (entities as Array).is_empty():
+		for row in entities:
+			if not row is Dictionary:
+				continue
+			var fid = row.get("faction_id", -1)
+			if not fid is int or int(fid) < 0 or int(fid) >= expected_count:
+				continue
+			if not bool(row.get("turret_destroyed", false)):
+				alive[int(fid)] = true
+	else:
+		for row in faction_rows:
+			if not row is Dictionary:
+				continue
+			var fid = row.get("faction_id", -1)
+			if not fid is int or int(fid) < 0 or int(fid) >= expected_count:
+				continue
+			if not bool(row.get("turret_destroyed", false)):
+				alive[int(fid)] = true
+	var fields = block.get("fields", {})
+	if fields is Dictionary:
+		for key in (fields as Dictionary).keys():
+			var faction_id: int = int(str(key))
+			if faction_id < 0 or faction_id >= expected_count or not bool(alive[faction_id]):
+				return {"ok": false, "error": "local gravity dead faction field"}
+	return {"ok": true}
+
+
 static func validate_gravity_lens_block(clean: Dictionary) -> Dictionary:
 	if not clean.has("gravity_lens"):
 		return {"ok": true}
@@ -1525,6 +1581,10 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	var diplomacy_check: Dictionary = validate_diplomacy_block(clean)
 	if not bool(diplomacy_check.get("ok", false)):
 		clean["_invalid_reason"] = "diplomacy block invalid: %s" % str(diplomacy_check.get("error", "unknown"))
+		return clean
+	var local_gravity_check: Dictionary = validate_local_gravity_block(clean)
+	if not bool(local_gravity_check.get("ok", false)):
+		clean["_invalid_reason"] = "local gravity block invalid: %s" % str(local_gravity_check.get("error", "unknown"))
 		return clean
 	var war_review_check: Dictionary = validate_war_review_block(clean)
 	if not bool(war_review_check.get("ok", false)):

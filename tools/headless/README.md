@@ -90,9 +90,11 @@ starts (there is no live set_aggregation action).
 | `cancel_flood` | cancels a running cast (reserve released, inventory unchanged) |
 | `set_stockpile` | fire reserve target: `{"faction": 0, "enabled": true}` sets the default 512 reserve target, `false` returns to continuous fire; `{"faction": 0, "target": 256}` selects an allowed target (0/256/512/1024). Turrets fire only above the target; flood may spend it |
 | `add_materials` | test-only funding of the construction-materials account (up to its cap) via the normal claim path: `{"faction": 0, "amount": 300}` |
+| `add_reserve` | test-only reserve funding through the normal reserve account: `{"faction": 0, "amount": 300}` (clamped to capacity) |
+| `activate_local_gravity` | D2 shared activation entry with battlefield-local center: `{"faction": 0, "x": 260, "y": 300}`; reports ok/reason/end_tick/cooldown_until/cost/radius |
 | `upgrade_turret` | upgrade one concrete turret: `{"faction": 0, "target": "primary"}` or `"aux"`; uses the normal Main.upgrade_turret transaction and reports cost/level |
 | `kill_faction` | destroys every live turret of a faction (controlled end) |
-| `save` / `load` | real save + continue flow, including restore barrier wait |
+| `save` / `load` | real save + continue flow, including restore barrier wait; compares local_gravity state and reserve too |
 
 ### Invariants (diagnostic mode)
 
@@ -117,9 +119,12 @@ there). Checked per tick:
 - territory total `<=` grid area, no negative counts
 - running war has at least two live factions; every live faction has a valid
   representative turret
+- D2 local gravity: at most one field per faction, field ownership matches its
+  slot, active fields satisfy `start_tick <= match_tick <= end_tick`, and
+  cooldown values stay within `match_tick + LOCAL_GRAVITY_COOLDOWN_TICKS`
 
-Not yet checked (planned with the corresponding mechanics): alliance legality
-(D1), local gravity fields (D2).
+Not yet checked: alliance legality (D1) has dedicated runner coverage; deep
+multi-faction invariant checks wait for M1.
 
 ## Seed matrix
 
