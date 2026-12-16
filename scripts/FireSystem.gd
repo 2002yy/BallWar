@@ -46,11 +46,26 @@ var flood_turret_entity: Array[int] = [0, 0, 0, 0]
 # draw inventory ABOVE this floor (and above any running flood reserve). The
 # floor is what the player keeps for emergencies; the flood may spend it.
 var reserve_target: Array[int] = [0, 0, 0, 0]
+# F3 fire aggregation. inventory is always logical fire. Turrets draw logical
+# fire one point per pulse into emit_accum (per faction, held in FireSystem so a
+# destroyed turret can never strand it); a regular shell is spawned when the
+# gear weight is accumulated, and any remainder is flushed as a lower-weight
+# tail shell once no drawable fire remains. emit_accum is already counted in
+# drawn_total, so the logical-fire conservation gap stays valid.
+var aggregation_weight: int = GameConfig.FIRE_AGGREGATION_WEIGHT_DEFAULT
+var emit_accum: Array[int] = [0, 0, 0, 0]
+# F3 flood pacing: per-tick logical budget accumulated while assembling a
+# heavier flood shell. Persisted so mid-cast restore keeps the same release rate.
+var flood_emit_budget: Array[int] = [0, 0, 0, 0]
 
 # Read-only cumulative metrics (never read by simulation, never saved).
 var accepted_total: Array[int] = [0, 0, 0, 0]
 var drawn_total: Array[int] = [0, 0, 0, 0]
 var flood_emitted_total: Array[int] = [0, 0, 0, 0]
+# F3 diagnostics: logical fire emitted in regular shells / physical entities.
+var regular_emitted_total: Array[int] = [0, 0, 0, 0]
+var regular_entities_total: Array[int] = [0, 0, 0, 0]
+var flood_entities_total: Array[int] = [0, 0, 0, 0]
 var inventory_peak: Array[int] = [0, 0, 0, 0]
 var inventory_positive_ticks: Array[int] = [0, 0, 0, 0]
 var flood_casts: Array[int] = [0, 0, 0, 0]
@@ -63,6 +78,8 @@ var epoch_base_accepted: Array[int] = [0, 0, 0, 0]
 var epoch_base_drawn: Array[int] = [0, 0, 0, 0]
 var epoch_base_flood: Array[int] = [0, 0, 0, 0]
 var epoch_base_inventory: Array[int] = [0, 0, 0, 0]
+var epoch_base_regular_emitted: Array[int] = [0, 0, 0, 0]
+var epoch_base_emit_accum: Array[int] = [0, 0, 0, 0]
 var epoch_index: int = 0
 # Optional presentation/ledger callback: func(faction_id, phase, payload).
 # Never read by simulation and never saved; the war review uses it to log
@@ -85,6 +102,17 @@ func conservation_gap(faction_id: int) -> int:
 		- (inventory[faction_id] - epoch_base_inventory[faction_id])
 
 
+# F3 emission relation within the current diagnostic epoch: logical fire drawn
+# from the inventory for regular shells must equal logical fire already placed
+# into shells plus the fire still held in emit_accum (pending shell / tail).
+func emission_gap(faction_id: int) -> int:
+	if faction_id < 0 or faction_id >= FACTION_COUNT:
+		return 0
+	return (drawn_total[faction_id] - epoch_base_drawn[faction_id]) \
+		- (regular_emitted_total[faction_id] - epoch_base_regular_emitted[faction_id]) \
+		- (emit_accum[faction_id] - epoch_base_emit_accum[faction_id])
+
+
 func reset() -> void:
 	for i in range(FACTION_COUNT):
 		inventory[i] = 0
@@ -101,9 +129,14 @@ func reset() -> void:
 		flood_base_angle[i] = 0.0
 		flood_turret_entity[i] = 0
 		reserve_target[i] = 0
+		emit_accum[i] = 0
+		flood_emit_budget[i] = 0
 		accepted_total[i] = 0
 		drawn_total[i] = 0
 		flood_emitted_total[i] = 0
+		regular_emitted_total[i] = 0
+		regular_entities_total[i] = 0
+		flood_entities_total[i] = 0
 		inventory_peak[i] = 0
 		inventory_positive_ticks[i] = 0
 		flood_casts[i] = 0
@@ -111,11 +144,38 @@ func reset() -> void:
 		epoch_base_drawn[i] = 0
 		epoch_base_flood[i] = 0
 		epoch_base_inventory[i] = 0
+		epoch_base_regular_emitted[i] = 0
+		epoch_base_emit_accum[i] = 0
+	aggregation_weight = GameConfig.FIRE_AGGREGATION_WEIGHT_DEFAULT
 	epoch_index = 0
 
 
 func inventory_cap() -> int:
 	return GameConfig.get_faction_fire_inventory_cap()
+
+
+func get_aggregation_weight() -> int:
+	return aggregation_weight
+
+
+func set_aggregation_weight(value: int) -> bool:
+	if not GameConfig.FIRE_AGGREGATION_WEIGHTS.has(value):
+		return false
+	aggregation_weight = value
+	return true
+
+
+func note_regular_entity(faction_id: int, weight: int) -> void:
+	if faction_id < 0 or faction_id >= FACTION_COUNT:
+		return
+	regular_entities_total[faction_id] += 1
+	regular_emitted_total[faction_id] += maxi(0, weight)
+
+
+func note_flood_entity(faction_id: int) -> void:
+	if faction_id < 0 or faction_id >= FACTION_COUNT:
+		return
+	flood_entities_total[faction_id] += 1
 
 
 func reserved(faction_id: int) -> int:
@@ -241,6 +301,7 @@ func cast_flood(faction_id: int, base_angle: float, turret_entity: int) -> Dicti
 	flood_wave_shots_total[faction_id] = 0
 	flood_wave_index[faction_id] = 0
 	flood_wave_ordinal[faction_id] = 0
+	flood_emit_budget[faction_id] = 0
 	flood_timer[faction_id] = 0.0
 	flood_cooldown[faction_id] = GameConfig.FIRE_FLOOD_COOLDOWN
 	flood_base_angle[faction_id] = base_angle
@@ -277,6 +338,7 @@ func cancel_flood(faction_id: int) -> int:
 	flood_waves_left[faction_id] = 0
 	flood_wave_index[faction_id] = 0
 	flood_wave_ordinal[faction_id] = 0
+	flood_emit_budget[faction_id] = 0
 	flood_timer[faction_id] = 0.0
 	flood_turret_entity[faction_id] = 0
 	_emit_event(faction_id, "cancel", {
@@ -286,6 +348,20 @@ func cancel_flood(faction_id: int) -> int:
 		"cast_total": int(flood_cast_total[faction_id]),
 	})
 	return unspent
+
+
+# Elimination / match end settlement: an active cast is cancelled (its reserve
+# is released back into the reserve-free pool; inventory is untouched). Any
+# unspent inventory and emit_accum stay in FireSystem conserved; they are never
+# transferred, refunded or deleted, and no live turret can draw them once the
+# faction is eliminated or the match is over.
+func cancel_all_floods() -> int:
+	var canceled: int = 0
+	for faction_id in range(FACTION_COUNT):
+		if flood_active[faction_id]:
+			cancel_flood(faction_id)
+			canceled += 1
+	return canceled
 
 
 func _live_turret(main, entity_id: int):
@@ -327,12 +403,23 @@ func _tick_flood(faction_id: int, delta: float, main) -> void:
 	if timer > 0.0:
 		flood_timer[faction_id] = timer
 		return
+	flood_timer[faction_id] = 0.0
 	var pool = main.runtime.bullet_pool
 	var battlefield = main.runtime.battlefield
-	var budget: int = GameConfig.FIRE_FLOOD_SHOTS_PER_TICK
-	while budget > 0:
+	var gear: int = maxi(1, aggregation_weight)
+	# F3: the per-tick budget is LOGICAL fire. A heavy shell (weight up to gear)
+	# waits until accumulated budget covers it, so average logical release rate
+	# stays at FIRE_FLOOD_LOGIC_PER_TICK per tick for every gear. The physical
+	# entity cap is an independent pool-safety limit.
+	if pool.active_headroom() <= 0:
+		flood_emit_budget[faction_id] = 0
+		return
+	var budget: int = int(flood_emit_budget[faction_id]) + GameConfig.FIRE_FLOOD_LOGIC_PER_TICK
+	var entities_this_tick: int = 0
+	while entities_this_tick < GameConfig.FIRE_FLOOD_MAX_ENTITIES_PER_TICK:
 		if flood_wave_shots_left[faction_id] <= 0:
 			if flood_waves_left[faction_id] <= 0 or flood_shots_left[faction_id] <= 0:
+				flood_emit_budget[faction_id] = 0
 				_finish_flood(faction_id)
 				return
 			var remaining_waves: int = flood_waves_left[faction_id]
@@ -342,31 +429,47 @@ func _tick_flood(faction_id: int, delta: float, main) -> void:
 			flood_wave_shots_total[faction_id] = wave_count
 			flood_wave_ordinal[faction_id] = 0
 			flood_waves_left[faction_id] = remaining_waves - 1
-		if pool.active_headroom() <= 0:
-			break
-		if inventory[faction_id] <= 0:
-			break
 		var k: int = flood_wave_ordinal[faction_id]
+		# Each entity carries up to `gear` logical points; a wave remainder is a
+		# lower-weight (1..gear-1) entity. The fan is spread over the actual
+		# entity count so W=1 keeps the old wave shape.
+		var weight: int = mini(gear, flood_wave_shots_left[faction_id])
+		if budget < weight:
+			flood_emit_budget[faction_id] = budget
+			return
+		if pool.active_headroom() <= 0:
+			# Capacity block discards only this tick's pacing credit (never fire).
+			flood_emit_budget[faction_id] = 0
+			return
+		if inventory[faction_id] < weight:
+			flood_emit_budget[faction_id] = 0
+			return
+		var wave_entities: int = maxi(1, int(ceil(float(flood_wave_shots_total[faction_id]) / float(gear))))
 		var angle: float = flood_angle(
-			flood_base_angle[faction_id], k, flood_wave_shots_total[faction_id],
+			flood_base_angle[faction_id], k, wave_entities,
 			flood_wave_index[faction_id], faction_id
 		)
 		var direction: Vector2 = Vector2.RIGHT.rotated(angle).normalized()
 		var muzzle_distance: float = GameConfig.TURRET_RADIUS + 17.0
 		var spawn_position: Vector2 = turret.global_position + direction * muzzle_distance
-		var bullet = pool.spawn_bullet(faction_id, spawn_position, direction, battlefield, turret.all_turrets)
+		var bullet = pool.spawn_bullet(faction_id, spawn_position, direction, battlefield, turret.all_turrets, weight)
 		if bullet == null:
-			break
+			flood_emit_budget[faction_id] = 0
+			return
 		_configure_flood_bullet(bullet, battlefield)
-		inventory[faction_id] -= 1
-		flood_shots_left[faction_id] -= 1
-		flood_wave_shots_left[faction_id] -= 1
+		inventory[faction_id] -= weight
+		flood_shots_left[faction_id] -= weight
+		flood_wave_shots_left[faction_id] -= weight
 		flood_wave_ordinal[faction_id] += 1
-		flood_emitted_total[faction_id] += 1
-		budget -= 1
+		flood_emitted_total[faction_id] += weight
+		note_flood_entity(faction_id)
+		budget -= weight
+		flood_emit_budget[faction_id] = budget
+		entities_this_tick += 1
 		if flood_wave_shots_left[faction_id] <= 0:
 			# Wave finished: pause before the next wave starts.
 			if flood_shots_left[faction_id] <= 0 and flood_waves_left[faction_id] <= 0:
+				flood_emit_budget[faction_id] = 0
 				_finish_flood(faction_id)
 				return
 			# Wave done: advance the wave index so the NEXT wave starts on the
@@ -374,8 +477,9 @@ func _tick_flood(faction_id: int, delta: float, main) -> void:
 			# reverse, ...). Imported mid-wave state keeps its current index.
 			flood_wave_index[faction_id] += 1
 			flood_timer[faction_id] = GameConfig.FIRE_FLOOD_WAVE_INTERVAL
-			break
+			return
 	if flood_shots_left[faction_id] <= 0 and flood_wave_shots_left[faction_id] <= 0 and flood_waves_left[faction_id] <= 0:
+		flood_emit_budget[faction_id] = 0
 		_finish_flood(faction_id)
 
 
@@ -404,6 +508,7 @@ func _finish_flood(faction_id: int) -> void:
 	flood_waves_left[faction_id] = 0
 	flood_wave_index[faction_id] = 0
 	flood_wave_ordinal[faction_id] = 0
+	flood_emit_budget[faction_id] = 0
 	flood_timer[faction_id] = 0.0
 	flood_turret_entity[faction_id] = 0
 	_emit_event(faction_id, "fired", {"phase": "fired", "emitted": maxi(0, emitted), "cast_total": cast_total})
@@ -427,8 +532,10 @@ func export_state() -> Dictionary:
 			"flood_base_angle": flood_base_angle[i],
 			"flood_turret_entity": flood_turret_entity[i],
 			"reserve_target": reserve_target[i],
+			"emit_accum": emit_accum[i],
+			"flood_emit_budget": flood_emit_budget[i],
 		})
-	return {"version": 3, "factions": factions}
+	return {"version": 4, "aggregation_weight": aggregation_weight, "factions": factions}
 
 
 static func _int_like(value) -> bool:
@@ -458,12 +565,20 @@ static func validate_state(data) -> Dictionary:
 		return {"ok": false, "error": "version"}
 	var version: int = int(block.get("version"))
 	# v1 predates the fire policy; v2 stored a stockpile bool; v3 stores the
-	# reserve target in shots (0 = continuous fire).
-	if version < 1 or version > 3:
+	# reserve target in shots (0 = continuous fire); v4 adds the F3 aggregation
+	# gear (top-level) and per-faction logical fire awaiting shell assembly.
+	if version < 1 or version > 4:
 		return {"ok": false, "error": "version"}
 	var factions = block.get("factions")
 	if not (factions is Array) or factions.size() != FACTION_COUNT:
 		return {"ok": false, "error": "factions"}
+	if version >= 4:
+		if not block.has("aggregation_weight"):
+			return {"ok": false, "error": "aggregation_weight missing"}
+		if not _int_like(block.get("aggregation_weight")):
+			return {"ok": false, "error": "aggregation_weight type"}
+		if not GameConfig.FIRE_AGGREGATION_WEIGHTS.has(int(block.get("aggregation_weight"))):
+			return {"ok": false, "error": "aggregation_weight range"}
 	var cap: int = GameConfig.get_faction_fire_inventory_cap()
 	var max_shots: int = GameConfig.FIRE_FLOOD_MAX_SHOTS
 	var max_waves: int = GameConfig.FIRE_FLOOD_WAVES
@@ -481,6 +596,9 @@ static func validate_state(data) -> Dictionary:
 			keys.append("stockpile")
 		elif version >= 3:
 			keys.append("reserve_target")
+		if version >= 4:
+			keys.append("emit_accum")
+			keys.append("flood_emit_budget")
 		for key in keys:
 			if not row.has(key):
 				return {"ok": false, "error": "missing %s" % key}
@@ -499,6 +617,22 @@ static func validate_state(data) -> Dictionary:
 			"flood_cast_total", "flood_turret_entity"]:
 			if not _int_like(row.get(key)):
 				return {"ok": false, "error": "%s type" % key}
+		if version >= 4:
+			if not _int_like(row.get("emit_accum")):
+				return {"ok": false, "error": "emit_accum type"}
+			if not _int_like(row.get("flood_emit_budget")):
+				return {"ok": false, "error": "flood_emit_budget type"}
+			var gear_value: int = int(block.get("aggregation_weight"))
+			var emit: int = int(row.get("emit_accum"))
+			if emit < 0 or emit > gear_value:
+				return {"ok": false, "error": "emit_accum range %d" % i}
+			var flood_budget: int = int(row.get("flood_emit_budget"))
+			if flood_budget < 0 or flood_budget > GameConfig.FIRE_FLOOD_EMIT_BUDGET_MAX:
+				return {"ok": false, "error": "flood_emit_budget range %d" % i}
+		elif row.has("emit_accum"):
+			var emit_old: int = int(row.get("emit_accum"))
+			if emit_old < 0 or emit_old > GameConfig.FIRE_AGGREGATION_WEIGHT_MAX:
+				return {"ok": false, "error": "emit_accum range %d" % i}
 		if not _finite_number(row.get("flood_timer")) or not _finite_number(row.get("flood_cooldown")) \
 			or not _finite_number(row.get("flood_base_angle")):
 			return {"ok": false, "error": "float type"}
@@ -549,6 +683,8 @@ static func validate_state(data) -> Dictionary:
 		else:
 			if shots_left != 0 or waves_left != 0 or wave_left != 0 or wave_total != 0 or wave_ordinal != 0 or wave_index != 0:
 				return {"ok": false, "error": "inactive cast keeps state %d" % i}
+			if version >= 4 and int(row.get("flood_emit_budget")) != 0:
+				return {"ok": false, "error": "inactive cast keeps emit budget %d" % i}
 	return {"ok": true, "error": ""}
 
 
@@ -559,8 +695,12 @@ func import_state(data) -> bool:
 	if not bool(validate_state(data).get("ok", false)):
 		return false
 	var factions: Array = (data as Dictionary).get("factions", [])
+	var version: int = int((data as Dictionary).get("version", 0))
+	aggregation_weight = int((data as Dictionary).get("aggregation_weight", GameConfig.FIRE_AGGREGATION_WEIGHT_DEFAULT)) if version >= 4 else GameConfig.FIRE_AGGREGATION_WEIGHT_DEFAULT
 	for i in range(FACTION_COUNT):
 		var row: Dictionary = factions[i]
+		emit_accum[i] = int(row.get("emit_accum", 0)) if version >= 4 else 0
+		flood_emit_budget[i] = int(row.get("flood_emit_budget", 0)) if version >= 4 else 0
 		inventory[i] = int(row.get("inventory"))
 		flood_active[i] = bool(row.get("flood_active"))
 		flood_shots_left[i] = int(row.get("flood_shots_left"))
@@ -584,5 +724,7 @@ func import_state(data) -> bool:
 		epoch_base_drawn[i] = drawn_total[i]
 		epoch_base_flood[i] = flood_emitted_total[i]
 		epoch_base_inventory[i] = inventory[i]
+		epoch_base_regular_emitted[i] = regular_emitted_total[i]
+		epoch_base_emit_accum[i] = emit_accum[i]
 	epoch_index += 1
 	return true

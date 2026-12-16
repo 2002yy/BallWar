@@ -266,7 +266,8 @@ static func make(
 	event_core_cells: float = GRAVITY_CORE_CELLS,
 	event_falloff: float = GRAVITY_FALLOFF,
 	event_model: String = GRAVITY_MODEL,
-	event_pool_version: int = 0
+	event_pool_version: int = 0,
+	fire_aggregation_weight: int = GameConfig.FIRE_AGGREGATION_WEIGHT_DEFAULT
 ) -> Dictionary:
 	return {
 		"play_mode": play_mode,
@@ -295,6 +296,7 @@ static func make(
 		"event_falloff": float(event_falloff),
 		"event_model": str(event_model),
 		"event_pool_version": int(event_pool_version),
+		"fire_aggregation_weight": int(fire_aggregation_weight),
 		"save_slot": int(save_slot),
 		"overwrite_confirmed": bool(overwrite_confirmed),
 	}
@@ -504,6 +506,12 @@ static func validate(config) -> Dictionary:
 		# what keeps a save or a restart from silently re-rolling the selection.
 		if event_pool_version == EVENT_POOL_VERSION and event_id != draw_dynamic_event(int(seed_value)):
 			return {"ok": false, "error": "dynamic war event does not match its seed", "config": {}}
+	var aggregation_raw = config.get("fire_aggregation_weight", GameConfig.FIRE_AGGREGATION_WEIGHT_DEFAULT)
+	if not aggregation_raw is int:
+		return {"ok": false, "error": "formal fire aggregation weight type", "config": {}}
+	var fire_aggregation_weight: int = int(aggregation_raw)
+	if not GameConfig.FIRE_AGGREGATION_WEIGHTS.has(fire_aggregation_weight):
+		return {"ok": false, "error": "formal fire aggregation weight", "config": {}}
 	var slot_raw = config.get("save_slot", 1)
 	if not slot_raw is int:
 		return {"ok": false, "error": "formal save slot type", "config": {}}
@@ -522,7 +530,7 @@ static func validate(config) -> Dictionary:
 			map_id, map_version, territory_rule, rule_preset, event_id, event_version,
 			preview_tick, apply_tick, event_width,
 			end_tick, outer_ratio, turn_rate, core_cells, falloff, model,
-			event_pool_version
+			event_pool_version, fire_aggregation_weight
 		),
 	}
 

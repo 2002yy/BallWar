@@ -12,7 +12,12 @@ class_name BattleTelemetry
 # Ownership: Main advances the authority tick and calls record_sample() at exact
 # boundaries. Nothing in this object reads the tree, RNG, or engine time.
 
-const VERSION: int = 1
+# Version 2 (F3) distinguishes logical fire points (`production_shots` / sample
+# `shots`) from physical shells (`production_entities` / sample `entities`).
+# Version 1 saves are still accepted: before aggregation one shell = one point,
+# so their entity counters default to the same values on import.
+const VERSION: int = 2
+const LEGACY_VERSION: int = 1
 const FACTION_COUNT: int = 4
 # One sample per simulated second. 31 points cover a full 30-second difference
 # (tick T - 1800 .. tick T); the extra point is the boundary itself.
@@ -33,7 +38,11 @@ var last_sampled_tick: int = -1
 var tick: int = 0
 
 var _samples: Array = []
+# F3: _production_shots counts LOGICAL fire points emitted (sum of shell weights);
+# _production_entities counts physical shells. Capability decisions use logical
+# fire; entity count is an observation/report metric only.
 var _production_shots: Array = [0, 0, 0, 0]
+var _production_entities: Array = [0, 0, 0, 0]
 # Probe cache only: UNKNOWN / AVAILABLE / UNAVAILABLE per faction. It is not
 # persisted. A restored map may answer differently, and one deterministic query
 # is cheaper than trusting a stale cache.
@@ -51,7 +60,7 @@ static func validate_state(data) -> Dictionary:
 	if not data is Dictionary:
 		return {"ok": false, "error": "battle telemetry is not a dictionary"}
 	var version = data.get("version", null)
-	if not _is_int(version) or int(version) != VERSION:
+	if not _is_int(version) or (int(version) != VERSION and int(version) != LEGACY_VERSION):
 		return {"ok": false, "error": "battle telemetry version"}
 	var state_tick = data.get("tick", null)
 	if not _is_int(state_tick) or int(state_tick) < 0:
@@ -70,6 +79,16 @@ static func validate_state(data) -> Dictionary:
 	for value in shots:
 		if not _is_int(value) or int(value) < 0 or int(value) > MAX_SHOT_COUNT:
 			return {"ok": false, "error": "battle telemetry shot counter"}
+	var entities: Array = shots
+	if int(version) >= VERSION:
+		var raw_entities = data.get("production_entities", null)
+		if not raw_entities is Array or (raw_entities as Array).size() != FACTION_COUNT:
+			return {"ok": false, "error": "battle telemetry entity counters"}
+		for index in range(FACTION_COUNT):
+			var value = raw_entities[index]
+			if not _is_int(value) or int(value) < 0 or int(value) > int(shots[index]):
+				return {"ok": false, "error": "battle telemetry entity counter"}
+		entities = raw_entities
 	var samples = data.get("samples", null)
 	if not samples is Array:
 		return {"ok": false, "error": "battle telemetry samples"}
@@ -77,6 +96,7 @@ static func validate_state(data) -> Dictionary:
 		return {"ok": false, "error": "battle telemetry too many samples"}
 	var previous_tick: int = -1
 	var previous_shots: Array = [0, 0, 0, 0]
+	var previous_entities: Array = [0, 0, 0, 0]
 	for entry in samples:
 		if not entry is Dictionary:
 			return {"ok": false, "error": "battle telemetry sample shape"}
@@ -107,9 +127,23 @@ static func validate_state(data) -> Dictionary:
 				return {"ok": false, "error": "battle telemetry shot counter regression"}
 			if int(value) > int(shots[faction]):
 				return {"ok": false, "error": "battle telemetry sample exceeds counter"}
+		if int(version) >= VERSION:
+			var entry_entities = entry.get("entities", null)
+			if not entry_entities is Array or (entry_entities as Array).size() != FACTION_COUNT:
+				return {"ok": false, "error": "battle telemetry sample entities"}
+			for faction in range(FACTION_COUNT):
+				var value = entry_entities[faction]
+				if not _is_int(value) or int(value) < int(previous_entities[faction]):
+					return {"ok": false, "error": "battle telemetry entity counter regression"}
+				if int(value) > int(entities[faction]):
+					return {"ok": false, "error": "battle telemetry sample entities exceed counter"}
+				if int(value) > int(entry_shots[faction]):
+					return {"ok": false, "error": "battle telemetry sample entities exceed shots"}
 		previous_tick = int(entry_tick)
 		for faction in range(FACTION_COUNT):
 			previous_shots[faction] = int(entry_shots[faction])
+			if int(version) >= VERSION:
+				previous_entities[faction] = int((entry.get("entities", []) as Array)[faction])
 	if (samples as Array).size() > 0:
 		if int(floor_tick) > int(samples[0].get("tick", 0)):
 			return {"ok": false, "error": "battle telemetry floor after first sample"}
@@ -131,6 +165,7 @@ func begin_match() -> void:
 	last_sampled_tick = -1
 	_samples.clear()
 	_production_shots = [0, 0, 0, 0]
+	_production_entities = [0, 0, 0, 0]
 	_buildable = [int(Buildable.UNKNOWN), int(Buildable.UNKNOWN), int(Buildable.UNKNOWN), int(Buildable.UNKNOWN)]
 	_history_floor_tick = 0
 
@@ -147,17 +182,30 @@ func note_tick(current_tick: int) -> void:
 	tick = maxi(0, current_tick)
 
 
-func note_production_shot(faction_id: int) -> void:
+# One physical shell was emitted carrying `logical_amount` logical fire points
+# (1..4 with F3 aggregation; default 1 keeps historical callers/tests valid).
+func note_production_shot(faction_id: int, logical_amount: int = 1) -> void:
 	if faction_id < 0 or faction_id >= FACTION_COUNT:
 		return
-	if _production_shots[faction_id] < MAX_SHOT_COUNT:
-		_production_shots[faction_id] += 1
+	var amount: int = maxi(1, logical_amount)
+	if _production_shots[faction_id] <= MAX_SHOT_COUNT - amount:
+		_production_shots[faction_id] += amount
+	if _production_entities[faction_id] < MAX_SHOT_COUNT:
+		_production_entities[faction_id] += 1
 
 
+# Logical fire points emitted (capability/throughput metric).
 func production_shots(faction_id: int) -> int:
 	if faction_id < 0 or faction_id >= FACTION_COUNT:
 		return 0
 	return int(_production_shots[faction_id])
+
+
+# Physical shells emitted (entity/performance metric).
+func production_entities(faction_id: int) -> int:
+	if faction_id < 0 or faction_id >= FACTION_COUNT:
+		return 0
+	return int(_production_entities[faction_id])
 
 
 func set_buildable(faction_id: int, state: int) -> void:
@@ -200,6 +248,7 @@ func record_sample(sample_tick: int, territory: Array) -> bool:
 		"tick": sample_tick,
 		"territory": cells,
 		"shots": _production_shots.duplicate(),
+		"entities": _production_entities.duplicate(),
 	})
 	while _samples.size() > HISTORY_CAPACITY:
 		_samples.pop_front()
@@ -305,6 +354,26 @@ func shots_delta(faction_id: int) -> Dictionary:
 	}
 
 
+func entities_delta(faction_id: int) -> Dictionary:
+	if faction_id < 0 or faction_id >= FACTION_COUNT:
+		return {"ok": false, "reason": "faction", "value": 0, "window_ticks": 0, "full": false}
+	var window: Dictionary = _window_base()
+	if not bool(window.get("ok", false)):
+		return {"ok": false, "reason": "no_history", "value": 0, "window_ticks": 0, "full": false}
+	var base: Dictionary = window.get("base", {})
+	var end: Dictionary = window.get("end", {})
+	var base_entities = base.get("entities", base.get("shots", []))
+	var end_entities = end.get("entities", end.get("shots", []))
+	var base_count: int = int((base_entities as Array)[faction_id])
+	var end_count: int = int((end_entities as Array)[faction_id])
+	return {
+		"ok": true,
+		"value": end_count - base_count,
+		"window_ticks": int(window.get("window_ticks", 0)),
+		"full": bool(window.get("full", false)),
+	}
+
+
 func export_state() -> Dictionary:
 	return {
 		"version": VERSION,
@@ -312,6 +381,7 @@ func export_state() -> Dictionary:
 		"last_sampled_tick": last_sampled_tick,
 		"history_floor_tick": _history_floor_tick,
 		"production_shots": _production_shots.duplicate(),
+		"production_entities": _production_entities.duplicate(),
 		"samples": _samples.duplicate(true),
 	}
 
@@ -325,9 +395,18 @@ func import_state(data) -> bool:
 	tick = int(data.get("tick", 0))
 	last_sampled_tick = int(data.get("last_sampled_tick", -1))
 	_history_floor_tick = int(data.get("history_floor_tick", 0))
+	var version: int = int(data.get("version", LEGACY_VERSION))
 	_production_shots = []
 	for value in data.get("production_shots", []):
 		_production_shots.append(int(value))
+	_production_entities = []
+	if version >= VERSION:
+		for value in data.get("production_entities", []):
+			_production_entities.append(int(value))
+	else:
+		# Pre-F3 saves: one shell carried one logical point.
+		for value in _production_shots:
+			_production_entities.append(int(value))
 	_samples = []
 	for entry in data.get("samples", []):
 		var territory: Array = []
@@ -336,10 +415,15 @@ func import_state(data) -> bool:
 		var shots: Array = []
 		for value in entry.get("shots", []):
 			shots.append(int(value))
+		var entities: Array = []
+		var raw_entities = entry.get("entities", entry.get("shots", []) if version < VERSION else [])
+		for value in raw_entities:
+			entities.append(int(value))
 		_samples.append({
 			"tick": int(entry.get("tick", 0)),
 			"territory": territory,
 			"shots": shots,
+			"entities": entities,
 		})
 	reset_buildable()
 	return true

@@ -15,6 +15,7 @@ var _faction_option: OptionButton
 var _grid_option: OptionButton
 var _map_option: OptionButton
 var _rule_option: OptionButton
+var _aggregation_option: OptionButton
 var _rule_hint: Label
 var _map_preview = null
 var _map_rules_label: Label
@@ -178,6 +179,19 @@ func _build() -> void:
 	_grid_option.item_selected.connect(func(_index): _refresh_map_preview())
 	grid_row.add_child(_grid_option)
 	box.add_child(grid_row)
+
+	# F3 fire aggregation gear is a match-start rule: chosen here, locked once
+	# the match begins; old saves keep their recorded gear.
+	var aggregation_row := HBoxContainer.new()
+	aggregation_row.add_child(_label("火力聚合"))
+	_aggregation_option = OptionButton.new()
+	for weight in GameConfig.FIRE_AGGREGATION_WEIGHTS:
+		var label: String = "×%d（不聚合）" % weight if weight == 1 else "×%d（每弹%d点逻辑火力）" % [weight, weight]
+		_aggregation_option.add_item(label, int(weight))
+	_aggregation_option.select(0)
+	_aggregation_option.tooltip_text = "每枚炮弹携带的逻辑火力；逻辑火力总量不变，开局后锁定"
+	aggregation_row.add_child(_aggregation_option)
+	box.add_child(aggregation_row)
 
 	var win_row := HBoxContainer.new()
 	win_row.add_child(_label("胜利条件"))
@@ -382,6 +396,7 @@ func _on_start() -> void:
 		rule_preset,
 		event_id
 	)
+	config["fire_aggregation_weight"] = _aggregation_option.get_selected_id()
 	if _main._has_save_file(slot) and not _overwrite_confirmed:
 		_pending_config = config
 		_overwrite_dialog.popup_centered()

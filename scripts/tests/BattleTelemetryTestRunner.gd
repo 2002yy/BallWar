@@ -522,7 +522,7 @@ func _test_save_restore(t: TestAssert) -> void:
 
 	# Mutation cases must be rejected, not silently repaired.
 	var bad_version: Dictionary = payload.duplicate(true)
-	bad_version["battle_telemetry"]["version"] = 2
+	bad_version["battle_telemetry"]["version"] = 3
 	t.that(SaveGameCodec.validate_save_data(bad_version).has("_invalid_reason"), "G5A1 bad telemetry version is rejected")
 	var bad_tick: Dictionary = payload.duplicate(true)
 	bad_tick["match_tick"] = int(bad_tick["match_tick"]) + 60

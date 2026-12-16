@@ -84,13 +84,16 @@ func _config(scenario: Dictionary) -> Dictionary:
 		preview_tick = 0
 		apply_tick = 0
 		event_width = 0
-	return FormalMatchConfigScript.make(
+	var aggregation_weight: int = int(scenario.get("aggregation", GameConfig.FIRE_AGGREGATION_WEIGHT_DEFAULT))
+	var config: Dictionary = FormalMatchConfigScript.make(
 		play_mode, human_faction, controllers, [0, 1, 2, 3],
 		int(scenario.get("seed", 1798343750367)), int(scenario.get("grid", 40)),
 		"elimination", 15, 0, 2, 5, true,
 		MapRules.CLASSIC_PLAINS, MapRules.DEFAULT_VERSION, MapRules.TERRITORY_CLASSIC,
 		rule, event_id, event_version, preview_tick, apply_tick, event_width
 	)
+	config["fire_aggregation_weight"] = aggregation_weight
+	return config
 
 
 func _scenario_error(message: String) -> void:
@@ -210,6 +213,12 @@ func _run() -> void:
 			"regular_fired": regular,
 			"flood_fired": flood,
 			"flood_casts": int(fs.flood_casts[faction]) if fs != null else 0,
+			# F3 aggregation diagnostics: logical fire emitted in shells vs
+			# physical entities, plus the fixed gear and held fire budget.
+			"regular_emitted": int(fs.regular_emitted_total[faction]) if fs != null else 0,
+			"regular_entities": int(fs.regular_entities_total[faction]) if fs != null else 0,
+			"flood_entities": int(fs.flood_entities_total[faction]) if fs != null else 0,
+			"emit_accum": int(fs.emit_accum[faction]) if fs != null else 0,
 			"inventory_peak": int(fs.inventory_peak[faction]) if fs != null else 0,
 			"inventory_positive_seconds": float(fs.inventory_positive_ticks[faction]) / float(MatchClock.TICKS_PER_SECOND) if fs != null else 0.0,
 			"conservation_gap": fs.conservation_gap(faction) if fs != null else 0,
@@ -221,6 +230,7 @@ func _run() -> void:
 		"ok": errors.is_empty() and invariant_failures.is_empty(),
 		"scenario": str(scenario.get("name", "")),
 		"seed": seed_value,
+		"aggregation_weight": int(fs.aggregation_weight) if fs != null else 1,
 		"ticks": int(_main.match_tick),
 		"sim_seconds": float(_main.match_tick) / float(MatchClock.TICKS_PER_SECOND),
 		"wall_seconds": wall_seconds,
@@ -363,6 +373,9 @@ func _run_action(action: Dictionary) -> Dictionary:
 					"flood_active": fs.flood_active.duplicate() if fs != null else [],
 					"flood_shots_left": fs.flood_shots_left.duplicate() if fs != null else [],
 					"flood_cast_total": fs.flood_cast_total.duplicate() if fs != null else [],
+					"aggregation_weight": int(fs.aggregation_weight) if fs != null else 1,
+					"emit_accum": fs.emit_accum.duplicate() if fs != null else [],
+					"flood_emit_budget": fs.flood_emit_budget.duplicate() if fs != null else [],
 				}
 				if not bool(result["payload_ok"]):
 					result["ok"] = false
@@ -396,6 +409,14 @@ func _run_action(action: Dictionary) -> Dictionary:
 							# A cast may only be finished if it was already nearly done; otherwise
 							# the restored state does not match the save.
 							state_ok = false
+						if _last_save_snapshot.get("emit_accum", []).size() == 4 \
+							and int(_last_save_snapshot["emit_accum"][f]) != int(rfs.emit_accum[f]):
+							state_ok = false
+						if _last_save_snapshot.get("flood_emit_budget", []).size() == 4 \
+							and int(_last_save_snapshot["flood_emit_budget"][f]) != int(rfs.flood_emit_budget[f]):
+							state_ok = false
+				if rfs == null or int(_last_save_snapshot.get("aggregation_weight", 1)) != int(rfs.aggregation_weight):
+					state_ok = false
 				result["inventory_delta"] = inventory_delta
 				result["state_matches_save"] = state_ok
 				# Allow a couple of simulation ticks between barrier release and this
@@ -451,15 +472,35 @@ func _check_invariants() -> Array:
 				failures.append("inactive cast keeps reserved shots f=%d" % faction)
 			if fs.flood_active[faction] and int(fs.flood_shots_left[faction]) > int(fs.flood_cast_total[faction]):
 				failures.append("cast reserve grew f=%d" % faction)
+			var accum: int = int(fs.emit_accum[faction])
+			if accum < 0 or accum > GameConfig.FIRE_AGGREGATION_WEIGHT_MAX:
+				failures.append("emit_accum out of range f=%d v=%d" % [faction, accum])
+			if accum > int(fs.aggregation_weight):
+				failures.append("emit_accum exceeds gear f=%d acc=%d gear=%d" % [faction, accum, int(fs.aggregation_weight)])
+			if int(fs.aggregation_weight) <= 1 and accum != 0:
+				failures.append("W=1 keeps no accumulator f=%d v=%d" % [faction, accum])
 			var gap: int = fs.conservation_gap(faction)
 			if gap != 0:
 				failures.append("fire not conserved f=%d gap=%d" % [faction, gap])
+			var emission_gap: int = fs.emission_gap(faction)
+			if emission_gap != 0:
+				failures.append("regular emission not conserved f=%d gap=%d" % [faction, emission_gap])
 	if pool != null:
 		var limit: int = GameConfig.get_max_active_bullets()
 		if pool.get_active_count() > limit:
 			failures.append("active bullets %d > cap %d" % [pool.get_active_count(), limit])
 		if int(pool.peak_active_count) > limit:
 			failures.append("peak active bullets %d > cap %d" % [int(pool.peak_active_count), limit])
+		# F3 bullet residual fire: every live shell carries 1 <= remaining <= weight.
+		for bullet in pool.get_active_bullets():
+			if bullet == null or not is_instance_valid(bullet) or not bullet.is_active:
+				continue
+			var bw: int = int(bullet.fire_weight)
+			var br: int = int(bullet.remaining_fire)
+			if not GameConfig.FIRE_BULLET_WEIGHTS.has(bw):
+				failures.append("bullet fire_weight invalid %d" % bw)
+			if br < 1 or br > bw:
+				failures.append("bullet remaining_fire invalid %d/%d" % [br, bw])
 	var counts: Dictionary = _main.runtime.battlefield.count_cells_by_team()
 	var area: int = int(_main.runtime.battlefield.grid_size) * int(_main.runtime.battlefield.grid_size)
 	var total: int = 0
@@ -497,6 +538,8 @@ func _digest() -> String:
 		parts.append("produced=%s" % str(_main.runtime.fire_system.accepted_total))
 		parts.append("drawn=%s" % str(_main.runtime.fire_system.drawn_total))
 		parts.append("flood=%s" % str(_main.runtime.fire_system.flood_emitted_total))
+		parts.append("agg=%d" % int(_main.runtime.fire_system.aggregation_weight))
+		parts.append("emit=%s" % str(_main.runtime.fire_system.emit_accum))
 	if _main.runtime.bullet_pool != null:
 		parts.append("active=%d" % int(_main.runtime.bullet_pool.get_active_count()))
 		parts.append("serial=%d" % int(_main.runtime.bullet_pool.next_spawn_serial))

@@ -1,0 +1,38 @@
+{
+  "name": "aggregation_w2",
+  "seed": 1798343750367,
+  "seconds": 31,
+  "play_mode": "command",
+  "human_faction": 0,
+  "aggregation": 2,
+  "invariants": true,
+  "actions": [
+    {
+      "tick": 570,
+      "type": "snapshot"
+    },
+    {
+      "tick": 600,
+      "type": "add_inventory",
+      "faction": 0,
+      "amount": 1800
+    },
+    {
+      "tick": 660,
+      "type": "snapshot"
+    },
+    {
+      "tick": 720,
+      "type": "flood",
+      "faction": 0
+    },
+    {
+      "tick": 1200,
+      "type": "snapshot"
+    },
+    {
+      "tick": 1800,
+      "type": "snapshot"
+    }
+  ]
+}

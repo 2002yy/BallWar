@@ -288,6 +288,9 @@ func _refresh() -> void:
 		# F2-A: the chamber no longer shows a firing countdown, so the queue that
 		# has left the chamber and is waiting in the turret needs its own number.
 		info.text += " · 库存 %d" % _main.get_faction_fire_inventory(faction_id)
+		if _main.runtime.fire_system != null:
+			# F3 gear is a locked match-start rule; shown read-only (no live buttons).
+			info.text += " · 聚合×%d" % _main.get_fire_aggregation_weight()
 		if _formal_mode and faction_id < _observer_buttons.size():
 			var observed: bool = int(_main.runtime.observed_faction) == faction_id
 			var observer_button: Button = _observer_buttons[faction_id]

@@ -13,6 +13,13 @@ const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
 static func draw(c: CanvasItem, s: Dictionary) -> void:
 	var color: Color = s.get("color", Color.WHITE)
 	var radius: float = float(s.get("radius", 5.0))
+	var weight: int = maxi(1, int(s.get("weight", 1)))
+	var remaining: int = clampi(int(s.get("remaining", weight)), 1, weight)
+	if weight > 1:
+		# F3: brightness/intensity fades as remaining fire is spent; W=1 keeps
+		# the exact historical colour.
+		var ratio: float = float(remaining) / float(weight)
+		color = color.lightened(0.08 + 0.20 * ratio)
 
 	if bool(s.get("simple", false)):
 		c.draw_circle(Vector2.ZERO, radius, color)
@@ -20,18 +27,37 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 
 	var reduce: bool = bool(s.get("reduce", false)) or ArtStyle.low_effect()
 	if ArtStyle.slot_style(ArtStyle.SLOT_BULLET) == ArtStyle.MECHANIC:
-		_mechanic(c, color, radius, reduce)
+		_mechanic(c, color, radius, reduce, weight, remaining)
 	else:
-		_pinball(c, color, radius, reduce)
+		_pinball(c, color, radius, reduce, weight, remaining)
 
 
-static func _mechanic(c: CanvasItem, color: Color, r: float, reduce: bool) -> void:
+# F3 lightweight remaining-fire read: W=1 keeps the original two shapes exactly;
+# heavier shells add layers only while effective remaining fire supports them:
+# remaining 4 = double ring + bright core, 3 = ring + core dot, 2 = one ring,
+# 1 = plain small shell (fully spent heavy shell looks light again).
+static func _heavy_core(c: CanvasItem, r: float, weight: int, remaining: int, reduce: bool) -> void:
+	if weight <= 1 or remaining < 2:
+		return
+	var ratio: float = clampf(float(remaining) / float(weight), 0.0, 1.0)
+	c.draw_arc(Vector2.ZERO, r * 0.62, 0.0, TAU, 20, Color(1.0, 1.0, 1.0, 0.38 + 0.24 * ratio), 1.3, true)
+	if remaining >= 3:
+		c.draw_circle(Vector2.ZERO, r * 0.20, Color(1.0, 1.0, 1.0, 0.35 + 0.30 * ratio))
+	if remaining >= 4:
+		c.draw_arc(Vector2.ZERO, r * 0.34, 0.0, TAU, 16, Color(1.0, 1.0, 1.0, 0.78), 1.2, true)
+		if not reduce:
+			c.draw_circle(Vector2.ZERO, r * 0.16, Color(1.0, 1.0, 1.0, 0.95))
+
+
+static func _mechanic(c: CanvasItem, color: Color, r: float, reduce: bool, weight: int = 1, remaining: int = 1) -> void:
 	# Dark casing, then the energy payload inside it.
 	if not reduce:
 		c.draw_circle(Vector2(1.4, 1.6), r + 1.1, Color(0.0, 0.0, 0.0, 0.26))
 	c.draw_circle(Vector2.ZERO, r + 0.9, Color(0.07, 0.08, 0.11, 0.95))
 	c.draw_circle(Vector2.ZERO, r, color)
 	if reduce:
+		if remaining >= 2:
+			c.draw_circle(Vector2.ZERO, r * 0.34, Color(1.0, 1.0, 1.0, 0.55 + 0.20 * float(remaining) / float(maxi(1, weight))))
 		return
 	# Rim light on the lower-right edge reads as a lit sphere, not a flat dot.
 	# (A dark crescent disc was tried first and spilled outside the body at this
@@ -39,13 +65,17 @@ static func _mechanic(c: CanvasItem, color: Color, r: float, reduce: bool) -> vo
 	c.draw_arc(Vector2.ZERO, r * 0.62, 2.35, 5.05, 10, Color(color.lightened(0.55), 0.75), 1.1, true)
 	# Specular.
 	c.draw_circle(Vector2(-r * 0.34, -r * 0.36), r * 0.30, Color(1.0, 1.0, 1.0, 0.88))
+	_heavy_core(c, r, weight, remaining, reduce)
 
 
-static func _pinball(c: CanvasItem, color: Color, r: float, reduce: bool) -> void:
+static func _pinball(c: CanvasItem, color: Color, r: float, reduce: bool, weight: int = 1, remaining: int = 1) -> void:
 	c.draw_circle(Vector2.ZERO, r + 1.0, Color(0.10, 0.12, 0.16, 0.9))
 	c.draw_circle(Vector2.ZERO, r, color.lightened(0.12))
 	if reduce:
+		if remaining >= 2:
+			c.draw_circle(Vector2.ZERO, r * 0.34, Color(1.0, 1.0, 1.0, 0.55 + 0.20 * float(remaining) / float(maxi(1, weight))))
 		return
 	c.draw_arc(Vector2.ZERO, r * 0.80, 0.55, 3.30, 12, Color(1.0, 1.0, 1.0, 0.55), 1.2, true)
 	c.draw_circle(Vector2(-r * 0.30, -r * 0.34), r * 0.34, Color(1.0, 1.0, 1.0, 0.95))
 	c.draw_circle(Vector2(r * 0.26, r * 0.30), r * 0.20, Color(color.darkened(0.35), 0.65))
+	_heavy_core(c, r, weight, remaining, reduce)

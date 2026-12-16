@@ -250,7 +250,7 @@ func _test_validation(t: TestAssert) -> void:
 	t.that(bool(FireSystemScript.validate_state(valid).get("ok", false)), "F2 exported state validates")
 	t.that(not bool(FireSystemScript.validate_state("nope").get("ok", true)), "F2 validation rejects non-dictionary")
 	var bad_version: Dictionary = valid.duplicate(true)
-	bad_version["version"] = 4
+	bad_version["version"] = 5
 	t.that(not bool(FireSystemScript.validate_state(bad_version).get("ok", true)), "F2 validation rejects wrong version")
 	var bad_rows: Dictionary = valid.duplicate(true)
 	bad_rows["factions"].pop_back()
@@ -449,13 +449,27 @@ func _test_stockpile_unit(t: TestAssert) -> void:
 	# Save validation: v3 stores reserve_target; v2 stockpile bool and v1 still load.
 	ts.set_reserve_target(2, 1024)
 	var exported: Dictionary = ts.export_state()
-	t.eq(int(exported.get("version", 0)), 3, "F2-C0 exports save version 3")
-	t.that(bool(FireSystemScript.validate_state(exported).get("ok", false)), "F2-C0 v3 state validates")
+	# F3 bump: version 4 adds aggregation_weight + emit_accum + flood_emit_budget.
+	t.eq(int(exported.get("version", 0)), 4, "F3 exports save version 4")
+	t.eq(int(exported.get("aggregation_weight", 0)), 1, "F3 default aggregation weight is 1")
+	t.that(bool(FireSystemScript.validate_state(exported).get("ok", false)), "F3 v4 state validates")
 	var restored = FireSystemScript.new()
-	t.that(restored.import_state(exported), "F2-C0 v3 state imports")
+	t.that(restored.import_state(exported), "F3 v4 state imports")
 	t.eq(restored.get_reserve_target(0), 512, "F2-C0 restore keeps the reserve target 512")
 	t.eq(restored.get_reserve_target(2), 1024, "F2-C0 restore keeps the reserve target 1024")
-	var v1: Dictionary = exported.duplicate(true)
+	t.eq(restored.get_aggregation_weight(), 1, "F3 v4 restore keeps aggregation weight 1")
+	var v3: Dictionary = exported.duplicate(true)
+	v3["version"] = 3
+	v3.erase("aggregation_weight")
+	for row in v3["factions"]:
+		row.erase("emit_accum")
+		row.erase("flood_emit_budget")
+	t.that(bool(FireSystemScript.validate_state(v3).get("ok", false)), "F3 v3 state without F3 fields still validates")
+	var imported_v3 = FireSystemScript.new()
+	t.that(imported_v3.import_state(v3), "F3 v3 state imports")
+	t.eq(imported_v3.get_aggregation_weight(), 1, "F3 historical v3 defaults to weight 1")
+	t.eq(int(imported_v3.emit_accum[0]), 0, "F3 historical v3 defaults to zero accumulator")
+	var v1: Dictionary = v3.duplicate(true)
 	v1["version"] = 1
 	for row in v1["factions"]:
 		row.erase("reserve_target")
@@ -463,7 +477,7 @@ func _test_stockpile_unit(t: TestAssert) -> void:
 	var imported_v1 = FireSystemScript.new()
 	t.that(imported_v1.import_state(v1), "F2-C0 v1 state imports")
 	t.eq(imported_v1.get_reserve_target(0), 0, "F2-C0 v1 state defaults to continuous fire")
-	var v2: Dictionary = exported.duplicate(true)
+	var v2: Dictionary = v1.duplicate(true)
 	v2["version"] = 2
 	for row in v2["factions"]:
 		row.erase("reserve_target")
@@ -481,7 +495,7 @@ func _test_stockpile_unit(t: TestAssert) -> void:
 	bad_type["factions"][0]["reserve_target"] = "512"
 	t.that(not bool(FireSystemScript.validate_state(bad_type).get("ok", true)), "F2-C0 validation rejects a non-int target")
 	var bad_version: Dictionary = exported.duplicate(true)
-	bad_version["version"] = 4
+	bad_version["version"] = 5
 	t.that(not bool(FireSystemScript.validate_state(bad_version).get("ok", true)), "F2-C0 validation rejects an unknown version")
 
 

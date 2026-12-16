@@ -130,7 +130,7 @@ func active_headroom() -> int:
 	return maxi(0, GameConfig.get_max_active_bullets() - active_bullets.size())
 
 
-func spawn_bullet(faction_id: int, pos: Vector2, dir: Vector2, battlefield, target_turrets: Dictionary = {}):
+func spawn_bullet(faction_id: int, pos: Vector2, dir: Vector2, battlefield, target_turrets: Dictionary = {}, fire_weight: int = 1):
 	# F2-B boundary: only the decoupled (formal) pipeline treats the active
 	# ceiling as a hard cap and refuses the shot; the caller keeps it in the
 	# inventory. Classic/lab matches keep the historical recycle-oldest
@@ -153,10 +153,21 @@ func spawn_bullet(faction_id: int, pos: Vector2, dir: Vector2, battlefield, targ
 	if match_random != null:
 		random_source = match_random.get_stream(MatchRandom.Stream.PROJECTILE, faction_id)
 	bullet.setup(faction_id, pos, dir, battlefield, target_turrets, random_source)
+	var weight: int = clampi(fire_weight, 1, GameConfig.FIRE_AGGREGATION_WEIGHT_MAX)
+	bullet.fire_weight = weight
+	bullet.remaining_fire = weight
+	if weight > 1:
+		bullet.trail_max_points = maxi(0, int(bullet.trail_max_points) + (weight - 1))
+		bullet.configure_visuals(
+			bullet.simple_draw, bullet.reduce_visual_effects,
+			maxi(0, int(bullet.trail_max_points) - (weight - 1))
+		)
 	bullet.activate()
 	var finalized = _finalize_spawned_bullet(bullet)
 	if finalized != null and production_shot_sink.is_valid():
-		production_shot_sink.call(int(faction_id))
+		# F3: report the logical fire weight of this physical shell; telemetry
+		# derives both logical fire output and entity count from the callback.
+		production_shot_sink.call(int(faction_id), int(finalized.fire_weight))
 	return finalized
 
 func spawn_bullet_from_state(state: Dictionary, battlefield, target_turrets: Dictionary = {}):

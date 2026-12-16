@@ -19,6 +19,10 @@ var age = 0.0
 var lifetime: float = GameConfig.BULLET_MAX_LIFETIME
 var is_flood: bool = false
 var gravity_immune: bool = false
+# F3 fire aggregation: one physical shell carries `fire_weight` logical fire
+# points; `remaining_fire` drops by 1 per captured hostile/neutral cell.
+var fire_weight: int = 1
+var remaining_fire: int = 1
 var controlled: bool = false
 var spawn_serial: int = 0
 var spawn_frame: int = -1
@@ -64,6 +68,8 @@ func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, n
 	lifetime = GameConfig.BULLET_MAX_LIFETIME
 	is_flood = false
 	gravity_immune = false
+	fire_weight = 1
+	remaining_fire = 1
 	gravity_diag_entered = false
 	gravity_diag_turn_total = 0.0
 	gravity_diag_turn_steps = 0
@@ -159,6 +165,12 @@ func restore_from_state(state: Dictionary, new_battlefield, new_target_turrets =
 	lifetime = clampf(float(state.get("lifetime", GameConfig.BULLET_MAX_LIFETIME)), 0.05, GameConfig.BULLET_MAX_LIFETIME)
 	is_flood = bool(state.get("is_flood", false))
 	gravity_immune = bool(state.get("gravity_immune", false))
+	# Historical ordinary bullets carry no fields: default 1/1. The codec has
+	# already validated explicit values; clamp defensively for direct callers.
+	fire_weight = clampi(int(state.get("fire_weight", 1)), 1, GameConfig.FIRE_AGGREGATION_WEIGHT_MAX)
+	remaining_fire = clampi(int(state.get("remaining_fire", fire_weight)), 1, fire_weight)
+	if fire_weight > 1:
+		trail_max_points = maxi(0, int(trail_max_points) + (fire_weight - 1))
 	spawn_serial = maxi(0, int(state.get("spawn_serial", 0)))
 	turret_hit_check_timer = clampf(float(state.get("turret_hit_check_timer", turret_hit_check_timer)), 0.0, GameConfig.TURRET_HIT_CHECK_INTERVAL)
 	last_cell = SaveGameCodec.arr_to_vec2i(state.get("last_cell", [-999, -999]))
@@ -202,6 +214,9 @@ func step_tick(delta: float) -> void:
 
 	age += delta
 	if age >= lifetime:
+		# F3 explicit sink: any remaining fire dissipates with the expired
+		# shell; it is never returned to the inventory (it was already drawn).
+		remaining_fire = 0
 		if pool != null and is_instance_valid(pool) and pool.has_method("notify_bullet_expired"):
 			pool.notify_bullet_expired()
 		_despawn()
@@ -269,9 +284,13 @@ func step_tick(delta: float) -> void:
 			if bool(contact.get("ok", false)) and int(contact.get("wall_id", 0)) > 0:
 				var wall_id: int = int(contact["wall_id"])
 				if bool(terrain.is_wall_breakable(wall_id)):
-					terrain.damage_wall(wall_id, GameConfig.BULLET_DAMAGE)
+					# F3 explicit sink: all remaining fire is spent on the
+					# breakable wall as damage; the shell is consumed.
+					terrain.damage_wall(wall_id, GameConfig.BULLET_DAMAGE * maxi(1, remaining_fire))
+					remaining_fire = 0
 					_despawn()
 					return
+				# Permanent wall / bounce: remaining fire is unchanged.
 				var reflected: Dictionary = terrain.reflect_motion(start_local, movement)
 				if bool(reflected.get("ok", false)):
 					local_position = reflected["position"]
@@ -302,7 +321,14 @@ func step_tick(delta: float) -> void:
 	last_cell = cell
 	var result = battlefield.apply_bullet(cell, faction_id)
 	if result == "HIT_ENEMY_CELL" or result == "HIT_NEUTRAL_CELL":
-		_despawn()
+		# F3: each successful capture consumes 1 logical fire; remaining fire
+		# keeps the shell flying to the next cells. W=1 despawns as before.
+		remaining_fire -= 1
+		if remaining_fire <= 0:
+			remaining_fire = 0
+			_despawn()
+		else:
+			queue_redraw()
 
 func _stabilize_bounce_direction(raw_direction: Vector2) -> Vector2:
 	# v1.9.28：防止正上/正下/正左/正右方向在边界之间无限来回弹。
@@ -323,10 +349,12 @@ func _bounce_tangent_sign() -> float:
 
 func configure_visuals(new_simple_draw: bool, new_reduce_visual_effects: bool, new_trail_max_points: int) -> void:
 	var previous_segments: int = get_trail_segment_count()
-	var changed: bool = simple_draw != new_simple_draw or reduce_visual_effects != new_reduce_visual_effects or trail_max_points != new_trail_max_points
+	# F3: heavier shells keep a slightly longer trail (visual only; W=1 adds 0).
+	var target_trail_points: int = maxi(0, new_trail_max_points + (fire_weight - 1))
+	var changed: bool = simple_draw != new_simple_draw or reduce_visual_effects != new_reduce_visual_effects or trail_max_points != target_trail_points
 	simple_draw = new_simple_draw
 	reduce_visual_effects = new_reduce_visual_effects
-	trail_max_points = maxi(0, new_trail_max_points)
+	trail_max_points = target_trail_points
 
 	if simple_draw or trail_max_points <= 0:
 		if trail_points.size() > 0:
@@ -411,16 +439,42 @@ func _try_hit_enemy_turret() -> bool:
 			# Neutral facilities ask the owner to claim; the bullet is not consumed
 			# by that request. Owned turrets consume the hit (with tick-local claim
 			# protection) and take damage normally.
+			# F3: damage is settled from the effective remaining fire. A neutral
+			# facility claim keeps the shell alive with its remaining fire intact;
+			# a damaging hit consumes the shell.
+			var damage: int = GameConfig.BULLET_DAMAGE * maxi(1, remaining_fire)
+			var consumed: bool = false
 			if turret.has_method("receive_projectile_hit"):
-				return bool(turret.receive_projectile_hit(faction_id, GameConfig.BULLET_DAMAGE, tick))
-			turret.take_damage(GameConfig.BULLET_DAMAGE)
-			return true
+				consumed = bool(turret.receive_projectile_hit(faction_id, damage, tick))
+			else:
+				turret.take_damage(damage)
+				consumed = true
+			if consumed:
+				remaining_fire = 0
+			return consumed
 	return false
 
+
+# F3 presentation: visual size follows the EFFECTIVE remaining fire, so a heavy
+# shell visibly shrinks as it spends points on captures (remaining 4/3/2/1).
+# Collision geometry is unchanged (bullet position / cell / turret hit radius).
+func _remaining_radius_scale() -> float:
+	match maxi(1, remaining_fire):
+		4:
+			return 1.55
+		3:
+			return 1.42
+		2:
+			return 1.28
+		_:
+			return 1.0
+
+
 func _visual_radius() -> float:
+	var scale: float = _remaining_radius_scale()
 	if battlefield != null:
-		return minf(GameConfig.BULLET_RADIUS, float(battlefield.cell_size) * 0.42)
-	return GameConfig.BULLET_RADIUS
+		return minf(GameConfig.BULLET_RADIUS * scale, float(battlefield.cell_size) * 0.42 * scale)
+	return GameConfig.BULLET_RADIUS * scale
 
 func _draw() -> void:
 	BulletRendererScript.draw(self, {
@@ -428,4 +482,6 @@ func _draw() -> void:
 		"radius": _visual_radius(),
 		"simple": simple_draw,
 		"reduce": reduce_visual_effects,
+		"weight": fire_weight,
+		"remaining": remaining_fire,
 	})
