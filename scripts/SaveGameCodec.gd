@@ -1130,7 +1130,8 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 		return {"ok": false, "error": "formal faction types"}
 	var human: int = int(human_raw)
 	var observed: int = int(observed_raw)
-	if observed < 0 or observed > 3:
+	var expected_factions: int = MapRules.faction_count(str(clean_config.get("map_id", MapRules.DEFAULT_MAP)))
+	if observed < 0 or observed >= expected_factions:
 		return {"ok": false, "error": "formal observed faction"}
 	if play_mode == FormalMatchConfigScript.PLAY_SPECTATE and human != -1:
 		return {"ok": false, "error": "spectate human faction"}
@@ -1205,7 +1206,7 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 	if int(state.get("profile_version", -1)) != int(clean_config.get("ai_profile", -2)):
 		return {"ok": false, "error": "formal profile mismatch"}
 	var controllers = state.get("controller_kind", [])
-	if not controllers is Array or (controllers as Array).size() != 4:
+	if not controllers is Array or (controllers as Array).size() != expected_factions:
 		return {"ok": false, "error": "formal live controllers shape"}
 	var humans: int = 0
 	for value in controllers:
@@ -1220,7 +1221,7 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 	elif play_mode == FormalMatchConfigScript.PLAY_COMMAND:
 		if humans != 1 or int(controllers[human]) != int(FactionAIState.Controller.HUMAN):
 			return {"ok": false, "error": "command live state needs one human"}
-		for index in range(4):
+		for index in range(expected_factions):
 			if index != human and int(controllers[index]) != int(FactionAIState.Controller.AI):
 				return {"ok": false, "error": "command live state others must be AI"}
 	elif play_mode == FormalMatchConfigScript.PLAY_LAB:

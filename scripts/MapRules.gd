@@ -8,6 +8,11 @@ class_name MapRules
 const CLASSIC_PLAINS: String = "classic_plains"
 const BORDER_FACILITY: String = "border_facility"
 const BORDER_FORTRESS: String = "border_fortress"
+# M1 planned maps. They are registered identities/definitions but stay
+# formal-unavailable until their own slice (M1-1/M1-2/M1-4) flips the gate.
+const HEXAGON_6: String = "hexagon_6"
+const OCTAGON_8: String = "octagon_8"
+const FOUR_NATIONS: String = "four_nations"
 const DEFAULT_MAP: String = CLASSIC_PLAINS
 const DEFAULT_VERSION: int = 1
 const TERRITORY_CLASSIC: String = "classic"
@@ -22,6 +27,7 @@ const DEFINITIONS: Dictionary = {
 		"allows_neutral": false,
 		"facility_layout": "",
 		"fortress_layout": "",
+		"formal_available": true,
 	},
 	BORDER_FACILITY: {
 		"display": "边境设施",
@@ -30,6 +36,7 @@ const DEFINITIONS: Dictionary = {
 		"allows_neutral": true,
 		"facility_layout": "LR",
 		"fortress_layout": "",
+		"formal_available": true,
 	},
 	BORDER_FORTRESS: {
 		"display": "边境堡垒",
@@ -38,6 +45,44 @@ const DEFINITIONS: Dictionary = {
 		"allows_neutral": false,
 		"facility_layout": "",
 		"fortress_layout": "B1",
+		"formal_available": true,
+	},
+	HEXAGON_6: {
+		"display": "正六边形·六方争霸",
+		"version": 1,
+		"entity_capacity": 12,
+		"allows_neutral": false,
+		"facility_layout": "",
+		"fortress_layout": "",
+		"faction_count": 6,
+		"shape": "hexagon_6",
+		"layout": "polygon_equal_angle_sector",
+		"formal_available": false,
+	},
+	OCTAGON_8: {
+		"display": "正八边形·八角笼",
+		"version": 1,
+		"entity_capacity": 16,
+		"allows_neutral": false,
+		"facility_layout": "",
+		"fortress_layout": "",
+		"faction_count": 8,
+		"shape": "octagon_8",
+		"layout": "polygon_equal_angle_sector",
+		"formal_available": false,
+	},
+	FOUR_NATIONS: {
+		"display": "四国纷争",
+		"version": 1,
+		"entity_capacity": 8,
+		"allows_neutral": false,
+		"facility_layout": "",
+		"fortress_layout": "",
+		"faction_count": 4,
+		"shape": "",
+		"layout": "legacy_classic",
+		"design_id": "four_nations_conflict",
+		"formal_available": false,
 	},
 }
 
@@ -69,6 +114,30 @@ static func entity_capacity(map_id: String) -> int:
 	return int(definition(map_id).get("entity_capacity", 8))
 
 
+static func faction_count(map_id: String) -> int:
+	return int(definition(map_id).get("faction_count", 4))
+
+
+static func shape_id(map_id: String) -> String:
+	return str(definition(map_id).get("shape", ""))
+
+
+static func layout_id(map_id: String) -> String:
+	return str(definition(map_id).get("layout", "legacy_classic"))
+
+
+static func design_id(map_id: String) -> String:
+	return str(definition(map_id).get("design_id", ""))
+
+
+static func uses_polygon_layout(map_id: String) -> bool:
+	return not shape_id(map_id).is_empty()
+
+
+static func planned_map_ids() -> Array[String]:
+	return [HEXAGON_6, OCTAGON_8, FOUR_NATIONS]
+
+
 # C1/C2 keep the legacy four auxiliary slots. C3 raises this to 10 (7-10) once
 # neutral facilities reserve IDs 5/6.
 static func auxiliary_max_id(map_id: String) -> int:
@@ -78,13 +147,11 @@ static func auxiliary_max_id(map_id: String) -> int:
 
 
 # A map can be recognized by MapRules while its entity/terrain combination is
-# not implemented yet. Formal entry rejects those maps; controlled experiments
-# may opt in explicitly. C3/C4 flip their own flag when complete.
+# not implemented yet. The definition's formal_available flag is the single
+# authority for formal entry, setup UI, experimental entry and save restore.
+# Planned maps stay false until their own slice (M1-1/M1-2/M1-4) flips it.
 static func is_formal_available(map_id: String) -> bool:
-	match map_id:
-		CLASSIC_PLAINS, BORDER_FACILITY, BORDER_FORTRESS:
-			return true
-	return false
+	return bool(definition(map_id).get("formal_available", false))
 
 
 static func territory_rule_known(rule_id: String) -> bool:
@@ -147,6 +214,8 @@ static func parse_save_identity(clean: Dictionary) -> Dictionary:
 			return {"ok": false, "error": "map identity sources disagree"}
 	var map_id: String = ids[0]
 	var map_version: int = versions[0]
+	if not is_formal_available(map_id):
+		return {"ok": false, "error": "map is not available for formal play"}
 	if not clean.has("formal_state") and map_id != CLASSIC_PLAINS:
 		return {"ok": false, "error": "non-formal save cannot use a formal map"}
 	return {"ok": true, "error": "", "map_id": map_id, "map_version": map_version, "legacy": false}
@@ -216,9 +285,9 @@ static func facility_layout(map_id: String) -> String:
 # drafts stay out until their own acceptance closes.
 static func formal_map_ids() -> Array[String]:
 	var out: Array[String] = []
-	for map_id in [CLASSIC_PLAINS, BORDER_FACILITY, BORDER_FORTRESS]:
-		if is_formal_available(map_id):
-			out.append(map_id)
+	for map_id in DEFINITIONS.keys():
+		if is_formal_available(str(map_id)):
+			out.append(str(map_id))
 	return out
 
 
@@ -228,6 +297,12 @@ static func rules_summary(map_id: String) -> String:
 			return "4 主炮 + 2 中立设施（LR）+ 每方 1 座辅助塔；容量 10"
 		BORDER_FORTRESS:
 			return "4 主炮 + B1 永久反射墙 + 每方 1 座辅助塔；容量 8"
+		HEXAGON_6:
+			return "正六边形 6 方 · 60° 旋转对称 · 扇区初始领土"
+		OCTAGON_8:
+			return "正八边形 8 方 · 45° 旋转对称 · 扇区初始领土"
+		FOUR_NATIONS:
+			return "四国纷争 · 不对称 4 方设计候选（未启用）"
 		_:
 			return "4 主炮 + 每方 1 座辅助塔；无中立设施与墙体；容量 8"
 

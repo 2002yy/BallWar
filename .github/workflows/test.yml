@@ -71,6 +71,7 @@ jobs:
               DiplomacyTestRunner.gd
               LocalGravityTestRunner.gd
               ChamberV033TestRunner.gd
+              MapDefinitionTestRunner.gd
               MatchRandomTestRunner.gd
               FireLedgerTestRunner.gd
               TurretIdentityTestRunner.gd
