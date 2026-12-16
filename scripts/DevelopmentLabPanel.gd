@@ -14,6 +14,12 @@ var _flood_buttons: Array = []
 var _policy_buttons: Array = []
 var _upgrade_primary_buttons: Array = []
 var _upgrade_aux_buttons: Array = []
+var _diplomacy_target: OptionButton = null
+var _diplomacy_propose_btn: Button = null
+var _diplomacy_accept_btn: Button = null
+var _diplomacy_reject_btn: Button = null
+var _diplomacy_betray_btn: Button = null
+var _diplomacy_terms_label: Label = null
 var _controller_buttons: Array = []
 var _observer_buttons: Array = []
 var _refresh_timer: float = 0.0
@@ -168,6 +174,47 @@ func _build() -> void:
 			_upgrade_aux_buttons.append(aux_btn)
 		box.add_child(upgrade_row)
 
+	# D1 minimal diplomacy row (player/HUMAN actor): choose target, propose a
+	# bilateral land-compensation alliance, accept/reject incoming proposals,
+	# or betray an existing ally. V07 will replace this with the icon/relation bar.
+	if _formal_mode and _main.runtime != null and _main.runtime.diplomacy != null:
+		var diplo_row := HBoxContainer.new()
+		diplo_row.add_theme_constant_override("separation", 4)
+		var diplo_label := Label.new()
+		diplo_label.text = "外交"
+		diplo_label.custom_minimum_size = Vector2(36, 0)
+		diplo_row.add_child(diplo_label)
+		_diplomacy_target = OptionButton.new()
+		for faction in range(4):
+			_diplomacy_target.add_item(GameConfig.faction_nickname(faction), faction)
+		_diplomacy_target.select(1)
+		diplo_row.add_child(_diplomacy_target)
+		_diplomacy_propose_btn = Button.new()
+		_diplomacy_propose_btn.text = "提议"
+		_diplomacy_propose_btn.pressed.connect(_on_diplomacy_propose)
+		diplo_row.add_child(_diplomacy_propose_btn)
+		_diplomacy_accept_btn = Button.new()
+		_diplomacy_accept_btn.text = "接受"
+		_diplomacy_accept_btn.pressed.connect(_on_diplomacy_respond.bind(true))
+		diplo_row.add_child(_diplomacy_accept_btn)
+		_diplomacy_reject_btn = Button.new()
+		_diplomacy_reject_btn.text = "拒绝"
+		_diplomacy_reject_btn.pressed.connect(_on_diplomacy_respond.bind(false))
+		diplo_row.add_child(_diplomacy_reject_btn)
+		_diplomacy_betray_btn = Button.new()
+		_diplomacy_betray_btn.text = "背叛"
+		_diplomacy_betray_btn.pressed.connect(_on_diplomacy_betray)
+		diplo_row.add_child(_diplomacy_betray_btn)
+		box.add_child(diplo_row)
+		# Full terms of an incoming/outgoing proposal: proposer, compensation
+		# cells, protection period and remaining response time.
+		_diplomacy_terms_label = Label.new()
+		_diplomacy_terms_label.name = "DiplomacyTermsLabel"
+		_diplomacy_terms_label.add_theme_font_size_override("font_size", 12)
+		_diplomacy_terms_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.62))
+		_diplomacy_terms_label.visible = false
+		box.add_child(_diplomacy_terms_label)
+
 	for faction_id in range(4):
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 6)
@@ -291,6 +338,17 @@ func _refresh() -> void:
 		if _main.runtime.fire_system != null:
 			# F3 gear is a locked match-start rule; shown read-only (no live buttons).
 			info.text += " · 聚合×%d" % _main.get_fire_aggregation_weight()
+		if _main.runtime.diplomacy != null:
+			var dsum: Dictionary = _main.get_diplomacy_summary(faction_id)
+			if int(dsum.get("ally", -1)) >= 0:
+				info.text += " · 盟%s%s" % [
+					GameConfig.faction_nickname(int(dsum.get("ally", -1))),
+					("护%d" % ceili(float(dsum.get("protection_remaining", 0)) / 60.0)) if int(dsum.get("protection_remaining", 0)) > 0 else "",
+				]
+			else:
+				info.text += " · 无盟"
+			if int(dsum.get("pending_in", -1)) >= 0:
+				info.text += " · 待复%s" % GameConfig.faction_nickname(int(dsum.get("pending_in", -1)))
 		if _formal_mode and faction_id < _observer_buttons.size():
 			var observed: bool = int(_main.runtime.observed_faction) == faction_id
 			var observer_button: Button = _observer_buttons[faction_id]
@@ -389,6 +447,51 @@ func _refresh() -> void:
 			toggle.disabled = play_mode != FormalMatchConfigScript.PLAY_LAB or _main.is_game_over
 			toggle.text = "人类" if controller == int(FactionAIState.Controller.HUMAN) else "AI"
 
+	# D1 diplomacy controls (human-controlled faction only).
+	if _diplomacy_propose_btn != null and _main.runtime.diplomacy != null:
+		var human_actor: int = _diplomacy_human_actor()
+		var dactor_ok: bool = human_actor >= 0
+		var dsummary: Dictionary = _main.get_diplomacy_summary(human_actor) if dactor_ok else {}
+		var target_id: int = _diplomacy_target.get_selected_id() if _diplomacy_target != null else -1
+		var terms: Dictionary = _main.get_diplomacy_proposal_terms(human_actor, target_id) if dactor_ok else {"ok": false, "count": 0}
+		_diplomacy_propose_btn.disabled = blocked_switch or not dactor_ok or not bool(terms.get("ok", false))
+		_diplomacy_propose_btn.text = ("提议-%d格" % int(terms.get("count", 0))) if bool(terms.get("ok", false)) else "提议"
+		_diplomacy_propose_btn.tooltip_text = "结盟需向目标割让边界土地（%s）" % str(terms.get("reason", ""))
+		var has_pending_in: bool = dactor_ok and int(dsummary.get("pending_in", -1)) >= 0
+		_diplomacy_accept_btn.disabled = blocked_switch or not has_pending_in
+		_diplomacy_reject_btn.disabled = blocked_switch or not has_pending_in
+		_diplomacy_accept_btn.text = "接受"
+		_diplomacy_reject_btn.text = "拒绝"
+		if _diplomacy_terms_label != null:
+			if has_pending_in:
+				var incoming_proposer: int = int(dsummary.get("pending_in", -1))
+				var in_terms: Dictionary = _main.get_diplomacy_pending_terms(incoming_proposer, human_actor)
+				var in_cells: int = int(in_terms.get("cells", 0))
+				var in_prot_sec: float = float(in_terms.get("protection_ticks", GameConfig.DIPLOMACY_PROTECTION_TICKS)) / 60.0
+				var in_rem_sec: float = float(in_terms.get("remaining_ticks", 0)) / 60.0
+				_diplomacy_terms_label.visible = true
+				_diplomacy_terms_label.text = "收到 %s 提案：割让 %d 格 · 保护期 %d 秒 · 剩余响应 %.1f 秒" % [
+					GameConfig.faction_nickname(incoming_proposer), in_cells,
+					int(round(in_prot_sec)), in_rem_sec,
+				]
+				_diplomacy_accept_btn.text = "接受(%d格)" % in_cells
+			elif dactor_ok and int(dsummary.get("pending_out", -1)) >= 0:
+				var outgoing_target: int = int(dsummary.get("pending_out", -1))
+				var out_terms: Dictionary = _main.get_diplomacy_pending_terms(human_actor, outgoing_target)
+				var out_cells: int = int(out_terms.get("cells", 0))
+				var out_prot_sec: float = float(out_terms.get("protection_ticks", GameConfig.DIPLOMACY_PROTECTION_TICKS)) / 60.0
+				var out_rem_sec: float = float(out_terms.get("remaining_ticks", 0)) / 60.0
+				_diplomacy_terms_label.visible = true
+				_diplomacy_terms_label.text = "已向 %s 提议：补偿 %d 格 · 保护期 %d 秒 · 剩余响应 %.1f 秒" % [
+					GameConfig.faction_nickname(outgoing_target), out_cells,
+					int(round(out_prot_sec)), out_rem_sec,
+				]
+			else:
+				_diplomacy_terms_label.visible = false
+				_diplomacy_terms_label.text = ""
+		var can_betray_now: bool = dactor_ok and int(dsummary.get("ally", -1)) >= 0 and int(dsummary.get("protection_remaining", 0)) <= 0
+		_diplomacy_betray_btn.disabled = blocked_switch or not can_betray_now
+
 	if _formal_mode and _formal_status_label != null:
 		if _human_faction >= 0 and _main.runtime.turret_roster != null \
 			and _main.runtime.turret_roster.live_ids(_human_faction).is_empty():
@@ -434,6 +537,42 @@ func _on_policy(faction_id: int) -> void:
 	if _main != null and is_instance_valid(_main):
 		var next: bool = not _main.is_faction_stockpiling(faction_id)
 		_main.set_fire_policy(faction_id, int(FactionAIState.Controller.HUMAN), next)
+
+
+func _diplomacy_human_actor() -> int:
+	if _main == null or _main.runtime == null or _main.runtime.ai_state == null:
+		return -1
+	if _human_faction >= 0 and int(_main.runtime.ai_state.controller_kind[_human_faction]) == int(FactionAIState.Controller.HUMAN):
+		return _human_faction
+	for faction_id in range(4):
+		if int(_main.runtime.ai_state.controller_kind[faction_id]) == int(FactionAIState.Controller.HUMAN):
+			return faction_id
+	return -1
+
+
+func _on_diplomacy_propose() -> void:
+	var actor: int = _diplomacy_human_actor()
+	if actor < 0 or _diplomacy_target == null:
+		return
+	var target_id: int = _diplomacy_target.get_selected_id()
+	_main.propose_alliance(actor, target_id, int(FactionAIState.Controller.HUMAN))
+
+
+func _on_diplomacy_respond(accept: bool) -> void:
+	var actor: int = _diplomacy_human_actor()
+	if actor < 0:
+		return
+	var summary: Dictionary = _main.get_diplomacy_summary(actor)
+	var proposer: int = int(summary.get("pending_in", -1))
+	if proposer >= 0:
+		_main.respond_alliance(proposer, actor, accept, int(FactionAIState.Controller.HUMAN))
+
+
+func _on_diplomacy_betray() -> void:
+	var actor: int = _diplomacy_human_actor()
+	if actor < 0:
+		return
+	_main.betray_alliance(actor, int(FactionAIState.Controller.HUMAN))
 
 
 func _on_upgrade(faction_id: int, auxiliary: bool) -> void:

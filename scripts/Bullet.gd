@@ -37,6 +37,9 @@ var simple_draw: bool = false
 var reduce_visual_effects: bool = false
 var turret_hit_check_timer: float = 0.0
 var gravity_field = null
+# D1 diplomacy read-only reference (set by BulletPool). Ally cells/turrets are
+# checked at hit time using the current relation (option B in pre-research).
+var diplomacy = null
 # G5-E3-C diagnostics. Off by default; enabling it only writes these counters
 # and never changes the direction, speed, collision order or lifetime.
 var gravity_diag_enabled: bool = false
@@ -70,6 +73,7 @@ func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, n
 	gravity_immune = false
 	fire_weight = 1
 	remaining_fire = 1
+	diplomacy = null
 	gravity_diag_entered = false
 	gravity_diag_turn_total = 0.0
 	gravity_diag_turn_steps = 0
@@ -319,6 +323,12 @@ func step_tick(delta: float) -> void:
 		return
 
 	last_cell = cell
+	# D1 ally immunity: a shell passes through allied territory without
+	# capturing and without spending fire. Third-party/own rules are unchanged.
+	if diplomacy != null and battlefield.has_method("owner_at"):
+		var cell_owner: int = int(battlefield.owner_at(cell))
+		if diplomacy.are_allies(faction_id, cell_owner):
+			return
 	var result = battlefield.apply_bullet(cell, faction_id)
 	if result == "HIT_ENEMY_CELL" or result == "HIT_NEUTRAL_CELL":
 		# F3: each successful capture consumes 1 logical fire; remaining fire
@@ -433,6 +443,9 @@ func _try_hit_enemy_turret() -> bool:
 		if not is_instance_valid(turret) or turret.is_destroyed:
 			continue
 		if turret.faction_id == faction_id:
+			continue
+		if diplomacy != null and diplomacy.are_allies(faction_id, int(turret.faction_id)):
+			# D1: allied turret takes no damage and does not absorb the shell.
 			continue
 		var hit_radius_sq: float = GameConfig.TURRET_HIT_RADIUS * GameConfig.TURRET_HIT_RADIUS
 		if global_position.distance_squared_to(turret.global_position) <= hit_radius_sq:

@@ -262,6 +262,49 @@ func world_to_cell(world_position: Vector2) -> Vector2i:
 func is_inside(cell: Vector2i) -> bool:
 	return cell.x >= 0 and cell.y >= 0 and cell.x < grid_size and cell.y < grid_size
 
+# D1 atomic land transfer (alliance compensation / future land deals). Every
+# cell must currently belong to `from_faction`; validation completes before any
+# write, then counts and cached colors commit together. Returns transferred count.
+func transfer_cells(cells: Array, from_faction: int, to_faction: int) -> int:
+	if from_faction < 0 or to_faction < 0 or from_faction > 7 or to_faction > 7:
+		return 0
+	if from_faction == to_faction:
+		return 0
+	var unique: Dictionary = {}
+	var ordered: Array = []
+	for raw in cells:
+		if not raw is Vector2i:
+			return 0
+		var cell: Vector2i = raw
+		if not is_inside(cell):
+			return 0
+		if int(owners[cell.x][cell.y]) != from_faction:
+			return 0
+		if unique.has(cell):
+			continue
+		unique[cell] = true
+		ordered.append(cell)
+	if ordered.is_empty():
+		return 0
+	ordered.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		if a.x == b.x:
+			return a.y < b.y
+		return a.x < b.x
+	)
+	if not owner_counts.has(from_faction):
+		owner_counts[from_faction] = 0
+	if not owner_counts.has(to_faction):
+		owner_counts[to_faction] = 0
+	for cell in ordered:
+		owners[cell.x][cell.y] = to_faction
+		owner_counts[from_faction] = maxi(0, int(owner_counts[from_faction]) - 1)
+		owner_counts[to_faction] = int(owner_counts[to_faction]) + 1
+		_paint_cached_cell(cell, to_faction)
+	_request_visual_update()
+	_request_score_emit()
+	return ordered.size()
+
+
 func apply_bullet(cell: Vector2i, faction_id: int) -> String:
 	if not is_inside(cell):
 		return "OUTSIDE"

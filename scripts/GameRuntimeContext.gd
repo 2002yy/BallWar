@@ -69,6 +69,10 @@ var chambers: Dictionary = {}
 # F2: shared per-faction fire inventory and the Fire Flood runtime. Created with
 # the match and saved in its own block; null outside a match.
 var fire_system = null
+# D1: dynamic faction count (M1 prep: up to 8) and diplomacy state. Null in
+# classic/lab matches; created for formal matches and saved in its own block.
+var faction_count: int = 4
+var diplomacy = null
 var hud: Dictionary = {}
 var ui_runtime: Dictionary = {}
 var event_controller = null
@@ -119,6 +123,8 @@ func reset() -> void:
     selected_next_turret.clear()
     chambers.clear()
     fire_system = null
+    faction_count = 4
+    diplomacy = null
     hud.clear()
     ui_runtime.clear()
     event_controller = null

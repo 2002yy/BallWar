@@ -1262,6 +1262,62 @@ static func validate_fire_system_block(clean: Dictionary) -> Dictionary:
 	return {"ok": true}
 
 
+static func validate_diplomacy_block(clean: Dictionary) -> Dictionary:
+	if not clean.has("diplomacy"):
+		return {"ok": true}
+	var block = clean.get("diplomacy")
+	if not block is Dictionary or (block as Dictionary).is_empty():
+		return {"ok": false, "error": "diplomacy block invalid"}
+	if not clean.has("formal_state"):
+		return {"ok": false, "error": "diplomacy requires a formal match"}
+	# Match faction count comes from the saved faction rows (4 today; dynamic
+	# for future M1 maps), never from the diplomacy block alone.
+	var faction_rows = clean.get("factions", [])
+	if not faction_rows is Array or (faction_rows as Array).is_empty():
+		return {"ok": false, "error": "diplomacy match factions missing"}
+	var expected_count: int = (faction_rows as Array).size()
+	if expected_count < DiplomacyState.MIN_FACTIONS or expected_count > DiplomacyState.MAX_FACTIONS:
+		return {"ok": false, "error": "diplomacy match faction count"}
+	var check: Dictionary = DiplomacyState.validate_state(block, expected_count)
+	if not bool(check.get("ok", false)):
+		return {"ok": false, "error": "diplomacy block invalid: %s" % str(check.get("error", "unknown"))}
+	var match_tick_raw = clean.get("match_tick", -1)
+	if not match_tick_raw is int or int(match_tick_raw) < 0:
+		return {"ok": false, "error": "diplomacy requires match tick"}
+	# Alive status: combat_entities is authoritative when present (formal
+	# matches use the construction/development entity mode); otherwise use the
+	# representative faction rows.
+	var alive: Array = []
+	for i in range(expected_count):
+		alive.append(false)
+	var entities = clean.get("combat_entities", null)
+	if entities is Array and not (entities as Array).is_empty():
+		for row in entities:
+			if not row is Dictionary:
+				continue
+			var fid = row.get("faction_id", -1)
+			if not fid is int or int(fid) < 0 or int(fid) >= expected_count:
+				continue
+			if not bool(row.get("turret_destroyed", false)):
+				alive[int(fid)] = true
+	else:
+		for row in faction_rows:
+			if not row is Dictionary:
+				continue
+			var fid = row.get("faction_id", -1)
+			if not fid is int or int(fid) < 0 or int(fid) >= expected_count:
+				continue
+			if not bool(row.get("turret_destroyed", false)):
+				alive[int(fid)] = true
+	var temp = DiplomacyState.new(expected_count)
+	if not temp.import_state(block, expected_count):
+		return {"ok": false, "error": "diplomacy import failed"}
+	var match_check: Dictionary = temp.validate_against_match(int(match_tick_raw), alive)
+	if not bool(match_check.get("ok", false)):
+		return {"ok": false, "error": "diplomacy match mismatch: %s" % str(match_check.get("error", "unknown"))}
+	return {"ok": true}
+
+
 static func validate_gravity_lens_block(clean: Dictionary) -> Dictionary:
 	if not clean.has("gravity_lens"):
 		return {"ok": true}
@@ -1464,6 +1520,10 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	var fire_system_check: Dictionary = validate_fire_system_block(clean)
 	if not bool(fire_system_check.get("ok", false)):
 		clean["_invalid_reason"] = "fire_system block invalid: %s" % str(fire_system_check.get("error", "unknown"))
+		return clean
+	var diplomacy_check: Dictionary = validate_diplomacy_block(clean)
+	if not bool(diplomacy_check.get("ok", false)):
+		clean["_invalid_reason"] = "diplomacy block invalid: %s" % str(diplomacy_check.get("error", "unknown"))
 		return clean
 	var war_review_check: Dictionary = validate_war_review_block(clean)
 	if not bool(war_review_check.get("ok", false)):

@@ -196,6 +196,9 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 	var fire_system_block = extra_state.get("fire_system", {})
 	if fire_system_block is Dictionary and not (fire_system_block as Dictionary).is_empty():
 		core_payload["fire_system"] = (fire_system_block as Dictionary).duplicate(true)
+	var diplomacy_block = extra_state.get("diplomacy", {})
+	if diplomacy_block is Dictionary and not (diplomacy_block as Dictionary).is_empty():
+		core_payload["diplomacy"] = (diplomacy_block as Dictionary).duplicate(true)
 	var war_review = extra_state.get("war_review", {})
 	if war_review is Dictionary and not (war_review as Dictionary).is_empty():
 		core_payload["war_review"] = (war_review as Dictionary).duplicate(true)

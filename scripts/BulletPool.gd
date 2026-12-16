@@ -28,6 +28,8 @@ var gravity_field = null
 # F2: shared faction fire inventory (owned by Main). Read by Turret and the
 # flood emitter; the pool itself never mutates it.
 var fire_system = null
+# D1: read-only diplomacy relation reference passed to every spawned bullet.
+var diplomacy = null
 var gravity_diagnostics: bool = false
 var bullet_trail_segments: Dictionary = {}
 var trail_segments_total: int = 0
@@ -153,6 +155,7 @@ func spawn_bullet(faction_id: int, pos: Vector2, dir: Vector2, battlefield, targ
 	if match_random != null:
 		random_source = match_random.get_stream(MatchRandom.Stream.PROJECTILE, faction_id)
 	bullet.setup(faction_id, pos, dir, battlefield, target_turrets, random_source)
+	bullet.diplomacy = diplomacy
 	var weight: int = clampi(fire_weight, 1, GameConfig.FIRE_AGGREGATION_WEIGHT_MAX)
 	bullet.fire_weight = weight
 	bullet.remaining_fire = weight
@@ -183,6 +186,7 @@ func spawn_bullet_from_state(state: Dictionary, battlefield, target_turrets: Dic
 
 	var bullet = _obtain_bullet_with_visual_profile()
 	bullet.restore_from_state(state, battlefield, target_turrets)
+	bullet.diplomacy = diplomacy
 	bullet.activate()
 	return _finalize_spawned_bullet(bullet, false)
 

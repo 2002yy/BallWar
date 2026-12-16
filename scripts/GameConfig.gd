@@ -80,6 +80,21 @@ const TURRET_UPGRADE_INTERVAL_FACTORS: Array[float] = [1.0, 0.6666667, 0.5]
 const FIRE_AGGREGATION_WEIGHTS: Array[int] = [1, 2, 4]
 const FIRE_AGGREGATION_WEIGHT_DEFAULT: int = 1
 const FIRE_AGGREGATION_WEIGHT_MAX: int = 4
+# D1 diplomacy. All values are first-version experimental candidates, not frozen.
+const DIPLOMACY_PROTECTION_TICKS: int = 900       # 15 s: receiver may not betray first
+const DIPLOMACY_PROPOSAL_EXPIRY_TICKS: int = 600  # 10 s: pending human proposal expiry
+const DIPLOMACY_BETRAYAL_BLOCK_TICKS: int = 1200  # 20 s: betrayer cannot re-propose to victim
+const DIPLOMACY_FORCED_DISSOLVE_BLOCK_TICKS: int = 600  # 10 s after endgame forced dissolution
+const DIPLOMACY_LAND_BASE_RATIO: float = 0.02     # base share of proposer territory offered
+const DIPLOMACY_LAND_RATIO_SCALE_MIN: float = 0.5
+const DIPLOMACY_LAND_RATIO_SCALE_MAX: float = 2.5
+const DIPLOMACY_AI_ACCEPT_THRESHOLD: float = 0.35
+const DIPLOMACY_AI_MIN_PROPOSAL_TICK: int = 1800  # 30 s before AI may actively propose
+const DIPLOMACY_AI_BETRAY_MIN_TICKS: int = 1800   # 30 s alliance before AI considers betrayal
+const DIPLOMACY_AI_PROPOSAL_FAIL_COOLDOWN_TICKS: int = 600  # 10 s AI pause after a failed/expired proposal
+const DIPLOMACY_AI_BALANCE_THRESHOLD_RATIO: float = 1.3     # third-party leader >= 1.3x own land prompts balancing
+const DIPLOMACY_AI_THIRD_PARTY_WEIGHT: float = 0.35         # score weight of a dominant third party (candidate)
+const FACTION_ID_MAX: int = 7                     # M1 prep: up to 8 factions, no 4 hardcode in D1 data
 # A physical shell may carry any integer weight from 1 to 4. The gear only
 # picks full-shell weights 1/2/4; tail shells may be 1/2/3/4 (gear and shell
 # weight are deliberately different concepts).
