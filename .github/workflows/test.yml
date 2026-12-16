@@ -112,6 +112,7 @@ jobs:
               FactionAITestRunner.gd
               FormalMatchTestRunner.gd
               Hexagon6TestRunner.gd
+              Octagon8TestRunner.gd
               GlobalPhaseEventTestRunner.gd
               IntegrationTestRunner.gd
               LayoutSanityTestRunner.gd

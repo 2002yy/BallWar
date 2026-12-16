@@ -8,8 +8,8 @@ class_name MapRules
 const CLASSIC_PLAINS: String = "classic_plains"
 const BORDER_FACILITY: String = "border_facility"
 const BORDER_FORTRESS: String = "border_fortress"
-# M1 planned maps. They are registered identities/definitions but stay
-# formal-unavailable until their own slice (M1-1/M1-2/M1-4) flips the gate.
+# M1 maps. hexagon_6 (M1-1) and octagon_8 (M1-2) are formal-enabled; four_nations
+# stays formal-unavailable until M1-4 flips its definition gate.
 const HEXAGON_6: String = "hexagon_6"
 const OCTAGON_8: String = "octagon_8"
 const FOUR_NATIONS: String = "four_nations"
@@ -71,7 +71,9 @@ const DEFINITIONS: Dictionary = {
 		"faction_count": 8,
 		"shape": "octagon_8",
 		"layout": "polygon_equal_angle_sector",
-		"formal_available": false,
+		"default_grid_size": 60,
+		"allowed_grid_sizes": [40, 60],
+		"formal_available": true,
 	},
 	FOUR_NATIONS: {
 		"display": "四国纷争",

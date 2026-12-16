@@ -88,7 +88,7 @@ func _run() -> void:
 	var setup = _main._formal_setup_panel
 	_check(setup != null, "formal setup panel opens")
 	if setup != null:
-		_check(setup._map_option.item_count == 4, "setup lists four formal maps")
+		_check(setup._map_option.item_count == 5, "setup lists five formal maps")
 		var hex_index: int = setup._map_ids.find(MapRules.HEXAGON_6)
 		_check(hex_index >= 0, "setup lists hexagon_6")
 		if hex_index >= 0:

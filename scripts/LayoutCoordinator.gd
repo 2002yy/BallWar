@@ -74,7 +74,9 @@ static func calculate_layout(grid_size: int, viewport_size: Vector2, is_mobile: 
 	var chamber_gap: float = profile.get("chamber_gap", 10.0)
 	if not classic_layout and count > 4:
 		# 6/8-player layouts: three/four chambers per side must fit 720 px high.
-		chamber_scale = minf(chamber_scale, 0.54 if count > 6 else 0.58)
+		# 8-player uses a smaller scale (four rows start below the top HUD panel
+		# in board coordinates so chambers never overlap it or leave the screen).
+		chamber_scale = minf(chamber_scale, 0.47 if count > 6 else 0.58)
 		chamber_gap = minf(chamber_gap, 4.0)
 	var chamber_size := chamber_base_size * chamber_scale
 	var turret_positions: Dictionary
@@ -126,6 +128,11 @@ static func calculate_layout(grid_size: int, viewport_size: Vector2, is_mobile: 
 		"turret_positions": turret_positions,
 		"chamber_positions": chamber_positions,
 		"chamber_size": chamber_size,
+		# Authoritative rendered chamber scale/gap for GameSceneBuilder; without
+		# these the builder reused the larger classic profile scale and chamber
+		# panels overlapped/off-screen on 6/8-player layouts.
+		"chamber_scale": chamber_scale,
+		"chamber_gap": chamber_gap,
 		"add_ball_positions": add_ball_button_positions,
 		"add_ball_button_positions": add_ball_button_positions,
 		"add_ball_button_size": button_size,
@@ -170,19 +177,19 @@ static func _calculate_dynamic_chamber_positions(bf_rect: Rect2, chamber_size: V
 	var right_x: float = clampf(bf_rect.position.x + bf_rect.size.x + chamber_gap, SIDE_MARGIN, viewport_size.x - chamber_size.x - SIDE_MARGIN)
 	var left_count: int = int(ceil(float(faction_count) * 0.5))
 	var right_count: int = faction_count - left_count
-	var top: float = 58.0
-	var bottom: float = viewport_size.y - 10.0
-	var available: float = maxf(chamber_size.y, bottom - top)
+	# M1-2 layout contract: polygon-map chamber columns start below the top HUD
+	# panel and keep total board content height <= 562 px so the board transform
+	# (which centers content in the 100..658 board reserve band at 720p) never
+	# pushes chambers under the top bar or past the bottom edge. 8-player rows
+	# use a tight 4 px gap; 6-player rows keep a visible 22 px gap.
+	var top: float = 108.0
+	var spacing: float = 4.0 if faction_count > 6 else 22.0
+	var bottom_limit: float = viewport_size.y - 8.0
 	for faction in range(faction_count):
 		var is_left: bool = faction % 2 == 0
 		var row: int = faction / 2
-		var rows: int = left_count if is_left else right_count
-		var spacing: float = 8.0
-		if rows > 1:
-			spacing = clampf((available - chamber_size.y * float(rows)) / float(rows - 1), 4.0, 24.0)
-		var column_height: float = chamber_size.y * float(rows) + spacing * float(rows - 1)
-		var column_top: float = top + maxf(0.0, (bottom - top - column_height) * 0.5)
-		var y: float = clampf(column_top + float(row) * (chamber_size.y + spacing), 54.0, maxf(54.0, viewport_size.y - chamber_size.y - 8.0))
+		var max_y: float = maxf(top, bottom_limit - chamber_size.y)
+		var y: float = clampf(top + float(row) * (chamber_size.y + spacing), top, max_y)
 		result[faction] = Vector2(left_x if is_left else right_x, y)
 	return result
 
@@ -250,6 +257,9 @@ static func _calculate_hud_positions(
 ) -> Dictionary:
 	var top_panel_w: float = float(profile.get("top_panel_w", 710.0))
 	var top_panel_h: float = float(profile.get("top_panel_h", 90.0))
+	if chamber_positions.size() > 6:
+		# Eight compact faction cards need a little more horizontal room.
+		top_panel_w = maxf(top_panel_w, 780.0)
 	if is_mobile:
 		top_panel_w = minf(top_panel_w, 660.0)
 		top_panel_h = 98.0

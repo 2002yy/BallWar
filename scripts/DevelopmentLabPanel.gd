@@ -52,6 +52,7 @@ func _build() -> void:
 	var panel := PanelContainer.new()
 	panel.position = Vector2(16, 84)
 	var panel_fc: int = int(_main.runtime.faction_count)
+	var dense: bool = panel_fc > 6
 	panel.custom_minimum_size = Vector2(820 if panel_fc > 4 else 780, 0)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.04, 0.07, 0.09, 0.92)
@@ -121,7 +122,7 @@ func _build() -> void:
 		for faction in range(int(_main.runtime.faction_count)):
 			var observe_button := Button.new()
 			observe_button.text = GameConfig.faction_nickname(faction)
-			observe_button.custom_minimum_size = Vector2(46 if int(_main.runtime.faction_count) > 4 else 54, 0)
+			observe_button.custom_minimum_size = Vector2(42 if dense else (46 if int(_main.runtime.faction_count) > 4 else 54), 0)
 			observe_button.pressed.connect(_on_observe.bind(faction))
 			observe_row.add_child(observe_button)
 			_observer_buttons.append(observe_button)
@@ -146,7 +147,9 @@ func _build() -> void:
 		for faction in range(int(_main.runtime.faction_count)):
 			var policy_button := Button.new()
 			policy_button.text = "%s:持续" % GameConfig.faction_nickname(faction)
-			policy_button.custom_minimum_size = Vector2(66 if int(_main.runtime.faction_count) > 4 else 80, 0)
+			policy_button.custom_minimum_size = Vector2(60 if dense else (66 if int(_main.runtime.faction_count) > 4 else 80), 0)
+			if dense:
+				policy_button.add_theme_font_size_override("font_size", 10)
 			policy_button.pressed.connect(_on_policy.bind(faction))
 			policy_row.add_child(policy_button)
 			_policy_buttons.append(policy_button)
@@ -164,13 +167,17 @@ func _build() -> void:
 		for faction in range(int(_main.runtime.faction_count)):
 			var primary_btn := Button.new()
 			primary_btn.text = "主Lv1"
-			primary_btn.custom_minimum_size = Vector2(54 if int(_main.runtime.faction_count) > 4 else 72, 0)
+			primary_btn.custom_minimum_size = Vector2(42 if dense else (54 if int(_main.runtime.faction_count) > 4 else 72), 0)
+			if dense:
+				primary_btn.add_theme_font_size_override("font_size", 10)
 			primary_btn.pressed.connect(_on_upgrade.bind(faction, false))
 			upgrade_row.add_child(primary_btn)
 			_upgrade_primary_buttons.append(primary_btn)
 			var aux_btn := Button.new()
 			aux_btn.text = "副—"
-			aux_btn.custom_minimum_size = Vector2(54 if int(_main.runtime.faction_count) > 4 else 72, 0)
+			aux_btn.custom_minimum_size = Vector2(42 if dense else (54 if int(_main.runtime.faction_count) > 4 else 72), 0)
+			if dense:
+				aux_btn.add_theme_font_size_override("font_size", 10)
 			aux_btn.pressed.connect(_on_upgrade.bind(faction, true))
 			upgrade_row.add_child(aux_btn)
 			_upgrade_aux_buttons.append(aux_btn)
@@ -229,7 +236,7 @@ func _build() -> void:
 		row.add_child(name_label)
 
 		var info := Label.new()
-		info.custom_minimum_size = Vector2(190 if int(_main.runtime.faction_count) > 4 else 250, 0)
+		info.custom_minimum_size = Vector2(210 if dense else (190 if int(_main.runtime.faction_count) > 4 else 250), 0)
 		info.add_theme_font_size_override("font_size", 12)
 		info.add_theme_color_override("font_color", Color(0.84, 0.92, 0.96))
 		row.add_child(info)
@@ -284,7 +291,9 @@ func _build() -> void:
 		if _formal_mode:
 			var controller := Button.new()
 			controller.text = "AI"
-			controller.custom_minimum_size = Vector2(46 if int(_main.runtime.faction_count) > 4 else 58, 0)
+			controller.custom_minimum_size = Vector2(42 if dense else (46 if int(_main.runtime.faction_count) > 4 else 58), 0)
+			if dense:
+				controller.add_theme_font_size_override("font_size", 10)
 			controller.pressed.connect(_on_toggle_controller.bind(faction_id))
 			row.add_child(controller)
 			_controller_buttons.append(controller)

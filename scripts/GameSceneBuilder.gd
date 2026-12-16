@@ -136,20 +136,15 @@ static func create_control_chambers(owner, game_layer: Node, battlefield, turret
             var map_world_left: float = battlefield.global_position.x if battlefield.is_inside_tree() else battlefield.position.x
             var dyn_left_x: float = clampf(map_world_left - scaled_size.x - gap_x, 8.0, view_size.x - scaled_size.x - 8.0)
             var dyn_right_x: float = clampf(map_world_left + map_size + gap_x, 8.0, view_size.x - scaled_size.x - 8.0)
-            var dyn_top: float = 56.0
-            var dyn_bottom: float = view_size.y - 8.0
-            var left_n: int = int(ceil(float(layout_count) * 0.5))
-            var right_n: int = layout_count - left_n
+            # Mirrors LayoutCoordinator._calculate_dynamic_chamber_positions:
+            # start below the top bar and keep board content <= 562 px tall.
+            var dyn_top: float = 108.0
+            var row_spacing: float = 4.0 if layout_count > 6 else 22.0
             for faction in range(layout_count):
                 var is_left: bool = faction % 2 == 0
                 var row: int = faction / 2
-                var rows: int = left_n if is_left else right_n
-                var spacing: float = 8.0
-                if rows > 1:
-                    spacing = clampf((dyn_bottom - dyn_top - scaled_size.y * float(rows)) / float(rows - 1), 4.0, 24.0)
-                var col_h: float = scaled_size.y * float(rows) + spacing * float(rows - 1)
-                var col_top: float = dyn_top + maxf(0.0, (dyn_bottom - dyn_top - col_h) * 0.5)
-                var y: float = clampf(col_top + float(row) * (scaled_size.y + spacing), 54.0, maxf(54.0, view_size.y - scaled_size.y - 8.0))
+                var max_y: float = maxf(dyn_top, view_size.y - 8.0 - scaled_size.y)
+                var y: float = clampf(dyn_top + float(row) * (scaled_size.y + row_spacing), dyn_top, max_y)
                 chamber_positions[faction] = Vector2(dyn_left_x if is_left else dyn_right_x, y)
 
     for faction_id in chamber_positions.keys():

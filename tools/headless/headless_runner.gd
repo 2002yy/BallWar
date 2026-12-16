@@ -250,7 +250,9 @@ func _run() -> void:
 		"peak_active_bullets": int(pool.peak_active_count) if pool != null else 0,
 		"avg_active_bullets": active_sum / float(maxi(1, active_samples)),
 		"tick_usec_avg": _average(tick_times_usec),
+		"tick_usec_p95": _percentile(tick_times_usec, 95.0),
 		"tick_usec_max": _maximum(tick_times_usec),
+		"tick_samples": tick_times_usec.size(),
 		"actions": action_log,
 		"invariants": {
 			"enabled": check_invariants,
@@ -287,6 +289,16 @@ func _maximum(values: Array) -> int:
 	for v in values:
 		best = maxi(best, int(v))
 	return best
+
+
+# Nearest-rank percentile over tick samples (deterministic, no RNG).
+func _percentile(values: Array, percentile: float) -> int:
+	if values.is_empty():
+		return 0
+	var sorted: Array = values.duplicate()
+	sorted.sort()
+	var rank: int = int(ceil(clampf(percentile, 0.0, 100.0) / 100.0 * float(sorted.size()))) - 1
+	return int(sorted[clampi(rank, 0, sorted.size() - 1)])
 
 
 func _run_action(action: Dictionary) -> Dictionary:
