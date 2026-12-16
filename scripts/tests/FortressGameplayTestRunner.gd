@@ -37,6 +37,7 @@ func _run() -> void:
 	_test_territory_behind_wall(t)       # C05
 	_test_high_speed_sweep(t)            # C06
 	_test_same_tick_order_and_pass(t)    # C04, C06
+	_test_mixed_wall_order_and_boundary(t)
 	_test_destruction_owner_contract(t)  # C03, C05
 	_test_classic_default(t)             # C08
 	_test_two_world_determinism(t)       # C09
@@ -330,6 +331,133 @@ func _test_destruction_owner_contract(t: TestAssert) -> void:
 	t.eq(bf.owner_counts, counts_before, "C05 destruction does not rewrite counts")
 	t.eq(int(bf.owners[wall_cell.x][wall_cell.y]), owner_of_wall_cell, "C05 wall cell keeps its prior owner")
 	t.eq(_counts_total(bf), GRID * GRID, "DENOM winning base stays the full grid")
+	_free_world(world)
+
+
+func _make_custom_world(grid: int, specs: Array) -> Dictionary:
+	_holder = Node2D.new()
+	root.add_child(_holder)
+	var bf = Battlefield.new()
+	bf.configure(grid)
+	_holder.add_child(bf)
+	var pool = BulletPool.new()
+	_holder.add_child(pool)
+	var terrain := FortressTerrain.new(grid, bf.cell_size, false, [], specs)
+	bf.attach_fortress(terrain)
+	return {"bf": bf, "pool": pool, "terrain": terrain}
+
+
+func _test_mixed_wall_order_and_boundary(t: TestAssert) -> void:
+	# Grid 20; cell size comes from Battlefield (do not assume 10 px).
+	# Same tick: permanent wall then breakable wall after reflection.
+	var specs_a: Array = [
+		{"origin": Vector2i(8, 4), "size": Vector2i(1, 4), "breakable": false},
+		{"origin": Vector2i(4, 4), "size": Vector2i(1, 4), "breakable": true},
+	]
+	var world: Dictionary = _make_custom_world(20, specs_a)
+	var bf = world["bf"]
+	var pool = world["pool"]
+	var terrain = world["terrain"]
+	var cs: float = float(bf.cell_size)
+	var y_a: float = terrain.wall_rect(1).position.y + terrain.wall_rect(1).size.y * 0.5
+	var b1 = _spawn(pool, bf, Vector2(terrain.wall_rect(1).position.x - cs, y_a), Vector2.RIGHT, 0, 6.0 * cs * 60.0)
+	b1.fire_weight = 2
+	b1.remaining_fire = 2
+	pool.step_controlled(STEP)
+	t.that(not bool(b1.is_active), "T0 permanent bounce then breakable wall consumes the shell in the same tick")
+	t.eq(int(b1.remaining_fire), 0, "T0 breakable hit after permanent bounce spends all remaining fire")
+	t.eq(int(terrain.wall_hp(2)), FortressTerrain.WALL_HEALTH - 2, "T0 breakable wall after permanent bounce takes weighted damage")
+	t.that(int(terrain.wall_hp(1)) == FortressTerrain.WALL_HEALTH and terrain.is_wall_active(1), "T0 permanent wall survives reflection")
+	t.gt(int(terrain.total_reflections), 0, "T0 permanent reflection recorded before same-tick breakable hit")
+	_free_world(world)
+
+	# Breakable wall before permanent wall: absorbed first, permanent untouched.
+	world = _make_custom_world(20, specs_a)
+	bf = world["bf"]
+	pool = world["pool"]
+	terrain = world["terrain"]
+	cs = float(bf.cell_size)
+	y_a = terrain.wall_rect(2).position.y + terrain.wall_rect(2).size.y * 0.5
+	var b2 = _spawn(pool, bf, Vector2(terrain.wall_rect(2).position.x - cs, y_a), Vector2.RIGHT, 0, 6.0 * cs * 60.0)
+	b2.remaining_fire = 1
+	pool.step_controlled(STEP)
+	t.that(not bool(b2.is_active), "T0 breakable wall before permanent absorbs the shell")
+	t.eq(int(terrain.wall_hp(2)), FortressTerrain.WALL_HEALTH - 1, "T0 first breakable wall takes damage")
+	t.eq(int(terrain.wall_hp(1)), FortressTerrain.WALL_HEALTH, "T0 later permanent wall untouched by absorbed shell")
+	_free_world(world)
+
+	# Permanent wall first, then the reflected remainder crosses the outer boundary.
+	var specs_b: Array = [{"origin": Vector2i(15, 8), "size": Vector2i(2, 4), "breakable": false}]
+	world = _make_custom_world(20, specs_b)
+	bf = world["bf"]
+	pool = world["pool"]
+	terrain = world["terrain"]
+	cs = float(bf.cell_size)
+	var map_size: float = float(bf.grid_size) * cs
+	var y_b: float = terrain.wall_rect(1).position.y + terrain.wall_rect(1).size.y * 0.5
+	# Final boundary-projected cell (0, y_b) is green territory; use faction 2
+	# so this assertion isolates reflection fire conservation from cell capture.
+	var b3 = _spawn(pool, bf, Vector2(terrain.wall_rect(1).position.x - cs, y_b), Vector2.RIGHT, 2, 20.0 * cs * 60.0)
+	b3.remaining_fire = 3
+	pool.step_controlled(STEP)
+	var local3: Vector2 = bf.to_local(b3.global_position)
+	t.that(bool(b3.is_active), "T0 wall-then-boundary keeps the permanent-reflected shell alive")
+	t.that(local3.x >= -0.01 and local3.x <= map_size + 0.01 and local3.y >= -0.01 and local3.y <= map_size + 0.01,
+		"T0 wall-then-boundary endpoint stays inside the board (%.2f, %.2f)" % [local3.x, local3.y])
+	t.that(float(b3.direction.x) > 0.0, "T0 wall-then-boundary applies the boundary reflection direction")
+	t.eq(int(b3.remaining_fire), 3, "T0 wall and boundary reflections preserve remaining fire")
+	t.eq(int(terrain.wall_hp(1)), FortressTerrain.WALL_HEALTH, "T0 wall-then-boundary permanent wall unchanged")
+	_free_world(world)
+
+	# Wall before the boundary when the raw endpoint is already outside the board.
+	var specs_c: Array = [{"origin": Vector2i(18, 8), "size": Vector2i(1, 4), "breakable": false}]
+	world = _make_custom_world(20, specs_c)
+	bf = world["bf"]
+	pool = world["pool"]
+	terrain = world["terrain"]
+	cs = float(bf.cell_size)
+	var y_c: float = terrain.wall_rect(1).position.y + terrain.wall_rect(1).size.y * 0.5
+	var wall_left_c: float = terrain.wall_rect(1).position.x
+	var start4 := Vector2(wall_left_c - cs, y_c)
+	var start4_cell: Vector2i = bf.world_to_cell(bf.to_global(start4))
+	var start4_owner: int = int(bf.owners[start4_cell.x][start4_cell.y])
+	var b4 = _spawn(pool, bf, start4, Vector2.RIGHT, start4_owner, 6.0 * cs * 60.0)
+	pool.step_controlled(STEP)
+	var local4: Vector2 = bf.to_local(b4.global_position)
+	t.that(bool(b4.is_active) and float(b4.direction.x) < 0.0, "T0 wall precedes boundary contact and reflects")
+	t.that(local4.x < wall_left_c - cs, "T0 wall-before-boundary reflects instead of sticking to the outer frame (x=%.2f)" % local4.x)
+	t.gt(int(terrain.total_reflections), 0, "T0 wall-before-boundary records wall reflection")
+	_free_world(world)
+
+	# Breakable wall before the boundary when the raw endpoint is already outside.
+	var specs_d: Array = [{"origin": Vector2i(18, 8), "size": Vector2i(1, 4), "breakable": true}]
+	world = _make_custom_world(20, specs_d)
+	bf = world["bf"]
+	pool = world["pool"]
+	terrain = world["terrain"]
+	cs = float(bf.cell_size)
+	var y_d: float = terrain.wall_rect(1).position.y + terrain.wall_rect(1).size.y * 0.5
+	var b5 = _spawn(pool, bf, Vector2(terrain.wall_rect(1).position.x - cs, y_d), Vector2.RIGHT, 0, 6.0 * cs * 60.0)
+	b5.remaining_fire = 1
+	pool.step_controlled(STEP)
+	t.that(not bool(b5.is_active), "T0 breakable wall before boundary absorbs shell instead of boundary bounce")
+	t.eq(int(terrain.wall_hp(1)), FortressTerrain.WALL_HEALTH - 1, "T0 breakable wall before boundary takes damage")
+	t.eq(int(b5.remaining_fire), 0, "T0 breakable-before-boundary spends remaining fire")
+	_free_world(world)
+
+	# Destroyed wall footprint: collision and turret clearance ignore inactive walls.
+	var specs_e: Array = [{"origin": Vector2i(10, 10), "size": Vector2i(2, 2), "breakable": true}]
+	world = _make_custom_world(20, specs_e)
+	bf = world["bf"]
+	pool = world["pool"]
+	terrain = world["terrain"]
+	cs = float(bf.cell_size)
+	var center: Vector2 = terrain.wall_rect(1).get_center()
+	t.that(not terrain.has_turret_clearance(center, 10.0), "T0 active wall rejects turret clearance")
+	terrain.damage_wall(1, FortressTerrain.WALL_HEALTH)
+	t.that(terrain.has_turret_clearance(center, 10.0), "T0 destroyed wall no longer blocks turret clearance")
+	t.eq(int(terrain.first_contact(Vector2(center.x - 2.0 * cs, center.y), Vector2(4.0 * cs, 0.0)).get("wall_id", 0)), 0,
+		"T0 destroyed wall removed from collision sweep")
 	_free_world(world)
 
 

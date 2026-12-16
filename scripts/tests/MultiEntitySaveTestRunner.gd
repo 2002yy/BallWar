@@ -22,6 +22,7 @@ func _run() -> void:
 	var t: TestAssert = TestAssert.new()
 	print("[MultiEntitySaveTest] entity IDs, wall HP, routing and classic payloads")
 	await _test_roundtrip(t)
+	await _test_destroyed_wall_entity_restore(t)
 	await _test_lifecycle_roundtrip(t)
 	await _test_facility_roundtrip(t)
 	await _test_facility_neutral_restore(t)
@@ -714,6 +715,81 @@ func _test_restore_abort(t: TestAssert) -> void:
 	Fixtures.cleanup_node(main)
 	await _flush()
 	SaveFlowController._remove_if_exists(save_path)
+
+
+# M1-3 T0: a turret built on a destroyed wall footprint must validate, save and
+# restore; active walls still reject entity overlap.
+func _test_destroyed_wall_entity_restore(t: TestAssert) -> void:
+	var base: Dictionary = _saved_payload.duplicate(true)
+	t.that(not base.is_empty(), "T0 destroyed-wall fixture has saved payload")
+	if base.is_empty():
+		return
+	var fortress: Dictionary = base.get("fortress", {})
+	var specs: Array = fortress.get("specs", [])
+	var health: Array = fortress.get("wall_health", [])
+	var grid: int = int(base.get("grid_size", 40))
+	var cs: float = float(Battlefield.cell_size_for_grid(grid))
+	var destroyed_index: int = -1
+	var active_index: int = -1
+	for i in range(health.size()):
+		if int(health[i]) == 0 and destroyed_index < 0:
+			destroyed_index = i
+		if int(health[i]) > 0 and active_index < 0:
+			active_index = i
+	t.that(destroyed_index >= 0 and active_index >= 0, "T0 fixture has both destroyed and active walls")
+	if destroyed_index < 0 or active_index < 0:
+		return
+	var destroyed_spec: Dictionary = specs[destroyed_index]
+	var d_origin: Array = destroyed_spec.get("origin", [0, 0])
+	var d_size: Array = destroyed_spec.get("size", [0, 0])
+	var destroyed_center := Vector2(
+		(float(d_origin[0]) + float(d_size[0]) * 0.5) * cs,
+		(float(d_origin[1]) + float(d_size[1]) * 0.5) * cs
+	)
+	var active_spec: Dictionary = specs[active_index]
+	var a_origin: Array = active_spec.get("origin", [0, 0])
+	var a_size: Array = active_spec.get("size", [0, 0])
+	var active_center := Vector2(
+		(float(a_origin[0]) + float(a_size[0]) * 0.5) * cs,
+		(float(a_origin[1]) + float(a_size[1]) * 0.5) * cs
+	)
+	var moved: Dictionary = base.duplicate(true)
+	moved["combat_entities"][0]["position"] = [destroyed_center.x, destroyed_center.y]
+	var clean: Dictionary = SaveGameCodec.validate_save_data(moved)
+	t.that(not clean.has("_invalid_reason"),
+		"T0 codec accepts entity on destroyed wall footprint: %s" % str(clean.get("_invalid_reason", "")))
+	var active_payload: Dictionary = moved.duplicate(true)
+	active_payload["combat_entities"][0]["position"] = [active_center.x, active_center.y]
+	var active_clean: Dictionary = SaveGameCodec.validate_save_data(active_payload)
+	t.that(str(active_clean.get("_invalid_reason", "")).contains("entity overlaps wall"),
+		"T0 codec still rejects entity overlapping an active wall")
+	# Actual restore path: write the destroyed-wall payload into slot 5 and load.
+	var main: Node2D = _make_main()
+	main.selected_save_slot = 5
+	get_root().add_child(main)
+	await _flush()
+	var save_path: String = main._get_save_path(5)
+	SaveFlowController._write_json_atomically(save_path, moved)
+	main._continue_saved_game()
+	var guard: int = 0
+	while guard < 600:
+		guard += 1
+		if main.runtime != null and main.runtime.battlefield != null and not main.is_simulation_frozen() and main.bullet_restore_queue.pending_count() == 0:
+			break
+		await process_frame
+	t.that(main.runtime != null and main.runtime.battlefield != null and main.runtime.battlefield.fortress != null,
+		"T0 restore reattaches mixed wall terrain with an entity on a destroyed footprint")
+	if main.runtime != null and main.runtime.battlefield != null and main.runtime.battlefield.fortress != null:
+		t.eq(main.runtime.battlefield.fortress.export_wall_health()[destroyed_index], 0,
+			"T0 restored destroyed wall remains at zero HP")
+		t.that(main.runtime.combat_turrets.has(1), "T0 restored entity 1 on destroyed wall exists")
+		if main.runtime.combat_turrets.has(1):
+			var restored_local: Vector2 = main.runtime.battlefield.to_local(main.runtime.combat_turrets[1].global_position)
+			t.that(restored_local.distance_to(destroyed_center) <= 0.5,
+				"T0 restored entity 1 keeps its position on the destroyed wall footprint (%.2f, %.2f vs %.2f, %.2f)" % [restored_local.x, restored_local.y, destroyed_center.x, destroyed_center.y])
+	SaveFlowController._remove_if_exists(save_path)
+	Fixtures.cleanup_node(main)
+	await _flush()
 
 
 func _read_saved(main) -> Dictionary:

@@ -97,7 +97,7 @@ func _build() -> void:
 		if formal_mode == FormalMatchConfigScript.PLAY_LAB:
 			hint.text = "战争实验室 · 可逐阵营切换控制者 · 观察对象只影响查看"
 		elif formal_mode == FormalMatchConfigScript.PLAY_SPECTATE:
-			hint.text = "战争观战 · 四阵营 AI 自主战争 · 只读"
+			hint.text = "战争观战 · %d 阵营 AI 自主战争 · 只读" % int(_main.runtime.faction_count)
 		else:
 			hint.text = "策略指挥 · 仅可操作己方 · AI 阵营只读"
 	else:

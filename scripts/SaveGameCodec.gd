@@ -16,7 +16,6 @@ const FLOAT_MARKER_KEY: String = "__f64"
 const INT_MARKER_KEY: String = "__i64"
 const INTEGRITY_STATUS_MISSING: String = "missing"
 const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
-const FortressLayoutsScript = preload("res://scripts/FortressLayouts.gd")
 const CentralCollapseEventScript = preload("res://scripts/CentralCollapseEvent.gd")
 const GlobalPhaseEventScript = preload("res://scripts/GlobalPhaseEvent.gd")
 const GravityFieldScript = preload("res://scripts/GravityField.gd")
@@ -799,6 +798,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				return {"ok": false, "error": "classic save has %s" % key}
 
 	var wall_rects: Array = []
+	var active_wall_rects: Array = []
 	if has_fortress:
 		var fortress = clean.get("fortress")
 		if not fortress is Dictionary:
@@ -808,6 +808,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 		if not specs is Array or specs.is_empty() or not health is Array or health.size() != specs.size():
 			return {"ok": false, "error": "fortress specs/health size"}
 		var occupied: Dictionary = {}
+		var normalized_specs: Array = []
 		for spec in specs:
 			if not spec is Dictionary:
 				return {"ok": false, "error": "fortress spec"}
@@ -831,10 +832,18 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 					if occupied.has(cell):
 						return {"ok": false, "error": "fortress spec overlap"}
 					occupied[cell] = true
+			normalized_specs.append({
+				"origin": Vector2i(int(origin[0]), int(origin[1])),
+				"size": Vector2i(int(size[0]), int(size[1])),
+				"breakable": bool(spec.get("breakable")),
+			})
 			wall_rects.append(Rect2(
 				float(origin[0]) * float(cell_size), float(origin[1]) * float(cell_size),
 				float(size[0]) * float(cell_size), float(size[1]) * float(cell_size)
 			))
+		var fortress_map_shape: String = MapRules.shape_id(_save_map_id(clean))
+		if fortress_map_shape != "" and not FortressTerrain.specs_fit_map(normalized_specs, grid_size, fortress_map_shape):
+			return {"ok": false, "error": "fortress outside map shape"}
 		# A formal fortress map owns its wall layout. The save may carry wall
 		# health, but not a different layout, a breakable wall or a re-shaped
 		# rectangle. Legacy fortress experiments keep the permissive rules.
@@ -842,7 +851,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 		if construction_mode:
 			formal_layout = MapRules.fortress_layout(_save_map_id(clean))
 		if not formal_layout.is_empty():
-			var canonical: Array = FortressLayoutsScript.specs(formal_layout, grid_size)
+			var canonical: Array = MapRules.wall_specs(_save_map_id(clean), grid_size)
 			if canonical.size() != specs.size():
 				return {"ok": false, "error": "formal fortress layout mismatch"}
 			for index in range(canonical.size()):
@@ -852,19 +861,23 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 				var actual_size = actual.get("size", [])
 				var expected_origin: Vector2i = expected["origin"]
 				var expected_size: Vector2i = expected["size"]
+				var expected_breakable: bool = bool(expected.get("breakable", false))
 				if int(actual_origin[0]) != expected_origin.x or int(actual_origin[1]) != expected_origin.y \
 					or int(actual_size[0]) != expected_size.x or int(actual_size[1]) != expected_size.y:
 					return {"ok": false, "error": "formal fortress wall position"}
-				if bool(actual.get("breakable", true)):
-					return {"ok": false, "error": "formal fortress wall must be permanent"}
+				if bool(actual.get("breakable", true)) != expected_breakable:
+					if not expected_breakable and bool(actual.get("breakable", false)):
+						return {"ok": false, "error": "formal fortress wall must be permanent"}
+					return {"ok": false, "error": "formal fortress wall type mismatch"}
 		for index in range(health.size()):
 			var hp = health[index]
 			if not hp is int or hp < 0 or hp > FortressTerrain.WALL_HEALTH:
 				return {"ok": false, "error": "fortress wall hp"}
 			if not bool(specs[index].get("breakable", false)) and int(hp) != FortressTerrain.WALL_HEALTH:
 				return {"ok": false, "error": "permanent wall hp"}
-			if not formal_layout.is_empty() and int(hp) != FortressTerrain.WALL_HEALTH:
-				return {"ok": false, "error": "formal fortress wall hp"}
+		for index in range(wall_rects.size()):
+			if int(health[index]) > 0:
+				active_wall_rects.append(wall_rects[index])
 
 	for entry in entity_positions:
 		var position: Vector2 = entry[0]
@@ -875,7 +888,7 @@ static func validate_multi_entity_state(clean: Dictionary) -> Dictionary:
 			var rel_y: float = (position.y / board_size) * 2.0 - 1.0
 			if not MapDefinition.polygon_contains(map_shape, Vector2(rel_x, rel_y), 0.0001):
 				return {"ok": false, "error": "entity outside map shape"}
-		for wall in wall_rects:
+		for wall in active_wall_rects:
 			var nearest: Vector2 = position.clamp(wall.position, wall.end)
 			if nearest.distance_squared_to(position) <= GameConfig.TURRET_RADIUS * GameConfig.TURRET_RADIUS:
 				return {"ok": false, "error": "entity overlaps wall"}
