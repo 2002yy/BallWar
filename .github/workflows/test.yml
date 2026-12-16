@@ -113,6 +113,7 @@ jobs:
               FormalMatchTestRunner.gd
               Hexagon6TestRunner.gd
               Octagon8TestRunner.gd
+              StrategicCrossroadsTestRunner.gd
               GlobalPhaseEventTestRunner.gd
               IntegrationTestRunner.gd
               LayoutSanityTestRunner.gd

@@ -148,7 +148,7 @@ func _run() -> void:
 	_main.match_seed = seed_value
 	get_root().add_child(_main)
 	await process_frame
-	var started: bool = _main.start_formal_match(_config(scenario))
+	var started: bool = _main.start_formal_match(_config(scenario), bool(scenario.get("experimental", false)))
 	if not started:
 		_scenario_error("formal match failed to start")
 		return
@@ -251,6 +251,7 @@ func _run() -> void:
 		"avg_active_bullets": active_sum / float(maxi(1, active_samples)),
 		"tick_usec_avg": _average(tick_times_usec),
 		"tick_usec_p95": _percentile(tick_times_usec, 95.0),
+		"fortress": _fortress_metrics(),
 		"tick_usec_max": _maximum(tick_times_usec),
 		"tick_samples": tick_times_usec.size(),
 		"actions": action_log,
@@ -273,6 +274,32 @@ func _run() -> void:
 
 var wall_seconds: float = 0.0
 var _last_save_snapshot: Dictionary = {}
+
+
+func _fortress_metrics() -> Dictionary:
+	if _main == null or _main.runtime == null or _main.runtime.battlefield == null:
+		return {"present": false}
+	var terrain = _main.runtime.battlefield.fortress
+	if terrain == null or not bool(terrain.is_valid_layout()):
+		return {"present": false}
+	var breakable_total: int = 0
+	var breakable_destroyed: int = 0
+	var health: Array = terrain.export_wall_health()
+	for wall_id in range(1, int(terrain.wall_count()) + 1):
+		if bool(terrain.is_wall_breakable(wall_id)):
+			breakable_total += 1
+			if int(terrain.wall_hp(wall_id)) <= 0:
+				breakable_destroyed += 1
+	return {
+		"present": true,
+		"wall_count": int(terrain.wall_count()),
+		"wall_health": health,
+		"breakable_total": breakable_total,
+		"breakable_destroyed": breakable_destroyed,
+		"blocked_cells": int(terrain.blocked_cells().size()),
+		"wall_reflections": int(terrain.total_reflections),
+		"wall_absorbed": int(terrain.total_absorbed),
+	}
 
 
 func _average(values: Array) -> float:

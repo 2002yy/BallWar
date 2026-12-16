@@ -4061,11 +4061,12 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 	# unimplemented map (6/8-faction or planned) enter the four-faction runtime.
 	var map_id_clean: String = str(clean.get("map_id", MapRules.DEFAULT_MAP))
 	if not MapRules.is_formal_available(map_id_clean):
-		if experimental_map:
-			push_warning("[Formal] experimental map is not implemented: %s" % map_id_clean)
-		else:
-			push_warning("[Formal] map is not available for formal play: %s" % map_id_clean)
-		return false
+		if not (experimental_map and MapRules.is_experimental_available(map_id_clean)):
+			if experimental_map:
+				push_warning("[Formal] experimental map is not implemented: %s" % map_id_clean)
+			else:
+				push_warning("[Formal] map is not available for formal play: %s" % map_id_clean)
+			return false
 	var grid: int = int(clean.get("grid_size", 40))
 	var win_condition: String = str(clean.get("win_condition", FormalMatchConfigScript.WIN_ELIMINATION))
 	selected_grid_size = grid
@@ -5025,7 +5026,7 @@ func _apply_map_identity(config: Dictionary) -> bool:
 	var definition: Dictionary = MapRules.resolve(map_id, version)
 	if definition.is_empty():
 		return false
-	if not MapRules.is_formal_available(map_id):
+	if not MapRules.is_playable_available(map_id):
 		return false
 	runtime.map_id = map_id
 	runtime.map_version = version
@@ -5036,7 +5037,7 @@ func _apply_map_identity(config: Dictionary) -> bool:
 	if not MapRules.territory_rule_known(territory_raw):
 		return false
 	runtime.territory_rule = territory_raw
-	runtime.map_allows_neutral = MapRules.territory_allows_neutral(territory_raw)
+	runtime.map_allows_neutral = MapRules.neutral_allowed_for_map(map_id, territory_raw)
 	runtime.map_facility_layout = MapRules.facility_layout(map_id)
 	runtime.map_has_facilities = not runtime.map_facility_layout.is_empty()
 	runtime.map_fortress_layout = MapRules.fortress_layout(map_id)
@@ -5062,7 +5063,7 @@ func _restore_formal_state(data) -> bool:
 		return false
 	var clean: Dictionary = check.get("config", {})
 	var map_id_clean: String = str(clean.get("map_id", MapRules.DEFAULT_MAP))
-	if not MapRules.is_formal_available(map_id_clean):
+	if not MapRules.is_playable_available(map_id_clean):
 		return false
 	if state.has("map_id") and str(state.get("map_id", "")) != str(clean.get("map_id", "")):
 		return false
@@ -5852,7 +5853,11 @@ func _apply_saved_state(restore_input) -> bool:
 	var restore_version: String = str(restore_data.get("save_version", ""))
 	var legacy_missing_owners: bool = not restore_version.begins_with("2.2")
 	var territory_parse: Dictionary = MapRules.parse_territory_rule(restore_data)
-	var restore_allows_neutral: bool = bool(territory_parse.get("ok", false)) and MapRules.territory_allows_neutral(str(territory_parse.get("territory_rule", MapRules.TERRITORY_CLASSIC)))
+	var restore_identity: Dictionary = MapRules.parse_save_identity(restore_data)
+	var restore_map_id: String = str(restore_identity.get("map_id", runtime.map_id)) if bool(restore_identity.get("ok", false)) else str(runtime.map_id)
+	var restore_allows_neutral: bool = bool(territory_parse.get("ok", false)) and MapRules.neutral_allowed_for_map(
+		restore_map_id, str(territory_parse.get("territory_rule", MapRules.TERRITORY_CLASSIC))
+	)
 	if not SaveStateApplier.apply_owners(runtime.battlefield, restore_data, Callable(self, "_on_scores_changed"), restore_allows_neutral, legacy_missing_owners):
 		return false
 	# G5-A1: the observation window is AI input, so it is restored with the same

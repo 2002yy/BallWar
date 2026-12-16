@@ -1,0 +1,24 @@
+{
+  "name": "strategic_crossroads_save",
+  "map_id": "strategic_crossroads",
+  "grid": 40,
+  "seed": 20303,
+  "seconds": 12,
+  "play_mode": "spectate",
+  "experimental": false,
+  "invariants": true,
+  "actions": [
+    {
+      "tick": 120,
+      "type": "save"
+    },
+    {
+      "tick": 180,
+      "type": "load"
+    },
+    {
+      "tick": 240,
+      "type": "snapshot"
+    }
+  ]
+}

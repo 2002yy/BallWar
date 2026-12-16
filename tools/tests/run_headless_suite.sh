@@ -177,6 +177,7 @@ DEFAULT_RUNNERS=(
 	FormalMatchTestRunner
 	Hexagon6TestRunner
 	Octagon8TestRunner
+	StrategicCrossroadsTestRunner
 	MapDefinitionTestRunner
 	GlobalPhaseEventTestRunner
 	NeutralTerritoryTestRunner

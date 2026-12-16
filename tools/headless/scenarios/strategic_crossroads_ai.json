@@ -1,0 +1,12 @@
+{
+  "name": "strategic_crossroads_ai",
+  "map_id": "strategic_crossroads",
+  "grid": 40,
+  "seed": 20303,
+  "seconds": 1800,
+  "play_mode": "spectate",
+  "experimental": false,
+  "aggregation": 1,
+  "invariants": false,
+  "actions": []
+}
