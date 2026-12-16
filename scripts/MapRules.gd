@@ -27,6 +27,7 @@ const DEFINITIONS: Dictionary = {
 		"allows_neutral": false,
 		"facility_layout": "",
 		"fortress_layout": "",
+		"formal_available": true,
 	},
 	BORDER_FACILITY: {
 		"display": "边境设施",
@@ -35,6 +36,7 @@ const DEFINITIONS: Dictionary = {
 		"allows_neutral": true,
 		"facility_layout": "LR",
 		"fortress_layout": "",
+		"formal_available": true,
 	},
 	BORDER_FORTRESS: {
 		"display": "边境堡垒",
@@ -43,6 +45,7 @@ const DEFINITIONS: Dictionary = {
 		"allows_neutral": false,
 		"facility_layout": "",
 		"fortress_layout": "B1",
+		"formal_available": true,
 	},
 	HEXAGON_6: {
 		"display": "正六边形·六方争霸",
@@ -144,13 +147,11 @@ static func auxiliary_max_id(map_id: String) -> int:
 
 
 # A map can be recognized by MapRules while its entity/terrain combination is
-# not implemented yet. Formal entry rejects those maps; controlled experiments
-# may opt in explicitly. C3/C4 flip their own flag when complete.
+# not implemented yet. The definition's formal_available flag is the single
+# authority for formal entry, setup UI, experimental entry and save restore.
+# Planned maps stay false until their own slice (M1-1/M1-2/M1-4) flips it.
 static func is_formal_available(map_id: String) -> bool:
-	match map_id:
-		CLASSIC_PLAINS, BORDER_FACILITY, BORDER_FORTRESS:
-			return true
-	return false
+	return bool(definition(map_id).get("formal_available", false))
 
 
 static func territory_rule_known(rule_id: String) -> bool:
@@ -213,6 +214,8 @@ static func parse_save_identity(clean: Dictionary) -> Dictionary:
 			return {"ok": false, "error": "map identity sources disagree"}
 	var map_id: String = ids[0]
 	var map_version: int = versions[0]
+	if not is_formal_available(map_id):
+		return {"ok": false, "error": "map is not available for formal play"}
 	if not clean.has("formal_state") and map_id != CLASSIC_PLAINS:
 		return {"ok": false, "error": "non-formal save cannot use a formal map"}
 	return {"ok": true, "error": "", "map_id": map_id, "map_version": map_version, "legacy": false}
@@ -282,9 +285,9 @@ static func facility_layout(map_id: String) -> String:
 # drafts stay out until their own acceptance closes.
 static func formal_map_ids() -> Array[String]:
 	var out: Array[String] = []
-	for map_id in [CLASSIC_PLAINS, BORDER_FACILITY, BORDER_FORTRESS]:
-		if is_formal_available(map_id):
-			out.append(map_id)
+	for map_id in DEFINITIONS.keys():
+		if is_formal_available(str(map_id)):
+			out.append(str(map_id))
 	return out
 
 

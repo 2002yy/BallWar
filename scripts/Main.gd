@@ -3578,8 +3578,15 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 		push_warning("[Formal] invalid config: %s" % str(check.get("error", "unknown")))
 		return false
 	var clean: Dictionary = check.get("config", {})
-	if not MapRules.is_formal_available(str(clean.get("map_id", MapRules.DEFAULT_MAP))) and not experimental_map:
-		push_warning("[Formal] map is not available for formal play: %s" % str(clean.get("map_id", "")))
+	# M1-0 review: the definition's formal_available flag is the only gate.
+	# `experimental_map` is kept for caller compatibility but can never let an
+	# unimplemented map (6/8-faction or planned) enter the four-faction runtime.
+	var map_id_clean: String = str(clean.get("map_id", MapRules.DEFAULT_MAP))
+	if not MapRules.is_formal_available(map_id_clean):
+		if experimental_map:
+			push_warning("[Formal] experimental map is not implemented: %s" % map_id_clean)
+		else:
+			push_warning("[Formal] map is not available for formal play: %s" % map_id_clean)
 		return false
 	var grid: int = int(clean.get("grid_size", 40))
 	var win_condition: String = str(clean.get("win_condition", FormalMatchConfigScript.WIN_ELIMINATION))
@@ -4539,6 +4546,8 @@ func _apply_map_identity(config: Dictionary) -> bool:
 	var definition: Dictionary = MapRules.resolve(map_id, version)
 	if definition.is_empty():
 		return false
+	if not MapRules.is_formal_available(map_id):
+		return false
 	runtime.map_id = map_id
 	runtime.map_version = version
 	runtime.map_entity_capacity = int(definition.get("entity_capacity", 8))
@@ -4571,6 +4580,9 @@ func _restore_formal_state(data) -> bool:
 	if not bool(check.get("ok", false)):
 		return false
 	var clean: Dictionary = check.get("config", {})
+	var map_id_clean: String = str(clean.get("map_id", MapRules.DEFAULT_MAP))
+	if not MapRules.is_formal_available(map_id_clean):
+		return false
 	if state.has("map_id") and str(state.get("map_id", "")) != str(clean.get("map_id", "")):
 		return false
 	if state.has("map_version") and int(state.get("map_version", -1)) != int(clean.get("map_version", -1)):
@@ -4580,11 +4592,12 @@ func _restore_formal_state(data) -> bool:
 	var play_mode: String = str(state.get("play_mode", clean.get("play_mode", "")))
 	if play_mode != str(clean.get("play_mode", "")):
 		return false
+	var expected_factions: int = MapRules.faction_count(map_id_clean)
 	var human: int = int(state.get("human_faction", -1))
-	if human < -1 or human > 3:
+	if human < -1 or human >= expected_factions:
 		return false
 	var observed: int = int(state.get("observed_faction", 0))
-	if observed < 0 or observed > 3:
+	if observed < 0 or observed >= expected_factions:
 		return false
 	runtime.formal_mode = true
 	runtime.formal_config = clean.duplicate(true)

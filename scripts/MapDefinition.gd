@@ -14,8 +14,21 @@ class_name MapDefinition
 #   ad-hoc core code. Legacy classic_plains keeps its own historical layout.
 #
 # This file is pure data/geometry (no RNG, no engine time, no world mutation).
+#
+# GRID INDEX CONTRACT (M1-0 review): all grid arrays in this file use the SAME
+# order as runtime Battlefield: outer index x (column), inner index y (row):
+#   mask[x][y], owners[x][y], owners[cell.x][cell.y].
+# Invalid/outside-map cells are tracked ONLY by the boolean effective mask.
+# They carry CELL_EXCLUDED (-1), never the runtime neutral owner (4), and must
+# not be mixed with neutral territory (effective_owner() + is_neutral_cell()).
+# Continuous physical spawn positions are edge midpoints in normalized map space
+# (or map-local pixels via edge_midpoints_local); they are never snapped to
+# grid cells. spawn_cells() is only the discrete spawn-cell ownership query.
 
 const VERSION: int = 1
+const GRID_INDEX_ORDER: String = "x_outer_y_inner"
+const CELL_EXCLUDED: int = -1
+const RUNTIME_NEUTRAL_OWNER: int = 4
 const SHAPE_SQUARE_4: String = "square_4"
 const SHAPE_HEXAGON_6: String = "hexagon_6"
 const SHAPE_OCTAGON_8: String = "octagon_8"
@@ -106,6 +119,22 @@ static func edge_midpoints(shape_id: String, inset_ratio: float = 0.0) -> Array:
 	return out
 
 
+# Continuous physical spawn positions in map-local pixels [0, map_size]^2.
+# Exact rotation symmetry comes from the analytic edge normals; no grid snap.
+static func edge_midpoints_local(shape_id: String, map_size: float, inset_ratio: float = 0.0) -> Array:
+	var out: Array = []
+	if not is_finite(map_size) or map_size <= 0.0:
+		return out
+	var center := Vector2(map_size * 0.5, map_size * 0.5)
+	for point in edge_midpoints(shape_id, inset_ratio):
+		out.append(center + (point as Vector2) * (map_size * 0.5))
+	return out
+
+
+static func rotate_point_around_center(point: Vector2, center: Vector2, angle: float) -> Vector2:
+	return center + (point - center).rotated(angle)
+
+
 static func spawn_directions(shape_id: String) -> Array:
 	var out: Array = []
 	for normal in edge_normals(shape_id):
@@ -136,22 +165,50 @@ static func normalized_cell_center(cell: Vector2i, grid_size: int) -> Vector2:
 	return Vector2((float(cell.x) + 0.5) / g * 2.0 - 1.0, (float(cell.y) + 0.5) / g * 2.0 - 1.0)
 
 
+# Returns mask[x][y] (outer x, inner y), matching runtime Battlefield owners.
 static func effective_mask(shape_id: String, grid_size: int) -> Array:
 	if not is_shape(shape_id) or grid_size <= 0:
 		return []
-	var rows: Array = []
-	for y in range(grid_size):
-		var row: Array[bool] = []
-		for x in range(grid_size):
-			row.append(polygon_contains(shape_id, normalized_cell_center(Vector2i(x, y), grid_size)))
-		rows.append(row)
-	return rows
+	var columns: Array = []
+	for x in range(grid_size):
+		var column: Array[bool] = []
+		for y in range(grid_size):
+			column.append(polygon_contains(shape_id, normalized_cell_center(Vector2i(x, y), grid_size)))
+		columns.append(column)
+	return columns
+
+
+static func is_effective_cell(mask: Array, cell: Vector2i) -> bool:
+	if cell.x < 0 or cell.y < 0 or cell.x >= mask.size():
+		return false
+	var column = mask[cell.x]
+	if not column is Array or cell.y >= (column as Array).size():
+		return false
+	return bool(column[cell.y])
+
+
+# Single authoritative lookup: outside the effective mask is always CELL_EXCLUDED
+# regardless of any raw owners value; playable cells may carry a faction id or
+# RUNTIME_NEUTRAL_OWNER (4), never CELL_EXCLUDED.
+static func effective_owner(mask: Array, owners: Array, cell: Vector2i) -> int:
+	if not is_effective_cell(mask, cell):
+		return CELL_EXCLUDED
+	if cell.x >= owners.size():
+		return CELL_EXCLUDED
+	var column = owners[cell.x]
+	if not column is Array or cell.y >= (column as Array).size():
+		return CELL_EXCLUDED
+	return int(column[cell.y])
+
+
+static func is_neutral_cell(mask: Array, owners: Array, cell: Vector2i) -> bool:
+	return is_effective_cell(mask, cell) and effective_owner(mask, owners, cell) == RUNTIME_NEUTRAL_OWNER
 
 
 static func mask_cell_count(shape_id: String, grid_size: int) -> int:
 	var total: int = 0
-	for row in effective_mask(shape_id, grid_size):
-		for inside in row:
+	for column in effective_mask(shape_id, grid_size):
+		for inside in column:
 			if bool(inside):
 				total += 1
 	return total
@@ -179,14 +236,14 @@ static func sector_for_point(point: Vector2, faction_count: int) -> int:
 static func _nearest_inside_cell(mask: Array, grid_size: int, target: Vector2) -> Vector2i:
 	var best := Vector2i(-1, -1)
 	var best_distance: float = INF
-	for y in range(grid_size):
-		for x in range(grid_size):
-			if not bool(mask[y][x]):
+	for x in range(grid_size):
+		for y in range(grid_size):
+			if not bool(mask[x][y]):
 				continue
 			var center: Vector2 = normalized_cell_center(Vector2i(x, y), grid_size)
 			var distance: float = center.distance_squared_to(target)
 			if distance < best_distance - 1e-12 \
-				or (absf(distance - best_distance) <= 1e-12 and (best.x < 0 or y < best.y or (y == best.y and x < best.x))):
+				or (absf(distance - best_distance) <= 1e-12 and (best.x < 0 or x < best.x or (x == best.x and y < best.y))):
 				best_distance = distance
 				best = Vector2i(x, y)
 	return best
@@ -209,14 +266,14 @@ static func spawn_cells(shape_id: String, grid_size: int, inset_cells: float = 1
 			# Deterministic fallback: nearest unused inside cell to the target.
 			var best := Vector2i(-1, -1)
 			var best_distance: float = INF
-			for y in range(grid_size):
-				for x in range(grid_size):
-					if not bool(mask[y][x]) or used.has(Vector2i(x, y)):
+			for x in range(grid_size):
+				for y in range(grid_size):
+					if not bool(mask[x][y]) or used.has(Vector2i(x, y)):
 						continue
 					var center: Vector2 = normalized_cell_center(Vector2i(x, y), grid_size)
 					var distance: float = center.distance_squared_to(target)
 					if distance < best_distance - 1e-12 \
-						or (absf(distance - best_distance) <= 1e-12 and (best.x < 0 or y < best.y or (y == best.y and x < best.x))):
+						or (absf(distance - best_distance) <= 1e-12 and (best.x < 0 or x < best.x or (x == best.x and y < best.y))):
 						best_distance = distance
 						best = Vector2i(x, y)
 			cell = best
@@ -226,9 +283,73 @@ static func spawn_cells(shape_id: String, grid_size: int, inset_cells: float = 1
 	return out
 
 
+# All 4-neighbor connected components of one faction inside the effective mask,
+# each a sorted Array[Vector2i]. Deterministic order (scan x then y).
+static func _faction_components(owners: Array, mask: Array, grid_size: int, faction_id: int) -> Array:
+	var remaining: Dictionary = {}
+	for x in range(grid_size):
+		for y in range(grid_size):
+			if bool(mask[x][y]) and int(owners[x][y]) == faction_id:
+				remaining[Vector2i(x, y)] = true
+	var components: Array = []
+	while not remaining.is_empty():
+		var start: Vector2i = remaining.keys()[0]
+		var seen: Dictionary = {start: true}
+		var stack: Array = [start]
+		var cells: Array = []
+		while not stack.is_empty():
+			var cell: Vector2i = stack.pop_back()
+			cells.append(cell)
+			for delta in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var nx: int = cell.x + delta.x
+				var ny: int = cell.y + delta.y
+				if nx < 0 or ny < 0 or nx >= grid_size or ny >= grid_size:
+					continue
+				var next := Vector2i(nx, ny)
+				if seen.has(next) or not remaining.has(next):
+					continue
+				seen[next] = true
+				stack.append(next)
+		for cell in cells:
+			remaining.erase(cell)
+		cells.sort_custom(func(a, b): return a.x < b.x or (a.x == b.x and a.y < b.y))
+		components.append(cells)
+	return components
+
+
+# 4-neighbor connected component check for one faction inside the effective mask.
+static func faction_connected(owners: Array, mask: Array, grid_size: int, faction_id: int) -> bool:
+	return _faction_components(owners, mask, grid_size, faction_id).size() == 1
+
+
+# Every edge-midpoint spawn cell (in edge order) must be playable and owned by
+# its matching sector faction, and spawn cells must be distinct.
+static func spawn_ownership_ok(shape_id: String, grid_size: int, faction_count: int, owners: Array) -> bool:
+	if not is_shape(shape_id) or grid_size <= 0 or faction_count != sides_for_shape(shape_id):
+		return false
+	var mask: Array = effective_mask(shape_id, grid_size)
+	var cells: Array = spawn_cells(shape_id, grid_size)
+	if cells.size() != faction_count:
+		return false
+	var seen: Dictionary = {}
+	for i in range(cells.size()):
+		var cell: Vector2i = cells[i]
+		if seen.has(cell):
+			return false
+		seen[cell] = true
+		if not is_effective_cell(mask, cell):
+			return false
+		if effective_owner(mask, owners, cell) != i:
+			return false
+	return true
+
+
 # Equal-angle initial sectors on playable cells, then deterministic frontier
 # rebalancing so faction cell counts differ by at most one. Mask-excluded
-# cells carry owner -1.
+# cells carry CELL_EXCLUDED (-1), never neutral owner 4. Requires each faction
+# territory to stay 4-connected and keep its edge-midpoint spawn cell.
+# First-batch polygon_equal_angle_sector layout uses one faction per side; this
+# one-to-one rule is scoped to that layout, not a permanent generic map rule.
 static func partition_cells(shape_id: String, grid_size: int, faction_count: int = -1) -> Dictionary:
 	var sides: int = sides_for_shape(shape_id)
 	if sides <= 0 or grid_size <= 0:
@@ -236,24 +357,103 @@ static func partition_cells(shape_id: String, grid_size: int, faction_count: int
 	if faction_count <= 0:
 		faction_count = sides
 	if faction_count != sides:
-		return {"ok": false, "error": "faction_count must match polygon sides"}
+		return {"ok": false, "error": "polygon_equal_angle_sector currently requires one faction per side"}
 	var mask: Array = effective_mask(shape_id, grid_size)
+	var spawn_list: Array = spawn_cells(shape_id, grid_size)
 	var owners: Array = []
 	var counts: Array[int] = []
 	for f in range(faction_count):
 		counts.append(0)
 	var total: int = 0
-	for y in range(grid_size):
-		var row: Array[int] = []
-		for x in range(grid_size):
-			if bool(mask[y][x]):
+	for x in range(grid_size):
+		var column: Array[int] = []
+		for y in range(grid_size):
+			if bool(mask[x][y]):
 				var sector: int = sector_for_point(normalized_cell_center(Vector2i(x, y), grid_size), faction_count)
-				row.append(sector)
+				column.append(sector)
 				counts[sector] += 1
 				total += 1
 			else:
-				row.append(-1)
-		owners.append(row)
+				column.append(CELL_EXCLUDED)
+		owners.append(column)
+	# Spawn cell ownership is a hard constraint for the initial partition.
+	for i in range(spawn_list.size()):
+		var spawn_cell: Vector2i = spawn_list[i]
+		if int(owners[spawn_cell.x][spawn_cell.y]) != i:
+			owners[spawn_cell.x][spawn_cell.y] = i
+	# Recount after spawn fixes so repair prefers smaller receivers.
+	for f in range(faction_count):
+		counts[f] = 0
+	for column in owners:
+		for owner in column:
+			if int(owner) >= 0:
+				counts[int(owner)] += 1
+	# Connectivity repair: equal-angle wedges near the polygon center can leave
+	# diagonally isolated cells on the square grid (e.g. octagon central cells).
+	# Attach each non-spawn component to the adjacent sector sharing the most
+	# edges (lowest id tie-break) so every faction starts 4-connected.
+	var repair_guard: int = 0
+	while repair_guard < total * 2 + 8:
+		repair_guard += 1
+		var repaired: bool = false
+		for f in range(faction_count):
+			var comps: Array = _faction_components(owners, mask, grid_size, f)
+			if comps.size() <= 1:
+				continue
+			var spawn_cell_f: Vector2i = spawn_list[f] if f < spawn_list.size() else Vector2i(-1, -1)
+			for comp in comps:
+				var has_spawn: bool = false
+				for cell in comp:
+					if cell == spawn_cell_f:
+						has_spawn = true
+						break
+				if has_spawn:
+					continue
+				var border: Dictionary = {}
+				for cell in comp:
+					for delta in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+						var nx: int = cell.x + delta.x
+						var ny: int = cell.y + delta.y
+						if nx < 0 or ny < 0 or nx >= grid_size or ny >= grid_size:
+							continue
+						if not bool(mask[nx][ny]):
+							continue
+						var other: int = int(owners[nx][ny])
+						if other < 0 or other == f or other >= faction_count:
+							continue
+						border[other] = int(border.get(other, 0)) + 1
+				var receiver: int = -1
+				var best_border: int = 0
+				var best_receiver_count: int = 2147483647
+				for other in border.keys():
+					var candidate_other: int = int(other)
+					var edges: int = int(border[other])
+					var candidate_count: int = int(counts[candidate_other])
+					if candidate_count < best_receiver_count \
+						or (candidate_count == best_receiver_count and edges > best_border) \
+						or (candidate_count == best_receiver_count and edges == best_border and (receiver < 0 or candidate_other < receiver)):
+						best_receiver_count = candidate_count
+						best_border = edges
+						receiver = candidate_other
+				if receiver < 0:
+					continue
+				for cell in comp:
+					owners[cell.x][cell.y] = receiver
+				counts[f] -= (comp as Array).size()
+				counts[receiver] += (comp as Array).size()
+				repaired = true
+				break
+			if repaired:
+				break
+		if not repaired:
+			break
+	# Recount after repair so balance decisions use authoritative counts.
+	for f in range(faction_count):
+		counts[f] = 0
+	for column in owners:
+		for owner in column:
+			if int(owner) >= 0:
+				counts[int(owner)] += 1
 	var normals: Array = edge_normals(shape_id)
 	var guard: int = 0
 	while guard < total * 8 + 8:
@@ -276,9 +476,11 @@ static func partition_cells(shape_id: String, grid_size: int, faction_count: int
 		# cell closest to the receiver's edge-midpoint direction for determinism.
 		var best_cell := Vector2i(-1, -1)
 		var best_score: float = -INF
-		for y in range(grid_size):
-			for x in range(grid_size):
-				if int(owners[y][x]) != donor:
+		for x in range(grid_size):
+			for y in range(grid_size):
+				if int(owners[x][y]) != donor:
+					continue
+				if spawn_list.size() > donor and Vector2i(x, y) == spawn_list[donor]:
 					continue
 				var adjacent: bool = false
 				for delta in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
@@ -286,33 +488,54 @@ static func partition_cells(shape_id: String, grid_size: int, faction_count: int
 					var ny: int = y + delta.y
 					if nx < 0 or ny < 0 or nx >= grid_size or ny >= grid_size:
 						continue
-					if int(owners[ny][nx]) == receiver:
+					if int(owners[nx][ny]) == receiver:
 						adjacent = true
 						break
 				if not adjacent:
 					continue
 				var point: Vector2 = normalized_cell_center(Vector2i(x, y), grid_size)
 				var score: float = point.dot(normals[receiver])
-				if score > best_score + 1e-12 \
-					or (absf(score - best_score) <= 1e-12 and (best_cell.x < 0 or y < best_cell.y or (y == best_cell.y and x < best_cell.x))):
-					best_score = score
-					best_cell = Vector2i(x, y)
+				if not (score > best_score + 1e-12 \
+					or (absf(score - best_score) <= 1e-12 and (best_cell.x < 0 or x < best_cell.x or (x == best_cell.x and y < best_cell.y)))):
+					continue
+				# Moving a frontier cell must not disconnect the donor sector.
+				owners[x][y] = receiver
+				var donor_stays_connected: bool = faction_connected(owners, mask, grid_size, donor)
+				owners[x][y] = donor
+				if not donor_stays_connected:
+					continue
+				best_score = score
+				best_cell = Vector2i(x, y)
 		if best_cell.x < 0:
 			break
-		owners[best_cell.y][best_cell.x] = receiver
+		owners[best_cell.x][best_cell.y] = receiver
 		counts[donor] -= 1
 		counts[receiver] += 1
 	# Recount from the final grid so the returned counts are authoritative.
 	for f in range(faction_count):
 		counts[f] = 0
-	for row in owners:
-		for owner in row:
+	for column in owners:
+		for owner in column:
 			if int(owner) >= 0:
 				counts[int(owner)] += 1
 	var spread: int = _count_range(counts)
+	var connected: bool = true
+	for f in range(faction_count):
+		if not faction_connected(owners, mask, grid_size, f):
+			connected = false
+			break
+	var spawn_owned: bool = spawn_ownership_ok(shape_id, grid_size, faction_count, owners)
+	var ok: bool = spread <= 1 and connected and spawn_owned
+	var error: String = ""
+	if spread > 1:
+		error = "partition could not be balanced"
+	elif not connected:
+		error = "partition sector disconnected"
+	elif not spawn_owned:
+		error = "partition spawn cell ownership"
 	return {
-		"ok": spread <= 1,
-		"error": "" if spread <= 1 else "partition could not be balanced",
+		"ok": ok,
+		"error": error,
 		"shape": shape_id,
 		"grid_size": grid_size,
 		"faction_count": faction_count,
@@ -320,7 +543,10 @@ static func partition_cells(shape_id: String, grid_size: int, faction_count: int
 		"owners": owners,
 		"counts": counts,
 		"total": total,
+		"excluded": grid_size * grid_size - total,
 		"spread": spread,
+		"connected": connected,
+		"spawn_owned": spawn_owned,
 	}
 
 
@@ -340,22 +566,22 @@ static func validate_partition(shape_id: String, grid_size: int, faction_count: 
 	if sides <= 0 or grid_size <= 0 or faction_count != sides:
 		return {"ok": false, "error": "partition identity"}
 	if not owners is Array or (owners as Array).size() != grid_size:
-		return {"ok": false, "error": "partition rows"}
+		return {"ok": false, "error": "partition columns"}
 	var mask: Array = effective_mask(shape_id, grid_size)
 	var counts: Array[int] = []
 	for f in range(faction_count):
 		counts.append(0)
-	for y in range(grid_size):
-		var row = owners[y]
-		if not row is Array or (row as Array).size() != grid_size:
-			return {"ok": false, "error": "partition row shape"}
-		for x in range(grid_size):
-			var owner_raw = row[x]
+	for x in range(grid_size):
+		var column = owners[x]
+		if not column is Array or (column as Array).size() != grid_size:
+			return {"ok": false, "error": "partition column shape"}
+		for y in range(grid_size):
+			var owner_raw = column[y]
 			if not owner_raw is int:
 				return {"ok": false, "error": "partition owner type"}
 			var owner: int = int(owner_raw)
-			if not bool(mask[y][x]):
-				if owner != -1:
+			if not bool(mask[x][y]):
+				if owner != CELL_EXCLUDED:
 					return {"ok": false, "error": "partition excluded cell owned"}
 			else:
 				if owner < 0 or owner >= faction_count:
@@ -364,7 +590,12 @@ static func validate_partition(shape_id: String, grid_size: int, faction_count: 
 	var spread: int = _count_range(counts)
 	if spread > 1:
 		return {"ok": false, "error": "partition unbalanced"}
-	return {"ok": true, "error": "", "counts": counts, "spread": spread}
+	for f in range(faction_count):
+		if not faction_connected(owners, mask, grid_size, f):
+			return {"ok": false, "error": "partition disconnected"}
+	if not spawn_ownership_ok(shape_id, grid_size, faction_count, owners):
+		return {"ok": false, "error": "partition spawn cell ownership"}
+	return {"ok": true, "error": "", "counts": counts, "spread": spread, "connected": true, "spawn_owned": true}
 
 
 # --- asymmetric map profile schema ------------------------------------------

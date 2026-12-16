@@ -1,28 +1,55 @@
 extends SceneTree
 
 # M1-0 map definition architecture: exact rotational symmetry for square 4 /
-# hexagon 6 / octagon 8 continuous boundaries, effective square-grid masks,
-# equal-angle sectors with balanced discrete counts, edge-midpoint spawn points
-# and inward directions, asymmetric faction profile schema + four-nations
-# candidate data, and dynamic faction slot validation in FormalMatchConfig.
+# hexagon 6 / octagon 8 continuous boundaries, runtime-compatible x-outer
+# y-inner grid masks, effective-mask authority vs neutral territory, equal-angle
+# sectors with balanced deterministic connected partitions and spawn ownership,
+# continuous physical spawn positions, asymmetric faction profile schema,
+# dynamic faction slot validation, and strict formal-availability gating of
+# unimplemented maps (setup, experimental entry, save identity, restore).
 
 const TestAssert = preload("res://scripts/tests/TestAssert.gd")
 const MapDefinitionScript = preload("res://scripts/MapDefinition.gd")
+const MainScene = preload("res://scripts/Main.gd")
+const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
+const SaveGameCodec = preload("res://scripts/SaveGameCodec.gd")
 
 const GRID: int = 40
+const LARGE_GRID: int = 60
+
+var _main: Node2D = null
 
 
 func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
 	var t: TestAssert = TestAssert.new()
-	print("[MapDefinitionTest] polygon symmetry, masks, sectors, spawns, asymmetric schema, dynamic config")
+	print("[MapDefinitionTest] polygon symmetry, masks, sectors, spawns, asymmetric schema, dynamic config, map gates")
 	_test_registry(t)
 	_test_polygon_geometry(t)
 	_test_masks_and_partitions(t)
 	_test_spawn_points(t)
 	_test_asymmetric_design(t)
 	_test_dynamic_faction_config(t)
+	await _test_unimplemented_map_gate(t)
+	await _dispose_async(_main)
+	_main = null
 	t.report("MapDefinitionTest")
 	quit(0 if t.failures.is_empty() else 1)
+
+
+func _dispose_async(node) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	var audio = node.get("audio_manager")
+	if audio != null and is_instance_valid(audio) and audio.has_method("stop_all"):
+		audio.stop_all()
+	await create_timer(0.12).timeout
+	if node.get_parent() != null:
+		node.get_parent().remove_child(node)
+	node.free()
 
 
 func _approximately_rotated_set(actual: Array, expected: Array, tolerance: float = 0.0001) -> bool:
@@ -70,6 +97,7 @@ func _test_registry(t: TestAssert) -> void:
 	t.eq(MapRules.formal_map_ids().size(), 3, "M1 formal map list remains the three accepted maps")
 	t.that(not MapRules.resolve(MapRules.HEXAGON_6, 2).is_empty() == false, "M1 hexagon unknown version rejected")
 	t.that(not MapRules.resolve(MapRules.HEXAGON_6, 1).is_empty(), "M1 hexagon version 1 resolves")
+	t.eq(MapDefinitionScript.GRID_INDEX_ORDER, "x_outer_y_inner", "M1 grid index contract is explicit and runtime-compatible")
 
 
 func _test_polygon_geometry(t: TestAssert) -> void:
@@ -86,13 +114,11 @@ func _test_polygon_geometry(t: TestAssert) -> void:
 		var radius: float = MapDefinitionScript.circumradius(shape_id)
 		for v in vertices:
 			t.that(absf((v as Vector2).length() - radius) <= 0.0001, "M1 %s all vertices share circumradius" % shape_id)
-		# All side lengths equal regular polygon.
 		var side_len: float = (vertices[0] as Vector2).distance_to(vertices[1])
 		for i in range(sides):
 			var a: Vector2 = vertices[i]
 			var b: Vector2 = vertices[(i + 1) % sides]
 			t.that(absf(a.distance_to(b) - side_len) <= 0.0001, "M1 %s side lengths equal" % shape_id)
-		# Continuous boundary is exactly invariant under rotation TAU / sides.
 		var step: float = TAU / float(sides)
 		var rotated: Array = []
 		for v in vertices:
@@ -100,9 +126,9 @@ func _test_polygon_geometry(t: TestAssert) -> void:
 		t.that(_approximately_rotated_set(rotated, vertices), "M1 %s vertices map onto themselves under %.0f deg rotation" % [shape_id, 360.0 / float(sides)])
 		t.that(absf(MapDefinitionScript.apothem(shape_id) - float(expected_apothem[shape_id])) <= 0.0001,
 			"M1 %s apothem matches analytic value" % shape_id)
-		# Boundary midpoints lie exactly on the boundary and rotate onto each other.
 		var mids: Array = MapDefinitionScript.edge_midpoints(shape_id)
 		t.eq(mids.size(), sides, "M1 %s edge midpoint count equals sides" % shape_id)
+		var directions: Array = MapDefinitionScript.spawn_directions(shape_id)
 		var rotated_mids: Array = []
 		for mid in mids:
 			t.that(MapDefinitionScript.polygon_contains(shape_id, mid, 0.0001), "M1 %s edge midpoint is on boundary" % shape_id)
@@ -111,6 +137,26 @@ func _test_polygon_geometry(t: TestAssert) -> void:
 			rotated_mids.append(MapDefinitionScript.rotate_point(mid, step))
 		t.that(_approximately_rotated_set(rotated_mids, mids), "M1 %s edge midpoints rotate symmetrically" % shape_id)
 		t.that(MapDefinitionScript.polygon_contains(shape_id, Vector2.ZERO), "M1 %s contains center" % shape_id)
+		# Continuous physical spawn positions stay on exact analytic edge midpoints
+		# in map-local pixels; rotation around map center maps the set onto itself.
+		var ap: float = MapDefinitionScript.apothem(shape_id)
+		for map_size_raw in [520.0, 780.0]:
+			var map_size: float = float(map_size_raw)
+			var local_points: Array = MapDefinitionScript.edge_midpoints_local(shape_id, map_size)
+			t.eq(local_points.size(), sides, "M1 %s physical spawn count at map_size %.0f" % [shape_id, map_size])
+			var center: Vector2 = Vector2.ONE * (map_size * 0.5)
+			var rotated_local: Array = []
+			for i in range(sides):
+				var point: Vector2 = local_points[i]
+				var direction: Vector2 = directions[i]
+				var expected_radius: float = ap * map_size * 0.5
+				t.that(absf(point.distance_to(center) - expected_radius) <= 0.0001,
+					"M1 %s physical spawn stays on analytic boundary at %.0f" % [shape_id, map_size])
+				t.that((point + direction * point.distance_to(center)).distance_to(center) <= 0.0001,
+					"M1 %s physical spawn + inward direction reaches map center" % shape_id)
+				rotated_local.append(MapDefinitionScript.rotate_point_around_center(point, center, step))
+			t.that(_approximately_rotated_set(rotated_local, local_points),
+				"M1 %s physical spawn positions strictly rotate symmetrically at %.0f" % [shape_id, map_size])
 		# Symmetry of continuous classification on a sample lattice.
 		var sample_ok: bool = true
 		for ix in range(-10, 11):
@@ -124,7 +170,6 @@ func _test_polygon_geometry(t: TestAssert) -> void:
 			if not sample_ok:
 				break
 		t.that(sample_ok, "M1 %s continuous inside/outside classification is rotation invariant" % shape_id)
-		# Map-fit sanity: vertices stay within normalized [-1, 1]^2 and touch it.
 		var max_abs: float = 0.0
 		for v in vertices:
 			max_abs = maxf(max_abs, maxf(absf((v as Vector2).x), absf((v as Vector2).y)))
@@ -140,34 +185,167 @@ func _test_masks_and_partitions(t: TestAssert) -> void:
 	for shape_id in MapDefinitionScript.SHAPE_IDS:
 		var sides: int = MapDefinitionScript.sides_for_shape(shape_id)
 		var mask: Array = MapDefinitionScript.effective_mask(shape_id, GRID)
-		t.eq(mask.size(), GRID, "M1 %s mask has grid rows" % shape_id)
-		t.eq((mask[0] as Array).size(), GRID, "M1 %s mask rows have grid columns" % shape_id)
+		t.eq(mask.size(), GRID, "M1 %s mask has grid columns (outer x)" % shape_id)
+		t.eq((mask[0] as Array).size(), GRID, "M1 %s mask columns have grid rows (inner y)" % shape_id)
+		# Runtime index order: mask[x][y] must match the cell at coordinate (x, y).
+		var orientation_ok: bool = true
+		for x in range(GRID):
+			for y in range(GRID):
+				var expected: bool = MapDefinitionScript.polygon_contains(
+					shape_id, MapDefinitionScript.normalized_cell_center(Vector2i(x, y), GRID)
+				)
+				if bool(mask[x][y]) != expected:
+					orientation_ok = false
+					break
+			if not orientation_ok:
+				break
+		t.that(orientation_ok, "M1 %s mask[x][y] follows runtime x-outer y-inner order" % shape_id)
 		var count: int = MapDefinitionScript.mask_cell_count(shape_id, GRID)
-		var expected: float = float(GRID * GRID) * float(analytic_ratio[shape_id])
-		t.that(absf(float(count) - expected) <= float(GRID) * 1.5,
-			"M1 %s mask cell count near analytic polygon area (%d vs %.1f)" % [shape_id, count, expected])
-		var partition: Dictionary = MapDefinitionScript.partition_cells(shape_id, GRID, sides)
-		t.that(bool(partition.get("ok", false)), "M1 %s partition succeeds" % shape_id)
-		var check: Dictionary = MapDefinitionScript.validate_partition(shape_id, GRID, sides, partition.get("owners", []))
-		t.that(bool(check.get("ok", false)), "M1 %s partition validates: %s" % [shape_id, str(check.get("error", ""))])
-		var counts: Array = partition.get("counts", [])
-		t.eq(counts.size(), sides, "M1 %s partition has one count per faction" % shape_id)
-		var sum: int = 0
-		for value in counts:
-			t.gt(int(value), 0, "M1 %s every faction receives playable cells" % shape_id)
-			sum += int(value)
-		t.eq(sum, count, "M1 %s partition covers exactly the effective mask" % shape_id)
-		t.that(int(partition.get("spread", 99)) <= 1, "M1 %s discrete sector counts differ by at most 1" % shape_id)
-		# Deterministic output on repeated calls.
-		var again: Dictionary = MapDefinitionScript.partition_cells(shape_id, GRID, sides)
-		t.eq(again.get("owners", []), partition.get("owners", []), "M1 %s partition is deterministic" % shape_id)
-		t.eq(again.get("counts", []), counts, "M1 %s partition counts deterministic" % shape_id)
-		# Different grid sizes keep the same balancing contract.
-		var p20: Dictionary = MapDefinitionScript.partition_cells(shape_id, 20, sides)
-		t.that(bool(p20.get("ok", false)) and int(p20.get("spread", 99)) <= 1, "M1 %s grid 20 partition balanced" % shape_id)
-	# Wrong faction count for a polygon shape is rejected.
+		var expected_area: float = float(GRID * GRID) * float(analytic_ratio[shape_id])
+		t.that(absf(float(count) - expected_area) <= float(GRID) * 1.5,
+			"M1 %s mask cell count near analytic polygon area (%d vs %.1f)" % [shape_id, count, expected_area])
+		# Effective mask vs neutral/faction semantics.
+		var center_cell := Vector2i(GRID / 2, GRID / 2)
+		t.that(MapDefinitionScript.is_effective_cell(mask, center_cell), "M1 %s center cell is effective" % shape_id)
+		var semantic_owners: Array = []
+		for x in range(GRID):
+			var col: Array[int] = []
+			for y in range(GRID):
+				col.append(0)
+			semantic_owners.append(col)
+		semantic_owners[center_cell.x][center_cell.y] = MapDefinitionScript.RUNTIME_NEUTRAL_OWNER
+		t.eq(MapDefinitionScript.effective_owner(mask, semantic_owners, center_cell), MapDefinitionScript.RUNTIME_NEUTRAL_OWNER,
+			"M1 %s playable neutral cell reads neutral owner" % shape_id)
+		t.that(MapDefinitionScript.is_neutral_cell(mask, semantic_owners, center_cell),
+			"M1 %s neutral classification requires effective cell" % shape_id)
+		var excluded := Vector2i(-1, -1)
+		for x in range(GRID):
+			for y in range(GRID):
+				if not bool(mask[x][y]):
+					excluded = Vector2i(x, y)
+					break
+			if excluded.x >= 0:
+				break
+		if excluded.x >= 0:
+			semantic_owners[excluded.x][excluded.y] = MapDefinitionScript.RUNTIME_NEUTRAL_OWNER
+			t.eq(MapDefinitionScript.effective_owner(mask, semantic_owners, excluded), MapDefinitionScript.CELL_EXCLUDED,
+				"M1 %s excluded cell reads CELL_EXCLUDED even with raw neutral value" % shape_id)
+			t.that(not MapDefinitionScript.is_neutral_cell(mask, semantic_owners, excluded),
+				"M1 %s excluded cell is never neutral territory" % shape_id)
+		else:
+			t.that(not MapDefinitionScript.is_effective_cell(mask, Vector2i(-1, 0)), "M1 %s out-of-bounds cell is not effective" % shape_id)
+			t.eq(MapDefinitionScript.effective_owner(mask, semantic_owners, Vector2i(-1, 0)), MapDefinitionScript.CELL_EXCLUDED,
+				"M1 %s out-of-bounds cell reads CELL_EXCLUDED" % shape_id)
+		# Partition checks for default 40x40 and proposed multiplayer default 60x60.
+		for grid in [GRID, LARGE_GRID]:
+			var partition: Dictionary = MapDefinitionScript.partition_cells(shape_id, grid, sides)
+			t.that(bool(partition.get("ok", false)), "M1 %s grid %d partition succeeds: %s" % [shape_id, grid, str(partition.get("error", ""))])
+			if not bool(partition.get("ok", false)):
+				continue
+			var owners: Array = partition.get("owners", [])
+			var check: Dictionary = MapDefinitionScript.validate_partition(shape_id, grid, sides, owners)
+			t.that(bool(check.get("ok", false)), "M1 %s grid %d partition validates: %s" % [shape_id, grid, str(check.get("error", ""))])
+			var counts: Array = partition.get("counts", [])
+			t.eq(counts.size(), sides, "M1 %s grid %d partition has one count per faction" % [shape_id, grid])
+			var sum: int = 0
+			for value in counts:
+				t.gt(int(value), 0, "M1 %s grid %d every faction receives playable cells" % [shape_id, grid])
+				sum += int(value)
+			var effective_count: int = MapDefinitionScript.mask_cell_count(shape_id, grid)
+			t.eq(sum, effective_count, "M1 %s grid %d partition covers exactly the effective mask" % [shape_id, grid])
+			t.eq(int(partition.get("excluded", -1)), grid * grid - effective_count, "M1 %s grid %d excluded count matches mask complement" % [shape_id, grid])
+			t.that(int(partition.get("spread", 99)) <= 1, "M1 %s grid %d discrete sector counts differ by at most 1" % [shape_id, grid])
+			t.that(bool(partition.get("connected", false)), "M1 %s grid %d every faction sector is connected" % [shape_id, grid])
+			t.that(bool(partition.get("spawn_owned", false)), "M1 %s grid %d every spawn cell belongs to its faction" % [shape_id, grid])
+			var again: Dictionary = MapDefinitionScript.partition_cells(shape_id, grid, sides)
+			t.eq(again.get("owners", []), owners, "M1 %s grid %d partition is deterministic" % [shape_id, grid])
+			t.eq(again.get("counts", []), counts, "M1 %s grid %d partition counts deterministic" % [shape_id, grid])
+			# Invalid mask cells carry CELL_EXCLUDED only; never a faction or neutral.
+			var excluded_ok: bool = true
+			var local_mask: Array = partition.get("mask", [])
+			for x in range(grid):
+				for y in range(grid):
+					if not bool(local_mask[x][y]):
+						if int(owners[x][y]) != MapDefinitionScript.CELL_EXCLUDED:
+							excluded_ok = false
+						if MapDefinitionScript.effective_owner(local_mask, owners, Vector2i(x, y)) != MapDefinitionScript.CELL_EXCLUDED:
+							excluded_ok = false
+			t.that(excluded_ok, "M1 %s grid %d excluded cells use CELL_EXCLUDED only" % [shape_id, grid])
+			var local_excluded := Vector2i(-1, -1)
+			for x in range(grid):
+				for y in range(grid):
+					if not bool(local_mask[x][y]):
+						local_excluded = Vector2i(x, y)
+						break
+				if local_excluded.x >= 0:
+					break
+			if local_excluded.x >= 0:
+				var bad_neutral: Array = owners.duplicate(true)
+				bad_neutral[local_excluded.x][local_excluded.y] = MapDefinitionScript.RUNTIME_NEUTRAL_OWNER
+				t.that(not bool(MapDefinitionScript.validate_partition(shape_id, grid, sides, bad_neutral).get("ok", true)),
+					"M1 %s grid %d partition rejects neutral/faction owner on excluded cell" % [shape_id, grid])
+			# Disconnected territory is rejected with a precise error.
+			var swap_a := Vector2i(-1, -1)
+			var swap_b := Vector2i(-1, -1)
+			for x in range(grid):
+				for y in range(grid):
+					if int(owners[x][y]) != 1:
+						continue
+					var touches_zero: bool = false
+					for delta in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+						var nx: int = x + delta.x
+						var ny: int = y + delta.y
+						if nx < 0 or ny < 0 or nx >= grid or ny >= grid:
+							continue
+						if int(owners[nx][ny]) == 0:
+							touches_zero = true
+							break
+					if not touches_zero:
+						swap_b = Vector2i(x, y)
+						break
+				if swap_b.x >= 0:
+					break
+			for x in range(grid):
+				for y in range(grid):
+					if int(owners[x][y]) == 0:
+						swap_a = Vector2i(x, y)
+						break
+				if swap_a.x >= 0:
+					break
+			t.that(swap_a.x >= 0 and swap_b.x >= 0, "M1 %s grid %d finds disconnected-territory fixture" % [shape_id, grid])
+			if swap_a.x >= 0 and swap_b.x >= 0:
+				var bad_disconnected: Array = owners.duplicate(true)
+				bad_disconnected[swap_b.x][swap_b.y] = 0
+				bad_disconnected[swap_a.x][swap_a.y] = 1
+				t.that(not MapDefinitionScript.faction_connected(bad_disconnected, local_mask, grid, 0),
+					"M1 %s grid %d connectivity check catches a detached cell" % [shape_id, grid])
+				var disconnected_check: Dictionary = MapDefinitionScript.validate_partition(shape_id, grid, sides, bad_disconnected)
+				t.that(not bool(disconnected_check.get("ok", true)), "M1 %s grid %d validator rejects disconnected territory" % [shape_id, grid])
+				t.eq(str(disconnected_check.get("error", "")), "partition disconnected",
+					"M1 %s grid %d disconnected error is explicit" % [shape_id, grid])
+			# Spawn ownership check catches a wrong-owner spawn cell.
+			var spawn_list: Array = MapDefinitionScript.spawn_cells(shape_id, grid)
+			if spawn_list.size() > 0:
+				var bad_spawn: Array = owners.duplicate(true)
+				var spawn_cell: Vector2i = spawn_list[0]
+				bad_spawn[spawn_cell.x][spawn_cell.y] = 1
+				t.that(not MapDefinitionScript.spawn_ownership_ok(shape_id, grid, sides, bad_spawn),
+					"M1 %s grid %d spawn ownership check catches wrong owner" % [shape_id, grid])
+			# Transposed (legacy y-outer x-inner) owners are rejected for hexagon.
+			if shape_id == MapDefinitionScript.SHAPE_HEXAGON_6:
+				var transposed: Array = []
+				for y in range(grid):
+					var row: Array = []
+					for x in range(grid):
+						row.append(owners[x][y])
+					transposed.append(row)
+				t.that(not bool(MapDefinitionScript.validate_partition(shape_id, grid, sides, transposed).get("ok", true)),
+					"M1 %s grid %d transposed y-outer owners rejected" % [shape_id, grid])
+	# Wrong faction count for a polygon shape is rejected with layout-scoped message.
 	var wrong_hex: Dictionary = MapDefinitionScript.partition_cells(MapDefinitionScript.SHAPE_HEXAGON_6, GRID, 4)
 	t.that(not bool(wrong_hex.get("ok", true)), "M1 hexagon partition rejects non-matching faction count")
+	t.that(str(wrong_hex.get("error", "")).contains("polygon_equal_angle_sector"),
+		"M1 mismatch error scopes the one-faction-per-side rule to the polygon sector layout")
 	var bad_owners: Array = MapDefinitionScript.partition_cells(MapDefinitionScript.SHAPE_SQUARE_4, 20, 4).get("owners", [])
 	(bad_owners[0] as Array)[0] = 9
 	t.that(not bool(MapDefinitionScript.validate_partition(MapDefinitionScript.SHAPE_SQUARE_4, 20, 4, bad_owners).get("ok", true)),
@@ -195,15 +373,19 @@ func _test_spawn_points(t: TestAssert) -> void:
 		var cells: Array = MapDefinitionScript.spawn_cells(shape_id, GRID)
 		t.eq(cells.size(), sides, "M1 %s spawn cells count matches sides" % shape_id)
 		var mask: Array = MapDefinitionScript.effective_mask(shape_id, GRID)
-		var owners: Array = MapDefinitionScript.partition_cells(shape_id, GRID, sides).get("owners", [])
+		var partition: Dictionary = MapDefinitionScript.partition_cells(shape_id, GRID, sides)
+		var owners: Array = partition.get("owners", [])
+		t.that(bool(partition.get("spawn_owned", false)), "M1 %s partition owns spawn cells" % shape_id)
 		var unique: Dictionary = {}
 		for i in range(cells.size()):
 			var cell: Vector2i = cells[i]
 			t.that(cell.x >= 0 and cell.y >= 0 and cell.x < GRID and cell.y < GRID, "M1 %s spawn cell inside grid" % shape_id)
-			t.that(bool(mask[cell.y][cell.x]), "M1 %s spawn cell is in effective mask" % shape_id)
+			t.that(bool(mask[cell.x][cell.y]), "M1 %s spawn cell is in effective mask" % shape_id)
 			unique[cell] = true
-			t.eq(int(owners[cell.y][cell.x]), i, "M1 %s spawn cell belongs to its own sector %d" % [shape_id, i])
+			t.eq(int(owners[cell.x][cell.y]), i, "M1 %s spawn cell belongs to its own sector %d" % [shape_id, i])
 		t.eq(unique.size(), sides, "M1 %s spawn cells are distinct" % shape_id)
+		t.that(MapDefinitionScript.spawn_ownership_ok(shape_id, GRID, sides, owners),
+			"M1 %s spawn ownership validator accepts balanced partition" % shape_id)
 
 
 func _test_asymmetric_design(t: TestAssert) -> void:
@@ -230,10 +412,8 @@ func _test_asymmetric_design(t: TestAssert) -> void:
 		t.eq(int(res.get("reserve", -1)), 0, "M1 candidate no extra reserve")
 		t.eq(int(res.get("materials", -1)), 0, "M1 candidate no extra materials")
 		t.eq(int(res.get("fire_inventory", -1)), 0, "M1 candidate no extra fire inventory")
-		# No hidden damage/production multiplier knobs in the first design.
 		t.that(not p.has("damage_multiplier") and not p.has("production_multiplier"),
 			"M1 asymmetric advantage uses existing mechanisms, not stat multipliers")
-	# Schema rejects malformed designs.
 	var bad_count: Dictionary = design.duplicate(true)
 	bad_count["profiles"].pop_back()
 	t.that(not bool(MapDefinitionScript.validate_design(bad_count).get("ok", true)), "M1 design rejects profile count mismatch")
@@ -255,8 +435,7 @@ func _test_asymmetric_design(t: TestAssert) -> void:
 
 
 func _test_dynamic_faction_config(t: TestAssert) -> void:
-	var formal = preload("res://scripts/FormalMatchConfig.gd")
-	# 6-faction hex config validates with 6 slots and rejects 4-slot arrays.
+	var formal = FormalMatchConfigScript
 	var c6 := formal.make(
 		"command", 0, [1, 2, 2, 2, 2, 2], [0, 1, 2, 3, 0, 1], 20001, GRID,
 		"elimination", 15, 0, 2, 5, false,
@@ -281,7 +460,6 @@ func _test_dynamic_faction_config(t: TestAssert) -> void:
 	var c6_observed := c6.duplicate(true)
 	c6_observed["observed_faction"] = 6
 	t.that(not bool(formal.validate(c6_observed).get("ok", true)), "M1 hexagon config rejects out-of-range observed faction")
-	# 8-faction octagon config validates with 8 slots.
 	var c8 := formal.make(
 		"spectate", -1, [2, 2, 2, 2, 2, 2, 2, 2], [0, 1, 2, 3, 0, 1, 2, 3], 20002, GRID,
 		"elimination", 15, 0, 2, 5, false,
@@ -292,9 +470,69 @@ func _test_dynamic_faction_config(t: TestAssert) -> void:
 	var c8_bad := c8.duplicate(true)
 	c8_bad["initial_personalities"] = [0, 1, 2, 3, 0, 1]
 	t.that(not bool(formal.validate(c8_bad).get("ok", true)), "M1 octagon config rejects 6 personalities")
-	# Existing 4-faction classic contract is unchanged.
 	var classic6 := c6.duplicate(true)
 	classic6["map_id"] = MapRules.CLASSIC_PLAINS
 	t.that(not bool(formal.validate(classic6).get("ok", true)), "M1 classic map still requires 4 slots")
 	var classic4 := formal.make("spectate", -1, [2, 2, 2, 2], [0, 1, 2, 3], 20001, GRID)
 	t.that(bool(formal.validate(classic4).get("ok", false)), "M1 classic 4-slot config remains valid")
+
+
+func _test_unimplemented_map_gate(t: TestAssert) -> void:
+	# Definition flag is the single availability authority for list and gates.
+	for map_id in MapRules.DEFINITIONS.keys():
+		var definition: Dictionary = MapRules.definition(str(map_id))
+		t.that(definition.has("formal_available"), "M1 %s definition declares formal_available" % str(map_id))
+		t.eq(MapRules.is_formal_available(str(map_id)), bool(definition.get("formal_available", false)),
+			"M1 %s formal gate reads its definition" % str(map_id))
+	var expected_formal: Array[String] = []
+	for map_id in MapRules.DEFINITIONS.keys():
+		if bool(MapRules.definition(str(map_id)).get("formal_available", false)):
+			expected_formal.append(str(map_id))
+	t.eq(MapRules.formal_map_ids(), expected_formal, "M1 formal map list derives from definitions")
+	t.that(not MapRules.is_formal_available("nonexistent_map"), "M1 unknown map is not formal-available")
+	var hex_cfg := FormalMatchConfigScript.make(
+		"spectate", -1, [2, 2, 2, 2, 2, 2], [0, 1, 2, 3, 0, 1], 20001, GRID,
+		"elimination", 15, 0, 2, 5, false,
+		MapRules.HEXAGON_6, MapRules.DEFAULT_VERSION, MapRules.TERRITORY_CLASSIC,
+		FormalMatchConfigScript.RULE_STANDARD, "", 0, 0, 0, 0
+	)
+	var hex_formal_state: Dictionary = {
+		"map_id": MapRules.HEXAGON_6,
+		"map_version": MapRules.DEFAULT_VERSION,
+		"territory_rule": MapRules.TERRITORY_CLASSIC,
+		"initial_config": hex_cfg,
+		"play_mode": "spectate",
+		"human_faction": -1,
+		"observed_faction": 0,
+	}
+	var save_identity: Dictionary = MapRules.parse_save_identity({
+		"map_id": MapRules.HEXAGON_6,
+		"map_version": MapRules.DEFAULT_VERSION,
+		"formal_state": hex_formal_state,
+	})
+	t.that(not bool(save_identity.get("ok", true)), "M1 unimplemented map rejected by save identity")
+	var codec_check: Dictionary = SaveGameCodec.validate_formal_state_block({"formal_state": hex_formal_state})
+	t.that(not bool(codec_check.get("ok", true)), "M1 unimplemented map rejected by formal save codec")
+	GameConfig.reset_runtime_defaults()
+	_main = MainScene.new()
+	_main.name = "MapDefinitionGate"
+	_main.selected_grid_size = 20
+	_main.selected_palette_name = "蓝色"
+	_main.selected_quality_name = GameConfig.QUALITY_MEDIUM
+	_main.selected_game_mode_name = GameConfig.GAME_MODE_BASIC
+	_main.selected_save_slot = 5
+	get_root().add_child(_main)
+	await process_frame
+	t.that(not _main.start_formal_match(hex_cfg, false), "M1 hexagon rejected by normal formal entry")
+	t.that(not _main.start_formal_match(hex_cfg, true), "M1 hexagon rejected by experimental entry flag")
+	t.that(not bool(_main.runtime.formal_mode), "M1 rejected hexagon never enters formal runtime")
+	var classic_cfg := FormalMatchConfigScript.make("spectate", -1, [2, 2, 2, 2], [0, 1, 2, 3], 20001, 20)
+	t.that(_main.start_formal_match(classic_cfg), "M1 classic formal fixture starts for restore gate")
+	await process_frame
+	var map_before: String = str(_main.runtime.map_id)
+	var formal_before: bool = bool(_main.runtime.formal_mode)
+	var config_before: String = str(_main.runtime.formal_config.get("map_id", ""))
+	t.that(not _main._restore_formal_state(hex_formal_state), "M1 hexagon rejected by formal restore")
+	t.eq(bool(_main.runtime.formal_mode), formal_before, "M1 rejected restore leaves formal mode")
+	t.eq(str(_main.runtime.map_id), map_before, "M1 rejected restore leaves runtime map identity")
+	t.eq(str(_main.runtime.formal_config.get("map_id", "")), config_before, "M1 rejected restore leaves formal config")
