@@ -2113,6 +2113,10 @@ func _begin_construction_placement(faction_id: int, actor: int = 0) -> void:
 		return
 	if not _can_build_auxiliary(faction_id):
 		return
+	# Placement modes are mutually exclusive in both directions: entering
+	# construction targeting cancels any live local-gravity placement preview.
+	if _local_gravity_target_faction >= 0:
+		_cancel_local_gravity_targeting()
 	_cancel_construction_placement()
 	_construction_faction = faction_id
 	_construction_preview = ConstructionPreviewScript.new()
@@ -2433,6 +2437,7 @@ func _check_winner() -> void:
 	_war_review_summary(match_tick)
 	_cancel_pending_industrialization_at_end(match_tick)
 	_terminate_gravity_at_end(match_tick)
+	_terminate_local_gravity_at_end(match_tick)
 	if result.draw:
 		_war_review_record("end", -1, "draw", 0, {"draw": true, "sub_text": result.sub_text})
 		_finish_as_draw(result.sub_text)
@@ -2468,6 +2473,37 @@ func _terminate_gravity_at_end(tick: int) -> void:
 	)
 
 
+func _terminate_local_gravity_at_end(tick: int) -> void:
+	# Match end/abort ends every active local field immediately and records an
+	# explicit war-review fact (distinct from natural expiry or elimination).
+	if runtime.local_gravity == null:
+		return
+	var state = runtime.local_gravity
+	var cancelled: Array = []
+	for faction_id in range(state.faction_count):
+		var active_field = state.field_for_faction(faction_id)
+		if active_field != null:
+			cancelled.append({
+				"faction": int(faction_id),
+				"start_tick": int(active_field.start_tick),
+				"end_tick": int(active_field.end_tick),
+			})
+	if cancelled.is_empty():
+		_cancel_local_gravity_targeting()
+		return
+	state.cancel_all()
+	_cancel_local_gravity_targeting()
+	for entry in cancelled:
+		var fid: int = int(entry.get("faction", -1))
+		_war_review_record("local_gravity", fid, "cancel war_end", 0, {
+			"phase": "cancel", "reason": "war_end", "faction": fid,
+			"tick": tick, "start_tick": int(entry.get("start_tick", 0)),
+			"end_tick": int(entry.get("end_tick", 0)),
+		})
+	if _local_gravity_renderer != null and is_instance_valid(_local_gravity_renderer):
+		_local_gravity_renderer.queue_redraw()
+
+
 func _cancel_pending_industrialization_at_end(tick: int) -> void:
 	# Queued rewards are not delivered. Cancel them before the end-of-match unlock
 	# can apply the queued modifier, and record the cancellation as a real fact.
@@ -2485,6 +2521,7 @@ func _finish_as_draw(sub_text: String) -> void:
 	GameStateCoordinator.finish_as_draw(self, _hud_ref("winner_label"), sub_text)
 
 func _stop_all_actions_for_game_over() -> void:
+	_terminate_local_gravity_at_end(match_tick)
 	_cancel_local_gravity_targeting()
 	if dev_speed != null:
 		dev_speed.finish_match()
@@ -3728,24 +3765,45 @@ func _tick_local_gravity() -> void:
 		_local_gravity_renderer.queue_redraw()
 
 
+# Logical fire still carried by a faction's own normal/aggregated shells whose
+# centers fall inside a candidate lens. Flood/gravity-immune shells and shells
+# of allies/enemies can never be affected by this faction's local field.
+func _local_gravity_affected_fire(faction_id: int, center_local: Vector2, radius: float) -> int:
+	var pool = runtime.bullet_pool
+	var field = runtime.battlefield
+	if pool == null or field == null or not is_instance_valid(field):
+		return 0
+	var radius_sq: float = float(radius) * float(radius)
+	var total: int = 0
+	for bullet in pool.active_bullets:
+		if bullet == null or not is_instance_valid(bullet) or not bool(bullet.is_active):
+			continue
+		if int(bullet.faction_id) != faction_id:
+			continue
+		if bool(bullet.is_flood) or bool(bullet.gravity_immune):
+			continue
+		var local_pos: Vector2 = field.to_local(bullet.global_position)
+		if local_pos.distance_squared_to(center_local) <= radius_sq:
+			total += maxi(1, int(bullet.remaining_fire))
+	return total
+
+
 # AI uses the exact same legality/spend/commit entry as the player. Heuristic:
-# when affordable, off cooldown, no field active and enough own shells are in
-# flight, place the lens on the line from own primary toward the strongest
-# non-allied enemy's primary (mid-path, clamped to the map).
+# when affordable, off cooldown and no field active, evaluate deterministic
+# candidate lens centers (mid-path toward the strongest non-allied enemy plus
+# each own eligible shell position) and cast only when the best candidate
+# covers at least LOCAL_GRAVITY_AI_MIN_AFFECTED_FIRE points of own LOGICAL fire
+# (remaining_fire sum, not shell count), placing the lens at that candidate.
 func _maybe_ai_local_gravity(faction_id: int, snapshot) -> void:
 	if runtime.local_gravity == null or runtime.ai_state == null or snapshot == null or not runtime.formal_mode:
 		return
 	if get_local_gravity_activation_block(faction_id) != "":
 		return
 	var pool = runtime.bullet_pool
-	var own_bullets: int = 0
-	if pool != null:
-		for bullet in pool.active_bullets:
-			if bullet != null and is_instance_valid(bullet) and bool(bullet.is_active) \
-				and not bool(bullet.is_flood) and not bool(bullet.gravity_immune) \
-				and int(bullet.faction_id) == faction_id:
-				own_bullets += 1
-	if own_bullets < GameConfig.LOCAL_GRAVITY_AI_MIN_OWN_BULLETS:
+	if pool == null:
+		return
+	var field = runtime.battlefield
+	if field == null or not is_instance_valid(field):
 		return
 	var ally_id: int = runtime.diplomacy.ally_of(faction_id) if runtime.diplomacy != null else -1
 	var best_enemy: int = -1
@@ -3767,15 +3825,44 @@ func _maybe_ai_local_gravity(faction_id: int, snapshot) -> void:
 	if own_turret == null or not is_instance_valid(own_turret) \
 		or enemy_turret == null or not is_instance_valid(enemy_turret):
 		return
-	var field = runtime.battlefield
-	if field == null or not is_instance_valid(field):
-		return
+	var map_size: float = float(field.grid_size) * float(field.cell_size)
+	var cell_size: float = float(field.cell_size)
+	var radius: float = cell_size * GameConfig.LOCAL_GRAVITY_RADIUS_CELLS
 	var own_local: Vector2 = field.to_local(own_turret.global_position)
 	var enemy_local: Vector2 = field.to_local(enemy_turret.global_position)
-	var map_size: float = float(field.grid_size * field.cell_size)
-	var target: Vector2 = own_local.lerp(enemy_local, 0.55)
-	target = Vector2(clampf(target.x, 0.0, map_size), clampf(target.y, 0.0, map_size))
-	activate_local_gravity(faction_id, target, int(FactionAIState.Controller.AI))
+	var candidates: Array = []
+	for fraction in [0.4, 0.55, 0.7]:
+		candidates.append(own_local.lerp(enemy_local, fraction))
+	for bullet in pool.active_bullets:
+		if bullet == null or not is_instance_valid(bullet) or not bool(bullet.is_active):
+			continue
+		if int(bullet.faction_id) != faction_id:
+			continue
+		if bool(bullet.is_flood) or bool(bullet.gravity_immune):
+			continue
+		candidates.append(field.to_local(bullet.global_position))
+	var state = runtime.local_gravity
+	var best_center := Vector2.ZERO
+	var best_value: int = -1
+	var seen: Dictionary = {}
+	for raw_center in candidates:
+		var candidate: Vector2 = raw_center
+		if not candidate.is_finite():
+			continue
+		candidate = Vector2(clampf(candidate.x, 0.0, map_size), clampf(candidate.y, 0.0, map_size))
+		var key: String = "%.4f,%.4f" % [candidate.x, candidate.y]
+		if seen.has(key):
+			continue
+		seen[key] = true
+		if state.create_field(faction_id, candidate, map_size, cell_size) == null:
+			continue
+		var value: int = _local_gravity_affected_fire(faction_id, candidate, radius)
+		if value > best_value:
+			best_value = value
+			best_center = candidate
+	if best_value < GameConfig.LOCAL_GRAVITY_AI_MIN_AFFECTED_FIRE:
+		return
+	activate_local_gravity(faction_id, best_center, int(FactionAIState.Controller.AI))
 
 
 func _restore_local_gravity(block) -> bool:

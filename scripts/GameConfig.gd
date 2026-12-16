@@ -102,10 +102,10 @@ const LOCAL_GRAVITY_TURN_RATE: float = 2.4          # rad/s max steering inside 
 const LOCAL_GRAVITY_FALLOFF_RATIO: float = 0.25     # outer ring falloff share
 const LOCAL_GRAVITY_MODEL: String = "radial_inbound_v2"
 const LOCAL_GRAVITY_DURATION_TICKS: int = 300       # 5 s active lifetime (inclusive)
-const LOCAL_GRAVITY_COOLDOWN_TICKS: int = 1200      # 20 s cooldown from cast tick
+const LOCAL_GRAVITY_COOLDOWN_TICKS: int = 1200      # 20 s cooldown after field end_tick
 const LOCAL_GRAVITY_RESERVE_COST: int = 60          # reserve spent per cast
 const LOCAL_GRAVITY_MAX_RADIUS_RATIO: float = 0.30  # geometric cap vs map size
-const LOCAL_GRAVITY_AI_MIN_OWN_BULLETS: int = 4     # AI waits for enough own shells in flight
+const LOCAL_GRAVITY_AI_MIN_AFFECTED_FIRE: int = 4   # AI needs this much own logical fire in an area
 # A physical shell may carry any integer weight from 1 to 4. The gear only
 # picks full-shell weights 1/2/4; tail shells may be 1/2/3/4 (gear and shell
 # weight are deliberately different concepts).

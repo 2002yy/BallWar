@@ -74,6 +74,8 @@ func create_field(faction: int, center_local: Vector2, map_size: float, cell_siz
 
 
 # Assign lifetimes/cooldown and publish the field. One active field per faction.
+# Invariant: cooldown_until is strictly the field's end tick + cooldown ticks;
+# the cooldown starts after the active field ends, never at cast tick.
 func commit_field(field: LocalGravityField, tick: int) -> bool:
 	if field == null or not _valid_faction(field.faction_id):
 		return false
@@ -83,10 +85,14 @@ func commit_field(field: LocalGravityField, tick: int) -> bool:
 		return false
 	if tick < 0 or tick > MAX_TICK:
 		return false
+	var end_tick: int = tick + GameConfig.LOCAL_GRAVITY_DURATION_TICKS
+	var cooldown_end: int = end_tick + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS
+	if end_tick > MAX_TICK or cooldown_end > MAX_TICK:
+		return false
 	field.start_tick = tick
-	field.end_tick = tick + GameConfig.LOCAL_GRAVITY_DURATION_TICKS
+	field.end_tick = end_tick
 	fields[field.faction_id] = field
-	cooldown_until[field.faction_id] = clampi(tick + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS, 0, MAX_TICK)
+	cooldown_until[field.faction_id] = cooldown_end
 	return true
 
 
@@ -109,6 +115,16 @@ func cancel_for_faction(faction: int) -> bool:
 		fields[faction] = null
 		return true
 	return false
+
+
+# Cancel every active field (match end). Returns faction ids that were active.
+func cancel_all() -> Array:
+	var cancelled: Array = []
+	for faction in range(faction_count):
+		if fields[faction] != null:
+			fields[faction] = null
+			cancelled.append(faction)
+	return cancelled
 
 
 func export_state() -> Dictionary:
@@ -158,7 +174,7 @@ static func validate_state(
 	for value in cooldown:
 		if not _is_int(value) or int(value) < 0 or int(value) > MAX_TICK:
 			return {"ok": false, "error": "local gravity cooldown value"}
-		if match_tick >= 0 and int(value) > match_tick + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS:
+		if match_tick >= 0 and int(value) > match_tick + GameConfig.LOCAL_GRAVITY_DURATION_TICKS + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS:
 			return {"ok": false, "error": "local gravity cooldown out of range"}
 	var raw_fields = block.get("fields", null)
 	if not raw_fields is Dictionary:
@@ -182,6 +198,9 @@ static func validate_state(
 		var field_check: Dictionary = LocalGravityField.validate_state(field_data, map_size, cell_size, match_tick)
 		if not bool(field_check.get("ok", false)):
 			return {"ok": false, "error": str(field_check.get("error", "local gravity field invalid"))}
+		# Strict pairing: an active field's cooldown end is derived from its end_tick.
+		if int(cooldown[key_faction]) != int(field_data.get("end_tick")) + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS:
+			return {"ok": false, "error": "local gravity active field cooldown mismatch"}
 	return {"ok": true, "error": ""}
 
 
@@ -202,10 +221,12 @@ func validate_against_match(tick: int, alive_flags: Array) -> Dictionary:
 				return {"ok": false, "error": "local gravity field starts in future"}
 			if int(field.end_tick) < tick:
 				return {"ok": false, "error": "local gravity field expired at save"}
+			if int(cooldown_until[faction]) != int(field.end_tick) + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS:
+				return {"ok": false, "error": "local gravity active field cooldown mismatch"}
 		var cooldown: int = int(cooldown_until[faction])
 		if cooldown < 0 or cooldown > MAX_TICK:
 			return {"ok": false, "error": "local gravity cooldown value"}
-		if cooldown > tick + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS:
+		if cooldown > tick + GameConfig.LOCAL_GRAVITY_DURATION_TICKS + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS:
 			return {"ok": false, "error": "local gravity cooldown out of range"}
 	return {"ok": true, "error": ""}
 

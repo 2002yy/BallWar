@@ -566,7 +566,9 @@ func _check_invariants() -> Array:
 					failures.append("local gravity starts in future f=%d" % faction)
 				if int(field.end_tick) < lg_tick:
 					failures.append("expired local gravity field retained f=%d" % faction)
-			if int(lg.cooldown_until[faction]) < 0 or int(lg.cooldown_until[faction]) > lg_tick + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS:
+				if int(lg.cooldown_until[faction]) != int(field.end_tick) + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS:
+					failures.append("local gravity active field cooldown mismatch f=%d" % faction)
+			if int(lg.cooldown_until[faction]) < 0 or int(lg.cooldown_until[faction]) > lg_tick + GameConfig.LOCAL_GRAVITY_DURATION_TICKS + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS:
 				failures.append("local gravity cooldown out of range f=%d" % faction)
 	return failures
 

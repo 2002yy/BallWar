@@ -1,7 +1,7 @@
 {
   "name": "local_gravity_play",
   "seed": 1798343750367,
-  "seconds": 30,
+  "seconds": 36,
   "play_mode": "command",
   "human_faction": 0,
   "aggregation": 4,
@@ -11,7 +11,7 @@
     {"tick": 180, "type": "activate_local_gravity", "faction": 0, "x": 340, "y": 190},
     {"tick": 420, "type": "save"},
     {"tick": 480, "type": "load"},
-    {"tick": 1400, "type": "activate_local_gravity", "faction": 0, "x": 200, "y": 300},
-    {"tick": 1650, "type": "snapshot"}
+    {"tick": 1700, "type": "activate_local_gravity", "faction": 0, "x": 200, "y": 300},
+    {"tick": 1950, "type": "snapshot"}
   ]
 }

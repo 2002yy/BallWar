@@ -38,6 +38,7 @@ func _run() -> void:
 	await _test_aggregation_and_flood_compat(t)
 	await _test_save_restore_and_codec(t)
 	await _test_expiry_elimination_and_targeting(t)
+	await _test_targeting_mutual_exclusion_and_endgame(t)
 	await _test_focus_and_positional_value(t)
 	await _dispose_async(_main)
 	_main = null
@@ -139,6 +140,19 @@ func _war_review_phase_count(kind: String, phase: String) -> int:
 	return count
 
 
+func _war_review_reason_count(kind: String, phase: String, reason: String) -> int:
+	if _main.runtime.war_review == null:
+		return 0
+	var count: int = 0
+	for entry in _main.runtime.war_review.records:
+		var payload: Dictionary = entry.get("payload", {})
+		if str(entry.get("kind", "")) == kind \
+			and str(payload.get("phase", "")) == phase \
+			and str(payload.get("reason", "")) == reason:
+			count += 1
+	return count
+
+
 func _kill_faction(faction_id: int) -> void:
 	for entity_id in _main.runtime.turret_roster.live_ids(faction_id):
 		var turret = _main.runtime.turret_roster.entity(entity_id)
@@ -180,9 +194,11 @@ func _test_system_unit(t: TestAssert) -> void:
 	t.that(sys4.commit_field(field, 100), "D2 commit field succeeds")
 	t.eq(int(field.start_tick), 100, "D2 field start tick is cast tick")
 	t.eq(int(field.end_tick), 100 + GameConfig.LOCAL_GRAVITY_DURATION_TICKS, "D2 field end tick is start + duration")
-	t.eq(int(sys4.cooldown_until[0]), 100 + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS, "D2 cooldown starts at cast tick")
-	t.eq(sys4.cooldown_remaining(0, 100), GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS, "D2 cooldown remaining at cast")
-	t.eq(sys4.cooldown_remaining(0, 100 + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS), 0, "D2 cooldown elapsed at end tick")
+	t.eq(int(sys4.cooldown_until[0]), int(field.end_tick) + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS, "D2 cooldown end is tied to field end tick")
+	t.eq(int(sys4.cooldown_until[0]), 100 + GameConfig.LOCAL_GRAVITY_DURATION_TICKS + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS, "D2 cooldown starts after field end")
+	t.eq(sys4.cooldown_remaining(0, 100), GameConfig.LOCAL_GRAVITY_DURATION_TICKS + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS, "D2 cooldown remaining at cast includes active window")
+	t.eq(sys4.cooldown_remaining(0, int(field.end_tick)), GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS, "D2 cooldown remaining is full at field end")
+	t.eq(sys4.cooldown_remaining(0, 100 + GameConfig.LOCAL_GRAVITY_DURATION_TICKS + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS), 0, "D2 cooldown elapsed at cooldown end tick")
 	t.that(sys4.has_active_field(0), "D2 faction 0 has active field")
 	t.that(not sys4.has_active_field(1), "D2 other faction has no field")
 	t.that(sys4.field_for_faction(1) == null, "D2 field lookup is faction-scoped")
@@ -192,6 +208,10 @@ func _test_system_unit(t: TestAssert) -> void:
 	t.eq(sys4.tick(100 + GameConfig.LOCAL_GRAVITY_DURATION_TICKS), [], "D2 field still active at inclusive end tick")
 	t.eq(sys4.tick(101 + GameConfig.LOCAL_GRAVITY_DURATION_TICKS), [0, 1], "D2 field expires at tick after end tick")
 	t.that(not sys4.has_active_field(0) and not sys4.has_active_field(1), "D2 expired fields cleared")
+	var cancel_field = sys4.create_field(0, center, map_size, cell_size)
+	t.that(cancel_field != null and sys4.commit_field(cancel_field, 800), "D2 cancel_all fixture commits field")
+	t.eq(sys4.cancel_all(), [0], "D2 cancel_all reports cancelled factions")
+	t.that(not sys4.has_active_field(0), "D2 cancel_all clears fields")
 
 	# Geometry rejection: outside map / too large / invalid parameter.
 	t.that(sys4.create_field(0, Vector2(-1.0, 10.0), map_size, cell_size) == null, "D2 field center outside map rejected")
@@ -242,8 +262,16 @@ func _test_system_unit(t: TestAssert) -> void:
 	bad_expired["fields"]["5"]["end_tick"] = GameConfig.LOCAL_GRAVITY_DURATION_TICKS
 	t.that(not bool(LocalGravitySystemScript.validate_state(bad_expired, 6, map_size, cell_size, 5000).get("ok", true)),
 		"D2 validation rejects expired field at save tick")
+	var bad_link: Dictionary = exported6.duplicate(true)
+	bad_link["cooldown_until"][5] = int(bad_link["fields"]["5"]["end_tick"]) + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS + 1
+	t.that(not bool(LocalGravitySystemScript.validate_state(bad_link, 6, map_size, cell_size, 60).get("ok", true)),
+		"D2 validation rejects active field/cooldown end mismatch")
+	var bad_link_short: Dictionary = exported6.duplicate(true)
+	bad_link_short["cooldown_until"][5] = int(bad_link_short["fields"]["5"]["start_tick"]) + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS
+	t.that(not bool(LocalGravitySystemScript.validate_state(bad_link_short, 6, map_size, cell_size, 60).get("ok", true)),
+		"D2 validation rejects cooldown not tied to active field end")
 	var bad_cd: Dictionary = exported6.duplicate(true)
-	bad_cd["cooldown_until"][0] = 60 + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS + 1
+	bad_cd["cooldown_until"][0] = 60 + GameConfig.LOCAL_GRAVITY_DURATION_TICKS + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS + 1
 	t.that(not bool(LocalGravitySystemScript.validate_state(bad_cd, 6, map_size, cell_size, 60).get("ok", true)),
 		"D2 validation rejects cooldown beyond match window")
 	t.that(not bool(sys6b.validate_against_match(60, [true, true, true, true, true, false]).get("ok", true)),
@@ -292,7 +320,7 @@ func _test_activation_controls_and_ai(t: TestAssert) -> void:
 	t.eq(int(_main._active_reserve_economy().balance(0)), 200 - GameConfig.LOCAL_GRAVITY_RESERVE_COST, "D2 activation deducts reserve cost")
 	t.eq(int(res.get("start_tick", -1)), start_tick, "D2 activation start tick is current match tick")
 	t.eq(int(res.get("end_tick", -1)), start_tick + GameConfig.LOCAL_GRAVITY_DURATION_TICKS, "D2 activation end tick uses duration")
-	t.eq(int(res.get("cooldown_until", -1)), start_tick + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS, "D2 activation sets cooldown")
+	t.eq(int(res.get("cooldown_until", -1)), start_tick + GameConfig.LOCAL_GRAVITY_DURATION_TICKS + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS, "D2 activation sets cooldown after field end")
 	t.that(state.has_active_field(0), "D2 activation commits field")
 	t.eq(int(_main.runtime.bullet_pool.get_active_count()), active_before, "D2 activation creates no bullets")
 	t.eq(int(_main.runtime.fire_system.inventory[0]), inventory_before, "D2 activation creates no fire")
@@ -350,7 +378,8 @@ func _test_activation_controls_and_ai(t: TestAssert) -> void:
 	t.eq(str(human_on_ai.get("reason", "")), "actor", "D2 human actor cannot cast for AI-controlled faction")
 	var ai_direct: Dictionary = _main.activate_local_gravity(1, center, int(FactionAIState.Controller.AI))
 	t.that(bool(ai_direct.get("ok", false)), "D2 AI actor may use the same activation entry")
-	# Fresh fixture for AI heuristic: waits for enough own bullets, then casts.
+	# Fresh fixture for AI heuristic: value is affected own LOGICAL fire in the
+	# candidate area, not total shell count.
 	ok = await _start("command", 0, [1, 2, 2, 2])
 	if not ok:
 		return
@@ -361,22 +390,64 @@ func _test_activation_controls_and_ai(t: TestAssert) -> void:
 	_main._clear_bullets()
 	_main.match_tick = 600
 	_main._maybe_ai_local_gravity(1, _main.battle_snapshot())
-	t.that(not state.has_active_field(1), "D2 AI waits when too few own shells are in flight")
+	t.that(not state.has_active_field(1), "D2 AI waits with no own shells in flight")
 	var pool = _main.runtime.bullet_pool
-	for i in range(GameConfig.LOCAL_GRAVITY_AI_MIN_OWN_BULLETS):
-		var b = pool.spawn_bullet(1, field.to_global(Vector2(120.0 + float(i) * 6.0, 120.0)), Vector2.RIGHT, field, {}, 1)
+	var radius: float = float(field.cell_size) * GameConfig.LOCAL_GRAVITY_RADIUS_CELLS
+	# Five dispersed weight-1 shells: total shell count is 5 but every candidate
+	# lens covers only 1 logical fire point, so the AI must not cast.
+	var dispersed: Array = [
+		Vector2(40.0, 40.0), Vector2(map_size - 40.0, 40.0),
+		Vector2(40.0, map_size - 40.0), Vector2(map_size - 40.0, map_size - 40.0),
+		Vector2(map_size * 0.5, map_size * 0.5),
+	]
+	var dispersed_bullets: Array = []
+	for pos in dispersed:
+		var b = pool.spawn_bullet(1, field.to_global(pos), Vector2.RIGHT, field, {}, 1)
 		if b != null:
 			b.spawn_frame = -1
+			dispersed_bullets.append({"bullet": b, "pos": pos})
+	t.eq(_main._local_gravity_affected_fire(1, dispersed[0], radius), 1, "D2 affected fire counts only shells inside candidate area")
 	_main._maybe_ai_local_gravity(1, _main.battle_snapshot())
-	t.that(state.has_active_field(1), "D2 AI activates through shared entry once shells are in flight")
-	t.eq(int(_main._active_reserve_economy().balance(1)), 200 - GameConfig.LOCAL_GRAVITY_RESERVE_COST, "D2 AI cast spends the same reserve cost")
-	t.that(int(state.cooldown_until[1]) == 600 + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS, "D2 AI cast sets the same cooldown")
+	t.that(not state.has_active_field(1), "D2 AI ignores dispersed shell count below logical-fire value")
+	for entry in dispersed_bullets:
+		if entry["bullet"] != null and is_instance_valid(entry["bullet"]):
+			entry["bullet"].is_active = false
+	_main._clear_bullets()
+	# Flood/immune shells carry weight 4 but cannot be affected by local gravity.
+	for kind in ["flood", "immune"]:
+		var ignored = pool.spawn_bullet(1, field.to_global(Vector2(map_size * 0.5, map_size * 0.5)), Vector2.RIGHT, field, {}, 4)
+		if ignored != null:
+			ignored.spawn_frame = -1
+			if kind == "flood":
+				ignored.is_flood = true
+			ignored.gravity_immune = true
+	t.eq(_main._local_gravity_affected_fire(1, Vector2(map_size * 0.5, map_size * 0.5), radius), 0, "D2 flood/immune shells add no affected logical fire")
+	_main._maybe_ai_local_gravity(1, _main.battle_snapshot())
+	t.that(not state.has_active_field(1), "D2 AI ignores unaffected flood/immune shells")
+	_main._clear_bullets()
+	# One weight-4 shell carries 4 logical fire (shell count 1): value qualifies.
+	var heavy_pos := Vector2(140.0, 140.0)
+	var heavy = pool.spawn_bullet(1, field.to_global(heavy_pos), Vector2.RIGHT, field, {}, 4)
+	if heavy != null:
+		heavy.spawn_frame = -1
+	t.eq(_main._local_gravity_affected_fire(1, heavy_pos, radius), 4, "D2 single weight-4 shell is 4 logical fire")
+	_main._maybe_ai_local_gravity(1, _main.battle_snapshot())
+	t.that(state.has_active_field(1), "D2 AI activates when candidate area covers enough logical fire")
 	var ai_field = state.field_for_faction(1)
+	t.that(ai_field != null and ai_field.center.distance_to(heavy_pos) <= radius, "D2 AI places lens on candidate covering logical fire")
+	if ai_field != null:
+		t.eq(_main._local_gravity_affected_fire(1, ai_field.center, radius), 4, "D2 AI chosen lens actually covers the 4 logical fire")
+		t.eq(int(state.cooldown_until[1]), int(ai_field.end_tick) + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS, "D2 AI cast cooldown is tied to field end")
+	t.eq(int(_main._active_reserve_economy().balance(1)), 200 - GameConfig.LOCAL_GRAVITY_RESERVE_COST, "D2 AI cast spends the same reserve cost")
+	t.eq(int(state.cooldown_until[1]), 600 + GameConfig.LOCAL_GRAVITY_DURATION_TICKS + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS, "D2 AI cast sets the same cooldown window")
 	t.that(ai_field != null and _main.get_local_gravity_activation_block(1) == "active", "D2 AI field owned by AI faction")
 	_main.match_tick = 600 + GameConfig.LOCAL_GRAVITY_DURATION_TICKS + 1
 	_main._tick_local_gravity()
 	_main._maybe_ai_local_gravity(1, _main.battle_snapshot())
 	t.that(not state.has_active_field(1), "D2 AI respects cooldown after field expiry")
+	_main.match_tick = int(state.cooldown_until[1])
+	_main._maybe_ai_local_gravity(1, _main.battle_snapshot())
+	t.that(state.has_active_field(1), "D2 AI recasts when cooldown ends and logical fire is still in area")
 
 
 # --- bullet filtering, fixed gravity order and no side effects --------------
@@ -672,8 +743,12 @@ func _test_save_restore_and_codec(t: TestAssert) -> void:
 	t.that(SaveGameCodec.validate_save_data(bad_duration).has("_invalid_reason"), "D2 codec rejects duration mismatch")
 	var bad_cd: Dictionary = payload.duplicate(true)
 	bad_cd.erase(SaveGameCodec.PAYLOAD_HASH_KEY)
-	bad_cd["local_gravity"]["cooldown_until"][1] = int(payload.get("match_tick", 0)) + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS + 1
+	bad_cd["local_gravity"]["cooldown_until"][1] = int(payload.get("match_tick", 0)) + GameConfig.LOCAL_GRAVITY_DURATION_TICKS + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS + 1
 	t.that(SaveGameCodec.validate_save_data(bad_cd).has("_invalid_reason"), "D2 codec rejects cooldown beyond window")
+	var bad_field_link: Dictionary = payload.duplicate(true)
+	bad_field_link.erase(SaveGameCodec.PAYLOAD_HASH_KEY)
+	bad_field_link["local_gravity"]["cooldown_until"][0] = int(bad_field_link["local_gravity"]["cooldown_until"][0]) - 10
+	t.that(SaveGameCodec.validate_save_data(bad_field_link).has("_invalid_reason"), "D2 codec rejects active field/cooldown end mismatch")
 	var bad_count: Dictionary = payload.duplicate(true)
 	bad_count.erase(SaveGameCodec.PAYLOAD_HASH_KEY)
 	bad_count["local_gravity"] = LocalGravitySystemScript.new(6).export_state()
@@ -741,6 +816,7 @@ func _test_save_restore_and_codec(t: TestAssert) -> void:
 		"D2 dead-field fixture setup")
 	var dead_block: Dictionary = LocalGravitySystemScript.new(4).export_state()
 	dead_block["fields"]["2"] = dead_field.export_state()
+	dead_block["cooldown_until"][2] = dtick + GameConfig.LOCAL_GRAVITY_DURATION_TICKS + GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS
 	var bad_dead: Dictionary = dead_payload.duplicate(true)
 	bad_dead.erase(SaveGameCodec.PAYLOAD_HASH_KEY)
 	bad_dead["local_gravity"] = dead_block
@@ -835,6 +911,88 @@ func _test_expiry_elimination_and_targeting(t: TestAssert) -> void:
 	t.gt(_war_review_phase_count("local_gravity", "cancel"), 0, "D2 elimination field cancel recorded")
 	_kill_faction(1)
 	t.eq(int(_main._local_gravity_target_faction), -1, "D2 elimination cancels own targeting mode")
+
+
+# --- placement mutual exclusion and match-end cancellation ------------------
+
+func _test_targeting_mutual_exclusion_and_endgame(t: TestAssert) -> void:
+	var ok: bool = await _start("lab", 0, [1, 1, 1, 1])
+	t.that(ok, "D2 mutual-exclusion fixture starts")
+	if not ok:
+		return
+	var field = _main.runtime.battlefield
+	var map_size: float = float(field.grid_size * field.cell_size)
+	var imported: bool = _main.runtime.development.import_state({
+		"modes": [int(DevelopmentState.Mode.CONSTRUCTION), 0, 0, 0],
+		"reserve_balances": [0, 0, 0, 0],
+		"material_balances": [50, 0, 0, 0],
+		"auxiliary_ids": [0, 0, 0, 0],
+		"blast_state": "12345",
+		"add_ball_price": 50,
+		"lucky_blast_price": 100,
+	})
+	t.that(imported, "D2 construction fixture imports state")
+	_main._apply_development_derived(0)
+	_grant_reserve(0, 200)
+	_main._clear_bullets()
+	t.eq(_main._construction_build_block(0), "", "D2 construction fixture is buildable")
+	_main._begin_construction_placement(0, int(FactionAIState.Controller.HUMAN))
+	t.eq(int(_main._construction_faction), 0, "D2 construction placement starts")
+	var renderer = field.get_node_or_null("LocalGravityRenderer")
+	t.that(_main._begin_local_gravity_targeting(0, int(FactionAIState.Controller.HUMAN)),
+		"D2 gravity targeting starts while construction placement is active")
+	t.eq(int(_main._construction_faction), -1, "D2 gravity targeting cancels construction placement")
+	t.that(_main._construction_preview == null, "D2 construction preview is freed by gravity targeting")
+	t.eq(int(_main._local_gravity_target_faction), 0, "D2 gravity targeting stays active after cancelling construction")
+	t.that(renderer != null and int(renderer.preview_faction) == 0, "D2 gravity preview active")
+	_main._begin_construction_placement(0, int(FactionAIState.Controller.HUMAN))
+	t.eq(int(_main._construction_faction), 0, "D2 construction placement starts while gravity targeting is active")
+	t.eq(int(_main._local_gravity_target_faction), -1, "D2 construction placement cancels gravity targeting")
+	t.that(renderer == null or int(renderer.preview_faction) == -1, "D2 gravity preview cleared by construction placement")
+	_main._cancel_construction_placement()
+
+	# Match end: survivor's active field ends immediately with an explicit
+	# war-review cancel record; eliminated factions keep the eliminated reason.
+	ok = await _start("lab", 0, [1, 1, 1, 1])
+	t.that(ok, "D2 endgame fixture starts")
+	if not ok:
+		return
+	field = _main.runtime.battlefield
+	var state = _main.runtime.local_gravity
+	map_size = float(field.grid_size * field.cell_size)
+	_grant_reserve(0, 200)
+	_grant_reserve(1, 200)
+	_grant_reserve(2, 200)
+	_main._clear_bullets()
+	_main.match_tick = 600
+	var field0: Dictionary = _main.activate_local_gravity(0, Vector2(map_size * 0.5, map_size * 0.5), int(FactionAIState.Controller.HUMAN))
+	t.that(bool(field0.get("ok", false)), "D2 endgame fixture activates field for eventual winner")
+	var field1: Dictionary = _main.activate_local_gravity(1, Vector2(map_size * 0.36, map_size * 0.5), int(FactionAIState.Controller.HUMAN))
+	t.that(bool(field1.get("ok", false)), "D2 endgame fixture activates field for eliminated faction")
+	t.that(_main._begin_local_gravity_targeting(2, int(FactionAIState.Controller.HUMAN)), "D2 endgame fixture enters gravity targeting")
+	_kill_faction(1)
+	t.that(not state.has_active_field(1), "D2 elimination cancels eliminated faction field before end")
+	t.eq(_war_review_reason_count("local_gravity", "cancel", "eliminated"), 1, "D2 elimination cancel keeps eliminated reason")
+	_kill_faction(3)
+	_kill_faction(2)
+	t.that(bool(_main.is_game_over), "D2 endgame fixture reaches game over")
+	t.that(not state.has_active_field(0), "D2 match end cancels surviving active field")
+	t.eq(int(_main._local_gravity_target_faction), -1, "D2 match end cancels active targeting preview")
+	t.eq(_war_review_reason_count("local_gravity", "cancel", "war_end"), 1, "D2 match end cancel has explicit war_end reason")
+	t.eq(int(state.cancel_all().size()), 0, "D2 no active field remains after match end")
+	t.eq(_war_review_phase_count("end", ""), 1, "D2 match end record exists after local gravity cancel")
+	var cancel_index: int = -1
+	var end_index: int = -1
+	for i in range(_main.runtime.war_review.records.size()):
+		var entry: Dictionary = _main.runtime.war_review.records[i]
+		var payload: Dictionary = entry.get("payload", {})
+		if str(entry.get("kind", "")) == "local_gravity" \
+			and str(payload.get("phase", "")) == "cancel" \
+			and str(payload.get("reason", "")) == "war_end":
+			cancel_index = i
+		if str(entry.get("kind", "")) == "end":
+			end_index = i
+	t.that(cancel_index >= 0 and end_index > cancel_index, "D2 match end cancel is recorded before end record")
 
 
 # --- controlled focus / positional value experiment -------------------------
