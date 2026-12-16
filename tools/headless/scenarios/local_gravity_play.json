@@ -1,0 +1,17 @@
+{
+  "name": "local_gravity_play",
+  "seed": 1798343750367,
+  "seconds": 36,
+  "play_mode": "command",
+  "human_faction": 0,
+  "aggregation": 4,
+  "invariants": true,
+  "actions": [
+    {"tick": 120, "type": "add_reserve", "faction": 0, "amount": 300},
+    {"tick": 180, "type": "activate_local_gravity", "faction": 0, "x": 340, "y": 190},
+    {"tick": 420, "type": "save"},
+    {"tick": 480, "type": "load"},
+    {"tick": 1700, "type": "activate_local_gravity", "faction": 0, "x": 200, "y": 300},
+    {"tick": 1950, "type": "snapshot"}
+  ]
+}

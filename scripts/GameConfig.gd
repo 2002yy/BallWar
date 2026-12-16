@@ -95,6 +95,17 @@ const DIPLOMACY_AI_PROPOSAL_FAIL_COOLDOWN_TICKS: int = 600  # 10 s AI pause afte
 const DIPLOMACY_AI_BALANCE_THRESHOLD_RATIO: float = 1.3     # third-party leader >= 1.3x own land prompts balancing
 const DIPLOMACY_AI_THIRD_PARTY_WEIGHT: float = 0.35         # score weight of a dominant third party (candidate)
 const FACTION_ID_MAX: int = 7                     # M1 prep: up to 8 factions, no 4 hardcode in D1 data
+# D2 active local gravity. All values are first-version experimental candidates.
+const LOCAL_GRAVITY_RADIUS_CELLS: float = 6.0       # lens radius in map cells
+const LOCAL_GRAVITY_CORE_CELLS: float = 1.0         # dead-zone core radius in cells
+const LOCAL_GRAVITY_TURN_RATE: float = 2.4          # rad/s max steering inside full strength
+const LOCAL_GRAVITY_FALLOFF_RATIO: float = 0.25     # outer ring falloff share
+const LOCAL_GRAVITY_MODEL: String = "radial_inbound_v2"
+const LOCAL_GRAVITY_DURATION_TICKS: int = 300       # 5 s active lifetime (inclusive)
+const LOCAL_GRAVITY_COOLDOWN_TICKS: int = 1200      # 20 s cooldown after field end_tick
+const LOCAL_GRAVITY_RESERVE_COST: int = 60          # reserve spent per cast
+const LOCAL_GRAVITY_MAX_RADIUS_RATIO: float = 0.30  # geometric cap vs map size
+const LOCAL_GRAVITY_AI_MIN_AFFECTED_FIRE: int = 4   # AI needs this much own logical fire in an area
 # A physical shell may carry any integer weight from 1 to 4. The gear only
 # picks full-shell weights 1/2/4; tail shells may be 1/2/3/4 (gear and shell
 # weight are deliberately different concepts).

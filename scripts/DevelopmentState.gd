@@ -167,6 +167,10 @@ func spend_material(faction: int, amount: int) -> bool:
 	return construction.spend(faction, amount) if construction != null else false
 
 
+func spend_reserve(faction: int, amount: int) -> bool:
+	return reserve.spend(faction, amount) if reserve != null else false
+
+
 func blast_state_text() -> String:
 	if reserve == null:
 		return "0"

@@ -73,6 +73,9 @@ var fire_system = null
 # classic/lab matches; created for formal matches and saved in its own block.
 var faction_count: int = 4
 var diplomacy = null
+# D2: active local gravity fields (per-faction, dynamic faction_count). Null
+# outside formal matches; created for formal matches and saved in its own block.
+var local_gravity = null
 var hud: Dictionary = {}
 var ui_runtime: Dictionary = {}
 var event_controller = null
@@ -125,6 +128,7 @@ func reset() -> void:
     fire_system = null
     faction_count = 4
     diplomacy = null
+    local_gravity = null
     hud.clear()
     ui_runtime.clear()
     event_controller = null

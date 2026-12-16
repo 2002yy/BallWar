@@ -11,6 +11,7 @@ var _ball_buttons: Array = []
 var _blast_buttons: Array = []
 var _build_buttons: Array = []
 var _flood_buttons: Array = []
+var _gravity_buttons: Array = []
 var _policy_buttons: Array = []
 var _upgrade_primary_buttons: Array = []
 var _upgrade_aux_buttons: Array = []
@@ -271,6 +272,14 @@ func _build() -> void:
 		row.add_child(flood)
 		_flood_buttons.append(flood)
 
+		if _formal_mode and _main.runtime != null and _main.runtime.local_gravity != null:
+			var gravity := Button.new()
+			gravity.text = "引力"
+			gravity.custom_minimum_size = Vector2(46, 0)
+			gravity.pressed.connect(_on_gravity.bind(faction_id))
+			row.add_child(gravity)
+			_gravity_buttons.append(gravity)
+
 		if _formal_mode:
 			var controller := Button.new()
 			controller.text = "AI"
@@ -349,6 +358,14 @@ func _refresh() -> void:
 				info.text += " · 无盟"
 			if int(dsum.get("pending_in", -1)) >= 0:
 				info.text += " · 待复%s" % GameConfig.faction_nickname(int(dsum.get("pending_in", -1)))
+		if _main.runtime.local_gravity != null:
+			var gsum: Dictionary = _main.get_local_gravity_summary(faction_id)
+			if bool(gsum.get("active", false)):
+				info.text += " · 引力%d秒" % ceili(float(gsum.get("remaining_ticks", 0)) / 60.0)
+			elif int(gsum.get("cooldown_remaining", 0)) > 0:
+				info.text += " · 引力冷%d" % ceili(float(gsum.get("cooldown_remaining", 0)) / 60.0)
+			else:
+				info.text += " · 引力就绪"
 		if _formal_mode and faction_id < _observer_buttons.size():
 			var observed: bool = int(_main.runtime.observed_faction) == faction_id
 			var observer_button: Button = _observer_buttons[faction_id]
@@ -439,6 +456,34 @@ func _refresh() -> void:
 			build_button.text = "%d/%d" % [development.material_balance(faction_id), ConstructionState.COST]
 		else:
 			build_button.text = "建造"
+
+		if faction_id < _gravity_buttons.size():
+			var gravity_btn: Button = _gravity_buttons[faction_id]
+			var gsummary: Dictionary = _main.get_local_gravity_summary(faction_id)
+			var gblock: String = str(gsummary.get("block", ""))
+			var is_targeting: bool = int(_main._local_gravity_target_faction) == faction_id
+			gravity_btn.disabled = human_blocked or blocked_switch or (gblock != "" and not is_targeting)
+			if is_targeting:
+				gravity_btn.text = "取消引力"
+			elif gblock == "active":
+				gravity_btn.text = "引力%d" % ceili(float(gsummary.get("remaining_ticks", 0)) / 60.0)
+			elif gblock == "cooldown":
+				gravity_btn.text = "冷%d" % ceili(float(gsummary.get("cooldown_remaining", 0)) / 60.0)
+			elif gblock == "reserve":
+				gravity_btn.text = "缺储备"
+			elif gblock == "dead":
+				gravity_btn.text = "已毁"
+			elif gblock != "":
+				gravity_btn.text = "引力"
+			else:
+				gravity_btn.text = "引力%d" % int(gsummary.get("cost", 0))
+			gravity_btn.tooltip_text = "局部引力：半径%d格 · %d秒 · 储备%d · 冷却%d秒\n%s" % [
+				int(gsummary.get("radius_cells", 0)),
+				int(gsummary.get("duration_ticks", 0)) / 60,
+				int(gsummary.get("cost", 0)),
+				GameConfig.LOCAL_GRAVITY_COOLDOWN_TICKS / 60,
+				"点击后选位释放" if gblock == "" else gblock,
+			]
 
 		if _formal_mode and faction_id < _controller_buttons.size():
 			var play_mode: String = str(_main.runtime.formal_config.get("play_mode", ""))
@@ -531,6 +576,11 @@ func _on_blast(faction_id: int) -> void:
 func _on_flood(faction_id: int) -> void:
 	if _main != null and is_instance_valid(_main):
 		_main._request_fire_flood(faction_id, int(FactionAIState.Controller.HUMAN))
+
+
+func _on_gravity(faction_id: int) -> void:
+	if _main != null and is_instance_valid(_main):
+		_main._begin_local_gravity_targeting(faction_id, int(FactionAIState.Controller.HUMAN))
 
 
 func _on_policy(faction_id: int) -> void:

@@ -229,6 +229,19 @@ func try_buy_lucky_blast(faction: int, allowed: bool, eligible_cells: Array, eff
 	return applied
 
 
+# D2 direct spend for shared-reserve skills (local gravity). Atomic: all or
+# nothing, no RNG, no world mutation.
+func spend(faction: int, amount: int) -> bool:
+	if _busy or not _valid_faction(faction) or amount < 0:
+		return false
+	if amount == 0:
+		return true
+	if balance(faction) < amount:
+		return false
+	_balances[faction] -= amount
+	return true
+
+
 func _purchase(faction: int, cost: int, effect: Callable) -> int:
 	# The effect must be all-or-nothing: zero/false means NO world mutation.
 	# Account rollback cannot undo arbitrary external world changes.

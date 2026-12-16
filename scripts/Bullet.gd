@@ -37,6 +37,9 @@ var simple_draw: bool = false
 var reduce_visual_effects: bool = false
 var turret_hit_check_timer: float = 0.0
 var gravity_field = null
+# D2 active local gravity system reference (set by BulletPool). Each bullet
+# asks only for its own faction's field; flood/gravity_immune shots ignore it.
+var local_gravity = null
 # D1 diplomacy read-only reference (set by BulletPool). Ally cells/turrets are
 # checked at hit time using the current relation (option B in pre-research).
 var diplomacy = null
@@ -74,6 +77,7 @@ func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, n
 	fire_weight = 1
 	remaining_fire = 1
 	diplomacy = null
+	local_gravity = null
 	gravity_diag_entered = false
 	gravity_diag_turn_total = 0.0
 	gravity_diag_turn_steps = 0
@@ -229,13 +233,14 @@ func step_tick(delta: float) -> void:
 	var map_size: float = _cached_map_size
 	if map_size <= 0.0 and battlefield != null:
 		map_size = float(battlefield.grid_size) * float(battlefield.cell_size)
-	# G5-E3-B: optional gravity lens. It only bends the heading before movement;
-	# speed, wall order, capture, turret hits and lifetime stay unchanged.
-	# The global gravity lens is an environment event: it turns every bullet,
-	# including flood shots. gravity_immune only protects flood shots from a
-	# future LOCAL gravity field (D2).
+	# Fixed gravity order before movement (D2 contract):
+	#   1. global gravity lens (environment): turns every bullet, including flood;
+	#   2. active local gravity field (owner only): turns only own normal and
+	#      aggregated shells, skipping is_flood/gravity_immune, allied and enemy
+	#      shells. It never changes speed, damage, capture, wall order or lifetime.
+	var start_local: Vector2 = battlefield.to_local(global_position)
 	if gravity_field != null and bool(gravity_field.active):
-		var gravity_local: Vector2 = battlefield.to_local(global_position)
+		var gravity_local: Vector2 = start_local
 		var direction_before: Vector2 = direction
 		direction = gravity_field.turn_direction(
 			direction, gravity_local, delta, spawn_serial
@@ -250,7 +255,10 @@ func step_tick(delta: float) -> void:
 					gravity_diag_turn_total += executed_turn
 					gravity_diag_turn_steps += 1
 					gravity_diag_last_turn = executed_turn
-	var start_local: Vector2 = battlefield.to_local(global_position)
+	if not gravity_immune and not is_flood and local_gravity != null:
+		var local_field = local_gravity.field_for_faction(faction_id)
+		if local_field != null:
+			direction = local_field.turn_direction(direction, start_local, delta, spawn_serial)
 	var next_position = global_position + direction * speed * delta
 	var local_position = battlefield.to_local(next_position)
 	var bounced = false
