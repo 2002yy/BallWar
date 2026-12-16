@@ -63,7 +63,7 @@ func goal_reached() -> bool:
 		Goal.TERRITORY:
 			var field = runtime.battlefield
 			if is_instance_valid(field) and field.grid_size > 0:
-				var total: int = field.grid_size * field.grid_size
+				var total: int = int(field.total_cells()) if field.has_method("total_cells") else field.grid_size * field.grid_size
 				for faction in field.owner_counts:
 					if (_faction == -1 or _faction == int(faction)) and 100.0 * field.owner_counts[faction] / total >= _threshold:
 						return true

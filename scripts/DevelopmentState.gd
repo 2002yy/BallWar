@@ -15,6 +15,7 @@ class_name DevelopmentState
 enum Mode { PRODUCTION = 0, RESERVE = 1, CONSTRUCTION = 2 }
 
 const FACTION_COUNT: int = 4
+const MAX_FACTION_COUNT: int = 8
 const BALANCE_CAPACITY: int = 400
 const MODE_MIN: int = 0
 const MODE_MAX: int = 2
@@ -41,7 +42,8 @@ var lucky_blast_price: int = COMBINED_DEFAULT_LUCKY_BLAST_PRICE
 # pipeline marker; historical saves without it restore with false.
 var materials_after_build: bool = false
 
-var _modes: Array[int] = [0, 0, 0, 0]
+var faction_count: int = FACTION_COUNT
+var _modes: Array = [0, 0, 0, 0]
 
 
 static func is_valid_add_ball_price(value) -> bool:
@@ -99,17 +101,23 @@ static func parse_prices(data: Dictionary) -> Dictionary:
 func _init(
 	match_seed: int = -1,
 	initial_add_ball_price: int = COMBINED_DEFAULT_ADD_BALL_PRICE,
-	initial_lucky_blast_price: int = COMBINED_DEFAULT_LUCKY_BLAST_PRICE
+	initial_lucky_blast_price: int = COMBINED_DEFAULT_LUCKY_BLAST_PRICE,
+	count: int = FACTION_COUNT
 ) -> void:
+	faction_count = clampi(count, 2, MAX_FACTION_COUNT)
 	# G4-D always runs the frozen combined economy: half-price reserve and the
 	# multiplier-replacement income model. Historical pending-diversion is not
 	# selectable in this mode.
 	reserve = ReserveEconomy.new(
 		match_seed,
 		ReserveEconomy.PricePreset.HALF_PRICE,
-		ReserveEconomy.IncomeModel.MULTIPLIER
+		ReserveEconomy.IncomeModel.MULTIPLIER,
+		faction_count
 	)
-	construction = ConstructionState.new()
+	construction = ConstructionState.new(faction_count)
+	_modes = []
+	for _i in range(faction_count):
+		_modes.append(0)
 	add_ball_price = int(initial_add_ball_price) if is_valid_add_ball_price(initial_add_ball_price) else COMBINED_DEFAULT_ADD_BALL_PRICE
 	lucky_blast_price = int(initial_lucky_blast_price) if is_valid_lucky_blast_price(initial_lucky_blast_price) else COMBINED_DEFAULT_LUCKY_BLAST_PRICE
 	if not is_valid_price_combo(add_ball_price, lucky_blast_price):
@@ -120,7 +128,7 @@ func _init(
 
 
 func _valid_faction(faction: int) -> bool:
-	return faction >= 0 and faction < FACTION_COUNT
+	return faction >= 0 and faction < faction_count
 
 
 func mode(faction: int) -> int:
@@ -181,11 +189,11 @@ func export_state() -> Dictionary:
 	var reserve_balances: Array = []
 	var material_balances: Array = []
 	var auxiliary_ids: Array = []
-	for faction in range(FACTION_COUNT):
+	for faction in range(faction_count):
 		reserve_balances.append(reserve_balance(faction))
 		material_balances.append(material_balance(faction))
 		auxiliary_ids.append(auxiliary_id(faction))
-	return {
+	var out: Dictionary = {
 		"modes": _modes.duplicate(),
 		"reserve_balances": reserve_balances,
 		"material_balances": material_balances,
@@ -194,12 +202,16 @@ func export_state() -> Dictionary:
 		"add_ball_price": add_ball_price,
 		"lucky_blast_price": lucky_blast_price,
 	}
+	if faction_count != FACTION_COUNT:
+		out["faction_count"] = faction_count
+	return out
 
 
 # Pure state assignment. No purchase, build, gate hit or RNG draw is replayed.
-func import_state(data: Dictionary) -> bool:
+func import_state(data: Dictionary, expected_count: int = -1) -> bool:
 	if not data is Dictionary or reserve == null or construction == null:
 		return false
+	var target_count: int = faction_count if expected_count <= 0 else clampi(expected_count, 2, MAX_FACTION_COUNT)
 	var modes = data.get("modes", [])
 	var reserve_balances = data.get("reserve_balances", [])
 	var material_balances = data.get("material_balances", [])
@@ -208,13 +220,13 @@ func import_state(data: Dictionary) -> bool:
 	var parsed_prices: Dictionary = parse_prices(data)
 	if not bool(parsed_prices.get("ok", false)):
 		return false
-	if not modes is Array or (modes as Array).size() != FACTION_COUNT:
+	if not modes is Array or (modes as Array).size() != target_count:
 		return false
-	if not reserve_balances is Array or (reserve_balances as Array).size() != FACTION_COUNT:
+	if not reserve_balances is Array or (reserve_balances as Array).size() != target_count:
 		return false
-	if not material_balances is Array or (material_balances as Array).size() != FACTION_COUNT:
+	if not material_balances is Array or (material_balances as Array).size() != target_count:
 		return false
-	if not auxiliary_ids is Array or (auxiliary_ids as Array).size() != FACTION_COUNT:
+	if not auxiliary_ids is Array or (auxiliary_ids as Array).size() != target_count:
 		return false
 	if not raw_blast is String:
 		return false
@@ -234,12 +246,12 @@ func import_state(data: Dictionary) -> bool:
 		return false
 	# Legacy economy: a built faction must not be in CONSTRUCTION, matching the
 	# live-switch rule. New fire economy: it may be, to gather upgrade materials.
-	for faction in range(FACTION_COUNT):
+	for faction in range(target_count):
 		if int(auxiliary_ids[faction]) > 0 and int(modes[faction]) == int(Mode.CONSTRUCTION) and not materials_after_build:
 			return false
 
 	var gate_enabled: Array = []
-	for faction in range(FACTION_COUNT):
+	for faction in range(target_count):
 		gate_enabled.append(
 			int(modes[faction]) == int(Mode.CONSTRUCTION) \
 				and (materials_after_build or int(auxiliary_ids[faction]) == 0)
@@ -248,21 +260,23 @@ func import_state(data: Dictionary) -> bool:
 		"balances": material_balances.duplicate(),
 		"auxiliary_ids": auxiliary_ids.duplicate(),
 		"gate_enabled": gate_enabled,
-	}, materials_after_build):
+	}, materials_after_build, target_count):
 		return false
 	if not reserve.import_state({
 		"preset": int(ReserveEconomy.PricePreset.HALF_PRICE),
 		"income_model": int(ReserveEconomy.IncomeModel.MULTIPLIER),
 		"balances": reserve_balances.duplicate(),
 		"blast_state": raw_blast,
-	}):
+	}, target_count):
 		return false
 	add_ball_price = int(parsed_prices.get("add_ball_price", ADD_BALL_PRICE_DEFAULT))
 	lucky_blast_price = int(parsed_prices.get("lucky_blast_price", LUCKY_BLAST_PRICE_DEFAULT))
 	reserve.set_add_ball_cost_override(add_ball_price)
 	reserve.set_lucky_blast_cost_override(lucky_blast_price)
-	for faction in range(FACTION_COUNT):
-		_modes[faction] = int(modes[faction])
+	faction_count = target_count
+	_modes = []
+	for faction in range(faction_count):
+		_modes.append(int(modes[faction]))
 	return true
 
 

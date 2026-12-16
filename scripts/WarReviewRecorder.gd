@@ -74,8 +74,13 @@ func append_summary(tick: int, factions: Dictionary, neutral_territory: int, neu
 
 func _faction_records(factions: Dictionary) -> Dictionary:
 	var out: Dictionary = {}
-	for faction in range(4):
-		var key: String = str(faction)
+	var keys: Array = factions.keys()
+	keys.sort_custom(func(a, b): return int(a) < int(b))
+	if keys.is_empty():
+		for faction in range(4):
+			keys.append(str(faction))
+	for raw_key in keys:
+		var key: String = str(raw_key)
 		var source: Dictionary = factions.get(key, {}) if factions.get(key) is Dictionary else {}
 		out[key] = {
 			"territory": int(source.get("territory", 0)),

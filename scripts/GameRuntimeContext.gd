@@ -44,6 +44,7 @@ var formal_config: Dictionary = {}
 var map_id: String = MapRules.DEFAULT_MAP
 var map_version: int = MapRules.DEFAULT_VERSION
 var map_entity_capacity: int = 8
+var map_shape_id: String = ""
 var map_allows_neutral: bool = false
 var territory_rule: String = MapRules.TERRITORY_CLASSIC
 var map_has_facilities: bool = false
@@ -107,6 +108,7 @@ func reset() -> void:
     map_id = MapRules.DEFAULT_MAP
     map_version = MapRules.DEFAULT_VERSION
     map_entity_capacity = 8
+    map_shape_id = ""
     map_allows_neutral = false
     territory_rule = MapRules.TERRITORY_CLASSIC
     map_has_facilities = false
@@ -138,19 +140,19 @@ func reset() -> void:
     match_config = null
 
 func bind_classic_turrets() -> bool:
-    # Existing saves identify classic turrets by faction. Reconstruct the
-    # same four entity IDs deterministically without changing the save schema,
-    # RNG calls, scene creation order or the old faction-keyed dictionary.
+    # Primary turrets use stable entity IDs faction_id + 1 for every map
+    # faction count (classic 1..4, hexagon 1..6, octagon 1..8). The classic
+    # save/RNG/scene order stays unchanged.
     var bindings: Array = []
-    if turrets.size() != 4:
+    if turrets.size() != faction_count:
         return false
-    for faction_id in range(4):
+    for faction_id in range(faction_count):
         var turret = turrets.get(faction_id)
         if not is_instance_valid(turret) or int(turret.faction_id) != faction_id:
             return false
         bindings.append({"id": faction_id + 1, "turret": turret})
     var roster := TurretRoster.new()
-    if not roster.restore_bindings(bindings, 5):
+    if not roster.restore_bindings(bindings, faction_count + 1):
         return false
     turret_roster = roster
     return true

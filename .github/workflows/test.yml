@@ -111,6 +111,7 @@ jobs:
               BattleTelemetryTestRunner.gd
               FactionAITestRunner.gd
               FormalMatchTestRunner.gd
+              Hexagon6TestRunner.gd
               GlobalPhaseEventTestRunner.gd
               IntegrationTestRunner.gd
               LayoutSanityTestRunner.gd

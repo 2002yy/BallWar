@@ -57,7 +57,9 @@ const DEFINITIONS: Dictionary = {
 		"faction_count": 6,
 		"shape": "hexagon_6",
 		"layout": "polygon_equal_angle_sector",
-		"formal_available": false,
+		"default_grid_size": 60,
+		"allowed_grid_sizes": [40, 60],
+		"formal_available": true,
 	},
 	OCTAGON_8: {
 		"display": "正八边形·八角笼",
@@ -138,11 +140,29 @@ static func planned_map_ids() -> Array[String]:
 	return [HEXAGON_6, OCTAGON_8, FOUR_NATIONS]
 
 
+static func default_grid_size(map_id: String) -> int:
+	return int(definition(map_id).get("default_grid_size", 40))
+
+
+static func allowed_grid_sizes(map_id: String) -> Array:
+	var raw = definition(map_id).get("allowed_grid_sizes", null)
+	if raw is Array and not (raw as Array).is_empty():
+		var out: Array = []
+		for value in raw:
+			out.append(int(value))
+		return out
+	return [20, 30, 40, 50, 60]
+
+
 # C1/C2 keep the legacy four auxiliary slots. C3 raises this to 10 (7-10) once
 # neutral facilities reserve IDs 5/6.
 static func auxiliary_max_id(map_id: String) -> int:
 	if map_id == BORDER_FACILITY:
 		return 10
+	if uses_polygon_layout(map_id):
+		# M1 polygon maps: primaries are IDs 1..faction_count; auxiliary slots
+		# start at faction_count+1 and run to entity_capacity (hex 7..12, oct 9..16).
+		return maxi(entity_capacity(map_id), faction_count(map_id) + 1)
 	return mini(8, entity_capacity(map_id))
 
 

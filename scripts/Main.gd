@@ -241,6 +241,12 @@ var dev_speed = null
 const PERF_DEBUG_UPDATE_INTERVAL: float = 0.25
 const HUD_META_UPDATE_INTERVAL: float = 0.25
 
+func _battlefield_total_cells() -> int:
+	if runtime.battlefield != null and is_instance_valid(runtime.battlefield) and runtime.battlefield.has_method("total_cells"):
+		return int(runtime.battlefield.total_cells())
+	return _runtime_grid_size() * _runtime_grid_size()
+
+
 func _runtime_grid_size() -> int:
 	return int(runtime.current_config.get("grid_size", selected_grid_size))
 
@@ -258,7 +264,7 @@ func _set_ui_runtime_ref(key: String, value) -> void:
 
 func _build_runtime_layout(grid_size: int) -> Dictionary:
 	var layout: Dictionary = LayoutProfiles.get_profile(grid_size).duplicate(true)
-	layout.merge(LayoutCoordinator.calculate_layout(grid_size, _view_size, is_mobile_layout), true)
+	layout.merge(LayoutCoordinator.calculate_layout(grid_size, _view_size, is_mobile_layout, runtime.faction_count, runtime.map_id), true)
 	# Add-ball buttons live on a CanvasLayer, so they are not affected by
 	# board_root's transform; feed them the already-transformed positions or they
 	# would drift away from the chambers once the board is scaled.
@@ -277,7 +283,7 @@ func _build_board_layout(grid_size: int) -> Dictionary:
 	# changes, only scale as one piece. Same function, different space - this is
 	# not a second layout system.
 	var layout: Dictionary = LayoutProfiles.get_profile(grid_size).duplicate(true)
-	layout.merge(LayoutCoordinator.calculate_layout(grid_size, BOARD_SPACE, is_mobile_layout), true)
+	layout.merge(LayoutCoordinator.calculate_layout(grid_size, BOARD_SPACE, is_mobile_layout, runtime.faction_count, runtime.map_id), true)
 	return layout
 
 func _sync_runtime_context(grid_size: int) -> void:
@@ -441,7 +447,7 @@ func _process(delta: float) -> void:
 	hud_meta_update_timer -= delta
 	if hud_meta_update_timer <= 0.0:
 		hud_meta_update_timer = HUD_META_UPDATE_INTERVAL
-		RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _runtime_grid_size() * _runtime_grid_size())
+		RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count)
 
 	UIAnimationController.animate_menu_and_title(
 		ui_time,
@@ -572,7 +578,7 @@ func _create_start_menu() -> void:
 		_show_menu_status(pending_menu_status_message)
 		pending_menu_status_message = ""
 
-func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool = true, lab_time_limit_seconds: float = 0.0) -> void:
+func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool = true, lab_time_limit_seconds: float = 0.0, map_config: Dictionary = {}) -> void:
 	grid_size = LayoutProfiles.sanitize_grid_size(grid_size)
 	selected_grid_size = grid_size
 	game_elapsed_time = 0.0
@@ -596,8 +602,9 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 	var effective_seed: int = match_seed
 	if _continue_match_seed >= 0:
 		effective_seed = _continue_match_seed
+	var stream_faction_count: int = MapRules.faction_count(str(map_config.get("map_id", MapRules.DEFAULT_MAP))) if not map_config.is_empty() else runtime.faction_count
 	var stream_map: Array = MatchRandom.parse_faction_stream_map(
-		OS.get_environment("BALLWAR_RNG_STREAM_MAP"))
+		OS.get_environment("BALLWAR_RNG_STREAM_MAP"), 0, stream_faction_count)
 	var match_random := MatchRandom.new(effective_seed, stream_map)
 	if selected_palette_name == "默认随机":
 		GameConfig.set_random_palette(match_random.get_stream(MatchRandom.Stream.PALETTE))
@@ -606,6 +613,12 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 
 	_cleanup_menu()
 	_cleanup_game_layer()
+	# Cleanup resets runtime, so re-apply the chosen map identity before the
+	# board layout, battlefield, turrets and chambers are built.
+	if not map_config.is_empty():
+		runtime.formal_config = map_config.duplicate(true)
+		if not _apply_map_identity(map_config):
+			return
 	# Cleanup clears any previous lab override; set the new match-local value
 	# only after cleanup so it is not wiped by this same start.
 	GameConfig.set_lab_time_limit_seconds(lab_time_limit_seconds)
@@ -617,12 +630,12 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 	# G5-A1: a fresh observation window per match. The tick authority lives on
 	# Main; telemetry only records what that tick has already produced.
 	runtime.telemetry = BattleTelemetryScript.new()
-	runtime.telemetry.begin_match()
+	runtime.telemetry.begin_match(runtime.faction_count)
 	# G5-A2: every new match starts on the historical SCRIPT controller. AI is
 	# opt-in (lab/tests today, command mode later), so existing saves and play
 	# keep their old behaviour.
 	runtime.ai_state = FactionAIStateScript.new()
-	runtime.ai_state.begin_match()
+	runtime.ai_state.begin_match(FactionAIState.PROFILE_VERSION, runtime.faction_count)
 	runtime.phase_event = GlobalPhaseEventScript.new()
 	runtime.phase_event.setup(self)
 	runtime.phase_event.reset()
@@ -668,7 +681,7 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 		_show_center_banner("领土战争", "开战！", Color(1.0, 0.94, 0.48), true)
 
 func _create_battlefield(grid_size: int) -> void:
-	var scene_nodes: Dictionary = GameSceneBuilder.create_battlefield(self, board_root, grid_size, _board_layout, BOARD_SPACE)
+	var scene_nodes: Dictionary = GameSceneBuilder.create_battlefield(self, board_root, grid_size, _board_layout, BOARD_SPACE, runtime.map_id, runtime.faction_count)
 	runtime.battlefield = scene_nodes.get("battlefield", null)
 	runtime.bullet_pool = scene_nodes.get("bullet_container", null)
 	if is_instance_valid(runtime.bullet_pool):
@@ -761,7 +774,7 @@ func start_multi_turret_lab(grid_size: int) -> bool:
 	runtime.multi_turret_lab = true
 	if runtime.turret_roster == null:
 		return false
-	for faction_id in range(4):
+	for faction_id in range(runtime.faction_count):
 		var primary: Turret = runtime.turrets[faction_id]
 		primary.show_lab_aim = true
 		primary.queue_redraw()
@@ -771,8 +784,8 @@ func start_multi_turret_lab(grid_size: int) -> bool:
 		primary.set_all_turrets(runtime.combat_turrets)
 	# Before any battle tick, install all extra nodes. This is a lab fixture,
 	# not the future material purchase or neutral capture transaction.
-	var placement := ConstructionState.new()
-	for faction_id in range(4):
+	var placement := ConstructionState.new(runtime.faction_count)
+	for faction_id in range(runtime.faction_count):
 		var cell: Vector2i = placement.auxiliary_cell(faction_id, grid_size)
 		var local_pos: Vector2 = (Vector2(cell) + Vector2(0.5, 0.5)) * float(runtime.battlefield.cell_size)
 		var turret := Turret.new()
@@ -812,7 +825,7 @@ func start_facility_lab(grid_size: int, layout: String = "lr") -> bool:
 		return false
 	runtime.multi_turret_lab = true
 	runtime.facility_lab = true
-	for faction_id in range(4):
+	for faction_id in range(runtime.faction_count):
 		var primary: Turret = runtime.turrets[faction_id]
 		primary.show_lab_aim = true
 		primary.queue_redraw()
@@ -1092,7 +1105,8 @@ func start_development_lab(
 func _start_development_match(
 	grid_size: int,
 	add_ball_price: int = DevelopmentState.COMBINED_DEFAULT_ADD_BALL_PRICE,
-	lucky_blast_price: int = DevelopmentState.COMBINED_DEFAULT_LUCKY_BLAST_PRICE
+	lucky_blast_price: int = DevelopmentState.COMBINED_DEFAULT_LUCKY_BLAST_PRICE,
+	map_config: Dictionary = {}
 ) -> bool:
 	if not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
 		return false
@@ -1102,13 +1116,17 @@ func _start_development_match(
 		return false
 	if not DevelopmentState.is_valid_price_combo(add_ball_price, lucky_blast_price):
 		return false
-	_start_game(grid_size, true, false, 0.0)
+	_start_game(grid_size, true, false, 0.0, map_config)
 	if runtime.battlefield == null or runtime.bullet_pool == null or runtime.turret_roster == null or runtime.chambers.is_empty():
 		return false
 	runtime.development_lab = true
 	runtime.multi_turret_lab = true
 	var seed_value: int = int(runtime.match_random.root_seed) if runtime.match_random != null else match_seed
-	runtime.development = DevelopmentState.new(seed_value, add_ball_price, lucky_blast_price)
+	runtime.development = DevelopmentState.new(seed_value, add_ball_price, lucky_blast_price, runtime.faction_count)
+	runtime.development.construction.set_max_auxiliary_id(MapRules.auxiliary_max_id(runtime.map_id))
+	runtime.reserve_gates = []
+	for _f in range(runtime.faction_count):
+		runtime.reserve_gates.append(false)
 	for faction_id in runtime.turrets.keys():
 		var primary: Turret = runtime.turrets[faction_id]
 		if primary == null or not is_instance_valid(primary):
@@ -1158,7 +1176,7 @@ func set_development_mode(faction_id: int, target: int, actor: int = 0) -> bool:
 	# actor: 0 = SCRIPT/manual (historical path), 1 = HUMAN, 2 = AI.
 	if not _development_active():
 		return false
-	if faction_id < 0 or faction_id > 3:
+	if faction_id < 0 or faction_id >= runtime.faction_count:
 		return false
 	if not _actor_allowed(faction_id, actor):
 		return false
@@ -1640,7 +1658,7 @@ func _legacy_release(faction_id, bullet_count, chamber) -> bool:
 # no save block of its own beyond the FireSystem pool.
 func _faction_fire_inventory(faction_id: int) -> int:
 	var total: int = 0
-	if runtime.fire_system != null and faction_id >= 0 and faction_id < 4:
+	if runtime.fire_system != null and faction_id >= 0 and faction_id < runtime.faction_count:
 		total += int(runtime.fire_system.inventory[faction_id])
 	if runtime.turret_roster == null:
 		return total
@@ -1660,7 +1678,7 @@ func get_faction_fire_inventory(faction_id: int) -> int:
 func _request_fire_flood(faction_id: int, actor: int = 0) -> Dictionary:
 	if runtime.fire_system == null or is_game_over or _restore_barrier_active or is_simulation_frozen():
 		return {"ok": false, "reason": "inactive", "amount": 0}
-	if faction_id < 0 or faction_id > 3:
+	if faction_id < 0 or faction_id >= runtime.faction_count:
 		return {"ok": false, "reason": "faction", "amount": 0}
 	if not _actor_allowed(faction_id, actor):
 		return {"ok": false, "reason": "actor", "amount": 0}
@@ -1686,7 +1704,7 @@ func _request_fire_flood(faction_id: int, actor: int = 0) -> Dictionary:
 func set_fire_reserve_target(faction_id: int, actor: int, target: int) -> bool:
 	if runtime.fire_system == null or is_game_over or _restore_barrier_active or is_simulation_frozen():
 		return false
-	if faction_id < 0 or faction_id > 3:
+	if faction_id < 0 or faction_id >= runtime.faction_count:
 		return false
 	if not _actor_allowed(faction_id, actor):
 		return false
@@ -1726,7 +1744,7 @@ func get_fire_aggregation_weight() -> int:
 func upgrade_turret(entity_id: int, faction_id: int, actor: int = 0) -> Dictionary:
 	if is_game_over or _restore_barrier_active or is_simulation_frozen():
 		return {"ok": false, "reason": "inactive", "cost": 0, "level": 0}
-	if faction_id < 0 or faction_id > 3 or not _actor_allowed(faction_id, actor):
+	if faction_id < 0 or faction_id >= runtime.faction_count or not _actor_allowed(faction_id, actor):
 		return {"ok": false, "reason": "actor", "cost": 0, "level": 0}
 	if runtime.fire_system == null:
 		return {"ok": false, "reason": "legacy_pipeline", "cost": 0, "level": 0}
@@ -1833,7 +1851,7 @@ func _create_reserve_panel() -> void:
 func _toggle_reserve_gate(faction_id: int) -> void:
 	if not runtime.reserve_lab or is_game_over or _restore_barrier_active:
 		return
-	if faction_id < 0 or faction_id > 3:
+	if faction_id < 0 or faction_id >= runtime.faction_count:
 		return
 	runtime.reserve_gates[faction_id] = not bool(runtime.reserve_gates[faction_id])
 	var chamber = runtime.chambers.get(faction_id)
@@ -1971,7 +1989,7 @@ func _construction_build_block(faction_id: int) -> String:
 		return "restore_barrier"
 	if is_simulation_frozen():
 		return "frozen"
-	if faction_id < 0 or faction_id > 3:
+	if faction_id < 0 or faction_id >= runtime.faction_count:
 		return "invalid_faction"
 	if _development_active() and runtime.development.mode(faction_id) != int(DevelopmentState.Mode.CONSTRUCTION):
 		return "mode"
@@ -2023,7 +2041,7 @@ func _construction_muzzle_outside(local_position: Vector2) -> bool:
 	# alone could accept a site whose interior samples leave the board.
 	for angle in _construction_sweep_angles(aim):
 		var spawn: Vector2 = local_position + Vector2.RIGHT.rotated(angle) * muzzle_distance
-		if spawn.x < 0.0 or spawn.y < 0.0 or spawn.x > map_size or spawn.y > map_size:
+		if not field.contains_local_point(spawn, 0.0):
 			return true
 	return false
 
@@ -2054,7 +2072,7 @@ func _construction_site_issue(faction_id: int, cell: Vector2i) -> String:
 	if _active_construction() == null:
 		return "未启用"
 	var field: Battlefield = runtime.battlefield
-	if not field.is_inside(cell):
+	if not field.is_inside(cell) or not field.is_effective_cell(cell):
 		return "战场外"
 	if int(field.owners[cell.x][cell.y]) != faction_id:
 		return "非己方领土"
@@ -2066,8 +2084,7 @@ func _construction_site_issue(faction_id: int, cell: Vector2i) -> String:
 			return "墙体冲突"
 		if not _construction_sweep_clear(field, local_position, radius):
 			return "炮口墙体冲突"
-	if local_position.x - radius < 0.0 or local_position.y - radius < 0.0 \
-		or local_position.x + radius > map_size or local_position.y + radius > map_size:
+	if not field.contains_local_point(local_position, radius):
 		return "炮体越界"
 	if _construction_muzzle_outside(local_position):
 		return "炮口越界"
@@ -2173,7 +2190,7 @@ func _try_build_auxiliary(faction_id: int, cell: Vector2i, actor: int = 0) -> bo
 	if runtime.match_random == null:
 		return false
 	var candidate_id: int = runtime.turret_roster.next_id()
-	if candidate_id <= 4 or candidate_id > state.max_auxiliary_id:
+	if candidate_id <= runtime.faction_count or candidate_id > state.max_auxiliary_id:
 		return false
 	var turret := Turret.new()
 	turret.aim_at_center = true
@@ -2311,8 +2328,11 @@ func _lucky_blast_candidates(faction_id: int) -> Array:
 	var field = runtime.battlefield
 	for x in range(field.grid_size):
 		for y in range(field.grid_size):
+			var cell := Vector2i(x, y)
+			if not field.is_effective_cell(cell):
+				continue
 			var owner: int = int(field.owners[x][y])
-			if owner == faction_id:
+			if owner < 0 or owner == faction_id:
 				continue
 			# D1 ally immunity: an ally's territory is never a blast target.
 			if runtime.diplomacy != null and runtime.diplomacy.are_allies(faction_id, owner):
@@ -2427,9 +2447,9 @@ func _check_winner() -> void:
 	var counts: Dictionary = runtime.battlefield.count_cells_by_team()
 
 	var time_expired: bool = mode_name == GameConfig.GAME_MODE_TIMED and game_elapsed_time >= GameConfig.get_time_limit_seconds()
-	var total_cells: int = _runtime_grid_size() * _runtime_grid_size()
+	var total_cells: int = _battlefield_total_cells()
 
-	var result: Dictionary = WinConditionEvaluator.evaluate(mode_name, runtime.turrets, counts, total_cells, time_expired, runtime.turret_roster)
+	var result: Dictionary = WinConditionEvaluator.evaluate(mode_name, runtime.turrets, counts, total_cells, time_expired, runtime.turret_roster, runtime.faction_count)
 
 	if not result.ended:
 		return
@@ -2544,8 +2564,7 @@ func _on_scores_changed(counts: Dictionary) -> void:
 	# never what the simulation does. A faction can sit at 0% with its turret
 	# alive, and that must not read as eliminated.
 	var turret_states: Dictionary = {}
-	for faction_id in [GameConfig.Faction.BLUE, GameConfig.Faction.RED,
-			GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]:
+	for faction_id in range(runtime.faction_count):
 		var turret = runtime.turrets.get(faction_id)
 		turret_states[faction_id] = turret != null and is_instance_valid(turret) \
 			and bool(turret.is_destroyed)
@@ -2558,9 +2577,9 @@ func _on_scores_changed(counts: Dictionary) -> void:
 		turret_states,
 		is_mobile_layout,
 		runtime.multi_turret_lab,
-		_runtime_grid_size() * _runtime_grid_size()
+		_battlefield_total_cells()
 	)
-	RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _runtime_grid_size() * _runtime_grid_size())
+	RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count)
 
 func _show_center_banner(title_text: String, sub_text: String, accent: Color, auto_hide: bool) -> void:
 	_set_hud_ref(
@@ -2952,14 +2971,15 @@ func _synced_match_tick() -> int:
 
 
 func _battle_territory_counts() -> Array:
-	var counts: Array = [0, 0, 0, 0]
+	var counts: Array = []
+	for _f in range(runtime.faction_count):
+		counts.append(0)
 	if runtime.battlefield == null or not is_instance_valid(runtime.battlefield):
 		return counts
 	var raw: Dictionary = runtime.battlefield.count_cells_by_team()
-	for faction in range(BattleTelemetry.FACTION_COUNT):
-		counts[faction] = maxi(0, int(raw.get(faction, 0)))
+	for faction_id in range(runtime.faction_count):
+		counts[faction_id] = int(raw.get(faction_id, 0))
 	return counts
-
 
 func _on_production_bullet_spawned(faction_id: int, logical_weight: int = 1) -> void:
 	if runtime.telemetry != null:
@@ -3614,6 +3634,8 @@ func activate_local_gravity(faction_id: int, center_local: Vector2, actor: int =
 	var cell_size: float = float(field.cell_size)
 	if not center_local.is_finite():
 		return {"ok": false, "reason": "position", "faction": faction_id}
+	if field.has_method("contains_local_point") and not field.contains_local_point(center_local, 0.0):
+		return {"ok": false, "reason": "position", "faction": faction_id}
 	var new_field = state.create_field(faction_id, center_local, map_size, cell_size)
 	if new_field == null:
 		return {"ok": false, "reason": "position", "faction": faction_id}
@@ -3700,8 +3722,7 @@ func _update_local_gravity_preview(center_local: Vector2) -> void:
 		return
 	var map_size: float = float(field.grid_size * field.cell_size)
 	var cell_size: float = float(field.cell_size)
-	var inside: bool = center_local.is_finite() and center_local.x >= 0.0 and center_local.y >= 0.0 \
-		and center_local.x <= map_size and center_local.y <= map_size
+	var inside: bool = center_local.is_finite() and field.contains_local_point(center_local, 0.0)
 	var valid: bool = false
 	if inside and runtime.local_gravity != null:
 		valid = runtime.local_gravity.create_field(_local_gravity_target_faction, center_local, map_size, cell_size) != null \
@@ -3854,6 +3875,8 @@ func _maybe_ai_local_gravity(faction_id: int, snapshot) -> void:
 		if seen.has(key):
 			continue
 		seen[key] = true
+		if field.has_method("contains_local_point") and not field.contains_local_point(candidate, 0.0):
+			continue
 		if state.create_field(faction_id, candidate, map_size, cell_size) == null:
 			continue
 		var value: int = _local_gravity_affected_fire(faction_id, candidate, radius)
@@ -3937,7 +3960,7 @@ func _restore_battle_telemetry(data: Dictionary) -> bool:
 	var block = data.get("battle_telemetry", null)
 	if block != null:
 		var restored := BattleTelemetryScript.new()
-		if not restored.import_state(block):
+		if not restored.import_state(block, runtime.faction_count):
 			return false
 		runtime.telemetry = restored
 		match_tick = restored.tick
@@ -3954,7 +3977,7 @@ func _restore_battle_telemetry(data: Dictionary) -> bool:
 	else:
 		derived_tick = int(round(maxf(0.0, game_elapsed_time) * float(MatchClock.TICKS_PER_SECOND)))
 	var fresh := BattleTelemetryScript.new()
-	fresh.begin_at(derived_tick)
+	fresh.begin_at(derived_tick, runtime.faction_count)
 	runtime.telemetry = fresh
 	match_tick = derived_tick
 	return true
@@ -3965,7 +3988,7 @@ func _restore_battle_telemetry(data: Dictionary) -> bool:
 # per decision round.
 
 func set_faction_controller(faction_id: int, kind: int) -> bool:
-	if runtime.ai_state == null or faction_id < 0 or faction_id > 3:
+	if runtime.ai_state == null or faction_id < 0 or faction_id >= runtime.faction_count:
 		return false
 	if kind != int(FactionAIState.Controller.HUMAN) and kind != int(FactionAIState.Controller.AI) \
 		and not (not runtime.formal_mode and kind == int(FactionAIState.Controller.SCRIPT)):
@@ -3984,7 +4007,7 @@ func set_faction_controller(faction_id: int, kind: int) -> bool:
 
 
 func set_faction_personality(faction_id: int, persona: int) -> bool:
-	if runtime.ai_state == null or faction_id < 0 or faction_id > 3:
+	if runtime.ai_state == null or faction_id < 0 or faction_id >= runtime.faction_count:
 		return false
 	return runtime.ai_state.set_personality(faction_id, persona)
 
@@ -4056,7 +4079,7 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 	runtime.formal_config = clean.duplicate(true)
 	if not _apply_map_identity(clean):
 		return false
-	if not _start_development_match(grid, DevelopmentState.COMBINED_DEFAULT_ADD_BALL_PRICE, DevelopmentState.COMBINED_DEFAULT_LUCKY_BLAST_PRICE):
+	if not _start_development_match(grid, DevelopmentState.COMBINED_DEFAULT_ADD_BALL_PRICE, DevelopmentState.COMBINED_DEFAULT_LUCKY_BLAST_PRICE, clean):
 		return false
 	runtime.formal_mode = true
 	runtime.formal_config = clean.duplicate(true)
@@ -4081,9 +4104,9 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 	runtime.formal_slot_was_occupied = slot_was_occupied
 	runtime.formal_overwrite_confirmed = overwrite_confirmed
 	runtime.formal_save_written = false
-	var controllers: Array = clean.get("initial_controllers", [2, 2, 2, 2])
-	var personalities: Array = clean.get("initial_personalities", [0, 1, 2, 3])
-	for faction in range(4):
+	var controllers: Array = clean.get("initial_controllers", [])
+	var personalities: Array = clean.get("initial_personalities", [])
+	for faction in range(runtime.faction_count):
 		if not runtime.ai_state.set_controller(faction, int(controllers[faction]), 0):
 			return false
 		if not runtime.ai_state.set_personality(faction, int(personalities[faction])):
@@ -4216,7 +4239,7 @@ func _create_formal_panel() -> void:
 
 
 func set_observed_faction(faction_id: int) -> bool:
-	if not runtime.formal_mode or faction_id < 0 or faction_id > 3:
+	if not runtime.formal_mode or faction_id < 0 or faction_id >= runtime.faction_count:
 		return false
 	runtime.observed_faction = faction_id
 	return true
@@ -4575,14 +4598,14 @@ func _war_review_summary(tick: int) -> void:
 	if _restore_barrier_active:
 		return
 	var counts: Dictionary = runtime.battlefield.count_cells_by_team()
-	var total_cells: int = int(runtime.battlefield.grid_size) * int(runtime.battlefield.grid_size)
+	var total_cells: int = int(runtime.battlefield.total_cells()) if runtime.battlefield.has_method("total_cells") else int(runtime.battlefield.grid_size) * int(runtime.battlefield.grid_size)
 	var source: Dictionary = runtime.combat_turrets if not runtime.combat_turrets.is_empty() else runtime.turrets
 	var faction_records: Dictionary = {}
 	var neutral_facilities: int = 0
 	for turret in source.values():
 		if turret != null and is_instance_valid(turret) and bool(turret.facility) and turret.is_neutral():
 			neutral_facilities += 1
-	for faction in range(4):
+	for faction in range(runtime.faction_count):
 		var health_total: int = 0
 		var live_turrets: int = 0
 		for turret in source.values():
@@ -4606,7 +4629,7 @@ func _war_review_summary(tick: int) -> void:
 	var leader: int = -1
 	var best: int = -1
 	var tied: bool = false
-	for faction in range(4):
+	for faction in range(runtime.faction_count):
 		var territory: int = int(faction_records[str(faction)].get("territory", 0))
 		if territory > best:
 			best = territory
@@ -4622,7 +4645,7 @@ func _war_review_summary(tick: int) -> void:
 
 func _territory_sum(counts: Dictionary) -> int:
 	var total: int = 0
-	for faction in range(4):
+	for faction in range(runtime.faction_count):
 		total += int(counts.get(faction, 0))
 	return total
 
@@ -4636,7 +4659,7 @@ func _phase_event_flags() -> Array:
 func _war_review_industrialization_rewards(tick: int) -> void:
 	if runtime.phase_event == null:
 		return
-	for faction in range(4):
+	for faction in range(runtime.faction_count):
 		var status: String = str(runtime.phase_event.faction_status(faction))
 		var delivered_tick: int = int(runtime.phase_event.faction_delivered_tick(faction))
 		if status == "queued":
@@ -4717,7 +4740,7 @@ func _start_formal_from_setup(config: Dictionary) -> bool:
 func _actor_allowed(faction_id: int, actor: int) -> bool:
 	if runtime.ai_state == null:
 		return actor == int(FactionAIState.Controller.SCRIPT)
-	if faction_id < 0 or faction_id > 3:
+	if faction_id < 0 or faction_id >= runtime.faction_count:
 		return false
 	var owner: int = int(runtime.ai_state.controller_kind[faction_id])
 	if owner == int(FactionAIState.Controller.AI):
@@ -4738,7 +4761,7 @@ func _should_run_ai_decisions() -> bool:
 		return false
 	if match_tick <= 0 or match_tick % FactionAIPlanner.DECISION_INTERVAL_TICKS != 0:
 		return false
-	for faction in range(4):
+	for faction in range(runtime.faction_count):
 		if runtime.ai_state.is_ai(faction) and int(runtime.ai_state.last_decision_tick[faction]) < match_tick:
 			return true
 	return false
@@ -4751,7 +4774,7 @@ func _run_ai_decision_round() -> void:
 	var plan_started: int = Time.get_ticks_usec()
 	var snapshot: BattleSnapshot = battle_snapshot()
 	var plans: Dictionary = {}
-	for faction in range(4):
+	for faction in range(runtime.faction_count):
 		if not runtime.ai_state.is_ai(faction):
 			continue
 		if int(runtime.ai_state.last_decision_tick[faction]) >= match_tick:
@@ -4761,7 +4784,7 @@ func _run_ai_decision_round() -> void:
 
 	var commit_started: int = Time.get_ticks_usec()
 	var round_log: Dictionary = {"tick": match_tick, "snapshot_tick": snapshot.tick, "factions": {}}
-	for faction in range(4):
+	for faction in range(runtime.faction_count):
 		if not plans.has(faction):
 			continue
 		var plan: Dictionary = plans[faction]
@@ -4945,11 +4968,12 @@ func _restore_ai_state(data: Dictionary) -> bool:
 		# Pre-A2 saves had no controller concept. Keep their historical SCRIPT
 		# behaviour instead of silently starting an AI.
 		var legacy := FactionAIStateScript.new()
-		legacy.begin_match(int(FactionAIState.PROFILE_LEGACY))
+		legacy.begin_match(int(FactionAIState.PROFILE_LEGACY), runtime.faction_count)
 		runtime.ai_state = legacy
 		return true
 	var restored := FactionAIStateScript.new()
-	if not restored.import_state(block, match_tick):
+	restored.faction_count = runtime.faction_count
+	if not restored.import_state(block, match_tick, runtime.faction_count):
 		return false
 	runtime.ai_state = restored
 	return true
@@ -5009,6 +5033,8 @@ func _apply_map_identity(config: Dictionary) -> bool:
 	runtime.map_id = map_id
 	runtime.map_version = version
 	runtime.map_entity_capacity = int(definition.get("entity_capacity", 8))
+	runtime.map_shape_id = MapRules.shape_id(map_id)
+	runtime.faction_count = MapRules.faction_count(map_id)
 	var territory_raw: String = str(config.get("territory_rule", MapRules.TERRITORY_CLASSIC))
 	if not MapRules.territory_rule_known(territory_raw):
 		return false
@@ -5123,6 +5149,7 @@ func _restore_central_collapse(data, match_tick: int = -1) -> bool:
 func _ensure_fire_system() -> void:
 	if runtime.fire_system == null:
 		runtime.fire_system = FireSystem.new()
+		runtime.fire_system.set_faction_count(runtime.faction_count)
 	runtime.fire_system.event_sink = Callable(self, "_on_fire_flood_event")
 	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
 		runtime.bullet_pool.fire_system = runtime.fire_system
@@ -5157,7 +5184,8 @@ func _restore_fire_system(block) -> bool:
 		return true
 	if runtime.fire_system == null:
 		runtime.fire_system = FireSystem.new()
-	if not runtime.fire_system.import_state(block):
+		runtime.fire_system.set_faction_count(runtime.faction_count)
+	if not runtime.fire_system.import_state(block, runtime.faction_count):
 		return false
 	runtime.fire_system.event_sink = Callable(self, "_on_fire_flood_event")
 	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
@@ -5398,16 +5426,18 @@ func _restore_extra_entities(data: Dictionary) -> bool:
 
 func _restore_reserve_state(data: Dictionary) -> bool:
 	var block = data.get("reserve_state", {})
-	var economy = ReserveEconomy.new(int(data.get("match_seed", -1)), ReserveEconomy.PricePreset.STANDARD)
-	if not economy.import_state(block):
+	var economy = ReserveEconomy.new(int(data.get("match_seed", -1)), ReserveEconomy.PricePreset.STANDARD, int(ReserveEconomy.IncomeModel.PENDING_DIVERT), runtime.faction_count)
+	if not economy.import_state(block, runtime.faction_count):
 		return false
 	runtime.reserve_economy = economy
 	runtime.reserve_lab = true
 	var gates = block.get("gates", [])
-	if not gates is Array or (gates as Array).size() != 4:
+	if not gates is Array or (gates as Array).size() != runtime.faction_count:
 		return false
-	runtime.reserve_gates = [false, false, false, false]
-	for faction_id in range(4):
+	runtime.reserve_gates = []
+	for _f in range(runtime.faction_count):
+		runtime.reserve_gates.append(false)
+	for faction_id in range(runtime.faction_count):
 		if not gates[faction_id] is bool:
 			return false
 		runtime.reserve_gates[faction_id] = bool(gates[faction_id])
@@ -5425,8 +5455,9 @@ func _restore_reserve_state(data: Dictionary) -> bool:
 
 func _restore_construction_state(data: Dictionary) -> bool:
 	var block = data.get("construction_state", {})
-	var state := ConstructionState.new()
-	if not state.import_state(block):
+	var state := ConstructionState.new(runtime.faction_count)
+	state.set_max_auxiliary_id(MapRules.auxiliary_max_id(str(data.get("map_id", MapRules.DEFAULT_MAP))))
+	if not state.import_state(block, false, runtime.faction_count):
 		return false
 	runtime.construction = state
 	runtime.construction_lab = true
@@ -5434,15 +5465,15 @@ func _restore_construction_state(data: Dictionary) -> bool:
 		var turret = runtime.combat_turrets[turret_id]
 		if turret == null or not is_instance_valid(turret):
 			return false
-		if int(turret_id) <= 4:
+		if int(turret_id) <= runtime.faction_count:
 			continue
 		var faction_id: int = int(turret.faction_id)
 		if state.auxiliary_id(faction_id) != int(turret_id):
 			return false
-	for faction_id in range(4):
+	for faction_id in range(runtime.faction_count):
 		var aux_id: int = state.auxiliary_id(faction_id)
 		if aux_id > 0:
-			if aux_id <= 4:
+			if aux_id <= runtime.faction_count:
 				return false
 			var aux = runtime.combat_turrets.get(aux_id)
 			if aux == null or not is_instance_valid(aux) or int(aux.faction_id) != faction_id:
@@ -5464,7 +5495,7 @@ func _restore_development_state(data: Dictionary) -> bool:
 	var block = data.get("development_state", {})
 	if not block is Dictionary:
 		return false
-	var development := DevelopmentState.new(int(data.get("match_seed", -1)))
+	var development := DevelopmentState.new(int(data.get("match_seed", -1)), DevelopmentState.COMBINED_DEFAULT_ADD_BALL_PRICE, DevelopmentState.COMBINED_DEFAULT_LUCKY_BLAST_PRICE, runtime.faction_count)
 	development.construction.set_max_auxiliary_id(MapRules.auxiliary_max_id(str(data.get("map_id", MapRules.DEFAULT_MAP))))
 	# The save's fire_system block is the new-pipeline marker (validated by the
 	# codec): only those saves may keep a built faction in CONSTRUCTION / gather
@@ -5472,7 +5503,7 @@ func _restore_development_state(data: Dictionary) -> bool:
 	var raw_fire_block = data.get("fire_system", null)
 	var has_fire_block: bool = raw_fire_block is Dictionary and not (raw_fire_block as Dictionary).is_empty()
 	development.materials_after_build = has_fire_block
-	if not development.import_state(block):
+	if not development.import_state(block, runtime.faction_count):
 		return false
 	# Auxiliary ids must line up with the restored stable entity IDs before any
 	# chamber is rewired: the save block is not allowed to invent an auxiliary.
@@ -5480,7 +5511,7 @@ func _restore_development_state(data: Dictionary) -> bool:
 		var turret = runtime.combat_turrets[turret_id]
 		if turret == null or not is_instance_valid(turret):
 			return false
-		if int(turret_id) <= 4:
+		if int(turret_id) <= runtime.faction_count:
 			continue
 		if bool(turret.facility):
 			continue
@@ -5490,7 +5521,7 @@ func _restore_development_state(data: Dictionary) -> bool:
 	runtime.development = development
 	runtime.development_lab = true
 	runtime.multi_turret_lab = true
-	for faction_id in range(4):
+	for faction_id in range(runtime.faction_count):
 		var aux_id: int = development.auxiliary_id(faction_id)
 		if aux_id > 0:
 			var aux = runtime.combat_turrets.get(aux_id)
@@ -5574,10 +5605,11 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 	var construction_mode: bool = mode == "construction"
 	var has_facilities: bool = MapRules.facility_layout(str(data.get("map_id", MapRules.DEFAULT_MAP))) != ""
 	var aux_max: int = _map_aux_max_for_save(data)
+	var fc: int = runtime.faction_count
 	var rows = data.get("combat_entities", [])
 	if construction_mode:
-		var min_rows: int = 6 if has_facilities else 4
-		var max_rows: int = 10 if has_facilities else 8
+		var min_rows: int = 6 if has_facilities else fc
+		var max_rows: int = 10 if has_facilities else aux_max
 		if not rows is Array or rows.size() < min_rows or rows.size() > max_rows:
 			return false
 	else:
@@ -5588,8 +5620,11 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 	# partial restore must never leave entity state half applied.
 	var normalized: Array = []
 	var seen_ids: Dictionary = {}
-	var faction_counts: Array[int] = [0, 0, 0, 0]
-	var auxiliary_counts: Array[int] = [0, 0, 0, 0]
+	var faction_counts: Array[int] = []
+	var auxiliary_counts: Array[int] = []
+	for _f in range(fc):
+		faction_counts.append(0)
+		auxiliary_counts.append(0)
 	var max_id: int = 0
 	var construction_aux_max: int = ceili(float(GameConfig.get_turret_max_health(runtime.battlefield.grid_size)) / 2.0)
 	for row in rows:
@@ -5600,18 +5635,18 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 		var raw_position = row.get("position", [])
 		if entity_id <= 0 or entity_id > TurretRoster.MAX_ENTITY_ID or seen_ids.has(entity_id):
 			return false
-		if faction_id < (-1 if (facility_mode or (construction_mode and has_facilities)) else 0) or faction_id > 3:
+		if faction_id < (-1 if (facility_mode or (construction_mode and has_facilities)) else 0) or faction_id >= fc:
 			return false
 		if not raw_position is Array or raw_position.size() != 2:
 			return false
 		var local_position := Vector2(float(raw_position[0]), float(raw_position[1]))
 		if not local_position.is_finite():
 			return false
-		# IDs 1..4 are the classic primaries and keep their faction. Extra slots
-		# never reuse a primary slot; facility_multi fixes them at 5 and 6.
-		if entity_id <= 4 and faction_id != entity_id - 1:
+		# IDs 1..fc are the primaries and keep their faction. Extra slots never
+		# reuse a primary slot; facility_multi fixes them at 5 and 6.
+		if entity_id <= fc and faction_id != entity_id - 1:
 			return false
-		if facility_mode and entity_id > 4:
+		if facility_mode and entity_id > fc:
 			var row_destroyed: bool = bool(row.get("turret_destroyed", false))
 			var row_health: int = int(row.get("turret_health", -1))
 			var row_max: int = int(row.get("max_health", -1))
@@ -5622,7 +5657,7 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 				return false
 		if facility_mode and entity_id > 6:
 			return false
-		if construction_mode and entity_id > 4:
+		if construction_mode and entity_id > fc:
 			if has_facilities and entity_id <= 6:
 				# G4-A lifecycle: neutral = full HP/alive/no queue; owned = may
 				# be damaged and firing; destroyed = zero HP, empty queue, stable
@@ -5658,7 +5693,7 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 				elif facility_destroyed and not facility_queue_empty:
 					return false
 			else:
-				var aux_min_id: int = 6 if has_facilities else 4
+				var aux_min_id: int = 6 if has_facilities else fc
 				if entity_id <= aux_min_id or entity_id > aux_max or faction_id < 0:
 					return false
 				auxiliary_counts[faction_id] += 1
@@ -5707,7 +5742,7 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 		for count in faction_counts:
 			if count != 2:
 				return false
-	for primary_id in range(1, 5):
+	for primary_id in range(1, fc + 1):
 		if not seen_ids.has(primary_id):
 			return false
 	var next_entity_id: int = int(data.get("next_entity_id", max_id + 1))
@@ -5725,19 +5760,19 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 		var faction_id: int = int(item["faction"])
 		var local_position: Vector2 = item["position"]
 		var turret: Turret = null
-		if entity_id <= 4:
+		if entity_id <= fc:
 			var candidate = base_primaries.get(faction_id)
 			if is_instance_valid(candidate) and int(candidate.faction_id) == faction_id and int(runtime.turret_roster.id_of(candidate)) == entity_id:
 				turret = candidate
 		if turret == null:
 			turret = Turret.new()
 			turret.facility = (facility_mode and entity_id <= 6) or (construction_mode and has_facilities and entity_id <= 6)
-			turret.aim_at_center = construction_mode and entity_id > (6 if has_facilities else 4)
+			turret.aim_at_center = construction_mode and entity_id > (6 if has_facilities else fc)
 			turret.setup(faction_id, runtime.battlefield.to_global(local_position), runtime.battlefield, runtime.bullet_pool)
 			turret.name = "RestoredTurret_%d" % entity_id
 			turret.show_lab_aim = true
 			if runtime.match_random != null:
-				if entity_id > 4:
+				if entity_id > fc:
 					turret.sweep_random = runtime.match_random.get_extra_turret_stream(entity_id)
 				else:
 					turret.sweep_random = runtime.match_random.get_stream(MatchRandom.Stream.TURRET, faction_id)
@@ -5762,7 +5797,7 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 	runtime.facility_lab = facility_mode
 	runtime.map_has_facilities = has_facilities
 	var reps: Dictionary = data.get("representative_entity_ids", {})
-	for faction_id in range(4):
+	for faction_id in range(fc):
 		var rep_id: int = int(reps.get(str(faction_id), 0))
 		var representative = combat.get(rep_id)
 		if representative == null or int(representative.faction_id) != faction_id:
@@ -5914,7 +5949,20 @@ func _apply_continue_start_plan(execution_plan: Dictionary, restore_plan: Restor
 	_continue_match_seed = int(execution_data.get("match_seed", -1))
 	var saved_states = execution_data.get("match_random_states", [])
 	_continue_random_states = saved_states if saved_states is Array else []
-	_start_game(int(execution_start_values.get("grid_size", 40)), true, false)
+	var start_map_config: Dictionary = {}
+	var saved_formal = execution_data.get("formal_state", null)
+	if saved_formal is Dictionary and saved_formal.get("initial_config") is Dictionary:
+		start_map_config = (saved_formal.get("initial_config", {}) as Dictionary).duplicate(true)
+	else:
+		var saved_identity: Dictionary = MapRules.parse_save_identity(execution_data)
+		if bool(saved_identity.get("ok", false)):
+			var saved_territory: Dictionary = MapRules.parse_territory_rule(execution_data)
+			start_map_config = {
+				"map_id": str(saved_identity.get("map_id", MapRules.DEFAULT_MAP)),
+				"map_version": int(saved_identity.get("map_version", MapRules.DEFAULT_VERSION)),
+				"territory_rule": str(saved_territory.get("territory_rule", MapRules.TERRITORY_CLASSIC)),
+			}
+	_start_game(int(execution_start_values.get("grid_size", 40)), true, false, 0.0, start_map_config)
 	var saved_lab_seconds: float = float(execution_data.get("lab_time_limit_seconds", 0.0))
 	if saved_lab_seconds > 0.0:
 		GameConfig.set_lab_time_limit_seconds(saved_lab_seconds)

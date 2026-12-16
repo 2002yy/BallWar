@@ -10,6 +10,8 @@ class_name FactionAIState
 
 const VERSION: int = 1
 const FACTION_COUNT: int = 4
+const DEFAULT_FACTION_COUNT: int = FACTION_COUNT
+const MAX_FACTION_COUNT: int = 8
 # Profile 1 is the frozen G5-A3 baseline. Profile 2 is the single approved
 # behaviour correction: stronger defensive building and a post-blast recovery
 # period. New matches use profile 2; old saves keep the profile they stored.
@@ -32,6 +34,7 @@ enum Action {
 	UPGRADE_TURRET = 7,
 }
 
+var faction_count: int = FACTION_COUNT
 var controller_kind: Array = [0, 0, 0, 0]
 var personality: Array = [0, 0, 0, 0]
 var goal: Array = [0, 0, 0, 0]
@@ -43,13 +46,29 @@ var blast_recovery_until_tick: Array = [0, 0, 0, 0]
 var profile_version: int = PROFILE_VERSION
 
 
+static func _filled(count: int, value) -> Array:
+	var out: Array = []
+	for _i in range(count):
+		out.append(value)
+	return out
+
+
+func _valid_faction(faction: int) -> bool:
+	return faction >= 0 and faction < faction_count
+
+
 static func _is_int(value) -> bool:
 	return value is int
 
 
-static func validate_state(data, max_tick: int = -1) -> Dictionary:
+static func validate_state(data, max_tick: int = -1, expected_count: int = FACTION_COUNT) -> Dictionary:
 	if not data is Dictionary:
 		return {"ok": false, "error": "ai_state is not a dictionary"}
+	if expected_count < 2 or expected_count > MAX_FACTION_COUNT:
+		return {"ok": false, "error": "ai_state faction count"}
+	if data.has("faction_count"):
+		if not _is_int(data.get("faction_count")) or int(data.get("faction_count")) != expected_count:
+			return {"ok": false, "error": "ai_state faction count mismatch"}
 	var version = data.get("version", null)
 	if not _is_int(version) or int(version) != VERSION:
 		return {"ok": false, "error": "ai_state version"}
@@ -68,7 +87,7 @@ static func validate_state(data, max_tick: int = -1) -> Dictionary:
 	if int(profile) >= 2 and not has_recovery:
 		# Profile 2 owns a persisted strategic recovery. Refuse to invent it.
 		return {"ok": false, "error": "ai_state profile 2 recovery missing"}
-	if has_recovery and (not recovery is Array or (recovery as Array).size() != FACTION_COUNT):
+	if has_recovery and (not recovery is Array or (recovery as Array).size() != expected_count):
 		# Explicit null is not "missing": Profile 1 must reject it rather than
 		# silently converting it to zeros during import.
 		return {"ok": false, "error": "ai_state blast recovery shape"}
@@ -81,9 +100,9 @@ static func validate_state(data, max_tick: int = -1) -> Dictionary:
 	if has_recovery:
 		arrays.append(["blast_recovery_until_tick", recovery])
 	for pair in arrays:
-		if not pair[1] is Array or (pair[1] as Array).size() != FACTION_COUNT:
+		if not pair[1] is Array or (pair[1] as Array).size() != expected_count:
 			return {"ok": false, "error": "ai_state %s shape" % str(pair[0])}
-	for faction in range(FACTION_COUNT):
+	for faction in range(expected_count):
 		var controller = controllers[faction]
 		if not _is_int(controller) or int(controller) < int(Controller.SCRIPT) or int(controller) > int(Controller.AI):
 			return {"ok": false, "error": "ai_state controller"}
@@ -127,30 +146,31 @@ static func new_state() -> FactionAIState:
 	return FactionAIState.new()
 
 
-func begin_match(profile: int = PROFILE_VERSION) -> void:
-	controller_kind = [0, 0, 0, 0]
-	personality = [0, 0, 0, 0]
-	goal = [0, 0, 0, 0]
-	goal_started_tick = [0, 0, 0, 0]
-	last_decision_tick = [-1, -1, -1, -1]
-	last_failed_action = [0, 0, 0, 0]
-	retry_after_tick = [0, 0, 0, 0]
-	blast_recovery_until_tick = [0, 0, 0, 0]
+func begin_match(profile: int = PROFILE_VERSION, count: int = FACTION_COUNT) -> void:
+	faction_count = clampi(count, 2, MAX_FACTION_COUNT)
+	controller_kind = _filled(faction_count, 0)
+	personality = _filled(faction_count, 0)
+	goal = _filled(faction_count, 0)
+	goal_started_tick = _filled(faction_count, 0)
+	last_decision_tick = _filled(faction_count, -1)
+	last_failed_action = _filled(faction_count, 0)
+	retry_after_tick = _filled(faction_count, 0)
+	blast_recovery_until_tick = _filled(faction_count, 0)
 	profile_version = clampi(profile, PROFILE_LEGACY, PROFILE_MAX)
 
 
 func is_ai(faction: int) -> bool:
-	return faction >= 0 and faction < FACTION_COUNT and int(controller_kind[faction]) == int(Controller.AI)
+	return _valid_faction(faction) and int(controller_kind[faction]) == int(Controller.AI)
 
 
 func is_script(faction: int) -> bool:
-	return faction >= 0 and faction < FACTION_COUNT and int(controller_kind[faction]) == int(Controller.SCRIPT)
+	return _valid_faction(faction) and int(controller_kind[faction]) == int(Controller.SCRIPT)
 
 
 # Controller changes cancel the old owner's plan. Balances, entities and bullets
 # are untouched: this method only stops future plans from that owner.
 func set_controller(faction: int, kind: int, current_tick: int) -> bool:
-	if faction < 0 or faction >= FACTION_COUNT:
+	if not _valid_faction(faction):
 		return false
 	if kind < int(Controller.SCRIPT) or kind > int(Controller.AI):
 		return false
@@ -165,7 +185,7 @@ func set_controller(faction: int, kind: int, current_tick: int) -> bool:
 
 
 func set_personality(faction: int, persona: int) -> bool:
-	if faction < 0 or faction >= FACTION_COUNT:
+	if not _valid_faction(faction):
 		return false
 	if persona < int(Personality.ASSAULT) or persona > int(Personality.DEFENSE):
 		return false
@@ -174,13 +194,13 @@ func set_personality(faction: int, persona: int) -> bool:
 
 
 func note_decision(faction: int, decision_tick: int) -> void:
-	if faction < 0 or faction >= FACTION_COUNT:
+	if not _valid_faction(faction):
 		return
 	last_decision_tick[faction] = decision_tick
 
 
 func note_failure(faction: int, action: int, retry_tick: int, current_tick: int = 0) -> void:
-	if faction < 0 or faction >= FACTION_COUNT:
+	if not _valid_faction(faction):
 		return
 	# Single active backoff slot. The deterministic rule is:
 	#   - a free or expired slot accepts the new failure;
@@ -200,7 +220,7 @@ func note_failure(faction: int, action: int, retry_tick: int, current_tick: int 
 
 
 func note_blast_recovery(faction: int, until_tick: int) -> void:
-	if faction < 0 or faction >= FACTION_COUNT:
+	if not _valid_faction(faction):
 		return
 	if int(profile_version) < 2:
 		# Profile 1 has no strategic recovery. Keep its persisted field at zero so
@@ -211,26 +231,26 @@ func note_blast_recovery(faction: int, until_tick: int) -> void:
 
 
 func blast_recovery_active(faction: int, current_tick: int) -> bool:
-	if faction < 0 or faction >= FACTION_COUNT:
+	if not _valid_faction(faction):
 		return false
 	return int(profile_version) >= 2 and int(blast_recovery_until_tick[faction]) > current_tick
 
 
 func clear_failure(faction: int) -> void:
-	if faction < 0 or faction >= FACTION_COUNT:
+	if not _valid_faction(faction):
 		return
 	last_failed_action[faction] = int(Action.NONE)
 	retry_after_tick[faction] = 0
 
 
 func failure_blocks(faction: int, action: int, current_tick: int) -> bool:
-	if faction < 0 or faction >= FACTION_COUNT:
+	if not _valid_faction(faction):
 		return true
 	return int(last_failed_action[faction]) == action and int(retry_after_tick[faction]) > current_tick
 
 
 func export_state() -> Dictionary:
-	return {
+	var out: Dictionary = {
 		"version": VERSION,
 		"profile_version": profile_version,
 		"controller_kind": controller_kind.duplicate(),
@@ -242,14 +262,29 @@ func export_state() -> Dictionary:
 		"retry_after_tick": retry_after_tick.duplicate(),
 		"blast_recovery_until_tick": blast_recovery_until_tick.duplicate(),
 	}
+	if faction_count != FACTION_COUNT:
+		# Classic 4-faction save shape stays byte-identical; multiplayer maps
+		# declare their slot count explicitly in addition to array lengths.
+		out["faction_count"] = faction_count
+	return out
 
 
-func import_state(data, max_tick: int = -1) -> bool:
-	var check: Dictionary = validate_state(data, max_tick)
+func import_state(data, max_tick: int = -1, expected_count: int = FACTION_COUNT) -> bool:
+	var check: Dictionary = validate_state(data, max_tick, expected_count)
 	if not bool(check.get("ok", false)):
 		return false
+	faction_count = expected_count
 	profile_version = int(data.get("profile_version", PROFILE_VERSION))
-	for faction in range(FACTION_COUNT):
+	controller_kind = _filled(faction_count, 0)
+	personality = _filled(faction_count, 0)
+	goal = _filled(faction_count, 0)
+	goal_started_tick = _filled(faction_count, 0)
+	last_decision_tick = _filled(faction_count, -1)
+	last_failed_action = _filled(faction_count, 0)
+	retry_after_tick = _filled(faction_count, 0)
+	blast_recovery_until_tick = _filled(faction_count, 0)
+	var recovery_default = _filled(faction_count, 0)
+	for faction in range(faction_count):
 		controller_kind[faction] = int(data["controller_kind"][faction])
 		personality[faction] = int(data["personality"][faction])
 		goal[faction] = int(data["goal"][faction])
@@ -257,5 +292,5 @@ func import_state(data, max_tick: int = -1) -> bool:
 		last_decision_tick[faction] = int(data["last_decision_tick"][faction])
 		last_failed_action[faction] = int(data["last_failed_action"][faction])
 		retry_after_tick[faction] = int(data["retry_after_tick"][faction])
-		blast_recovery_until_tick[faction] = int((data.get("blast_recovery_until_tick", [0, 0, 0, 0]) as Array)[faction])
+		blast_recovery_until_tick[faction] = int((data.get("blast_recovery_until_tick", recovery_default) as Array)[faction])
 	return true

@@ -241,6 +241,7 @@ func _add_chart() -> void:
 	_section("领土走势", Vector2(24.0, 84.0))
 	var legend_x: float = 250.0
 	var factions: Array = _summary.get("factions", [])
+	var legend_step: float = 86.0 if factions.size() <= 4 else 72.0
 	for faction in range(factions.size()):
 		var entry: Dictionary = factions[faction]
 		var share_text: String = "未采样"
@@ -252,9 +253,9 @@ func _add_chart() -> void:
 		]
 		var label := _label(name, 12, GameConfig.faction_color(int(entry.get("faction", faction))))
 		label.position = Vector2(legend_x, 88.0)
-		label.size = Vector2(84.0, 18.0)
+		label.size = Vector2(legend_step - 2.0, 18.0)
 		_root_panel.add_child(label)
-		legend_x += 86.0
+		legend_x += legend_step
 	var neutral_share: float = 0.0
 	var neutral: Array = _summary.get("neutral_series", [])
 	if not neutral.is_empty():
@@ -402,10 +403,10 @@ func _event_lines() -> Array:
 
 
 func _loss_text(loss) -> String:
-	if not loss is Array or (loss as Array).size() != 4:
+	if not loss is Array or (loss as Array).is_empty() or (loss as Array).size() > 8:
 		return ""
 	var parts: Array = []
-	for faction in range(4):
+	for faction in range((loss as Array).size()):
 		var value: int = int((loss as Array)[faction])
 		if value > 0:
 			parts.append("%s -%d" % [GameConfig.faction_nickname(faction), value])

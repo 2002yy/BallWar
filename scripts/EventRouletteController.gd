@@ -419,9 +419,17 @@ func _compute_current_interval() -> float:
 		return random_source.randf_range(20.0, 30.0)
 	return 45.0
 
+func _faction_count() -> int:
+	if main_ref != null and is_instance_valid(main_ref):
+		var rt = main_ref.get("runtime")
+		if rt != null:
+			return clampi(int(rt.faction_count), 2, 8)
+	return 4
+
+
 func _choose_faction_for_effect(effect_name: String) -> int:
 	var candidate_factions: Array = []
-	for faction_id in [GameConfig.Faction.BLUE, GameConfig.Faction.RED, GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]:
+	for faction_id in range(_faction_count()):
 		var chamber = chambers.get(faction_id, null)
 		var turret = turrets.get(faction_id, null)
 		if chamber == null or turret == null:
@@ -544,7 +552,7 @@ func _faction_display_name(faction_id: int) -> String:
 
 func _faction_item_names() -> Array:
 	var names: Array = []
-	for fid in [GameConfig.Faction.BLUE, GameConfig.Faction.RED, GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]:
+	for fid in range(_faction_count()):
 		names.append(GameConfig.faction_name(fid))
 	return names
 
@@ -567,7 +575,7 @@ func _elapsed_time() -> float:
 func _current_leader_percent() -> int:
 	var total: int = 0
 	var best_count: int = 0
-	for faction_id in [GameConfig.Faction.BLUE, GameConfig.Faction.RED, GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]:
+	for faction_id in range(_faction_count()):
 		var count: int = int(main_ref.current_score_counts.get(faction_id, 0))
 		total += count
 		best_count = maxi(best_count, count)

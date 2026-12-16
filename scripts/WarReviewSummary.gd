@@ -10,8 +10,18 @@ const SUMMARY_INTERVAL_SECONDS: int = 30
 
 
 static func build(records: Array, meta: Dictionary = {}) -> Dictionary:
+	var faction_count: int = int(meta.get("faction_count", 0))
+	if faction_count <= 0:
+		for raw_scan in records:
+			if raw_scan is Dictionary and str(raw_scan.get("kind", "")) == "summary":
+				var scan_payload: Dictionary = raw_scan.get("payload", {}) if raw_scan.get("payload") is Dictionary else {}
+				var scan_factions: Dictionary = scan_payload.get("factions", {}) if scan_payload.get("factions") is Dictionary else {}
+				for key in scan_factions.keys():
+					if str(key).is_valid_int():
+						faction_count = maxi(faction_count, int(str(key)) + 1)
+	faction_count = maxi(FACTION_COUNT, clampi(faction_count, 2, 8))
 	var factions: Array = []
-	for faction in range(FACTION_COUNT):
+	for faction in range(faction_count):
 		factions.append({
 			"faction": faction,
 			"series": [],
@@ -63,14 +73,14 @@ static func build(records: Array, meta: Dictionary = {}) -> Dictionary:
 			continue
 		if kind == "summary":
 			summary_count += 1
-			var point: Dictionary = _summary_point(second, payload)
+			var point: Dictionary = _summary_point(second, payload, faction_count)
 			summary_points.append(point)
 			neutral_series.append({
 				"second": second,
 				"value": int(point.get("neutral", 0)),
 				"share": float(point.get("neutral_share", 0.0)),
 			})
-			for index in range(FACTION_COUNT):
+			for index in range(faction_count):
 				var values: Dictionary = point.get("factions", {})
 				var value: Dictionary = values.get(str(index), {})
 				(factions[index]["series"] as Array).append({
@@ -99,21 +109,21 @@ static func build(records: Array, meta: Dictionary = {}) -> Dictionary:
 				_apply_purchase(factions, faction, "balls_bought", "balls_spent", payload)
 			"buy_blast":
 				_apply_purchase(factions, faction, "blasts", "blast_spent", payload)
-				if faction >= 0 and faction < FACTION_COUNT:
+				if faction >= 0 and faction < faction_count:
 					factions[faction]["blast_cells"] = int(factions[faction]["blast_cells"]) \
 						+ int(payload.get("changed_cells", 0))
 			"build":
 				_apply_purchase(factions, faction, "builds", "build_spent", payload)
 			"facility_claim":
-				if faction >= 0 and faction < FACTION_COUNT:
+				if faction >= 0 and faction < faction_count:
 					factions[faction]["facilities"] = int(factions[faction]["facilities"]) + 1
 			"turret_destroyed":
-				if faction >= 0 and faction < FACTION_COUNT:
+				if faction >= 0 and faction < faction_count:
 					factions[faction]["turrets_lost"] = int(factions[faction]["turrets_lost"]) + 1
 					if bool(payload.get("primary", false)):
 						factions[faction]["primary_lost"] = true
 			"elimination":
-				if faction >= 0 and faction < FACTION_COUNT:
+				if faction >= 0 and faction < faction_count:
 					factions[faction]["eliminated"] = true
 					factions[faction]["eliminated_second"] = second
 			"event_preview", "event_apply":
@@ -153,7 +163,7 @@ static func build(records: Array, meta: Dictionary = {}) -> Dictionary:
 
 	var first_summary_second: int = int(summary_points[0].get("second", 0)) if not summary_points.is_empty() else -1
 	var last_summary_second: int = int(summary_points[summary_points.size() - 1].get("second", 0)) if not summary_points.is_empty() else -1
-	for index in range(FACTION_COUNT):
+	for index in range(faction_count):
 		var series: Array = factions[index]["series"]
 		factions[index]["sampled"] = not series.is_empty()
 	return {
@@ -177,12 +187,12 @@ static func build(records: Array, meta: Dictionary = {}) -> Dictionary:
 	}
 
 
-static func _summary_point(second: int, payload: Dictionary) -> Dictionary:
+static func _summary_point(second: int, payload: Dictionary, faction_count: int = FACTION_COUNT) -> Dictionary:
 	var values: Dictionary = payload.get("factions", {}) if payload.get("factions") is Dictionary else {}
 	var neutral: int = int(payload.get("neutral_territory", 0))
 	var total: int = neutral
 	var factions_out: Dictionary = {}
-	for index in range(FACTION_COUNT):
+	for index in range(faction_count):
 		var source: Dictionary = values.get(str(index), {}) if values.get(str(index)) is Dictionary else {}
 		var territory: int = int(source.get("territory", 0))
 		total += territory
@@ -193,7 +203,7 @@ static func _summary_point(second: int, payload: Dictionary) -> Dictionary:
 			"eliminated": bool(source.get("eliminated", false)),
 			"share": 0.0,
 		}
-	for index in range(FACTION_COUNT):
+	for index in range(faction_count):
 		var record: Dictionary = factions_out[str(index)]
 		record["share"] = float(record["territory"]) / float(total) if total > 0 else 0.0
 	return {
@@ -206,7 +216,7 @@ static func _summary_point(second: int, payload: Dictionary) -> Dictionary:
 
 
 static func _apply_purchase(factions: Array, faction: int, count_key: String, spend_key: String, payload: Dictionary) -> void:
-	if faction < 0 or faction >= FACTION_COUNT:
+	if faction < 0 or faction >= factions.size():
 		return
 	factions[faction][count_key] = int(factions[faction][count_key]) + 1
 	factions[faction][spend_key] = int(factions[faction][spend_key]) + int(payload.get("cost", 0))

@@ -247,7 +247,7 @@ func _fire_system():
 
 func _stockpile_view() -> Dictionary:
 	var fs = _fire_system()
-	if fs == null or faction_id < 0 or faction_id > 3 or is_destroyed:
+	if fs == null or faction_id < 0 or faction_id >= int(fs.get("faction_count")) or is_destroyed:
 		return {"enabled": false, "ratio": 0.0, "ready": false}
 	var target: int = fs.get_reserve_target(faction_id)
 	if target <= 0:
@@ -294,6 +294,9 @@ func _process(delta: float) -> void:
 		queue_redraw()
 
 func _inward_center_angle() -> float:
+	# Polygon maps: aim from the continuous spawn point toward map center.
+	if battlefield != null and battlefield.get("shape_id") != null and str(battlefield.get("shape_id")) != "":
+		return _facility_aim_angle()
 	match faction_id:
 		GameConfig.Faction.BLUE:
 			return PI * 0.25

@@ -48,12 +48,13 @@ static func create(
 	grid: int,
 	game_over: bool,
 	factions: Array,
-	history: Dictionary = {}
+	history: Dictionary = {},
+	total_cells_value: int = -1
 ) -> BattleSnapshot:
 	var snapshot := BattleSnapshot.new()
 	snapshot.tick = maxi(0, snapshot_tick)
 	snapshot.grid_size = maxi(0, grid)
-	snapshot.total_cells = snapshot.grid_size * snapshot.grid_size
+	snapshot.total_cells = total_cells_value if total_cells_value > 0 else snapshot.grid_size * snapshot.grid_size
 	snapshot.is_game_over = game_over
 	snapshot.history_points = int(history.get("points", 0))
 	snapshot.history_window_ticks = int(history.get("window_ticks", 0))
@@ -90,13 +91,21 @@ static func capture(
 	diplomacy = null
 ) -> BattleSnapshot:
 	var snapshot_tick_value: int = maxi(0, snapshot_tick)
-	var counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
+	var faction_total: int = FACTION_COUNT
+	if battlefield != null and is_instance_valid(battlefield) and battlefield.get("faction_count") != null:
+		faction_total = maxi(2, int(battlefield.get("faction_count")))
+	var counts: Dictionary = {}
+	for faction in range(faction_total):
+		counts[faction] = 0
 	var grid: int = 0
+	var total_cells_value: int = -1
 	if battlefield != null and is_instance_valid(battlefield):
 		grid = int(battlefield.get("grid_size"))
+		if battlefield.has_method("total_cells"):
+			total_cells_value = int(battlefield.call("total_cells"))
 		var raw_counts = battlefield.call("count_cells_by_team") if battlefield.has_method("count_cells_by_team") else battlefield.get("owner_counts")
 		if raw_counts is Dictionary:
-			for faction in range(FACTION_COUNT):
+			for faction in range(faction_total):
 				counts[faction] = maxi(0, int(raw_counts.get(faction, 0)))
 
 	var window: Dictionary = {
@@ -105,13 +114,14 @@ static func capture(
 	if telemetry != null and is_instance_valid(telemetry) and telemetry.has_method("window_description"):
 		window = telemetry.window_description()
 
+	var effective_total: int = total_cells_value if total_cells_value > 0 else grid * grid
 	var factions: Array = []
-	for faction in range(FACTION_COUNT):
+	for faction in range(faction_total):
 		factions.append(_faction_state(
 			faction, counts, chambers, roster, development, telemetry,
-			grid * grid, snapshot_tick_value, selected_next, last_dispatched, fire_system, diplomacy
+			effective_total, snapshot_tick_value, selected_next, last_dispatched, fire_system, diplomacy
 		))
-	return create(snapshot_tick_value, grid, is_game_over_value, factions, window)
+	return create(snapshot_tick_value, grid, is_game_over_value, factions, window, effective_total)
 
 
 static func _faction_state(

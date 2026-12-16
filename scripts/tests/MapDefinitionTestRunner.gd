@@ -91,13 +91,21 @@ func _test_registry(t: TestAssert) -> void:
 	t.that(not MapRules.uses_polygon_layout(MapRules.CLASSIC_PLAINS), "M1 classic keeps legacy layout")
 	t.eq(MapRules.design_id(MapRules.FOUR_NATIONS), MapDefinitionScript.FOUR_NATIONS_DESIGN_ID, "M1 four nations design id")
 	# Planned maps remain gated off until their own slices land; formal list stays 3.
-	t.that(not MapRules.is_formal_available(MapRules.HEXAGON_6), "M1 hexagon not formal until M1-1")
+	t.that(MapRules.is_formal_available(MapRules.HEXAGON_6), "M1-1 hexagon is formal-enabled")
 	t.that(not MapRules.is_formal_available(MapRules.OCTAGON_8), "M1 octagon not formal until M1-2")
 	t.that(not MapRules.is_formal_available(MapRules.FOUR_NATIONS), "M1 four nations not formal until M1-4")
-	t.eq(MapRules.formal_map_ids().size(), 3, "M1 formal map list remains the three accepted maps")
+	t.eq(MapRules.formal_map_ids().size(), 4, "M1 formal map list includes the four accepted maps")
+	t.eq(MapRules.default_grid_size(MapRules.HEXAGON_6), 60, "M1 hexagon default grid candidate is 60x60")
+	t.eq(MapRules.allowed_grid_sizes(MapRules.HEXAGON_6), [40, 60], "M1 hexagon supports 60 default and 40 compact")
 	t.that(not MapRules.resolve(MapRules.HEXAGON_6, 2).is_empty() == false, "M1 hexagon unknown version rejected")
 	t.that(not MapRules.resolve(MapRules.HEXAGON_6, 1).is_empty(), "M1 hexagon version 1 resolves")
 	t.eq(MapDefinitionScript.GRID_INDEX_ORDER, "x_outer_y_inner", "M1 grid index contract is explicit and runtime-compatible")
+	t.eq(MapDefinitionScript.RUNTIME_NEUTRAL_OWNER, 4, "M1 classic neutral sentinel remains 4 for save compatibility")
+	t.eq(MapDefinitionScript.RUNTIME_NEUTRAL_OWNER_MULTI, 8, "M1 5+ faction neutral sentinel is 8")
+	t.eq(MapDefinitionScript.neutral_owner_for_faction_count(4), 4, "M1 four-faction neutral owner is classic 4")
+	t.eq(MapDefinitionScript.neutral_owner_for_faction_count(5), 8, "M1 five-faction neutral owner is 8")
+	t.eq(MapDefinitionScript.neutral_owner_for_faction_count(6), 8, "M1 six-faction neutral owner is 8")
+	t.eq(MapDefinitionScript.neutral_owner_for_faction_count(8), 8, "M1 eight-faction neutral owner is 8")
 
 
 func _test_polygon_geometry(t: TestAssert) -> void:
@@ -213,11 +221,25 @@ func _test_masks_and_partitions(t: TestAssert) -> void:
 			for y in range(GRID):
 				col.append(0)
 			semantic_owners.append(col)
-		semantic_owners[center_cell.x][center_cell.y] = MapDefinitionScript.RUNTIME_NEUTRAL_OWNER
-		t.eq(MapDefinitionScript.effective_owner(mask, semantic_owners, center_cell), MapDefinitionScript.RUNTIME_NEUTRAL_OWNER,
-			"M1 %s playable neutral cell reads neutral owner" % shape_id)
-		t.that(MapDefinitionScript.is_neutral_cell(mask, semantic_owners, center_cell),
-			"M1 %s neutral classification requires effective cell" % shape_id)
+		var neutral_for_shape: int = MapDefinitionScript.neutral_owner_for_faction_count(sides)
+		semantic_owners[center_cell.x][center_cell.y] = neutral_for_shape
+		t.eq(MapDefinitionScript.effective_owner(mask, semantic_owners, center_cell), neutral_for_shape,
+			"M1 %s playable neutral cell reads runtime neutral owner" % shape_id)
+		t.that(MapDefinitionScript.is_neutral_cell(mask, semantic_owners, center_cell, neutral_for_shape),
+			"M1 %s neutral classification requires effective cell and explicit owner" % shape_id)
+		# Classic 4-faction compatibility: neutral id 4 still classifies as
+		# neutral when the caller passes the classic sentinel.
+		semantic_owners[center_cell.x][center_cell.y] = 4
+		t.that(MapDefinitionScript.is_neutral_cell(mask, semantic_owners, center_cell, 4),
+			"M1 %s classic neutral owner 4 recognized when explicit" % shape_id)
+		if sides >= 5:
+			# Faction id 4 is purple on 6/8-faction maps and must never be read as
+			# neutral when the runtime sentinel is 8.
+			t.that(not MapDefinitionScript.is_neutral_cell(mask, semantic_owners, center_cell, neutral_for_shape),
+				"M1 %s faction id 4 is not neutral on 5+ faction shape" % shape_id)
+			semantic_owners[center_cell.x][center_cell.y] = 8
+			t.that(MapDefinitionScript.is_neutral_cell(mask, semantic_owners, center_cell, neutral_for_shape),
+				"M1 %s runtime neutral id 8 recognized on 5+ faction shape" % shape_id)
 		var excluded := Vector2i(-1, -1)
 		for x in range(GRID):
 			for y in range(GRID):
@@ -227,10 +249,10 @@ func _test_masks_and_partitions(t: TestAssert) -> void:
 			if excluded.x >= 0:
 				break
 		if excluded.x >= 0:
-			semantic_owners[excluded.x][excluded.y] = MapDefinitionScript.RUNTIME_NEUTRAL_OWNER
+			semantic_owners[excluded.x][excluded.y] = neutral_for_shape
 			t.eq(MapDefinitionScript.effective_owner(mask, semantic_owners, excluded), MapDefinitionScript.CELL_EXCLUDED,
 				"M1 %s excluded cell reads CELL_EXCLUDED even with raw neutral value" % shape_id)
-			t.that(not MapDefinitionScript.is_neutral_cell(mask, semantic_owners, excluded),
+			t.that(not MapDefinitionScript.is_neutral_cell(mask, semantic_owners, excluded, neutral_for_shape),
 				"M1 %s excluded cell is never neutral territory" % shape_id)
 		else:
 			t.that(not MapDefinitionScript.is_effective_cell(mask, Vector2i(-1, 0)), "M1 %s out-of-bounds cell is not effective" % shape_id)
@@ -490,28 +512,29 @@ func _test_unimplemented_map_gate(t: TestAssert) -> void:
 			expected_formal.append(str(map_id))
 	t.eq(MapRules.formal_map_ids(), expected_formal, "M1 formal map list derives from definitions")
 	t.that(not MapRules.is_formal_available("nonexistent_map"), "M1 unknown map is not formal-available")
-	var hex_cfg := FormalMatchConfigScript.make(
-		"spectate", -1, [2, 2, 2, 2, 2, 2], [0, 1, 2, 3, 0, 1], 20001, GRID,
+	# Still-unimplemented octagon stays rejected even by experimental entry.
+	var oct_cfg := FormalMatchConfigScript.make(
+		"spectate", -1, [2, 2, 2, 2, 2, 2, 2, 2], [0, 1, 2, 3, 0, 1, 2, 3], 20001, GRID,
 		"elimination", 15, 0, 2, 5, false,
-		MapRules.HEXAGON_6, MapRules.DEFAULT_VERSION, MapRules.TERRITORY_CLASSIC,
+		MapRules.OCTAGON_8, MapRules.DEFAULT_VERSION, MapRules.TERRITORY_CLASSIC,
 		FormalMatchConfigScript.RULE_STANDARD, "", 0, 0, 0, 0
 	)
-	var hex_formal_state: Dictionary = {
-		"map_id": MapRules.HEXAGON_6,
+	var oct_formal_state: Dictionary = {
+		"map_id": MapRules.OCTAGON_8,
 		"map_version": MapRules.DEFAULT_VERSION,
 		"territory_rule": MapRules.TERRITORY_CLASSIC,
-		"initial_config": hex_cfg,
+		"initial_config": oct_cfg,
 		"play_mode": "spectate",
 		"human_faction": -1,
 		"observed_faction": 0,
 	}
 	var save_identity: Dictionary = MapRules.parse_save_identity({
-		"map_id": MapRules.HEXAGON_6,
+		"map_id": MapRules.OCTAGON_8,
 		"map_version": MapRules.DEFAULT_VERSION,
-		"formal_state": hex_formal_state,
+		"formal_state": oct_formal_state,
 	})
 	t.that(not bool(save_identity.get("ok", true)), "M1 unimplemented map rejected by save identity")
-	var codec_check: Dictionary = SaveGameCodec.validate_formal_state_block({"formal_state": hex_formal_state})
+	var codec_check: Dictionary = SaveGameCodec.validate_formal_state_block({"formal_state": oct_formal_state})
 	t.that(not bool(codec_check.get("ok", true)), "M1 unimplemented map rejected by formal save codec")
 	GameConfig.reset_runtime_defaults()
 	_main = MainScene.new()
@@ -523,16 +546,16 @@ func _test_unimplemented_map_gate(t: TestAssert) -> void:
 	_main.selected_save_slot = 5
 	get_root().add_child(_main)
 	await process_frame
-	t.that(not _main.start_formal_match(hex_cfg, false), "M1 hexagon rejected by normal formal entry")
-	t.that(not _main.start_formal_match(hex_cfg, true), "M1 hexagon rejected by experimental entry flag")
-	t.that(not bool(_main.runtime.formal_mode), "M1 rejected hexagon never enters formal runtime")
+	t.that(not _main.start_formal_match(oct_cfg, false), "M1 octagon rejected by normal formal entry")
+	t.that(not _main.start_formal_match(oct_cfg, true), "M1 octagon rejected by experimental entry flag")
+	t.that(not bool(_main.runtime.formal_mode), "M1 rejected octagon never enters formal runtime")
 	var classic_cfg := FormalMatchConfigScript.make("spectate", -1, [2, 2, 2, 2], [0, 1, 2, 3], 20001, 20)
 	t.that(_main.start_formal_match(classic_cfg), "M1 classic formal fixture starts for restore gate")
 	await process_frame
 	var map_before: String = str(_main.runtime.map_id)
 	var formal_before: bool = bool(_main.runtime.formal_mode)
 	var config_before: String = str(_main.runtime.formal_config.get("map_id", ""))
-	t.that(not _main._restore_formal_state(hex_formal_state), "M1 hexagon rejected by formal restore")
+	t.that(not _main._restore_formal_state(oct_formal_state), "M1 octagon rejected by formal restore")
 	t.eq(bool(_main.runtime.formal_mode), formal_before, "M1 rejected restore leaves formal mode")
 	t.eq(str(_main.runtime.map_id), map_before, "M1 rejected restore leaves runtime map identity")
 	t.eq(str(_main.runtime.formal_config.get("map_id", "")), config_before, "M1 rejected restore leaves formal config")

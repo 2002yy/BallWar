@@ -23,7 +23,9 @@ class_name FireSystem
 # multi-turret lab).
 
 const FACTION_COUNT: int = 4
+const MAX_FACTION_COUNT: int = 8
 
+var faction_count: int = FACTION_COUNT
 var inventory: Array[int] = [0, 0, 0, 0]
 # Per-faction flood runtime state. Everything here is part of the save block so
 # an interrupted cast resumes with the same shots and the same angles.
@@ -87,6 +89,76 @@ var epoch_index: int = 0
 var event_sink: Callable
 
 
+# M1: resize every per-faction array for a 2..8 faction match. Called before a
+# new match starts or before import into a fresh system; resets runtime arrays.
+func set_faction_count(count: int) -> void:
+	var target: int = clampi(count, 2, MAX_FACTION_COUNT)
+	faction_count = target
+	inventory = []
+	flood_active = []
+	flood_shots_left = []
+	flood_waves_left = []
+	flood_wave_shots_left = []
+	flood_wave_shots_total = []
+	flood_wave_index = []
+	flood_wave_ordinal = []
+	flood_cast_total = []
+	flood_timer = []
+	flood_cooldown = []
+	flood_base_angle = []
+	flood_turret_entity = []
+	reserve_target = []
+	emit_accum = []
+	flood_emit_budget = []
+	accepted_total = []
+	drawn_total = []
+	flood_emitted_total = []
+	regular_emitted_total = []
+	regular_entities_total = []
+	flood_entities_total = []
+	inventory_peak = []
+	inventory_positive_ticks = []
+	flood_casts = []
+	epoch_base_accepted = []
+	epoch_base_drawn = []
+	epoch_base_flood = []
+	epoch_base_inventory = []
+	epoch_base_regular_emitted = []
+	epoch_base_emit_accum = []
+	for _i in range(target):
+		inventory.append(0)
+		flood_active.append(false)
+		flood_shots_left.append(0)
+		flood_waves_left.append(0)
+		flood_wave_shots_left.append(0)
+		flood_wave_shots_total.append(0)
+		flood_wave_index.append(0)
+		flood_wave_ordinal.append(0)
+		flood_cast_total.append(0)
+		flood_timer.append(0.0)
+		flood_cooldown.append(0.0)
+		flood_base_angle.append(0.0)
+		flood_turret_entity.append(0)
+		reserve_target.append(0)
+		emit_accum.append(0)
+		flood_emit_budget.append(0)
+		accepted_total.append(0)
+		drawn_total.append(0)
+		flood_emitted_total.append(0)
+		regular_emitted_total.append(0)
+		regular_entities_total.append(0)
+		flood_entities_total.append(0)
+		inventory_peak.append(0)
+		inventory_positive_ticks.append(0)
+		flood_casts.append(0)
+		epoch_base_accepted.append(0)
+		epoch_base_drawn.append(0)
+		epoch_base_flood.append(0)
+		epoch_base_inventory.append(0)
+		epoch_base_regular_emitted.append(0)
+		epoch_base_emit_accum.append(0)
+
+
 func _emit_event(faction_id: int, phase: String, payload: Dictionary) -> void:
 	if event_sink.is_valid():
 		event_sink.call(faction_id, phase, payload)
@@ -94,7 +166,7 @@ func _emit_event(faction_id: int, phase: String, payload: Dictionary) -> void:
 
 # Conservation gap within the current diagnostic epoch (see baselines above).
 func conservation_gap(faction_id: int) -> int:
-	if faction_id < 0 or faction_id >= FACTION_COUNT:
+	if faction_id < 0 or faction_id >= faction_count:
 		return 0
 	return (accepted_total[faction_id] - epoch_base_accepted[faction_id]) \
 		- (drawn_total[faction_id] - epoch_base_drawn[faction_id]) \
@@ -106,7 +178,7 @@ func conservation_gap(faction_id: int) -> int:
 # from the inventory for regular shells must equal logical fire already placed
 # into shells plus the fire still held in emit_accum (pending shell / tail).
 func emission_gap(faction_id: int) -> int:
-	if faction_id < 0 or faction_id >= FACTION_COUNT:
+	if faction_id < 0 or faction_id >= faction_count:
 		return 0
 	return (drawn_total[faction_id] - epoch_base_drawn[faction_id]) \
 		- (regular_emitted_total[faction_id] - epoch_base_regular_emitted[faction_id]) \
@@ -114,7 +186,7 @@ func emission_gap(faction_id: int) -> int:
 
 
 func reset() -> void:
-	for i in range(FACTION_COUNT):
+	for i in range(faction_count):
 		inventory[i] = 0
 		flood_active[i] = false
 		flood_shots_left[i] = 0
@@ -166,20 +238,20 @@ func set_aggregation_weight(value: int) -> bool:
 
 
 func note_regular_entity(faction_id: int, weight: int) -> void:
-	if faction_id < 0 or faction_id >= FACTION_COUNT:
+	if faction_id < 0 or faction_id >= faction_count:
 		return
 	regular_entities_total[faction_id] += 1
 	regular_emitted_total[faction_id] += maxi(0, weight)
 
 
 func note_flood_entity(faction_id: int) -> void:
-	if faction_id < 0 or faction_id >= FACTION_COUNT:
+	if faction_id < 0 or faction_id >= faction_count:
 		return
 	flood_entities_total[faction_id] += 1
 
 
 func reserved(faction_id: int) -> int:
-	if faction_id < 0 or faction_id >= FACTION_COUNT or not flood_active[faction_id]:
+	if faction_id < 0 or faction_id >= faction_count or not flood_active[faction_id]:
 		return 0
 	return maxi(0, flood_shots_left[faction_id])
 
@@ -187,7 +259,7 @@ func reserved(faction_id: int) -> int:
 # Shots a flood cast may spend right now: total inventory minus a running
 # cast's reserve. The stockpile floor is NOT withheld from a flood ("泄洪可以调用积蓄库存").
 func castable(faction_id: int) -> int:
-	if faction_id < 0 or faction_id >= FACTION_COUNT:
+	if faction_id < 0 or faction_id >= faction_count:
 		return 0
 	return maxi(0, inventory[faction_id] - reserved(faction_id))
 
@@ -196,7 +268,7 @@ func castable(faction_id: int) -> int:
 # the stockpile target and a running flood reserve, so the two reservations are
 # never double-counted; continuous fire (target 0) withholds only the reserve.
 func available(faction_id: int) -> int:
-	if faction_id < 0 or faction_id >= FACTION_COUNT:
+	if faction_id < 0 or faction_id >= faction_count:
 		return 0
 	var withheld: int = maxi(reserved(faction_id), reserve_target[faction_id])
 	return maxi(0, inventory[faction_id] - withheld)
@@ -205,7 +277,7 @@ func available(faction_id: int) -> int:
 # Adds up to `count` shots. Returns how many were actually accepted; the caller
 # keeps the difference in pending (nothing is silently dropped).
 func add(faction_id: int, count: int) -> int:
-	if faction_id < 0 or faction_id >= FACTION_COUNT or count <= 0:
+	if faction_id < 0 or faction_id >= faction_count or count <= 0:
 		return 0
 	var accepted: int = mini(count, maxi(0, inventory_cap() - inventory[faction_id]))
 	inventory[faction_id] += accepted
@@ -219,17 +291,17 @@ func has_inventory(faction_id: int) -> bool:
 
 
 func is_stockpiling(faction_id: int) -> bool:
-	return faction_id >= 0 and faction_id < FACTION_COUNT and reserve_target[faction_id] > 0
+	return faction_id >= 0 and faction_id < faction_count and reserve_target[faction_id] > 0
 
 
 func get_reserve_target(faction_id: int) -> int:
-	if faction_id < 0 or faction_id >= FACTION_COUNT:
+	if faction_id < 0 or faction_id >= faction_count:
 		return 0
 	return reserve_target[faction_id]
 
 
 func set_reserve_target(faction_id: int, target: int) -> bool:
-	if faction_id < 0 or faction_id >= FACTION_COUNT:
+	if faction_id < 0 or faction_id >= faction_count:
 		return false
 	if not GameConfig.FIRE_RESERVE_TARGET_OPTIONS.has(target):
 		return false
@@ -245,7 +317,7 @@ func set_stockpile(faction_id: int, enabled: bool) -> bool:
 # One shot leaves the shared inventory for a regular turret shot. Only fire
 # above the stockpile target (and above the running flood reserve) is drawable.
 func draw(faction_id: int) -> bool:
-	if faction_id < 0 or faction_id >= FACTION_COUNT:
+	if faction_id < 0 or faction_id >= faction_count:
 		return false
 	if available(faction_id) <= 0:
 		return false
@@ -255,13 +327,13 @@ func draw(faction_id: int) -> bool:
 
 
 func flood_cooldown_left(faction_id: int) -> float:
-	if faction_id < 0 or faction_id >= FACTION_COUNT:
+	if faction_id < 0 or faction_id >= faction_count:
 		return 0.0
 	return flood_cooldown[faction_id]
 
 
 func can_cast_flood(faction_id: int) -> Dictionary:
-	if faction_id < 0 or faction_id >= FACTION_COUNT:
+	if faction_id < 0 or faction_id >= faction_count:
 		return {"ok": false, "reason": "faction"}
 	if flood_active[faction_id]:
 		return {"ok": false, "reason": "active"}
@@ -328,7 +400,7 @@ static func flood_angle(base_angle: float, ordinal_in_wave: int, wave_shots: int
 # Cancels the current cast. The unspent shots stay in the inventory because
 # they were never removed from it; only the reserve is released.
 func cancel_flood(faction_id: int) -> int:
-	if faction_id < 0 or faction_id >= FACTION_COUNT or not flood_active[faction_id]:
+	if faction_id < 0 or faction_id >= faction_count or not flood_active[faction_id]:
 		return 0
 	var unspent: int = flood_shots_left[faction_id]
 	flood_active[faction_id] = false
@@ -357,7 +429,7 @@ func cancel_flood(faction_id: int) -> int:
 # faction is eliminated or the match is over.
 func cancel_all_floods() -> int:
 	var canceled: int = 0
-	for faction_id in range(FACTION_COUNT):
+	for faction_id in range(faction_count):
 		if flood_active[faction_id]:
 			cancel_flood(faction_id)
 			canceled += 1
@@ -382,7 +454,7 @@ func _live_turret(main, entity_id: int):
 # Main._physics_process, after match_tick increments and before the children
 # (turrets, bullets) process that tick.
 func tick(delta: float, main) -> void:
-	for faction_id in range(FACTION_COUNT):
+	for faction_id in range(faction_count):
 		if flood_cooldown[faction_id] > 0.0:
 			flood_cooldown[faction_id] = maxf(0.0, flood_cooldown[faction_id] - delta)
 		if inventory[faction_id] > 0:
@@ -516,7 +588,7 @@ func _finish_flood(faction_id: int) -> void:
 
 func export_state() -> Dictionary:
 	var factions: Array = []
-	for i in range(FACTION_COUNT):
+	for i in range(faction_count):
 		factions.append({
 			"inventory": inventory[i],
 			"flood_active": flood_active[i],
@@ -557,7 +629,9 @@ static func _finite_number(value) -> bool:
 # Strict schema/range check shared by the save codec and import_state. Returns
 # {"ok": bool, "error": String}; never clamps or repairs, so a corrupted or
 # hand-edited block is rejected instead of silently becoming another state.
-static func validate_state(data) -> Dictionary:
+static func validate_state(data, expected_count: int = FACTION_COUNT) -> Dictionary:
+	if expected_count < 2 or expected_count > MAX_FACTION_COUNT:
+		return {"ok": false, "error": "faction count"}
 	if not (data is Dictionary):
 		return {"ok": false, "error": "not a dictionary"}
 	var block: Dictionary = data
@@ -570,7 +644,7 @@ static func validate_state(data) -> Dictionary:
 	if version < 1 or version > 4:
 		return {"ok": false, "error": "version"}
 	var factions = block.get("factions")
-	if not (factions is Array) or factions.size() != FACTION_COUNT:
+	if not (factions is Array) or factions.size() != expected_count:
 		return {"ok": false, "error": "factions"}
 	if version >= 4:
 		if not block.has("aggregation_weight"):
@@ -582,7 +656,7 @@ static func validate_state(data) -> Dictionary:
 	var cap: int = GameConfig.get_faction_fire_inventory_cap()
 	var max_shots: int = GameConfig.FIRE_FLOOD_MAX_SHOTS
 	var max_waves: int = GameConfig.FIRE_FLOOD_WAVES
-	for i in range(FACTION_COUNT):
+	for i in range(expected_count):
 		var row = factions[i]
 		if not (row is Dictionary):
 			return {"ok": false, "error": "row %d" % i}
@@ -691,13 +765,16 @@ static func validate_state(data) -> Dictionary:
 # Restores the simulation fields only. Diagnostic counters stay cumulative in
 # this process; the epoch baseline is rebuilt from the imported inventory so
 # conservation checks remain valid across a save/restore boundary.
-func import_state(data) -> bool:
-	if not bool(validate_state(data).get("ok", false)):
+func import_state(data, expected_count: int = -1) -> bool:
+	var target_count: int = faction_count if expected_count <= 0 else clampi(expected_count, 2, MAX_FACTION_COUNT)
+	if not bool(validate_state(data, target_count).get("ok", false)):
 		return false
 	var factions: Array = (data as Dictionary).get("factions", [])
 	var version: int = int((data as Dictionary).get("version", 0))
 	aggregation_weight = int((data as Dictionary).get("aggregation_weight", GameConfig.FIRE_AGGREGATION_WEIGHT_DEFAULT)) if version >= 4 else GameConfig.FIRE_AGGREGATION_WEIGHT_DEFAULT
-	for i in range(FACTION_COUNT):
+	if faction_count != target_count or inventory.size() != target_count:
+		set_faction_count(target_count)
+	for i in range(faction_count):
 		var row: Dictionary = factions[i]
 		emit_accum[i] = int(row.get("emit_accum", 0)) if version >= 4 else 0
 		flood_emit_budget[i] = int(row.get("flood_emit_budget", 0)) if version >= 4 else 0

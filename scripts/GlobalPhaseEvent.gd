@@ -29,6 +29,12 @@ func setup(main) -> void:
 	_main = main
 
 
+func _faction_count() -> int:
+	if _main != null and is_instance_valid(_main) and _main.runtime != null:
+		return clampi(int(_main.runtime.faction_count), 2, 8)
+	return 4
+
+
 func reset() -> void:
 	_enabled = false
 	_event_id = EVENT_INDUSTRIALIZATION
@@ -118,7 +124,7 @@ func tick(match_tick: int) -> void:
 func _bind_receipt_sinks() -> void:
 	if _main == null:
 		return
-	for faction in range(4):
+	for faction in range(_faction_count()):
 		var chamber = _main.runtime.chambers.get(faction)
 		if chamber != null and is_instance_valid(chamber):
 			chamber.event_receipt_sink = Callable(self, "_on_receipt")
@@ -156,7 +162,7 @@ func _on_receipt(faction: int, receipt: Dictionary) -> void:
 
 func cancel_pending_rewards(tick: int) -> int:
 	var cancelled: int = 0
-	for faction in range(4):
+	for faction in range(_faction_count()):
 		var record: Dictionary = _factions.get(str(faction), {})
 		if record.is_empty() or str(record.get("status", "")) != "queued":
 			continue
@@ -181,7 +187,7 @@ func cancel_pending_rewards(tick: int) -> int:
 func _trigger(match_tick: int) -> void:
 	_bind_receipt_sinks()
 	var roster = _main.runtime.turret_roster if _main != null else null
-	for faction in range(4):
+	for faction in range(_faction_count()):
 		var record: Dictionary = {
 			"status": "not_alive",
 			"ball_before": 0,
@@ -219,7 +225,7 @@ func _consume_receipts(match_tick: int) -> void:
 	if _main == null:
 		return
 	var changed: bool = false
-	for faction in range(4):
+	for faction in range(_faction_count()):
 		var chamber = _main.runtime.chambers.get(faction)
 		if chamber == null or not is_instance_valid(chamber) or not chamber.has_method("consume_event_receipts"):
 			continue
@@ -284,7 +290,9 @@ func export_state() -> Dictionary:
 
 # One authority for the live event block. `match_tick` is the authoritative save
 # tick; -1 skips only the cross-time checks (controlled fixtures).
-static func validate_state(data, match_tick: int = -1) -> Dictionary:
+static func validate_state(data, match_tick: int = -1, expected_count: int = 4) -> Dictionary:
+	if expected_count < 2 or expected_count > 8:
+		return {"ok": false, "error": "global event faction count"}
 	if not data is Dictionary:
 		return {"ok": false, "error": "global event shape"}
 	var version = data.get("version", null)
@@ -317,9 +325,11 @@ static func validate_state(data, match_tick: int = -1) -> Dictionary:
 	var factions = data.get("factions", {})
 	if not factions is Dictionary:
 		return {"ok": false, "error": "global event factions"}
-	if bool(triggered) and (factions as Dictionary).size() != 4:
-		return {"ok": false, "error": "triggered event needs four faction records"}
+	if bool(triggered) and (factions as Dictionary).size() != expected_count:
+		return {"ok": false, "error": "triggered event needs one record per faction"}
 	for key in (factions as Dictionary).keys():
+		if not key is String or not str(key).is_valid_int() or int(str(key)) < 0 or int(str(key)) >= expected_count:
+			return {"ok": false, "error": "global event faction key"}
 		if not (factions as Dictionary)[key] is Dictionary:
 			return {"ok": false, "error": "global event faction record"}
 	var log = data.get("log", [])
@@ -362,8 +372,8 @@ static func validate_state(data, match_tick: int = -1) -> Dictionary:
 	return {"ok": true}
 
 
-func import_state(data, match_tick: int = -1) -> bool:
-	var check: Dictionary = validate_state(data, match_tick)
+func import_state(data, match_tick: int = -1, expected_count: int = 4) -> bool:
+	var check: Dictionary = validate_state(data, match_tick, expected_count)
 	if not bool(check.get("ok", false)):
 		return false
 	_enabled = bool(data.get("enabled", false))

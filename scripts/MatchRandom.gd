@@ -63,26 +63,34 @@ func _stream_faction(channel: int, faction: int) -> int:
 	return faction
 
 
-static func parse_faction_stream_map(raw: String, rotation: int = 0) -> Array:
-	# identity | slot | reverse | rotate1..3 | 显式排列 "1,2,3,0"
+static func parse_faction_stream_map(raw: String, rotation: int = 0, faction_count: int = 4) -> Array:
+	# identity | slot | reverse | rotate1..3 | explicit comma list.
+	# Classic default count 4 keeps the frozen experiment semantics; multiplayer
+	# callers pass the map faction_count (2..8).
+	var count: int = clampi(faction_count, 2, 8)
 	var value: String = raw.strip_edges().to_lower()
 	if value == "" or value == "identity":
 		return []
 	if value == "slot":
 		var slot_map: Array = []
-		for faction in range(4):
-			slot_map.append(posmod(faction + rotation, 4))
+		for faction in range(count):
+			slot_map.append(posmod(faction + rotation, count))
 		return slot_map
 	if value == "reverse":
-		return [3, 2, 1, 0]
-	if value == "rotate1":
-		return [1, 2, 3, 0]
-	if value == "rotate2":
-		return [2, 3, 0, 1]
-	if value == "rotate3":
-		return [3, 0, 1, 2]
+		var reverse_map: Array = []
+		for faction in range(count):
+			reverse_map.append(count - 1 - faction)
+		return reverse_map
+	if value == "rotate1" or value == "rotate2" or value == "rotate3":
+		if count != 4:
+			return []
+		var offset: int = 1 if value == "rotate1" else (2 if value == "rotate2" else 3)
+		var rotated: Array = []
+		for faction in range(4):
+			rotated.append(posmod(faction + offset, 4))
+		return rotated
 	var parts: PackedStringArray = value.split(",")
-	if parts.size() != 4:
+	if parts.size() != count:
 		return []
 	var seen: Dictionary = {}
 	var mapped: Array = []
@@ -91,7 +99,7 @@ static func parse_faction_stream_map(raw: String, rotation: int = 0) -> Array:
 		if not token.is_valid_int():
 			return []
 		var mapped_faction: int = int(token)
-		if mapped_faction < 0 or mapped_faction > 3 or seen.has(mapped_faction):
+		if mapped_faction < 0 or mapped_faction >= count or seen.has(mapped_faction):
 			return []
 		seen[mapped_faction] = true
 		mapped.append(mapped_faction)

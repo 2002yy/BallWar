@@ -128,7 +128,7 @@ static func territory_ratio(count: int, total_cells: int, faction_total: int = 0
 	return clampf(float(count) / float(denominator), 0.0, 1.0)
 
 
-static func update_meta(timer_label, stage_label, leader_label, current_score_counts: Dictionary, game_elapsed_time: float, total_cells: int = 0) -> void:
+static func update_meta(timer_label, stage_label, leader_label, current_score_counts: Dictionary, game_elapsed_time: float, total_cells: int = 0, faction_count: int = 4) -> void:
 	if timer_label != null and is_instance_valid(timer_label):
 		timer_label.text = format_time_text(game_elapsed_time)
 	if stage_label != null and is_instance_valid(stage_label):
@@ -136,14 +136,14 @@ static func update_meta(timer_label, stage_label, leader_label, current_score_co
 	if leader_label != null and is_instance_valid(leader_label):
 		var total: int = total_cells if total_cells > 0 else 0
 		var best_count: int = -1
-		for faction_id in [GameConfig.Faction.BLUE, GameConfig.Faction.RED, GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]:
+		for faction_id in range(faction_count):
 			var c: int = int(current_score_counts.get(faction_id, 0))
 			if total_cells <= 0:
 				total += c
 			best_count = maxi(best_count, c)
 
 		var leaders: Array = []
-		for faction_id in [GameConfig.Faction.BLUE, GameConfig.Faction.RED, GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]:
+		for faction_id in range(faction_count):
 			if int(current_score_counts.get(faction_id, 0)) == best_count:
 				leaders.append(faction_id)
 
@@ -183,8 +183,11 @@ static func update_top_bar(
 	if top_bar_segments.is_empty():
 		return
 
-	var factions: Array = [GameConfig.Faction.BLUE, GameConfig.Faction.RED,
-		GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]
+	var factions: Array = top_bar_segments.keys()
+	if factions.is_empty():
+		factions = [GameConfig.Faction.BLUE, GameConfig.Faction.RED,
+			GameConfig.Faction.GREEN, GameConfig.Faction.YELLOW]
+	factions.sort()
 	var total: int = total_cells if total_cells > 0 else 0
 	if total_cells <= 0:
 		for faction_id in factions:

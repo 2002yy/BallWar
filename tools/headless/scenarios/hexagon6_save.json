@@ -1,0 +1,23 @@
+{
+  "name": "hexagon6_save",
+  "map_id": "hexagon_6",
+  "grid": 60,
+  "seed": 20101,
+  "seconds": 12,
+  "play_mode": "spectate",
+  "invariants": true,
+  "actions": [
+    {
+      "tick": 120,
+      "type": "save"
+    },
+    {
+      "tick": 180,
+      "type": "load"
+    },
+    {
+      "tick": 240,
+      "type": "snapshot"
+    }
+  ]
+}

@@ -11,9 +11,9 @@ class_name GameSceneBuilder
 # - _on_ball_count_changed(faction_id: int, count: int)
 # Keep this list aligned with Main.gd or any alternate runtime owner.
 
-static func create_battlefield(owner, game_layer: Node, grid_size: int, current_layout: Dictionary, view_size: Vector2) -> Dictionary:
+static func create_battlefield(owner, game_layer: Node, grid_size: int, current_layout: Dictionary, view_size: Vector2, map_id: String = MapRules.DEFAULT_MAP, faction_count: int = 4) -> Dictionary:
     var battlefield = Battlefield.new()
-    battlefield.configure(grid_size)
+    battlefield.configure(grid_size, MapRules.shape_id(map_id), faction_count, map_id)
     var battlefield_rect: Rect2 = current_layout.get("battlefield_rect", Rect2())
     var map_pixel_size: float = battlefield.grid_size * battlefield.cell_size
     var origin: Vector2 = battlefield_rect.position
@@ -45,14 +45,23 @@ static func create_turrets(owner, game_layer: Node, battlefield, bullet_containe
     var positions: Dictionary = current_layout.get("turret_positions", {})
     if positions.is_empty():
         var size: float = battlefield.grid_size * battlefield.cell_size
-        var margin: float = 16.0
         var origin: Vector2 = battlefield.position
-        positions = {
-            GameConfig.Faction.BLUE: origin + Vector2(margin, margin),
-            GameConfig.Faction.RED: origin + Vector2(size - margin, margin),
-            GameConfig.Faction.GREEN: origin + Vector2(margin, size - margin),
-            GameConfig.Faction.YELLOW: origin + Vector2(size - margin, size - margin),
-        }
+        var count: int = int(battlefield.get("faction_count"))
+        var shape_id: String = str(battlefield.get("shape_id"))
+        positions = {}
+        if shape_id != "":
+            var points: Array = MapDefinition.edge_midpoints_local(shape_id, size, 0.08)
+            for faction in range(count):
+                if faction < points.size():
+                    positions[faction] = origin + (points[faction] as Vector2)
+        else:
+            var margin: float = 16.0
+            for faction in range(count):
+                var in_left: bool = faction % 2 == 0
+                var in_top: bool = faction < maxi(2, count / 2) or faction < 2
+                var px: float = origin.x + (margin if in_left else size - margin)
+                var py: float = origin.y + (margin if in_top else size - margin)
+                positions[faction] = Vector2(px, py)
 
     for faction_id in positions.keys():
         var turret = Turret.new()
@@ -114,12 +123,34 @@ static func create_control_chambers(owner, game_layer: Node, battlefield, turret
         top_y = clampf(top_y, 58.0, view_size.y - scaled_size.y - 70.0)
         bottom_y = clampf(bottom_y, top_y + scaled_size.y + 6.0, view_size.y - scaled_size.y - 10.0)
 
-        chamber_positions = {
-            GameConfig.Faction.BLUE: Vector2(left_x, top_y),
-            GameConfig.Faction.RED: Vector2(right_x, top_y),
-            GameConfig.Faction.GREEN: Vector2(left_x, bottom_y),
-            GameConfig.Faction.YELLOW: Vector2(right_x, bottom_y),
-        }
+        var layout_count: int = int(battlefield.get("faction_count"))
+        var layout_shape: String = str(battlefield.get("shape_id"))
+        if layout_count == 4 and layout_shape == "":
+            chamber_positions = {
+                GameConfig.Faction.BLUE: Vector2(left_x, top_y),
+                GameConfig.Faction.RED: Vector2(right_x, top_y),
+                GameConfig.Faction.GREEN: Vector2(left_x, bottom_y),
+                GameConfig.Faction.YELLOW: Vector2(right_x, bottom_y),
+            }
+        else:
+            var map_world_left: float = battlefield.global_position.x if battlefield.is_inside_tree() else battlefield.position.x
+            var dyn_left_x: float = clampf(map_world_left - scaled_size.x - gap_x, 8.0, view_size.x - scaled_size.x - 8.0)
+            var dyn_right_x: float = clampf(map_world_left + map_size + gap_x, 8.0, view_size.x - scaled_size.x - 8.0)
+            var dyn_top: float = 56.0
+            var dyn_bottom: float = view_size.y - 8.0
+            var left_n: int = int(ceil(float(layout_count) * 0.5))
+            var right_n: int = layout_count - left_n
+            for faction in range(layout_count):
+                var is_left: bool = faction % 2 == 0
+                var row: int = faction / 2
+                var rows: int = left_n if is_left else right_n
+                var spacing: float = 8.0
+                if rows > 1:
+                    spacing = clampf((dyn_bottom - dyn_top - scaled_size.y * float(rows)) / float(rows - 1), 4.0, 24.0)
+                var col_h: float = scaled_size.y * float(rows) + spacing * float(rows - 1)
+                var col_top: float = dyn_top + maxf(0.0, (dyn_bottom - dyn_top - col_h) * 0.5)
+                var y: float = clampf(col_top + float(row) * (scaled_size.y + spacing), 54.0, maxf(54.0, view_size.y - scaled_size.y - 8.0))
+                chamber_positions[faction] = Vector2(dyn_left_x if is_left else dyn_right_x, y)
 
     for faction_id in chamber_positions.keys():
         var chamber = ControlChamber.new()

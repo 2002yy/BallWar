@@ -456,20 +456,38 @@ static func set_palette_by_name(name: String) -> void:
 static func get_palette_name() -> String:
 	return _palette_name
 
+# M1 prep: extra factions 4..7 for 6/8-player maps. Classic four stay on the
+# active palette; extras use fixed distinguishable colors/names independent of
+# palette selection.
+const EXTRA_FACTION_COLORS: Array = [
+	Color(0.66, 0.42, 0.95),
+	Color(0.20, 0.85, 0.90),
+	Color(1.00, 0.55, 0.15),
+	Color(1.00, 0.45, 0.78),
+]
+const EXTRA_FACTION_NAMES: Array = ["\u7d2b\u65b9", "\u9752\u65b9", "\u6a59\u65b9", "\u7c89\u65b9"]
+const EXTRA_FACTION_NICKNAMES: Array = ["\u5c0f\u7d2b", "\u5c0f\u9752", "\u5c0f\u6a59", "\u5c0f\u7c89"]
+
 static func faction_color(id: int) -> Color:
 	if id >= 0 and id < _palette_colors.size():
 		return _palette_colors[id]
+	if id >= 4 and id < 8:
+		return EXTRA_FACTION_COLORS[id - 4]
 	return Color.WHITE
 
 static func faction_name(id: int) -> String:
 	if id >= 0 and id < _palette_names.size():
 		return _palette_names[id]
-	return "未知"
+	if id >= 4 and id < 8:
+		return str(EXTRA_FACTION_NAMES[id - 4])
+	return "\u672a\u77e5"
 
 static func faction_nickname(id: int) -> String:
 	if id >= 0 and id < _palette_nicknames.size():
 		return _palette_nicknames[id]
-	return "小球"
+	if id >= 4 and id < 8:
+		return str(EXTRA_FACTION_NICKNAMES[id - 4])
+	return "\u5c0f\u5341"
 
 static func _normalize_game_mode_name(name: String) -> String:
 	match name:
