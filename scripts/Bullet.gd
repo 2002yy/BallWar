@@ -455,16 +455,23 @@ func _try_hit_enemy_turret() -> bool:
 	return false
 
 
-func _weight_radius_scale() -> float:
-	if fire_weight >= 4:
-		return 1.55
-	if fire_weight >= 2:
-		return 1.28
-	return 1.0
+# F3 presentation: visual size follows the EFFECTIVE remaining fire, so a heavy
+# shell visibly shrinks as it spends points on captures (remaining 4/3/2/1).
+# Collision geometry is unchanged (bullet position / cell / turret hit radius).
+func _remaining_radius_scale() -> float:
+	match maxi(1, remaining_fire):
+		4:
+			return 1.55
+		3:
+			return 1.42
+		2:
+			return 1.28
+		_:
+			return 1.0
 
 
 func _visual_radius() -> float:
-	var scale: float = _weight_radius_scale()
+	var scale: float = _remaining_radius_scale()
 	if battlefield != null:
 		return minf(GameConfig.BULLET_RADIUS * scale, float(battlefield.cell_size) * 0.42 * scale)
 	return GameConfig.BULLET_RADIUS * scale

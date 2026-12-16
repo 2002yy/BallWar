@@ -172,12 +172,21 @@ static func _faction_state(
 	var territory: int = maxi(0, int(counts.get(faction, 0)))
 	var territory_delta: Dictionary = {"ok": false, "value": 0, "window_ticks": 0, "full": false}
 	var shots_delta: Dictionary = {"ok": false, "value": 0, "window_ticks": 0, "full": false}
+	var entities_delta: Dictionary = {"ok": false, "value": 0, "window_ticks": 0, "full": false}
+	# shots_total / shots_delta are LOGICAL fire points (capability metric).
+	# production_entities_total / production_entities_delta are physical shells
+	# (performance/report metric), never a production-capability input.
 	var shots_total: int = 0
+	var production_entities_total: int = 0
 	var buildable: int = 0
 	if telemetry != null and is_instance_valid(telemetry):
 		territory_delta = telemetry.territory_delta(faction)
 		shots_delta = telemetry.shots_delta(faction)
+		if telemetry.has_method("entities_delta"):
+			entities_delta = telemetry.entities_delta(faction)
 		shots_total = int(telemetry.production_shots(faction))
+		if telemetry.has_method("production_entities"):
+			production_entities_total = int(telemetry.production_entities(faction))
 		buildable = int(telemetry.buildable(faction))
 
 	var control_balls: int = 0
@@ -261,6 +270,10 @@ static func _faction_state(
 		"shots_delta": int(shots_delta.get("value", 0)),
 		"shots_delta_ok": bool(shots_delta.get("ok", false)),
 		"shots_delta_full": bool(shots_delta.get("full", false)),
+		"production_entities_total": production_entities_total,
+		"production_entities_delta": int(entities_delta.get("value", 0)),
+		"production_entities_delta_ok": bool(entities_delta.get("ok", false)),
+		"production_entities_delta_full": bool(entities_delta.get("full", false)),
 		"buildable": buildable,
 		"fire_mode": fire_mode,
 		"fire_inventory": fire_inventory,

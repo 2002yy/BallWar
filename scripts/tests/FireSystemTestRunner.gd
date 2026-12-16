@@ -449,7 +449,7 @@ func _test_stockpile_unit(t: TestAssert) -> void:
 	# Save validation: v3 stores reserve_target; v2 stockpile bool and v1 still load.
 	ts.set_reserve_target(2, 1024)
 	var exported: Dictionary = ts.export_state()
-	# F3 bump: version 4 adds aggregation_weight + emit_accum.
+	# F3 bump: version 4 adds aggregation_weight + emit_accum + flood_emit_budget.
 	t.eq(int(exported.get("version", 0)), 4, "F3 exports save version 4")
 	t.eq(int(exported.get("aggregation_weight", 0)), 1, "F3 default aggregation weight is 1")
 	t.that(bool(FireSystemScript.validate_state(exported).get("ok", false)), "F3 v4 state validates")
@@ -463,6 +463,7 @@ func _test_stockpile_unit(t: TestAssert) -> void:
 	v3.erase("aggregation_weight")
 	for row in v3["factions"]:
 		row.erase("emit_accum")
+		row.erase("flood_emit_budget")
 	t.that(bool(FireSystemScript.validate_state(v3).get("ok", false)), "F3 v3 state without F3 fields still validates")
 	var imported_v3 = FireSystemScript.new()
 	t.that(imported_v3.import_state(v3), "F3 v3 state imports")

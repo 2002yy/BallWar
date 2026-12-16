@@ -165,7 +165,9 @@ func spawn_bullet(faction_id: int, pos: Vector2, dir: Vector2, battlefield, targ
 	bullet.activate()
 	var finalized = _finalize_spawned_bullet(bullet)
 	if finalized != null and production_shot_sink.is_valid():
-		production_shot_sink.call(int(faction_id))
+		# F3: report the logical fire weight of this physical shell; telemetry
+		# derives both logical fire output and entity count from the callback.
+		production_shot_sink.call(int(faction_id), int(finalized.fire_weight))
 	return finalized
 
 func spawn_bullet_from_state(state: Dictionary, battlefield, target_turrets: Dictionary = {}):

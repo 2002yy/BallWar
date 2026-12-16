@@ -25,8 +25,10 @@ var facility: bool = false
 # Tick-local claim protection. A facility claimed at tick T ignores damage at T
 # and takes damage normally from T+1. Transient: never saved.
 var claim_guard_tick: int = -1
-# Telemetry only (not saved, not in the simulation hash).
+# Telemetry only (not saved, not in the simulation hash). F3 distinguishes
+# physical shells from logical fire points fired by this turret.
 var shots_fired_total: int = 0
+var logical_fire_fired_total: int = 0
 var battlefield
 var bullet_container
 var all_turrets = {}
@@ -550,6 +552,7 @@ func _spawn_bullet(fire_weight: int = 1) -> bool:
 			bullet.trail_max_points = maxi(0, int(bullet.trail_max_points) + (fire_weight - 1))
 		bullet_container.add_child(bullet)
 	shots_fired_total += 1
+	logical_fire_fired_total += maxi(1, fire_weight)
 	return true
 
 func _current_burst_shot_angle() -> float:

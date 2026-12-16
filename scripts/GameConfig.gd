@@ -40,7 +40,15 @@ const FIRE_FLOOD_RATIO_PERCENT: int = 30
 const FIRE_FLOOD_MAX_SHOTS: int = 512
 const FIRE_FLOOD_WAVES: int = 4
 const FIRE_FLOOD_WAVE_INTERVAL: float = 0.55
-const FIRE_FLOOD_SHOTS_PER_TICK: int = 2
+# F3: the flood per-tick budget is measured in LOGICAL fire points, so
+# aggregation never multiplies the burst rate. A separate physical-entity cap
+# protects the pool regardless of weight. Unspent logical budget carries to
+# the next tick while a heavy shell is being assembled.
+const FIRE_FLOOD_LOGIC_PER_TICK: int = 2
+const FIRE_FLOOD_MAX_ENTITIES_PER_TICK: int = 2
+const FIRE_FLOOD_EMIT_BUDGET_MAX: int = 8
+# Legacy name kept as an alias: W=1 had 2 logical points (= 2 entities) per tick.
+const FIRE_FLOOD_SHOTS_PER_TICK: int = FIRE_FLOOD_LOGIC_PER_TICK
 const FIRE_FLOOD_HALF_ANGLE_RAD: float = 0.8726646  # 50 degrees each side
 const FIRE_FLOOD_COOLDOWN: float = 20.0
 # Finite effective range: fraction of the map side. A flood shot expires after
@@ -72,6 +80,10 @@ const TURRET_UPGRADE_INTERVAL_FACTORS: Array[float] = [1.0, 0.6666667, 0.5]
 const FIRE_AGGREGATION_WEIGHTS: Array[int] = [1, 2, 4]
 const FIRE_AGGREGATION_WEIGHT_DEFAULT: int = 1
 const FIRE_AGGREGATION_WEIGHT_MAX: int = 4
+# A physical shell may carry any integer weight from 1 to 4. The gear only
+# picks full-shell weights 1/2/4; tail shells may be 1/2/3/4 (gear and shell
+# weight are deliberately different concepts).
+const FIRE_BULLET_WEIGHTS: Array[int] = [1, 2, 3, 4]
 
 
 static func get_turret_upgrade_cost(current_level: int) -> int:

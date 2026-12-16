@@ -84,13 +84,16 @@ func _config(scenario: Dictionary) -> Dictionary:
 		preview_tick = 0
 		apply_tick = 0
 		event_width = 0
-	return FormalMatchConfigScript.make(
+	var aggregation_weight: int = int(scenario.get("aggregation", GameConfig.FIRE_AGGREGATION_WEIGHT_DEFAULT))
+	var config: Dictionary = FormalMatchConfigScript.make(
 		play_mode, human_faction, controllers, [0, 1, 2, 3],
 		int(scenario.get("seed", 1798343750367)), int(scenario.get("grid", 40)),
 		"elimination", 15, 0, 2, 5, true,
 		MapRules.CLASSIC_PLAINS, MapRules.DEFAULT_VERSION, MapRules.TERRITORY_CLASSIC,
 		rule, event_id, event_version, preview_tick, apply_tick, event_width
 	)
+	config["fire_aggregation_weight"] = aggregation_weight
+	return config
 
 
 func _scenario_error(message: String) -> void:
@@ -119,7 +122,7 @@ func _run() -> void:
 			_scenario_error("scenario action needs tick and type")
 			return
 		var action_type: String = str(entry.get("type", ""))
-		if not action_type in ["add_inventory", "add_materials", "flood", "cancel_flood", "set_stockpile", "set_aggregation", "upgrade_turret", "kill_faction", "save", "load", "snapshot"]:
+		if not action_type in ["add_inventory", "add_materials", "flood", "cancel_flood", "set_stockpile", "upgrade_turret", "kill_faction", "save", "load", "snapshot"]:
 			_scenario_error("unknown scenario action type: %s" % action_type)
 			return
 		if int(entry.get("tick", -1)) < 0:
@@ -143,10 +146,6 @@ func _run() -> void:
 		_scenario_error("formal match failed to start")
 		return
 	await process_frame
-	if scenario.has("aggregation"):
-		if not _main.set_fire_aggregation_weight(int(scenario.get("aggregation", 1))):
-			_scenario_error("scenario aggregation weight invalid: %s" % str(scenario.get("aggregation")))
-			return
 
 	var wall_start: int = Time.get_ticks_usec()
 	var max_ticks: int = int(max_seconds * MatchClock.TICKS_PER_SECOND)
@@ -350,13 +349,6 @@ func _run_action(action: Dictionary) -> Dictionary:
 				result["ok"] = _main.set_fire_policy(faction, policy_actor, enabled)
 				result["enabled"] = enabled
 			result["reserve_target"] = _main.get_faction_reserve_target(faction)
-		"set_aggregation":
-			if fs == null:
-				return {"tick": tick, "type": kind, "ok": false, "error": "no fire system"}
-			var weight: int = int(action.get("weight", action.get("value", 1)))
-			result["weight"] = weight
-			result["ok"] = _main.set_fire_aggregation_weight(weight)
-			result["aggregation_weight"] = _main.get_fire_aggregation_weight()
 		"kill_faction":
 			var killed: int = 0
 			for entity_id in _main.runtime.turret_roster.live_ids(faction):
@@ -383,6 +375,7 @@ func _run_action(action: Dictionary) -> Dictionary:
 					"flood_cast_total": fs.flood_cast_total.duplicate() if fs != null else [],
 					"aggregation_weight": int(fs.aggregation_weight) if fs != null else 1,
 					"emit_accum": fs.emit_accum.duplicate() if fs != null else [],
+					"flood_emit_budget": fs.flood_emit_budget.duplicate() if fs != null else [],
 				}
 				if not bool(result["payload_ok"]):
 					result["ok"] = false
@@ -418,6 +411,9 @@ func _run_action(action: Dictionary) -> Dictionary:
 							state_ok = false
 						if _last_save_snapshot.get("emit_accum", []).size() == 4 \
 							and int(_last_save_snapshot["emit_accum"][f]) != int(rfs.emit_accum[f]):
+							state_ok = false
+						if _last_save_snapshot.get("flood_emit_budget", []).size() == 4 \
+							and int(_last_save_snapshot["flood_emit_budget"][f]) != int(rfs.flood_emit_budget[f]):
 							state_ok = false
 				if rfs == null or int(_last_save_snapshot.get("aggregation_weight", 1)) != int(rfs.aggregation_weight):
 					state_ok = false
@@ -479,11 +475,16 @@ func _check_invariants() -> Array:
 			var accum: int = int(fs.emit_accum[faction])
 			if accum < 0 or accum > GameConfig.FIRE_AGGREGATION_WEIGHT_MAX:
 				failures.append("emit_accum out of range f=%d v=%d" % [faction, accum])
+			if accum > int(fs.aggregation_weight):
+				failures.append("emit_accum exceeds gear f=%d acc=%d gear=%d" % [faction, accum, int(fs.aggregation_weight)])
 			if int(fs.aggregation_weight) <= 1 and accum != 0:
 				failures.append("W=1 keeps no accumulator f=%d v=%d" % [faction, accum])
 			var gap: int = fs.conservation_gap(faction)
 			if gap != 0:
 				failures.append("fire not conserved f=%d gap=%d" % [faction, gap])
+			var emission_gap: int = fs.emission_gap(faction)
+			if emission_gap != 0:
+				failures.append("regular emission not conserved f=%d gap=%d" % [faction, emission_gap])
 	if pool != null:
 		var limit: int = GameConfig.get_max_active_bullets()
 		if pool.get_active_count() > limit:
@@ -496,7 +497,7 @@ func _check_invariants() -> Array:
 				continue
 			var bw: int = int(bullet.fire_weight)
 			var br: int = int(bullet.remaining_fire)
-			if not GameConfig.FIRE_AGGREGATION_WEIGHTS.has(bw):
+			if not GameConfig.FIRE_BULLET_WEIGHTS.has(bw):
 				failures.append("bullet fire_weight invalid %d" % bw)
 			if br < 1 or br > bw:
 				failures.append("bullet remaining_fire invalid %d/%d" % [br, bw])

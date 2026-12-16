@@ -1688,15 +1688,8 @@ func get_faction_reserve_target(faction_id: int) -> int:
 	return runtime.fire_system.get_reserve_target(faction_id) if runtime.fire_system != null else 0
 
 
-# F3 fire aggregation experiment setting: match-wide fixed weight 1/2/4. The
-# inventory, turret rates and flood budget stay logical fire; only the number of
-# physical shells changes. Never derived from FPS.
-func set_fire_aggregation_weight(weight: int) -> bool:
-	if runtime.fire_system == null or is_game_over or _restore_barrier_active or is_simulation_frozen():
-		return false
-	return runtime.fire_system.set_aggregation_weight(weight)
-
-
+# F3 fire aggregation gear is chosen in the match-start config and locked for
+# the whole match (no live setter). Read-only accessor for UI / reports.
 func get_fire_aggregation_weight() -> int:
 	return runtime.fire_system.get_aggregation_weight() if runtime.fire_system != null else 1
 
@@ -2342,6 +2335,11 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 	})
 	if eliminated:
 		_war_review_record("elimination", faction_id, "entity=%d" % entity_id, entity_id, {})
+		# F3 settlement: an eliminated faction's active flood is cancelled (its
+		# reserve is released; inventory and emit_accum stay conserved in place,
+		# never transferred/refunded/deleted).
+		if runtime.fire_system != null:
+			runtime.fire_system.cancel_flood(faction_id)
 	if runtime.chambers.has(faction_id):
 		var chamber: ControlChamber = runtime.chambers[faction_id]
 		if eliminated:
@@ -2436,6 +2434,10 @@ func _finish_as_draw(sub_text: String) -> void:
 func _stop_all_actions_for_game_over() -> void:
 	if dev_speed != null:
 		dev_speed.finish_match()
+	# F3 match-end settlement: cancel any running flood cast (reserve released;
+	# inventory and emit_accum remain conserved as unspent, no live firing).
+	if runtime.fire_system != null:
+		runtime.fire_system.cancel_all_floods()
 	GameStateCoordinator.stop_actions_for_game_over(
 		runtime.combat_turrets if runtime.multi_turret_lab else runtime.turrets,
 		runtime.chambers,
@@ -2865,9 +2867,9 @@ func _battle_territory_counts() -> Array:
 	return counts
 
 
-func _on_production_bullet_spawned(faction_id: int) -> void:
+func _on_production_bullet_spawned(faction_id: int, logical_weight: int = 1) -> void:
 	if runtime.telemetry != null:
-		runtime.telemetry.note_production_shot(faction_id)
+		runtime.telemetry.note_production_shot(faction_id, logical_weight)
 
 
 # The single read entry point for AI, HUD and reports. Returns values only.
@@ -3025,6 +3027,13 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 	# F2: formal matches run the decoupled shared-inventory pipeline. Attached
 	# after the match identity is final because the board reset clears runtime.
 	_ensure_fire_system()
+	# F3: the aggregation gear is a match-start rule; once the match starts it
+	# is locked (no live setter). Old saves overwrite it from their fire_system
+	# block on restore.
+	if runtime.fire_system != null:
+		runtime.fire_system.set_aggregation_weight(
+			int(clean.get("fire_aggregation_weight", GameConfig.FIRE_AGGREGATION_WEIGHT_DEFAULT))
+		)
 	runtime.formal_slot_was_occupied = slot_was_occupied
 	runtime.formal_overwrite_confirmed = overwrite_confirmed
 	runtime.formal_save_written = false

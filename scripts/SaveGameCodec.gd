@@ -296,7 +296,9 @@ static func validate_bullet_fire_fields(payload: Dictionary) -> Dictionary:
 			return {"ok": false, "error": "bullet fire fields must be integers"}
 		var weight: int = int(raw_weight)
 		var remaining: int = int(raw_remaining)
-		if not GameConfig.FIRE_AGGREGATION_WEIGHTS.has(weight):
+		# Gear values are 1/2/4; a tail shell may carry any weight 1..4
+		# (e.g. a 3-point remainder at W=4).
+		if not GameConfig.FIRE_BULLET_WEIGHTS.has(weight):
 			return {"ok": false, "error": "bullet fire_weight out of range"}
 		if remaining < 1 or remaining > weight:
 			return {"ok": false, "error": "bullet remaining_fire out of range"}
