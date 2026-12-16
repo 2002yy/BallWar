@@ -158,6 +158,8 @@ const GlobalPhaseEventScript = preload("res://scripts/GlobalPhaseEvent.gd")
 const CentralCollapseEventScript = preload("res://scripts/CentralCollapseEvent.gd")
 const GravityFieldScript = preload("res://scripts/GravityField.gd")
 const GravityFieldHintScript = preload("res://scripts/GravityFieldHint.gd")
+const LocalGravitySystemScript = preload("res://scripts/LocalGravitySystem.gd")
+const LocalGravityRendererScript = preload("res://scripts/LocalGravityRenderer.gd")
 const WarReviewRecorderScript = preload("res://scripts/WarReviewRecorder.gd")
 const WarReviewSummaryScript = preload("res://scripts/WarReviewSummary.gd")
 const WarReviewPageScript = preload("res://scripts/WarReviewPage.gd")
@@ -202,6 +204,9 @@ var reserve_queued_total: int = 0
 var _construction_faction: int = -1
 var _construction_preview: ConstructionPreview = null
 var _construction_touch_cell: Vector2i = Vector2i(-1, -1)
+# D2 local gravity placement targeting (human skill mode: select then click board).
+var _local_gravity_target_faction: int = -1
+var _local_gravity_renderer = null
 
 # Negative keeps the historical behavior (time-based randomization).
 # A non-negative value starts each new match with the same random streams.
@@ -406,6 +411,10 @@ func _physics_process(_delta: float) -> void:
 	#      effect for every subsequent call/tick; they never interleave into the
 	#      child physics loop.
 	_tick_diplomacy()
+	# D2: local gravity fields expire at tick start before children step; inside
+	# Bullet.step_tick the fixed gravity order is global lens first, then the
+	# owner's local field (own normal/aggregated shells only), then movement.
+	_tick_local_gravity()
 	for chamber in runtime.chambers.values():
 		if is_instance_valid(chamber):
 			chamber.set_game_elapsed_time(game_elapsed_time)
@@ -450,6 +459,8 @@ func _process(delta: float) -> void:
 	)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _handle_local_gravity_targeting_input(event):
+		return
 	if _construction_faction >= 0 and not get_tree().paused and not is_game_over:
 		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 			_cancel_construction_placement()
@@ -2374,6 +2385,14 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 					"phase": "ally_eliminated", "faction": faction_id, "ally": former_ally,
 				})
 			_diplomacy_enforce_final_two()
+		# D2: an eliminated faction's active local field ends immediately.
+		if runtime.local_gravity != null:
+			if runtime.local_gravity.cancel_for_faction(faction_id):
+				_war_review_record("local_gravity", faction_id, "cancel eliminated", 0, {
+					"phase": "cancel", "reason": "eliminated",
+				})
+			if _local_gravity_target_faction == faction_id:
+				_cancel_local_gravity_targeting()
 	if runtime.chambers.has(faction_id):
 		var chamber: ControlChamber = runtime.chambers[faction_id]
 		if eliminated:
@@ -2466,6 +2485,7 @@ func _finish_as_draw(sub_text: String) -> void:
 	GameStateCoordinator.finish_as_draw(self, _hud_ref("winner_label"), sub_text)
 
 func _stop_all_actions_for_game_over() -> void:
+	_cancel_local_gravity_targeting()
 	if dev_speed != null:
 		dev_speed.finish_match()
 	# F3 match-end settlement: cancel any running flood cast (reserve released;
@@ -2540,6 +2560,7 @@ func _toggle_pause() -> void:
 	if GameStateCoordinator.should_ignore_pause(is_game_over, game_layer):
 		return
 	_cancel_construction_placement()
+	_cancel_local_gravity_targeting()
 	GameStateCoordinator.apply_pause_toggle(
 		get_tree(),
 		_hud_ref("pause_overlay"),
@@ -2707,6 +2728,8 @@ func _cleanup_menu() -> void:
 
 func _cleanup_game_layer() -> void:
 	_cancel_construction_placement()
+	_cancel_local_gravity_targeting()
+	_local_gravity_renderer = null
 	if dev_speed != null:
 		dev_speed.reset_match()
 	# 屏障状态不能跨局继承，否则新一局会带着上一局的冻结/队列。
@@ -3449,6 +3472,349 @@ func _maybe_ai_diplomacy(faction_id: int, snapshot) -> void:
 		betray_alliance(faction_id, int(FactionAIState.Controller.AI))
 
 
+# --- D2 active local gravity -------------------------------------------------
+
+func _ensure_local_gravity_state() -> void:
+	if runtime.local_gravity == null:
+		runtime.local_gravity = LocalGravitySystemScript.new(runtime.faction_count)
+	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool) and runtime.bullet_pool.has_method("set_local_gravity"):
+		runtime.bullet_pool.set_local_gravity(runtime.local_gravity)
+	_ensure_local_gravity_renderer()
+
+
+func _ensure_local_gravity_renderer() -> bool:
+	var field = runtime.battlefield
+	if field == null or not is_instance_valid(field):
+		return false
+	if _local_gravity_renderer != null and is_instance_valid(_local_gravity_renderer) \
+		and _local_gravity_renderer.get_parent() == field:
+		_local_gravity_renderer.system = runtime.local_gravity
+		return true
+	var renderer = LocalGravityRendererScript.new()
+	renderer.name = "LocalGravityRenderer"
+	renderer.z_index = 14
+	field.add_child(renderer)
+	renderer.system = runtime.local_gravity
+	renderer.preview_faction = -1
+	_local_gravity_renderer = renderer
+	return true
+
+
+func get_local_gravity_state():
+	return runtime.local_gravity
+
+
+func get_local_gravity_active_field(faction_id: int):
+	if runtime.local_gravity == null:
+		return null
+	return runtime.local_gravity.field_for_faction(faction_id)
+
+
+# Shared legality check for the HUD, human targeting and the AI entry. The
+# actual spend/commit happens atomically in activate_local_gravity().
+func get_local_gravity_activation_block(faction_id: int) -> String:
+	if runtime.local_gravity == null or not runtime.formal_mode:
+		return "inactive"
+	if is_game_over or _restore_barrier_active or is_simulation_frozen():
+		return "inactive"
+	if not runtime.local_gravity._valid_faction(faction_id) or not _diplomacy_faction_alive(faction_id):
+		return "dead"
+	var state = runtime.local_gravity
+	if state.has_active_field(faction_id):
+		return "active"
+	if match_tick < int(state.cooldown_until[faction_id]):
+		return "cooldown"
+	var economy: ReserveEconomy = _active_reserve_economy()
+	if economy == null:
+		return "no_reserve"
+	if economy.balance(faction_id) < GameConfig.LOCAL_GRAVITY_RESERVE_COST:
+		return "reserve"
+	return ""
+
+
+func get_local_gravity_summary(faction_id: int) -> Dictionary:
+	if runtime.local_gravity == null or not runtime.formal_mode \
+		or not runtime.local_gravity._valid_faction(faction_id):
+		return {
+			"active": false, "remaining_ticks": 0, "cooldown_remaining": 0,
+			"cost": GameConfig.LOCAL_GRAVITY_RESERVE_COST, "block": "inactive",
+			"radius_cells": GameConfig.LOCAL_GRAVITY_RADIUS_CELLS,
+			"duration_ticks": GameConfig.LOCAL_GRAVITY_DURATION_TICKS,
+		}
+	var state = runtime.local_gravity
+	var field = state.field_for_faction(faction_id)
+	var remaining: int = maxi(0, int(field.end_tick) - match_tick) if field != null else 0
+	return {
+		"active": field != null,
+		"remaining_ticks": remaining,
+		"cooldown_remaining": state.cooldown_remaining(faction_id, match_tick),
+		"cost": GameConfig.LOCAL_GRAVITY_RESERVE_COST,
+		"block": get_local_gravity_activation_block(faction_id),
+		"radius_cells": GameConfig.LOCAL_GRAVITY_RADIUS_CELLS,
+		"duration_ticks": GameConfig.LOCAL_GRAVITY_DURATION_TICKS,
+	}
+
+
+# Shared legal activation entry for player, scripted actions and AI.
+# `center_local` is in battlefield local coordinates (same space as bullet
+# positions after battlefield.to_local()). Never damages, spawns fire or slows.
+func activate_local_gravity(faction_id: int, center_local: Vector2, actor: int = 0) -> Dictionary:
+	if runtime.local_gravity == null or not runtime.formal_mode \
+		or is_game_over or _restore_barrier_active or is_simulation_frozen():
+		return {"ok": false, "reason": "inactive", "faction": faction_id}
+	if not runtime.local_gravity._valid_faction(faction_id):
+		return {"ok": false, "reason": "faction", "faction": faction_id}
+	if not _actor_allowed(faction_id, actor):
+		return {"ok": false, "reason": "actor", "faction": faction_id}
+	var block: String = get_local_gravity_activation_block(faction_id)
+	if block != "":
+		return {"ok": false, "reason": block, "faction": faction_id}
+	var state = runtime.local_gravity
+	var field = runtime.battlefield
+	if field == null or not is_instance_valid(field):
+		return {"ok": false, "reason": "inactive", "faction": faction_id}
+	var map_size: float = float(field.grid_size * field.cell_size)
+	var cell_size: float = float(field.cell_size)
+	if not center_local.is_finite():
+		return {"ok": false, "reason": "position", "faction": faction_id}
+	var new_field = state.create_field(faction_id, center_local, map_size, cell_size)
+	if new_field == null:
+		return {"ok": false, "reason": "position", "faction": faction_id}
+	var cost: int = GameConfig.LOCAL_GRAVITY_RESERVE_COST
+	if cost > 0:
+		if runtime.development == null or not runtime.development.spend_reserve(faction_id, cost):
+			return {"ok": false, "reason": "reserve", "faction": faction_id}
+	if not state.commit_field(new_field, match_tick):
+		if cost > 0 and runtime.development != null and runtime.development.reserve != null:
+			runtime.development.reserve.commit_divert(faction_id, cost)
+		return {"ok": false, "reason": "commit_failed", "faction": faction_id}
+	_war_review_record("local_gravity", faction_id, "activate radius=%.1f end=%d" % [new_field.outer_radius, new_field.end_tick], 0, {
+		"phase": "activate", "faction": faction_id,
+		"center": [new_field.center.x, new_field.center.y],
+		"radius": new_field.outer_radius, "core_radius": new_field.core_radius,
+		"start_tick": new_field.start_tick, "end_tick": new_field.end_tick,
+		"cooldown_until": int(state.cooldown_until[faction_id]), "cost": cost,
+	})
+	if runtime.observed_faction == faction_id or runtime.human_faction == faction_id:
+		_show_center_banner(
+			"局部引力",
+			"%s 发动局部引力场 · %.1f 秒" % [
+				GameConfig.faction_name(faction_id),
+				float(GameConfig.LOCAL_GRAVITY_DURATION_TICKS) / 60.0,
+			],
+			GameConfig.faction_color(faction_id).lightened(0.2),
+			true
+		)
+	if _local_gravity_renderer != null and is_instance_valid(_local_gravity_renderer):
+		_local_gravity_renderer.queue_redraw()
+	return {
+		"ok": true, "reason": "", "faction": faction_id,
+		"center": new_field.center, "radius": new_field.outer_radius,
+		"core_radius": new_field.core_radius,
+		"start_tick": new_field.start_tick, "end_tick": new_field.end_tick,
+		"cooldown_until": int(state.cooldown_until[faction_id]), "cost": cost,
+	}
+
+
+func _local_gravity_center_at(viewport_position: Vector2) -> Vector2:
+	var field = runtime.battlefield
+	if field == null or not is_instance_valid(field):
+		return Vector2.ZERO
+	return field.get_global_transform_with_canvas().affine_inverse() * viewport_position
+
+
+func _begin_local_gravity_targeting(faction_id: int, actor: int = 0) -> bool:
+	if runtime.local_gravity == null or not runtime.formal_mode or is_game_over or is_simulation_frozen():
+		return false
+	if not _actor_allowed(faction_id, actor):
+		return false
+	if _local_gravity_target_faction == faction_id:
+		_cancel_local_gravity_targeting()
+		return true
+	if get_local_gravity_activation_block(faction_id) != "":
+		return false
+	_cancel_construction_placement()
+	_local_gravity_target_faction = faction_id
+	if not _ensure_local_gravity_renderer():
+		_local_gravity_target_faction = -1
+		return false
+	var field = runtime.battlefield
+	var map_size: float = float(field.grid_size * field.cell_size)
+	var start_center := Vector2.ONE * map_size * 0.5
+	var own_turret = runtime.turrets.get(faction_id)
+	if own_turret != null and is_instance_valid(own_turret):
+		start_center = field.to_local(own_turret.global_position)
+	_update_local_gravity_preview(start_center)
+	return true
+
+
+func _cancel_local_gravity_targeting() -> void:
+	_local_gravity_target_faction = -1
+	if _local_gravity_renderer != null and is_instance_valid(_local_gravity_renderer):
+		_local_gravity_renderer.preview_faction = -1
+		_local_gravity_renderer.queue_redraw()
+
+
+func _update_local_gravity_preview(center_local: Vector2) -> void:
+	if _local_gravity_target_faction < 0:
+		return
+	var field = runtime.battlefield
+	if field == null or _local_gravity_renderer == null or not is_instance_valid(_local_gravity_renderer):
+		return
+	var map_size: float = float(field.grid_size * field.cell_size)
+	var cell_size: float = float(field.cell_size)
+	var inside: bool = center_local.is_finite() and center_local.x >= 0.0 and center_local.y >= 0.0 \
+		and center_local.x <= map_size and center_local.y <= map_size
+	var valid: bool = false
+	if inside and runtime.local_gravity != null:
+		valid = runtime.local_gravity.create_field(_local_gravity_target_faction, center_local, map_size, cell_size) != null \
+			and get_local_gravity_activation_block(_local_gravity_target_faction) == ""
+	_local_gravity_renderer.preview_faction = _local_gravity_target_faction
+	_local_gravity_renderer.preview_center = center_local
+	_local_gravity_renderer.preview_radius = cell_size * GameConfig.LOCAL_GRAVITY_RADIUS_CELLS
+	_local_gravity_renderer.preview_valid = valid
+	_local_gravity_renderer.queue_redraw()
+
+
+func _confirm_local_gravity_targeting(center_local: Vector2) -> bool:
+	if _local_gravity_target_faction < 0:
+		return false
+	var faction_id: int = _local_gravity_target_faction
+	var result: Dictionary = activate_local_gravity(faction_id, center_local, int(FactionAIState.Controller.HUMAN))
+	if bool(result.get("ok", false)):
+		_cancel_local_gravity_targeting()
+		return true
+	_update_local_gravity_preview(center_local)
+	return false
+
+
+func _handle_local_gravity_targeting_input(event: InputEvent) -> bool:
+	if _local_gravity_target_faction < 0 or get_tree().paused or is_game_over:
+		return false
+	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		_cancel_local_gravity_targeting()
+		get_viewport().set_input_as_handled()
+		return true
+	if event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION:
+		_update_local_gravity_preview(_local_gravity_center_at(event.position))
+		return true
+	if event is InputEventMouseButton and event.pressed and event.device != InputEvent.DEVICE_ID_EMULATION:
+		if event.button_index == MOUSE_BUTTON_RIGHT:
+			_cancel_local_gravity_targeting()
+		elif event.button_index == MOUSE_BUTTON_LEFT:
+			_confirm_local_gravity_targeting(_local_gravity_center_at(event.position))
+		else:
+			return false
+		get_viewport().set_input_as_handled()
+		return true
+	if event is InputEventScreenTouch and event.pressed and event.device != InputEvent.DEVICE_ID_EMULATION:
+		_confirm_local_gravity_targeting(_local_gravity_center_at(event.position))
+		get_viewport().set_input_as_handled()
+		return true
+	return false
+
+
+func _tick_local_gravity() -> void:
+	if runtime.local_gravity == null or not runtime.formal_mode or is_game_over:
+		return
+	if _restore_barrier_active:
+		return
+	var expired: Array = runtime.local_gravity.tick(match_tick)
+	for faction_id in expired:
+		_war_review_record("local_gravity", int(faction_id), "expire", 0, {
+			"phase": "expire", "reason": "natural", "faction": int(faction_id),
+		})
+	if not expired.is_empty() and _local_gravity_renderer != null and is_instance_valid(_local_gravity_renderer):
+		_local_gravity_renderer.queue_redraw()
+
+
+# AI uses the exact same legality/spend/commit entry as the player. Heuristic:
+# when affordable, off cooldown, no field active and enough own shells are in
+# flight, place the lens on the line from own primary toward the strongest
+# non-allied enemy's primary (mid-path, clamped to the map).
+func _maybe_ai_local_gravity(faction_id: int, snapshot) -> void:
+	if runtime.local_gravity == null or runtime.ai_state == null or snapshot == null or not runtime.formal_mode:
+		return
+	if get_local_gravity_activation_block(faction_id) != "":
+		return
+	var pool = runtime.bullet_pool
+	var own_bullets: int = 0
+	if pool != null:
+		for bullet in pool.active_bullets:
+			if bullet != null and is_instance_valid(bullet) and bool(bullet.is_active) \
+				and not bool(bullet.is_flood) and not bool(bullet.gravity_immune) \
+				and int(bullet.faction_id) == faction_id:
+				own_bullets += 1
+	if own_bullets < GameConfig.LOCAL_GRAVITY_AI_MIN_OWN_BULLETS:
+		return
+	var ally_id: int = runtime.diplomacy.ally_of(faction_id) if runtime.diplomacy != null else -1
+	var best_enemy: int = -1
+	var best_cells: int = -1
+	for other in range(snapshot.faction_count()):
+		if other == faction_id or other == ally_id:
+			continue
+		var odata: Dictionary = snapshot.faction(other)
+		if not bool(odata.get("alive", false)):
+			continue
+		var cells: int = int(odata.get("territory_cells", 0))
+		if cells > best_cells:
+			best_cells = cells
+			best_enemy = other
+	if best_enemy < 0:
+		return
+	var own_turret = runtime.turrets.get(faction_id)
+	var enemy_turret = runtime.turrets.get(best_enemy)
+	if own_turret == null or not is_instance_valid(own_turret) \
+		or enemy_turret == null or not is_instance_valid(enemy_turret):
+		return
+	var field = runtime.battlefield
+	if field == null or not is_instance_valid(field):
+		return
+	var own_local: Vector2 = field.to_local(own_turret.global_position)
+	var enemy_local: Vector2 = field.to_local(enemy_turret.global_position)
+	var map_size: float = float(field.grid_size * field.cell_size)
+	var target: Vector2 = own_local.lerp(enemy_local, 0.55)
+	target = Vector2(clampf(target.x, 0.0, map_size), clampf(target.y, 0.0, map_size))
+	activate_local_gravity(faction_id, target, int(FactionAIState.Controller.AI))
+
+
+func _restore_local_gravity(block) -> bool:
+	if not runtime.formal_mode:
+		if runtime.local_gravity != null:
+			return false
+		return true
+	if runtime.local_gravity == null:
+		runtime.local_gravity = LocalGravitySystemScript.new(runtime.faction_count)
+	var has_block: bool = block is Dictionary and not (block as Dictionary).is_empty()
+	if has_block:
+		var field = runtime.battlefield
+		if field == null or not is_instance_valid(field):
+			return false
+		var map_size: float = float(field.grid_size * field.cell_size)
+		var cell_size: float = float(field.cell_size)
+		if not runtime.local_gravity.import_state(block, runtime.faction_count, map_size, cell_size, match_tick):
+			return false
+	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool) and runtime.bullet_pool.has_method("set_local_gravity"):
+		runtime.bullet_pool.set_local_gravity(runtime.local_gravity)
+	_ensure_local_gravity_renderer()
+	return true
+
+
+func _validate_restored_local_gravity() -> bool:
+	if not runtime.formal_mode:
+		return runtime.local_gravity == null
+	if runtime.local_gravity == null:
+		return false
+	var alive: Array = []
+	for faction_id in range(runtime.faction_count):
+		alive.append(_diplomacy_faction_alive(faction_id))
+	var check: Dictionary = runtime.local_gravity.validate_against_match(match_tick, alive)
+	if not bool(check.get("ok", false)):
+		push_warning("[LocalGravity] restored state rejected: %s" % str(check.get("error", "unknown")))
+		return false
+	return true
+
+
 # The single read entry point for AI, HUD and reports. Returns values only.
 func battle_snapshot() -> BattleSnapshot:
 	return BattleSnapshotScript.capture(
@@ -3525,6 +3891,8 @@ func set_faction_controller(faction_id: int, kind: int) -> bool:
 	# balance, turret or bullet is touched.
 	if _construction_faction == faction_id:
 		_cancel_construction_placement()
+	if _local_gravity_target_faction == faction_id:
+		_cancel_local_gravity_targeting()
 	return true
 
 
@@ -3614,6 +3982,8 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 		)
 	# D1: formal matches run the diplomacy layer; classic/lab keep it null.
 	_ensure_diplomacy_state()
+	# D2: formal matches own the active local gravity layer.
+	_ensure_local_gravity_state()
 	runtime.formal_slot_was_occupied = slot_was_occupied
 	runtime.formal_overwrite_confirmed = overwrite_confirmed
 	runtime.formal_save_written = false
@@ -4311,6 +4681,7 @@ func _run_ai_decision_round() -> void:
 		# and the skill is off cooldown. Deterministic, no RNG.
 		_maybe_ai_fire_flood(faction)
 		_maybe_ai_diplomacy(faction, snapshot)
+		_maybe_ai_local_gravity(faction, snapshot)
 		round_log["factions"][faction] = {
 			"goal": chosen_goal,
 			"goal_name": FactionAIPlanner.goal_name(chosen_goal),
@@ -4801,6 +5172,7 @@ func _save_game_progress() -> Dictionary:
 		"gravity_lens": runtime.gravity_field.export_state() if runtime.gravity_field != null else {},
 		"fire_system": runtime.fire_system.export_state() if runtime.fire_system != null else {},
 		"diplomacy": runtime.diplomacy.export_state() if runtime.diplomacy != null else {},
+		"local_gravity": runtime.local_gravity.export_state() if runtime.local_gravity != null else {},
 		"war_review": runtime.war_review.export_state() if runtime.war_review != null else {},
 		"combat_turrets": runtime.combat_turrets,
 		"turret_roster": runtime.turret_roster,
@@ -5379,6 +5751,8 @@ func _apply_saved_state(restore_input) -> bool:
 		return false
 	if not _restore_diplomacy(restore_data.get("diplomacy", null)):
 		return false
+	if not _restore_local_gravity(restore_data.get("local_gravity", null)):
+		return false
 	if not _restore_war_review(restore_data.get("war_review", null), int(restore_data.get("match_tick", -1))):
 		return false
 	SaveStateApplier.apply_factions(
@@ -5389,6 +5763,8 @@ func _apply_saved_state(restore_input) -> bool:
 		Callable(self, "_refresh_add_ball_button")
 	)
 	if not _validate_restored_diplomacy():
+		return false
+	if not _validate_restored_local_gravity():
 		return false
 	if str(restore_data.get("economy_mode", "")) == "reserve":
 		if not _restore_reserve_state(restore_data):

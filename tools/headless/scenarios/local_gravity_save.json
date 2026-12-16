@@ -1,0 +1,16 @@
+{
+  "name": "local_gravity_save",
+  "seed": 1798343750367,
+  "seconds": 10,
+  "play_mode": "command",
+  "human_faction": 0,
+  "aggregation": 4,
+  "invariants": true,
+  "actions": [
+    {"tick": 100, "type": "add_reserve", "faction": 0, "amount": 300},
+    {"tick": 180, "type": "activate_local_gravity", "faction": 0, "x": 340, "y": 190},
+    {"tick": 360, "type": "save"},
+    {"tick": 420, "type": "load"},
+    {"tick": 450, "type": "snapshot"}
+  ]
+}

@@ -25,6 +25,8 @@ var tracked_turrets: Dictionary = {}
 var tracked_queue_by_entity: Dictionary = {}
 var tracked_queue_total: int = 0
 var gravity_field = null
+# D2: read-only active local gravity system reference passed to every bullet.
+var local_gravity = null
 # F2: shared faction fire inventory (owned by Main). Read by Turret and the
 # flood emitter; the pool itself never mutates it.
 var fire_system = null
@@ -121,6 +123,13 @@ func set_gravity_field(field) -> void:
 			bullet.gravity_field = field
 
 
+func set_local_gravity(system_ref) -> void:
+	local_gravity = system_ref
+	for bullet in active_bullets:
+		if bullet != null and is_instance_valid(bullet):
+			bullet.local_gravity = system_ref
+
+
 func set_gravity_diagnostics(enabled: bool) -> void:
 	gravity_diagnostics = enabled
 	for bullet in active_bullets:
@@ -156,6 +165,7 @@ func spawn_bullet(faction_id: int, pos: Vector2, dir: Vector2, battlefield, targ
 		random_source = match_random.get_stream(MatchRandom.Stream.PROJECTILE, faction_id)
 	bullet.setup(faction_id, pos, dir, battlefield, target_turrets, random_source)
 	bullet.diplomacy = diplomacy
+	bullet.local_gravity = local_gravity
 	var weight: int = clampi(fire_weight, 1, GameConfig.FIRE_AGGREGATION_WEIGHT_MAX)
 	bullet.fire_weight = weight
 	bullet.remaining_fire = weight
@@ -187,6 +197,7 @@ func spawn_bullet_from_state(state: Dictionary, battlefield, target_turrets: Dic
 	var bullet = _obtain_bullet_with_visual_profile()
 	bullet.restore_from_state(state, battlefield, target_turrets)
 	bullet.diplomacy = diplomacy
+	bullet.local_gravity = local_gravity
 	bullet.activate()
 	return _finalize_spawned_bullet(bullet, false)
 
@@ -534,6 +545,7 @@ func _obtain_bullet_with_visual_profile():
 
 func _finalize_spawned_bullet(bullet, assign_new_serial: bool = true):
 	bullet.gravity_field = gravity_field
+	bullet.local_gravity = local_gravity
 	bullet.gravity_diag_enabled = gravity_diagnostics
 	var bullet_id: int = bullet.get_instance_id()
 	active_bullet_indices[bullet_id] = active_bullets.size()
