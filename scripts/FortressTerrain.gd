@@ -25,6 +25,7 @@ var total_absorbed: int = 0
 
 var _grid_size: int
 var _cell_size: int
+var _shape_id: String = ""
 var _breakable_ids: Dictionary = {}
 var _origins: Array[Vector2i] = []
 var _sizes: Array[Vector2i] = []
@@ -33,10 +34,13 @@ var _health: Array[int] = []
 var _valid: bool = false
 
 
-func _init(grid_size: int, cell_size: int, walls_breakable: bool = false, breakable_wall_ids: Array = [], wall_specs: Array = []) -> void:
+func _init(grid_size: int, cell_size: int, walls_breakable: bool = false, breakable_wall_ids: Array = [], wall_specs: Array = [], shape_id: String = "") -> void:
 	_grid_size = grid_size
 	_cell_size = cell_size
+	_shape_id = shape_id
 	if not grid_size in [10, 20, 30, 40, 50, 60] or cell_size < 1 or cell_size > 1024:
+		return
+	if not _shape_id.is_empty() and not MapDefinition.is_shape(_shape_id):
 		return
 	if not wall_specs.is_empty():
 		# Experimental layouts: every spec owns its origin/size/type. The legacy
@@ -60,6 +64,61 @@ func _init(grid_size: int, cell_size: int, walls_breakable: bool = false, breaka
 		for wall_id in range(1, _rects.size() + 1):
 			_breakable_ids[wall_id] = true
 	_valid = _rects.size() == 4
+	if _valid and not _shape_id.is_empty():
+		var baseline_specs: Array = []
+		for index in range(_rects.size()):
+			baseline_specs.append({
+				"origin": _origins[index],
+				"size": _sizes[index],
+				"breakable": _breakable_ids.has(index + 1),
+			})
+		if not specs_fit_map(baseline_specs, _grid_size, _shape_id):
+			_valid = false
+
+
+# T0 M1-3: polygon maps may carry the shared wall layer only when every wall
+# cell is inside the effective mask AND each wall rectangle is fully inside the
+# continuous convex polygon boundary. No automatic clipping is performed.
+static func specs_fit_map(specs: Array, grid_size: int, shape_id: String) -> bool:
+	if shape_id == "":
+		return true
+	if grid_size <= 0 or not MapDefinition.is_shape(shape_id):
+		return false
+	var mask: Array = MapDefinition.effective_mask(shape_id, grid_size)
+	if mask.is_empty():
+		return false
+	for raw in specs:
+		if not raw is Dictionary:
+			return false
+		var origin = raw.get("origin", null)
+		var size = raw.get("size", null)
+		if not origin is Vector2i or not size is Vector2i:
+			return false
+		if size.x <= 0 or size.y <= 0:
+			return false
+		if origin.x < 0 or origin.y < 0 or origin.x + size.x > grid_size or origin.y + size.y > grid_size:
+			return false
+		for dx in range(size.x):
+			for dy in range(size.y):
+				if not MapDefinition.is_effective_cell(mask, origin + Vector2i(dx, dy)):
+					return false
+		for corner in [
+			Vector2(origin.x, origin.y),
+			Vector2(origin.x + size.x, origin.y),
+			Vector2(origin.x, origin.y + size.y),
+			Vector2(origin.x + size.x, origin.y + size.y),
+		]:
+			var rel := Vector2(
+				corner.x / float(grid_size) * 2.0 - 1.0,
+				corner.y / float(grid_size) * 2.0 - 1.0
+			)
+			if not MapDefinition.polygon_contains(shape_id, rel, MapDefinition.GEOMETRY_EPSILON):
+				return false
+	return true
+
+
+func shape_id() -> String:
+	return _shape_id
 
 
 func _build_from_specs(specs: Array) -> bool:
@@ -93,6 +152,8 @@ func _build_from_specs(specs: Array) -> bool:
 		if bool(spec.get("breakable", false)):
 			breakable[rects.size()] = true
 	if rects.is_empty():
+		return false
+	if not _shape_id.is_empty() and not specs_fit_map(specs, _grid_size, _shape_id):
 		return false
 	_origins = origins
 	_sizes = sizes
@@ -217,32 +278,72 @@ func restore_wall_health(values: Array) -> bool:
 	return true
 
 
-func territory_summary(owners: Array) -> Dictionary:
-	# No cached counts here: independent oracle for future Battlefield/HUD tests.
-	# Intentionally validates the input without clamping an invalid owner to blue.
+func territory_summary(owners: Array, faction_count: int = -1, effective_mask: Array = [], neutral_owner: int = NEUTRAL_OWNER) -> Dictionary:
+	# Independent diagnostic, not production scoring. The three states stay
+	# separate: effective mask (playable cells), owners (territory), and active
+	# wall cells (blocked by terrain). Optional faction_count/effective_mask/
+	# neutral_owner support dynamic 2..8 faction polygon maps without changing
+	# the legacy four-faction call shape.
 	if not is_valid_layout() or owners.size() != _grid_size:
 		return {"ok": false}
+	if faction_count <= 0:
+		faction_count = 4
+	if faction_count < 2 or faction_count > 8:
+		return {"ok": false}
+	if neutral_owner < -1 or neutral_owner > 8:
+		return {"ok": false}
+	var has_mask: bool = effective_mask is Array and not effective_mask.is_empty()
+	if has_mask:
+		if effective_mask.size() != _grid_size:
+			return {"ok": false}
+		for mx in range(_grid_size):
+			if not effective_mask[mx] is Array or effective_mask[mx].size() != _grid_size:
+				return {"ok": false}
 	var blocked: Dictionary = {}
 	for cell in blocked_cells():
 		blocked[cell] = true
-	var counts: Array[int] = [0, 0, 0, 0]
+	var counts: Array[int] = []
+	for _f in range(faction_count):
+		counts.append(0)
 	var neutral: int = 0
+	var excluded: int = 0
+	var blocked_count: int = 0
+	var effective_total: int = 0
+	var neutral_is_faction: bool = neutral_owner >= 0 and neutral_owner < faction_count
 	for x in range(_grid_size):
 		var column = owners[x]
 		if not column is Array or column.size() != _grid_size:
 			return {"ok": false}
 		for y in range(_grid_size):
 			var owner = column[y]
-			if not owner is int or owner < NEUTRAL_OWNER or owner > 3:
+			if not owner is int:
 				return {"ok": false}
-			if blocked.has(Vector2i(x, y)):
+			if has_mask and not bool(effective_mask[x][y]):
+				if int(owner) != MapDefinition.CELL_EXCLUDED:
+					return {"ok": false}
+				excluded += 1
 				continue
-			if owner == NEUTRAL_OWNER:
+			effective_total += 1
+			if int(owner) != neutral_owner:
+				if int(owner) < 0 or int(owner) >= faction_count:
+					return {"ok": false}
+				if neutral_is_faction and int(owner) == neutral_owner:
+					return {"ok": false}
+			if blocked.has(Vector2i(x, y)):
+				blocked_count += 1
+				continue
+			if int(owner) == neutral_owner:
 				neutral += 1
 			else:
-				counts[owner] += 1
-	return {"ok": true, "counts": counts, "neutral": neutral, "claimable": claimable_cell_count()}
-
+				counts[int(owner)] += 1
+	return {
+		"ok": true,
+		"counts": counts,
+		"neutral": neutral,
+		"claimable": effective_total - blocked_count,
+		"excluded": excluded,
+		"blocked": blocked_count,
+	}
 
 func has_turret_clearance(position: Vector2, distance: float) -> bool:
 	if not is_valid_layout() or not position.is_finite() or not is_finite(distance) or distance < 0.0:
@@ -278,6 +379,9 @@ func first_contact(start: Vector2, movement: Vector2) -> Dictionary:
 	return {"ok": true, "wall_id": hit_id, "fraction": best, "normal": normal}
 
 
+# Geometry-only reflection diagnostic. Gameplay (Bullet) resolves contacts in
+# path order with first_contact + is_wall_breakable, so a breakable wall hit
+# after a permanent reflection is absorbed and damaged rather than reflected.
 func reflect_motion(start: Vector2, movement: Vector2) -> Dictionary:
 	var position: Vector2 = start
 	var remaining: Vector2 = movement

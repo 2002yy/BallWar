@@ -259,76 +259,72 @@ func step_tick(delta: float) -> void:
 		var local_field = local_gravity.field_for_faction(faction_id)
 		if local_field != null:
 			direction = local_field.turn_direction(direction, start_local, delta, spawn_serial)
-	var next_position = global_position + direction * speed * delta
-	var local_position = battlefield.to_local(next_position)
-	var bounced = false
+	# M1-3 T0 ordered movement within one tick: walls and the outer boundary
+	# are resolved in path order. A wall contact before the boundary reflects
+	# (permanent) or absorbs (breakable); after a wall reflection the remaining
+	# movement keeps checking for further walls and the boundary. A boundary hit
+	# with no earlier wall keeps the historical discrete clamp/projection bounce.
+	var terrain = battlefield.fortress
 	var map_shape: String = ""
 	if battlefield != null and battlefield.get("shape_id") != null:
 		map_shape = str(battlefield.get("shape_id"))
-	if map_shape != "" and battlefield.has_method("bounce_polygon_point"):
-		# M1 polygon boundary: reflect against regular-polygon edges, never
-		# entering the excluded mask region. Convex reflection preserves speed.
-		var poly_bounce: Dictionary = battlefield.bounce_polygon_point(local_position, direction)
-		local_position = poly_bounce.get("position", local_position)
-		direction = poly_bounce.get("direction", direction)
-		bounced = bool(poly_bounce.get("bounced", false))
-		next_position = battlefield.to_global(local_position)
-	else:
-		if local_position.x < 0.0:
-			local_position.x = 0.0
-			direction.x = absf(direction.x)
-			bounced = true
-		elif local_position.x > map_size:
-			local_position.x = map_size
-			direction.x = -absf(direction.x)
-			bounced = true
-
-		if local_position.y < 0.0:
-			local_position.y = 0.0
-			direction.y = absf(direction.y)
-			bounced = true
-		elif local_position.y > map_size:
-			local_position.y = map_size
-			direction.y = -absf(direction.y)
-			bounced = true
-
-	if bounced:
-		if map_shape != "":
-			# Polygon reflection keeps the exact geometric angle; the square-map
-			# corner tangent clamp is intentionally classic-only.
-			direction = direction.normalized()
-		else:
-			direction = _stabilize_bounce_direction(direction).normalized()
-
-	# Wall layer runs before turret hits and cell capture: permanent walls
-	# reflect, breakable walls take damage and consume the bullet. Walls never
-	# write owners, and a wall destroyed earlier in this tick is already absent
-	# from the terrain sweep, so later bullets (higher spawn_serial) pass through.
-	var terrain = battlefield.fortress
-	if not bounced and terrain != null and terrain.has_method("first_contact"):
-		var movement: Vector2 = local_position - start_local
-		if movement != Vector2.ZERO:
-			var contact: Dictionary = terrain.first_contact(start_local, movement)
-			if bool(contact.get("ok", false)) and int(contact.get("wall_id", 0)) > 0:
-				var wall_id: int = int(contact["wall_id"])
-				if bool(terrain.is_wall_breakable(wall_id)):
-					# F3 explicit sink: all remaining fire is spent on the
-					# breakable wall as damage; the shell is consumed.
-					terrain.damage_wall(wall_id, GameConfig.BULLET_DAMAGE * maxi(1, remaining_fire))
-					remaining_fire = 0
-					_despawn()
-					return
-				# Permanent wall / bounce: remaining fire is unchanged.
-				var reflected: Dictionary = terrain.reflect_motion(start_local, movement)
-				if bool(reflected.get("ok", false)):
-					local_position = reflected["position"]
-					var heading: Vector2 = reflected["heading"]
-					if heading != Vector2.ZERO:
-						direction = heading.normalized()
-					if terrain.has_method("record_reflection"):
-						var contact_point: Vector2 = start_local + movement * float(contact["fraction"])
-						terrain.record_reflection(wall_id, contact_point, contact["normal"])
-
+	var step_start: Vector2 = start_local
+	var step_dir: Vector2 = direction
+	var step_remaining: Vector2 = step_dir * speed * delta
+	var local_position: Vector2 = start_local + step_remaining
+	var wall_reflections: int = 0
+	var max_wall_reflections: int = FortressTerrain.MAX_REFLECTIONS
+	var resolved: bool = false
+	while not resolved:
+		var remaining_len: float = step_remaining.length()
+		var move_end: Vector2 = step_start + step_remaining
+		var wall_id: int = 0
+		var wall_t: float = INF
+		var wall_normal: Vector2 = Vector2.ZERO
+		if terrain != null and terrain.has_method("first_contact") and remaining_len > 0.0:
+			var contact: Dictionary = terrain.first_contact(step_start, step_remaining)
+			if bool(contact.get("ok", false)):
+				var candidate_id: int = int(contact.get("wall_id", 0))
+				if candidate_id > 0:
+					wall_id = candidate_id
+					wall_t = float(contact.get("fraction", INF))
+					wall_normal = contact.get("normal", Vector2.ZERO)
+		var boundary_t: float = INF
+		if remaining_len > 0.0 and battlefield.has_method("boundary_contact_fraction"):
+			boundary_t = float(battlefield.call("boundary_contact_fraction", step_start, move_end))
+		if wall_id > 0 and wall_t <= 1.0 and wall_t <= boundary_t + 0.000001:
+			var impact: Vector2 = step_start + step_remaining * wall_t
+			if bool(terrain.is_wall_breakable(wall_id)):
+				# F3 explicit sink: all remaining fire is spent on the breakable
+				# wall as damage; the shell is consumed. This also applies when a
+				# permanent wall earlier in the same tick redirected the shell.
+				terrain.damage_wall(wall_id, GameConfig.BULLET_DAMAGE * maxi(1, remaining_fire))
+				remaining_fire = 0
+				_despawn()
+				return
+			if wall_reflections >= max_wall_reflections:
+				local_position = step_start
+				direction = step_dir
+				resolved = true
+				break
+			wall_reflections += 1
+			var flip := Vector2(-1.0 if wall_normal.x != 0.0 else 1.0, -1.0 if wall_normal.y != 0.0 else 1.0)
+			step_dir = (step_dir * flip).normalized()
+			step_remaining = step_dir * (remaining_len * (1.0 - wall_t))
+			step_start = impact + wall_normal * FortressTerrain.CONTACT_OFFSET
+			direction = step_dir
+			if terrain.has_method("record_reflection"):
+				terrain.record_reflection(wall_id, impact, wall_normal)
+			continue
+		if boundary_t <= 1.0:
+			var boundary_result: Dictionary = _apply_boundary_bounce(move_end, step_dir, map_shape, map_size)
+			local_position = boundary_result.get("position", move_end)
+			direction = boundary_result.get("direction", step_dir)
+			resolved = true
+			break
+		local_position = move_end
+		direction = step_dir
+		resolved = true
 	global_position = battlefield.to_global(local_position)
 	_update_visual_trace(delta)
 
@@ -363,6 +359,42 @@ func step_tick(delta: float) -> void:
 			_despawn()
 		else:
 			queue_redraw()
+
+func _apply_boundary_bounce(end_local: Vector2, current_direction: Vector2, map_shape: String, map_size: float) -> Dictionary:
+	var pos: Vector2 = end_local
+	var dir: Vector2 = current_direction
+	var bounced: bool = false
+	if map_shape != "" and battlefield.has_method("bounce_polygon_point"):
+		var poly_bounce: Dictionary = battlefield.bounce_polygon_point(pos, dir)
+		pos = poly_bounce.get("position", pos)
+		dir = poly_bounce.get("direction", dir)
+		bounced = bool(poly_bounce.get("bounced", false))
+	else:
+		if pos.x < 0.0:
+			pos.x = 0.0
+			dir.x = absf(dir.x)
+			bounced = true
+		elif pos.x > map_size:
+			pos.x = map_size
+			dir.x = -absf(dir.x)
+			bounced = true
+		if pos.y < 0.0:
+			pos.y = 0.0
+			dir.y = absf(dir.y)
+			bounced = true
+		elif pos.y > map_size:
+			pos.y = map_size
+			dir.y = -absf(dir.y)
+			bounced = true
+	if bounced:
+		if map_shape != "":
+			dir = dir.normalized()
+		else:
+			dir = _stabilize_bounce_direction(dir).normalized()
+	else:
+		dir = dir.normalized()
+	return {"position": pos, "direction": dir, "bounced": bounced}
+
 
 func _stabilize_bounce_direction(raw_direction: Vector2) -> Vector2:
 	# v1.9.28：防止正上/正下/正左/正右方向在边界之间无限来回弹。

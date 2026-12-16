@@ -4174,10 +4174,11 @@ func _formal_banner_subtitle(config: Dictionary) -> String:
 				return "动态战争 · 350 秒预告 / 360–405 秒引力透镜 · 经典平原"
 		return "动态战争 · 350 秒预告 / 360 秒中央崩塌 · 经典平原"
 	var play_mode: String = str(config.get("play_mode", ""))
+	var subtitle_factions: int = MapRules.faction_count(str(config.get("map_id", MapRules.DEFAULT_MAP)))
 	if play_mode == FormalMatchConfigScript.PLAY_SPECTATE:
-		return "四阵营自主战争 · 观察对象 %s" % FormalMatchConfigScript.faction_name(int(config.get("observed_faction", 0)))
+		return "%d 阵营自主战争 · 观察对象 %s" % [subtitle_factions, FormalMatchConfigScript.faction_name(int(config.get("observed_faction", 0)))]
 	if play_mode == FormalMatchConfigScript.PLAY_COMMAND:
-		return "你控制 %s；其余三个阵营由 AI 指挥" % FormalMatchConfigScript.faction_name(int(config.get("human_faction", 0)))
+		return "你控制 %s；其余 %d 个阵营由 AI 指挥" % [FormalMatchConfigScript.faction_name(int(config.get("human_faction", 0))), maxi(0, subtitle_factions - 1)]
 	return "战争实验室 · 自定义控制者与性格"
 
 
@@ -4186,17 +4187,13 @@ func _setup_formal_map_entities(config: Dictionary) -> bool:
 		var field = runtime.battlefield
 		if field == null or not is_instance_valid(field):
 			return false
-		var specs: Array = FortressLayoutsScript.specs(runtime.map_fortress_layout, field.grid_size)
+		# M1-3 T0: formal map wall types come from the map definition, not an
+		# unconditional permanent conversion (legacy B1 still declares permanent).
+		var specs: Array = MapRules.wall_specs(runtime.map_id, field.grid_size)
 		if specs.is_empty():
 			return false
-		var permanent_specs: Array = []
-		for raw in specs:
-			if not raw is Dictionary:
-				return false
-			var spec: Dictionary = (raw as Dictionary).duplicate(true)
-			spec["breakable"] = false
-			permanent_specs.append(spec)
-		var terrain := FortressTerrain.new(field.grid_size, field.cell_size, false, [], permanent_specs)
+		var field_shape: String = str(field.get("shape_id")) if field.get("shape_id") != null else ""
+		var terrain := FortressTerrain.new(field.grid_size, field.cell_size, false, [], specs, field_shape)
 		if not terrain.is_valid_layout():
 			return false
 		for turret in runtime.combat_turrets.values():
@@ -5560,14 +5557,15 @@ func _restore_fortress(data: Dictionary) -> bool:
 			"size": Vector2i(int(size[0]), int(size[1])),
 			"breakable": bool(raw.get("breakable", false)),
 		})
-	# Formal fortress maps take the layout from MapRules, not from the payload.
-	# A save may only contribute wall health; a different layout, a breakable
-	# wall or a re-shaped rectangle is rejected instead of silently rebuilt.
+	# Formal fortress/terrain maps take wall geometry and types from the map
+	# definition; a save may only contribute wall health. A different layout or
+	# wall type is rejected instead of silently rebuilt.
+	var restore_map_id: String = str(data.get("map_id", MapRules.DEFAULT_MAP))
 	var formal_layout: String = ""
 	if str(data.get("entity_mode", "")) == "construction":
-		formal_layout = MapRules.fortress_layout(str(data.get("map_id", MapRules.DEFAULT_MAP)))
+		formal_layout = MapRules.fortress_layout(restore_map_id)
 	if not formal_layout.is_empty():
-		var canonical: Array = FortressLayoutsScript.specs(formal_layout, runtime.battlefield.grid_size)
+		var canonical: Array = MapRules.wall_specs(restore_map_id, runtime.battlefield.grid_size)
 		if canonical.size() != specs.size():
 			return false
 		var verified: Array = []
@@ -5576,14 +5574,20 @@ func _restore_fortress(data: Dictionary) -> bool:
 			var actual: Dictionary = specs[index]
 			var expected_origin: Vector2i = expected["origin"]
 			var expected_size: Vector2i = expected["size"]
+			var expected_breakable: bool = bool(expected.get("breakable", false))
 			if (actual["origin"] as Vector2i) != expected_origin or (actual["size"] as Vector2i) != expected_size:
 				return false
-			if bool(actual["breakable"]):
+			if bool(actual["breakable"]) != expected_breakable:
 				return false
-			verified.append({"origin": expected_origin, "size": expected_size, "breakable": false})
+			verified.append({"origin": expected_origin, "size": expected_size, "breakable": expected_breakable})
 		specs = verified
-	var terrain := FortressTerrain.new(runtime.battlefield.grid_size, runtime.battlefield.cell_size, false, [], specs)
+	var restore_shape: String = str(runtime.battlefield.get("shape_id")) if runtime.battlefield.get("shape_id") != null else ""
+	var terrain := FortressTerrain.new(runtime.battlefield.grid_size, runtime.battlefield.cell_size, false, [], specs, restore_shape)
 	if not terrain.is_valid_layout():
+		return false
+	# Restore health BEFORE clearance: destroyed walls are not active obstacles,
+	# so a turret built on a former wall footprint is a legal restored state.
+	if not terrain.restore_wall_health(raw_health):
 		return false
 	var turret_source: Dictionary = runtime.combat_turrets if runtime.multi_turret_lab else runtime.turrets
 	for turret in turret_source.values():
@@ -5591,8 +5595,6 @@ func _restore_fortress(data: Dictionary) -> bool:
 			continue
 		if not terrain.has_turret_clearance(runtime.battlefield.to_local(turret.global_position), GameConfig.TURRET_RADIUS):
 			return false
-	if not terrain.restore_wall_health(raw_health):
-		return false
 	if not runtime.battlefield.attach_fortress(terrain):
 		return false
 	runtime.fortress_lab = true

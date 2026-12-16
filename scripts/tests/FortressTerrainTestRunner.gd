@@ -19,6 +19,8 @@ func _run() -> void:
 	_test_layouts()
 	_test_custom_layouts()
 	_test_damage_and_territory()
+	_test_polygon_wall_geometry()
+	_test_dynamic_territory_summary()
 	_test_sweeps()
 	print("[FortressTerrainTest] %s (%d checks, %d failures)" % ["PASS" if _failures == 0 else "FAIL", _checks, _failures])
 	quit(0 if _failures == 0 else 1)
@@ -118,6 +120,81 @@ func _test_damage_and_territory() -> void:
 	var rigid := FortressTerrain.new(40, 10, false)
 	_check(not rigid.damage_wall(1, 3).get("ok", false) and not rigid.restore_wall_health(saved), "unbreakable walls cannot be opened")
 	_check(rigid.claimable_cell_count() == 1584, "unbreakable denominator unchanged")
+
+
+func _test_polygon_wall_geometry() -> void:
+	var hex_specs: Array = [{"origin": Vector2i(18, 18), "size": Vector2i(2, 2), "breakable": true}]
+	var hex_terrain := FortressTerrain.new(40, 10, false, [], hex_specs, MapDefinition.SHAPE_HEXAGON_6)
+	_check(hex_terrain.is_valid_layout(), "hexagon legal wall inside mask and polygon accepted")
+	_check(hex_terrain.shape_id() == MapDefinition.SHAPE_HEXAGON_6, "polygon terrain keeps shape identity")
+	_check(hex_terrain.blocked_cells().size() == 4 and hex_terrain.is_wall_breakable(1), "polygon wall cells and type preserved")
+	var corner_specs: Array = [{"origin": Vector2i(0, 0), "size": Vector2i(2, 2), "breakable": false}]
+	_check(not FortressTerrain.new(40, 10, false, [], corner_specs, MapDefinition.SHAPE_HEXAGON_6).is_valid_layout(),
+		"hexagon wall on excluded corner cells rejected")
+	# Octagon: cell center is inside effective mask but the continuous rectangle
+	# corner protrudes outside the polygon -> rejected (no automatic clipping).
+	var oct_mask: Array = MapDefinition.effective_mask(MapDefinition.SHAPE_OCTAGON_8, 40)
+	_check(MapDefinition.is_effective_cell(oct_mask, Vector2i(31, 36)), "octagon boundary cell center is effective")
+	var clipped_specs: Array = [{"origin": Vector2i(31, 36), "size": Vector2i(1, 1), "breakable": false}]
+	_check(not FortressTerrain.specs_fit_map(clipped_specs, 40, MapDefinition.SHAPE_OCTAGON_8),
+		"octagon wall whose rectangle corner leaves polygon rejected")
+	_check(not FortressTerrain.new(40, 10, false, [], clipped_specs, MapDefinition.SHAPE_OCTAGON_8).is_valid_layout(),
+		"octagon terrain constructor rejects out-of-polygon wall")
+	var oct_legal: Array = [{"origin": Vector2i(19, 19), "size": Vector2i(2, 2), "breakable": false}]
+	_check(FortressTerrain.new(40, 10, false, [], oct_legal, MapDefinition.SHAPE_OCTAGON_8).is_valid_layout(),
+		"octagon legal inner wall accepted")
+	_check(FortressTerrain.specs_fit_map(hex_specs, 40, ""), "square/classic map keeps grid-only wall validation")
+
+
+func _test_dynamic_territory_summary() -> void:
+	var terrain := FortressTerrain.new(40, 10, true)
+	var owners6: Array = []
+	for x in range(40):
+		var col: Array = []
+		for y in range(40):
+			col.append((x + y) % 6)
+		owners6.append(col)
+	var sum6: Dictionary = terrain.territory_summary(owners6, 6)
+	_check(bool(sum6.get("ok", false)) and (sum6.get("counts", []) as Array).size() == 6,
+		"dynamic six-faction diagnostic summary accepted")
+	var total6: int = 0
+	for c in sum6.get("counts", []):
+		total6 += int(c)
+	_check(total6 + int(sum6.get("blocked", 0)) == 1600 and int(sum6.get("blocked", 0)) == 16,
+		"dynamic summary separates active blocked walls from owned cells")
+	_check(not terrain.territory_summary(owners6, 4).get("ok", false),
+		"out-of-range faction owner rejected without clamping")
+	# Hexagon effective mask + 8 factions + neutral 8 + active walls.
+	var hex_specs: Array = [{"origin": Vector2i(18, 18), "size": Vector2i(2, 2), "breakable": true}]
+	var hex_terrain := FortressTerrain.new(40, 10, false, [], hex_specs, MapDefinition.SHAPE_HEXAGON_6)
+	var mask: Array = MapDefinition.effective_mask(MapDefinition.SHAPE_HEXAGON_6, 40)
+	var owners8: Array = []
+	for x in range(40):
+		var col: Array = []
+		for y in range(40):
+			col.append((x + y) % 8 if bool(mask[x][y]) else MapDefinition.CELL_EXCLUDED)
+		owners8.append(col)
+	var sum8: Dictionary = hex_terrain.territory_summary(owners8, 8, mask, MapDefinition.RUNTIME_NEUTRAL_OWNER_MULTI)
+	_check(bool(sum8.get("ok", false)) and (sum8.get("counts", []) as Array).size() == 8,
+		"polygon eight-faction diagnostic summary accepted")
+	_check(int(sum8.get("excluded", -1)) == 572 and int(sum8.get("blocked", -1)) == 4,
+		"polygon diagnostic separates excluded mask cells and active wall cells")
+	_check(int(sum8.get("claimable", -1)) == 1028 - 4, "polygon claimable count is effective area minus active walls")
+	var total8: int = 0
+	for c in sum8.get("counts", []):
+		total8 += int(c)
+	_check(total8 == 1028 - 4, "polygon summary counts cover effective unblocked cells")
+	var neutral_cell := Vector2i(20, 20)
+	owners8[neutral_cell.x][neutral_cell.y] = MapDefinition.RUNTIME_NEUTRAL_OWNER_MULTI
+	var sum_neutral: Dictionary = hex_terrain.territory_summary(owners8, 8, mask, MapDefinition.RUNTIME_NEUTRAL_OWNER_MULTI)
+	_check(int(sum_neutral.get("neutral", -1)) == 1, "polygon dynamic neutral sentinel 8 counted separately")
+	var bad_excluded := owners8.duplicate(true)
+	var excluded_cell := Vector2i(0, 0)
+	if bool(mask[excluded_cell.x][excluded_cell.y]):
+		excluded_cell = Vector2i(0, 39)
+	bad_excluded[excluded_cell.x][excluded_cell.y] = 3
+	_check(not hex_terrain.territory_summary(bad_excluded, 8, mask, MapDefinition.RUNTIME_NEUTRAL_OWNER_MULTI).get("ok", false),
+		"polygon summary rejects non-excluded owner on effective-mask-excluded cell")
 
 
 func _test_sweeps() -> void:

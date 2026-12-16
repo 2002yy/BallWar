@@ -45,6 +45,8 @@ const DEFINITIONS: Dictionary = {
 		"allows_neutral": false,
 		"facility_layout": "",
 		"fortress_layout": "B1",
+		# Legacy B1 formal map keeps all-permanent walls; lab B1 stays mixed.
+		"fortress_wall_types": "permanent",
 		"formal_available": true,
 	},
 	HEXAGON_6: {
@@ -351,3 +353,22 @@ static func facility_points_for_layout(grid_size: int, layout: String) -> Array:
 
 static func fortress_layout(map_id: String) -> String:
 	return str(definition(map_id).get("fortress_layout", ""))
+
+
+# M1-3 T0: the map definition is the authority for formal wall types. A map
+# with fortress_wall_types="permanent" (legacy B1) keeps permanent walls; other
+# maps use each layout spec's own breakable flag unchanged.
+static func fortress_wall_types(map_id: String) -> String:
+	return str(definition(map_id).get("fortress_wall_types", "spec"))
+
+
+static func wall_specs(map_id: String, grid_size: int) -> Array:
+	var layout: String = fortress_layout(map_id)
+	if layout.is_empty():
+		return []
+	var specs: Array = FortressLayouts.specs(layout, grid_size)
+	if fortress_wall_types(map_id) == "permanent":
+		for raw in specs:
+			if raw is Dictionary:
+				raw["breakable"] = false
+	return specs

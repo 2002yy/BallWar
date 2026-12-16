@@ -356,6 +356,14 @@ func _test_oct_entry_runtime_and_save(t: TestAssert) -> void:
 	t.eq(runtime.fire_system.inventory, inv_before, "M1-2 restore keeps fire inventories")
 	t.eq(str(runtime.ai_state.export_state()), str(ai_before), "M1-2 restore keeps AI state")
 	t.eq((_main._ui_runtime_ref("top_bar_segments", {}) as Dictionary).size(), 8, "M1-2 restore rebuilds eight top-bar cards")
+	# M1-3 T0: formal mode subtitle text follows the map faction count.
+	var sub_spectate8: String = str(_main._formal_banner_subtitle(_config("spectate", -1, controllers, personalities, 60)))
+	t.that(sub_spectate8.contains("8 阵营") and not sub_spectate8.contains("四阵营"),
+		"M1-2 formal spectate subtitle names eight factions")
+	var cmd_controllers8: Array = [1, 2, 2, 2, 2, 2, 2, 2]
+	var sub_command8: String = str(_main._formal_banner_subtitle(_config("command", 0, cmd_controllers8, personalities, 60)))
+	t.that(sub_command8.contains("其余 7 个阵营") and not sub_command8.contains("其余三个阵营"),
+		"M1-2 formal command subtitle names seven AI factions")
 	var restored_panel = _main.game_layer.get_node_or_null("FormalMatchPanel")
 	t.that(restored_panel != null and (restored_panel.get("_info_labels") as Array).size() == 8, "M1-2 restore rebuilds eight-row panel")
 	SaveFlowController._remove_if_exists(save_path)

@@ -551,6 +551,45 @@ func contains_local_point(point: Vector2, margin: float = 0.0) -> bool:
 	return true
 
 
+# M1-3 T0: earliest boundary crossing fraction t in [0, 1] along a local
+# movement segment, or INF when the segment stays inside the board/polygon.
+# Used by Bullet to order wall and boundary contacts within one tick.
+func boundary_contact_fraction(local_start: Vector2, local_end: Vector2) -> float:
+	if not local_start.is_finite() or not local_end.is_finite():
+		return INF
+	var map_size: float = map_pixel_size()
+	if shape_id == "":
+		var best: float = INF
+		if local_end.x < 0.0 and local_start.x >= 0.0 and local_end.x != local_start.x:
+			best = minf(best, (0.0 - local_start.x) / (local_end.x - local_start.x))
+		elif local_end.x > map_size and local_start.x <= map_size and local_end.x != local_start.x:
+			best = minf(best, (map_size - local_start.x) / (local_end.x - local_start.x))
+		if local_end.y < 0.0 and local_start.y >= 0.0 and local_end.y != local_start.y:
+			best = minf(best, (0.0 - local_start.y) / (local_end.y - local_start.y))
+		elif local_end.y > map_size and local_start.y <= map_size and local_end.y != local_start.y:
+			best = minf(best, (map_size - local_start.y) / (local_end.y - local_start.y))
+		if best == INF or best > 1.0:
+			return INF
+		return maxf(0.0, best)
+	var half: float = map_size * 0.5
+	var center := Vector2(half, half)
+	var rel_start: Vector2 = (local_start - center) / half
+	var rel_end: Vector2 = (local_end - center) / half
+	var ap: float = MapDefinition.apothem(shape_id)
+	var best_poly: float = INF
+	for normal in MapDefinition.edge_normals(shape_id):
+		var n: Vector2 = normal
+		var s0: float = rel_start.dot(n)
+		var s1: float = rel_end.dot(n)
+		if s1 > ap + MapDefinition.GEOMETRY_EPSILON and s1 > s0:
+			var fraction: float = (ap - s0) / (s1 - s0)
+			if fraction < best_poly:
+				best_poly = fraction
+	if best_poly == INF or best_poly > 1.0:
+		return INF
+	return maxf(0.0, best_poly)
+
+
 # Polygon-map discrete boundary response: project the post-move local point
 # back inside every violated convex edge plane and mirror-reflect the direction,
 # preserving speed. Like the historical square-map path (and deliberately not a
