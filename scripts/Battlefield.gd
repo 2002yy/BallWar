@@ -24,7 +24,7 @@ const CELL_EXCLUDED: int = -1
 
 
 func neutral_owner_id() -> int:
-	return NEUTRAL_OWNER if faction_count <= 4 else 8
+	return MapDefinition.neutral_owner_for_faction_count(faction_count)
 # Walls are a separate collision layer. They never write owners and never move
 # the score denominator; the match keeps counting the full grid.
 var fortress = null
@@ -202,7 +202,7 @@ func reset_quadrants() -> void:
 
 
 # M1 polygon initial territory: balanced connected sectors from MapDefinition.
-# Excluded cells carry CELL_EXCLUDED (-1), never neutral owner 4.
+# Excluded cells carry CELL_EXCLUDED (-1), never a neutral owner (4 classic / 8 5+).
 func reset_polygon_territory() -> bool:
 	if shape_id == "":
 		return false
@@ -551,9 +551,13 @@ func contains_local_point(point: Vector2, margin: float = 0.0) -> bool:
 	return true
 
 
-# Reflect a polygon-map local point/direction against every violated edge plane
-# (convex regular polygon). Classic square maps keep the historical rectangular
-# path in Bullet; this helper is only used when shape_id is non-empty.
+# Polygon-map discrete boundary response: project the post-move local point
+# back inside every violated convex edge plane and mirror-reflect the direction,
+# preserving speed. Like the historical square-map path (and deliberately not a
+# continuous collision-time solve), this does not recompute remaining movement
+# distance after the projected contact; that is an accepted M1 limit.
+# Classic square maps keep the historical rectangular path in Bullet; this
+# helper is only used when shape_id is non-empty.
 func bounce_polygon_point(local_position: Vector2, direction: Vector2) -> Dictionary:
 	var map_size: float = map_pixel_size()
 	var half: float = map_size * 0.5

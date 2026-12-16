@@ -19,8 +19,8 @@ class_name MapDefinition
 # order as runtime Battlefield: outer index x (column), inner index y (row):
 #   mask[x][y], owners[x][y], owners[cell.x][cell.y].
 # Invalid/outside-map cells are tracked ONLY by the boolean effective mask.
-# They carry CELL_EXCLUDED (-1), never the runtime neutral owner (4), and must
-# not be mixed with neutral territory (effective_owner() + is_neutral_cell()).
+# They carry CELL_EXCLUDED (-1), never a neutral owner, and must not be mixed
+# with neutral territory (effective_owner() + explicit is_neutral_cell owner).
 # Continuous physical spawn positions are edge midpoints in normalized map space
 # (or map-local pixels via edge_midpoints_local); they are never snapped to
 # grid cells. spawn_cells() is only the discrete spawn-cell ownership query.
@@ -28,7 +28,11 @@ class_name MapDefinition
 const VERSION: int = 1
 const GRID_INDEX_ORDER: String = "x_outer_y_inner"
 const CELL_EXCLUDED: int = -1
+# Classic four-faction saves/runtime use neutral owner 4. Maps with 5+ factions
+# use neutral owner 8 so faction id 4 (purple) is never mistaken for neutral.
+# Callers must pass the runtime neutral owner explicitly to is_neutral_cell().
 const RUNTIME_NEUTRAL_OWNER: int = 4
+const RUNTIME_NEUTRAL_OWNER_MULTI: int = 8
 const SHAPE_SQUARE_4: String = "square_4"
 const SHAPE_HEXAGON_6: String = "hexagon_6"
 const SHAPE_OCTAGON_8: String = "octagon_8"
@@ -46,6 +50,10 @@ const DESIGN_VERSION: int = 1
 const ARCHETYPES: Array[String] = ["standard", "fortress", "industry", "expansion", "military"]
 const FOUR_NATIONS_DESIGN_ID: String = "four_nations_conflict"
 const FOUR_NATIONS_GRID: int = 40
+
+
+static func neutral_owner_for_faction_count(faction_count: int) -> int:
+	return RUNTIME_NEUTRAL_OWNER if faction_count <= 4 else RUNTIME_NEUTRAL_OWNER_MULTI
 
 
 static func is_shape(shape_id: String) -> bool:
@@ -189,7 +197,7 @@ static func is_effective_cell(mask: Array, cell: Vector2i) -> bool:
 
 # Single authoritative lookup: outside the effective mask is always CELL_EXCLUDED
 # regardless of any raw owners value; playable cells may carry a faction id or
-# RUNTIME_NEUTRAL_OWNER (4), never CELL_EXCLUDED.
+# the runtime neutral owner (4 classic / 8 for 5+ factions), never CELL_EXCLUDED.
 static func effective_owner(mask: Array, owners: Array, cell: Vector2i) -> int:
 	if not is_effective_cell(mask, cell):
 		return CELL_EXCLUDED
@@ -201,8 +209,12 @@ static func effective_owner(mask: Array, owners: Array, cell: Vector2i) -> int:
 	return int(column[cell.y])
 
 
-static func is_neutral_cell(mask: Array, owners: Array, cell: Vector2i) -> bool:
-	return is_effective_cell(mask, cell) and effective_owner(mask, owners, cell) == RUNTIME_NEUTRAL_OWNER
+# Neutral classification is caller-explicit: `neutral_owner` must be the
+# runtime neutral sentinel for this match (4 for classic <=4 factions, 8 for
+# 5+ factions). No default is provided so generic geometry can never silently
+# treat faction id 4 (purple on six/eight-faction maps) as neutral territory.
+static func is_neutral_cell(mask: Array, owners: Array, cell: Vector2i, neutral_owner: int) -> bool:
+	return is_effective_cell(mask, cell) and effective_owner(mask, owners, cell) == neutral_owner
 
 
 static func mask_cell_count(shape_id: String, grid_size: int) -> int:
@@ -346,7 +358,7 @@ static func spawn_ownership_ok(shape_id: String, grid_size: int, faction_count: 
 
 # Equal-angle initial sectors on playable cells, then deterministic frontier
 # rebalancing so faction cell counts differ by at most one. Mask-excluded
-# cells carry CELL_EXCLUDED (-1), never neutral owner 4. Requires each faction
+# cells carry CELL_EXCLUDED (-1), never a neutral owner. Requires each faction
 # territory to stay 4-connected and keep its edge-midpoint spawn cell.
 # First-batch polygon_equal_angle_sector layout uses one faction per side; this
 # one-to-one rule is scoped to that layout, not a permanent generic map rule.

@@ -1686,7 +1686,7 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 		var map_id_owner: String = _save_map_id(clean)
 		var fc_owner: int = _expected_factions(clean)
 		var shape_owner: String = MapRules.shape_id(map_id_owner)
-		var neutral_owner_value: int = 4 if fc_owner <= 4 else 8
+		var neutral_owner_value: int = MapDefinition.neutral_owner_for_faction_count(fc_owner)
 		var max_owner: int = neutral_owner_value if allow_neutral else fc_owner - 1
 		if shape_owner != "" and allow_neutral:
 			clean["_invalid_reason"] = "polygon map cannot use neutral owner"

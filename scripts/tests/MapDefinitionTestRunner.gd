@@ -100,6 +100,12 @@ func _test_registry(t: TestAssert) -> void:
 	t.that(not MapRules.resolve(MapRules.HEXAGON_6, 2).is_empty() == false, "M1 hexagon unknown version rejected")
 	t.that(not MapRules.resolve(MapRules.HEXAGON_6, 1).is_empty(), "M1 hexagon version 1 resolves")
 	t.eq(MapDefinitionScript.GRID_INDEX_ORDER, "x_outer_y_inner", "M1 grid index contract is explicit and runtime-compatible")
+	t.eq(MapDefinitionScript.RUNTIME_NEUTRAL_OWNER, 4, "M1 classic neutral sentinel remains 4 for save compatibility")
+	t.eq(MapDefinitionScript.RUNTIME_NEUTRAL_OWNER_MULTI, 8, "M1 5+ faction neutral sentinel is 8")
+	t.eq(MapDefinitionScript.neutral_owner_for_faction_count(4), 4, "M1 four-faction neutral owner is classic 4")
+	t.eq(MapDefinitionScript.neutral_owner_for_faction_count(5), 8, "M1 five-faction neutral owner is 8")
+	t.eq(MapDefinitionScript.neutral_owner_for_faction_count(6), 8, "M1 six-faction neutral owner is 8")
+	t.eq(MapDefinitionScript.neutral_owner_for_faction_count(8), 8, "M1 eight-faction neutral owner is 8")
 
 
 func _test_polygon_geometry(t: TestAssert) -> void:
@@ -215,11 +221,25 @@ func _test_masks_and_partitions(t: TestAssert) -> void:
 			for y in range(GRID):
 				col.append(0)
 			semantic_owners.append(col)
-		semantic_owners[center_cell.x][center_cell.y] = MapDefinitionScript.RUNTIME_NEUTRAL_OWNER
-		t.eq(MapDefinitionScript.effective_owner(mask, semantic_owners, center_cell), MapDefinitionScript.RUNTIME_NEUTRAL_OWNER,
-			"M1 %s playable neutral cell reads neutral owner" % shape_id)
-		t.that(MapDefinitionScript.is_neutral_cell(mask, semantic_owners, center_cell),
-			"M1 %s neutral classification requires effective cell" % shape_id)
+		var neutral_for_shape: int = MapDefinitionScript.neutral_owner_for_faction_count(sides)
+		semantic_owners[center_cell.x][center_cell.y] = neutral_for_shape
+		t.eq(MapDefinitionScript.effective_owner(mask, semantic_owners, center_cell), neutral_for_shape,
+			"M1 %s playable neutral cell reads runtime neutral owner" % shape_id)
+		t.that(MapDefinitionScript.is_neutral_cell(mask, semantic_owners, center_cell, neutral_for_shape),
+			"M1 %s neutral classification requires effective cell and explicit owner" % shape_id)
+		# Classic 4-faction compatibility: neutral id 4 still classifies as
+		# neutral when the caller passes the classic sentinel.
+		semantic_owners[center_cell.x][center_cell.y] = 4
+		t.that(MapDefinitionScript.is_neutral_cell(mask, semantic_owners, center_cell, 4),
+			"M1 %s classic neutral owner 4 recognized when explicit" % shape_id)
+		if sides >= 5:
+			# Faction id 4 is purple on 6/8-faction maps and must never be read as
+			# neutral when the runtime sentinel is 8.
+			t.that(not MapDefinitionScript.is_neutral_cell(mask, semantic_owners, center_cell, neutral_for_shape),
+				"M1 %s faction id 4 is not neutral on 5+ faction shape" % shape_id)
+			semantic_owners[center_cell.x][center_cell.y] = 8
+			t.that(MapDefinitionScript.is_neutral_cell(mask, semantic_owners, center_cell, neutral_for_shape),
+				"M1 %s runtime neutral id 8 recognized on 5+ faction shape" % shape_id)
 		var excluded := Vector2i(-1, -1)
 		for x in range(GRID):
 			for y in range(GRID):
@@ -229,10 +249,10 @@ func _test_masks_and_partitions(t: TestAssert) -> void:
 			if excluded.x >= 0:
 				break
 		if excluded.x >= 0:
-			semantic_owners[excluded.x][excluded.y] = MapDefinitionScript.RUNTIME_NEUTRAL_OWNER
+			semantic_owners[excluded.x][excluded.y] = neutral_for_shape
 			t.eq(MapDefinitionScript.effective_owner(mask, semantic_owners, excluded), MapDefinitionScript.CELL_EXCLUDED,
 				"M1 %s excluded cell reads CELL_EXCLUDED even with raw neutral value" % shape_id)
-			t.that(not MapDefinitionScript.is_neutral_cell(mask, semantic_owners, excluded),
+			t.that(not MapDefinitionScript.is_neutral_cell(mask, semantic_owners, excluded, neutral_for_shape),
 				"M1 %s excluded cell is never neutral territory" % shape_id)
 		else:
 			t.that(not MapDefinitionScript.is_effective_cell(mask, Vector2i(-1, 0)), "M1 %s out-of-bounds cell is not effective" % shape_id)

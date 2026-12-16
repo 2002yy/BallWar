@@ -167,12 +167,40 @@ func _collect_top_bar_nodes() -> void:
 		GameConfig.Faction.GREEN: get_node("TopPanel/BarBG/BarInner/GreenSegment/StateLabel"),
 		GameConfig.Faction.YELLOW: get_node("TopPanel/BarBG/BarInner/YellowSegment/StateLabel"),
 	}
+	# setup_static() re-collects nodes on every layout pass (resize, map
+	# switch). Preserve canonical cloned faction cards beyond the classic four
+	# so they are not orphaned/duplicated; _ensure_faction_segments() prunes
+	# cards above the target count afterwards.
+	for extra_id in range(4, 8):
+		var extra: Node = top_bar_inner.get_node_or_null("FactionSegment_%d" % extra_id)
+		if extra is Panel:
+			top_bar_segments[extra_id] = extra
+			top_bar_labels[extra_id] = extra.get_node_or_null("ValueLabel")
+			top_bar_name_labels[extra_id] = extra.get_node_or_null("NameLabel")
+			top_bar_state_labels[extra_id] = extra.get_node_or_null("StateLabel")
 
 # M1: clone the existing BlueSegment card for factions 4..7 on 6/8-player maps.
+# T0 review: when the same HUD is laid out for fewer factions (e.g. a six/eight
+# faction layout followed by classic four), cloned cards above the target are
+# removed from the bar and the lookup dictionaries so no stale cards remain.
 func _ensure_faction_segments(faction_count: int) -> void:
 	var target: int = clampi(faction_count, 2, 8)
 	if top_bar_segments.is_empty():
 		return
+	for raw_id in top_bar_segments.keys():
+		var existing_id: int = int(raw_id)
+		if existing_id < target or existing_id < 4:
+			continue
+		var stale = top_bar_segments.get(raw_id, null)
+		if stale != null and is_instance_valid(stale):
+			var stale_parent: Node = stale.get_parent()
+			if stale_parent != null:
+				stale_parent.remove_child(stale)
+			stale.free()
+		top_bar_segments.erase(raw_id)
+		top_bar_labels.erase(raw_id)
+		top_bar_name_labels.erase(raw_id)
+		top_bar_state_labels.erase(raw_id)
 	var template: Panel = top_bar_segments.get(0, null) as Panel
 	for faction_id in range(4, target):
 		if top_bar_segments.has(faction_id) and is_instance_valid(top_bar_segments[faction_id]):
