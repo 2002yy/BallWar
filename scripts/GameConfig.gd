@@ -91,6 +91,9 @@ const DIPLOMACY_LAND_RATIO_SCALE_MAX: float = 2.5
 const DIPLOMACY_AI_ACCEPT_THRESHOLD: float = 0.35
 const DIPLOMACY_AI_MIN_PROPOSAL_TICK: int = 1800  # 30 s before AI may actively propose
 const DIPLOMACY_AI_BETRAY_MIN_TICKS: int = 1800   # 30 s alliance before AI considers betrayal
+const DIPLOMACY_AI_PROPOSAL_FAIL_COOLDOWN_TICKS: int = 600  # 10 s AI pause after a failed/expired proposal
+const DIPLOMACY_AI_BALANCE_THRESHOLD_RATIO: float = 1.3     # third-party leader >= 1.3x own land prompts balancing
+const DIPLOMACY_AI_THIRD_PARTY_WEIGHT: float = 0.35         # score weight of a dominant third party (candidate)
 const FACTION_ID_MAX: int = 7                     # M1 prep: up to 8 factions, no 4 hardcode in D1 data
 # A physical shell may carry any integer weight from 1 to 4. The gear only
 # picks full-shell weights 1/2/4; tail shells may be 1/2/3/4 (gear and shell

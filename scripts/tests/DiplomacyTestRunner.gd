@@ -28,10 +28,14 @@ func _run() -> void:
 	_test_state_dynamic_unit(t)
 	_test_ai_scoring_unit(t)
 	await _test_terms_and_proposal_flow(t)
+	await _test_accept_revalidation(t)
 	await _test_rejection_expiry_and_ai_accept(t)
 	await _test_ally_immunity_and_betrayal(t)
 	await _test_save_restore_and_codec(t)
+	await _test_save_match_constraints(t)
 	await _test_ai_proposal_initiative(t)
+	await _test_ai_cooldown_and_balance(t)
+	await _test_final_two_permanent_rule(t)
 	await _test_elimination_forced_dissolve(t)
 	await _dispose_async(_main)
 	_main = null
@@ -262,6 +266,15 @@ func _test_ai_scoring_unit(t: TestAssert) -> void:
 	var assault: Dictionary = DiplomacyAI.evaluate_proposal(400, 400, 0.35, -30, true, 8, 0, int(FactionAIState.Personality.ASSAULT))
 	t.that(float(defense.get("score", 0.0)) > float(assault.get("score", 0.0)), "D1 personality bias changes acceptance score")
 	t.that(not bool(DiplomacyAI.evaluate_proposal(400, 400, 1.0, 0, true, 0, 0, -1).get("accept", true)), "D1 zero land offer is invalid")
+	# Lightweight third-party threat: a clearly dominant third faction allows
+	# balancing coalitions even between two healthy peers.
+	var balanced: Dictionary = DiplomacyAI.evaluate_proposal(400, 400, 1.0, 0, true, 8, 0, -1, 1000)
+	t.that(bool(balanced.get("accept", false)), "D1 dominant third party makes healthy peers accept balancing alliance")
+	t.that(float(balanced.get("score", 0.0)) > float(healthy_reject.get("score", 0.0)), "D1 third-party threat raises acceptance score")
+	var cooldown_bad = DiplomacyState.new(4)
+	cooldown_bad.ai_proposal_cooldown_until[0] = 700
+	cooldown_bad.set_ai_proposal_cooldown(1, 500)
+	t.that(cooldown_bad.ai_proposal_cooling(0, 600) and not cooldown_bad.ai_proposal_cooling(0, 700), "D1 AI proposal cooldown window")
 
 
 # --- border terms and bilateral proposal flow ------------------------------
@@ -283,12 +296,51 @@ func _test_terms_and_proposal_flow(t: TestAssert) -> void:
 	var target_count_before: int = int(field.owner_counts.get(1, 0))
 	for cell in cells:
 		t.eq(int(field.owners[cell.x][cell.y]), 0, "D1 compensation cell belongs to the proposer")
+	# Turret-occupied cells are excluded from the compensation pool.
+	var border_before: Array[Vector2i] = _main._diplomacy_border_cells(0, 1)
+	t.gt(border_before.size(), 0, "D1 blue/red border exists for turret exclusion test")
+	var occupied_border: Vector2i = border_before[0]
+	var blue_turret = _main.runtime.turrets.get(0)
+	var old_turret_pos: Vector2 = blue_turret.global_position
+	blue_turret.global_position = field.to_global((Vector2(occupied_border) + Vector2(0.5, 0.5)) * float(field.cell_size))
+	var border_after: Array[Vector2i] = _main._diplomacy_border_cells(0, 1)
+	t.that(not border_after.has(occupied_border), "D1 border scan excludes turret-occupied cell")
+	t.eq(border_after.size(), border_before.size() - 1, "D1 turret removes exactly its border cell")
+	var turret_cell_terms: Dictionary = _main.get_diplomacy_proposal_terms(0, 1)
+	t.that(not (turret_cell_terms.get("cells", []) as Array).has(occupied_border),
+		"D1 proposal terms never include a turret-occupied cell")
+	blue_turret.global_position = old_turret_pos
+	# Incoming proposal terms + human panel label show all four required values.
+	var incoming: Dictionary = _main.propose_alliance(1, 0, int(FactionAIState.Controller.HUMAN))
+	t.that(bool(incoming.get("pending", false)), "D1 incoming proposal waits for human 0")
+	var incoming_terms: Dictionary = _main.get_diplomacy_pending_terms(1, 0)
+	t.eq(int(incoming_terms.get("cells", 0)), int(incoming.get("cells", -1)), "D1 pending terms expose compensation cell count")
+	t.eq(int(incoming_terms.get("protection_ticks", 0)), GameConfig.DIPLOMACY_PROTECTION_TICKS, "D1 pending terms expose protection period")
+	var rem: int = int(incoming_terms.get("remaining_ticks", 0))
+	t.that(rem > 0 and rem <= GameConfig.DIPLOMACY_PROPOSAL_EXPIRY_TICKS, "D1 pending terms expose remaining response ticks")
+	var dev_panel = _main.find_child("FormalMatchPanel", true, false)
+	t.that(dev_panel != null, "D1 formal lab creates formal panel")
+	if dev_panel != null:
+		dev_panel._refresh()
+		var terms_label = dev_panel.get("_diplomacy_terms_label")
+		t.that(terms_label != null and terms_label.visible, "D1 human-facing terms label is visible for incoming proposal")
+		if terms_label != null:
+			var ltext: String = str(terms_label.text)
+			t.that(ltext.contains(GameConfig.faction_nickname(1)), "D1 terms label names proposer")
+			t.that(ltext.contains("%d 格" % int(incoming_terms.get("cells", 0))), "D1 terms label shows compensation cells")
+			t.that(ltext.contains("保护期 %d 秒" % int(round(float(GameConfig.DIPLOMACY_PROTECTION_TICKS) / 60.0))), "D1 terms label shows protection period")
+			t.that(ltext.contains("剩余响应"), "D1 terms label shows remaining response time")
+		var accept_btn = dev_panel.get("_diplomacy_accept_btn")
+		t.that(accept_btn != null and str(accept_btn.text).contains("接受"), "D1 accept button stays available")
+	var reject_incoming: Dictionary = _main.respond_alliance(1, 0, false, int(FactionAIState.Controller.HUMAN))
+	t.that(bool(reject_incoming.get("ok", false)), "D1 incoming proposal rejected before main flow")
 	t.that(not bool(_main.get_diplomacy_proposal_terms(0, 0).get("ok", true)), "D1 self-proposal rejected")
 	t.eq(str(_main.get_diplomacy_proposal_terms(0, 0).get("reason", "")), "self", "D1 self-proposal reason")
 	t.that(not bool(_main.get_diplomacy_proposal_terms(0, 3).get("ok", true)), "D1 non-adjacent diagonal factions have no border deal")
 	t.eq(str(_main.get_diplomacy_proposal_terms(0, 3).get("reason", "")), "no_border", "D1 no-border reason")
 
 	# Propose pending: no land, no alliance until the target accepts.
+	var propose_before: int = _war_review_count("propose")
 	var propose: Dictionary = _main.propose_alliance(0, 1, int(FactionAIState.Controller.HUMAN))
 	t.that(bool(propose.get("ok", false)) and bool(propose.get("pending", false)), "D1 proposal waits for human target")
 	t.that(not bool(propose.get("accepted", true)), "D1 pending proposal is not accepted yet")
@@ -296,7 +348,7 @@ func _test_terms_and_proposal_flow(t: TestAssert) -> void:
 	t.eq(int(field.owner_counts.get(1, 0)), target_count_before, "D1 propose credits no land")
 	t.that(not _main.runtime.diplomacy.are_allies(0, 1), "D1 propose creates no alliance")
 	t.that(_main.runtime.diplomacy.pending_index(0, 1) >= 0, "D1 pending proposal recorded")
-	t.eq(_war_review_count("propose"), 1, "D1 war review records propose")
+	t.eq(_war_review_count("propose"), propose_before + 1, "D1 war review records propose")
 	# Only the target may answer and only its own actor may answer.
 	var wrong_actor: Dictionary = _main.respond_alliance(0, 1, true, int(FactionAIState.Controller.AI))
 	t.that(not bool(wrong_actor.get("ok", true)), "D1 wrong actor cannot answer for human target")
@@ -620,6 +672,15 @@ func _test_elimination_forced_dissolve(t: TestAssert) -> void:
 	t.eq(int(state.betrayal_count[0]), 0, "D1 ally elimination adds no betrayal credit")
 	t.gt(_war_review_count("ally_eliminated") + _war_review_count("dissolve"), 0,
 		"D1 ally elimination is recorded in war review")
+	# Same-tick order: elimination clears the relation immediately in the
+	# destruction callback, so the next blue shell treats former ally land as enemy.
+	var former_red_cell: Vector2i = _find_owned_cell(1)
+	var post_elim_bullet = _main.runtime.bullet_pool.spawn_bullet(0, Vector2.ZERO, Vector2.RIGHT, field, {}, 1)
+	post_elim_bullet.spawn_frame = -1
+	_place_bullet_on_cell(post_elim_bullet, former_red_cell)
+	post_elim_bullet.step_tick(0.001)
+	t.eq(int(field.owners[former_red_cell.x][former_red_cell.y]), 0,
+		"D1 shell after ally elimination in the same tick captures former ally cell")
 
 	# Forced dissolution when only two live factions remain and are allied.
 	var ok2: bool = await _start("lab", 0, [1, 1, 1, 1])
@@ -634,6 +695,9 @@ func _test_elimination_forced_dissolve(t: TestAssert) -> void:
 	var red_cells_after_deal: int = int(field.owner_counts.get(1, 0))
 	_kill_faction(2)
 	_kill_faction(3)
+	# The final-two rule is enforced right in the elimination callback (no
+	# wait for the next tick): relations cannot linger into another save/tick.
+	t.that(not state.are_allies(0, 1), "D1 two remaining allies force-dissolve in same elimination callback")
 	var guard: int = 0
 	while state.are_allies(0, 1) and guard < 20:
 		guard += 1
@@ -651,3 +715,297 @@ func _test_elimination_forced_dissolve(t: TestAssert) -> void:
 	_place_bullet_on_cell(b, red_cell)
 	b.step_tick(0.001)
 	t.eq(int(field.owners[red_cell.x][red_cell.y]), 0, "D1 post-dissolution shells capture former ally cells")
+
+# --- accept-time revalidation of original compensation cells ---------------
+
+func _test_accept_revalidation(t: TestAssert) -> void:
+	var ok: bool = await _start("lab", 0, [1, 1, 1, 1])
+	t.that(ok, "D1 revalidation fixture starts")
+	if not ok:
+		return
+	var field = _main.runtime.battlefield
+	var state = _main.runtime.diplomacy
+	# (a) A proposed cell changed owner before acceptance.
+	var terms: Dictionary = _main.get_diplomacy_proposal_terms(0, 1)
+	var cells: Array = (terms.get("cells", []) as Array).duplicate()
+	t.that(bool(terms.get("ok", false)) and cells.size() > 0, "D1 revalidation proposal terms exist")
+	_main.propose_alliance(0, 1, int(FactionAIState.Controller.HUMAN))
+	var tampered: Vector2i = cells[0]
+	field.apply_bullet(tampered, 2)
+	var res_owner: Dictionary = _main.respond_alliance(0, 1, true, int(FactionAIState.Controller.HUMAN))
+	t.that(not bool(res_owner.get("ok", true)), "D1 accept rejects when original compensation cell changed owner")
+	t.eq(str(res_owner.get("reason", "")), "terms_changed", "D1 changed-owner reason")
+	t.eq(str(res_owner.get("detail", "")), "owner_changed", "D1 changed-owner detail")
+	t.that(not state.are_allies(0, 1), "D1 changed-owner acceptance creates no alliance")
+	t.eq(state.pending.size(), 0, "D1 changed-owner proposal is cleared")
+	for i in range(1, cells.size()):
+		t.eq(int(field.owners[cells[i].x][cells[i].y]), 0, "D1 changed-owner rejection transfers no other cell")
+	# (b) A proposed cell loses its shared border with the target.
+	var terms2: Dictionary = _main.get_diplomacy_proposal_terms(0, 1)
+	var cells2: Array = (terms2.get("cells", []) as Array).duplicate()
+	_main.propose_alliance(0, 1, int(FactionAIState.Controller.HUMAN))
+	var border_cell: Vector2i = cells2[0]
+	for delta in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var n: Vector2i = border_cell + delta
+		if field.is_inside(n) and int(field.owners[n.x][n.y]) == 1:
+			field.apply_bullet(n, 3)
+	var res_border: Dictionary = _main.respond_alliance(0, 1, true, int(FactionAIState.Controller.HUMAN))
+	t.that(not bool(res_border.get("ok", true)), "D1 accept rejects when shared border changed")
+	t.eq(str(res_border.get("reason", "")), "terms_changed", "D1 changed-border reason")
+	t.eq(str(res_border.get("detail", "")), "no_shared_border", "D1 changed-border detail")
+	t.that(not state.are_allies(0, 1), "D1 changed-border acceptance creates no alliance")
+	t.eq(int(field.owners[border_cell.x][border_cell.y]), 0, "D1 changed-border rejection keeps proposer land")
+	# (c) A turret moved onto a proposed cell before acceptance.
+	ok = await _start("lab", 0, [1, 1, 1, 1])
+	if not ok:
+		return
+	field = _main.runtime.battlefield
+	state = _main.runtime.diplomacy
+	var terms3: Dictionary = _main.get_diplomacy_proposal_terms(0, 1)
+	var cells3: Array = (terms3.get("cells", []) as Array).duplicate()
+	_main.propose_alliance(0, 1, int(FactionAIState.Controller.HUMAN))
+	var turret0 = _main.runtime.turrets.get(0)
+	var old_pos: Vector2 = turret0.global_position
+	turret0.global_position = field.to_global((Vector2(cells3[0]) + Vector2(0.5, 0.5)) * float(field.cell_size))
+	var res_turret: Dictionary = _main.respond_alliance(0, 1, true, int(FactionAIState.Controller.HUMAN))
+	t.that(not bool(res_turret.get("ok", true)), "D1 accept rejects when a turret occupies a proposed cell")
+	t.eq(str(res_turret.get("detail", "")), "turret_cell", "D1 turret-cell detail")
+	turret0.global_position = old_pos
+	# (d) Proposer would be left with zero land after the deal.
+	ok = await _start("lab", 0, [1, 1, 1, 1])
+	if not ok:
+		return
+	field = _main.runtime.battlefield
+	state = _main.runtime.diplomacy
+	var terms4: Dictionary = _main.get_diplomacy_proposal_terms(0, 1)
+	var cells4: Array = (terms4.get("cells", []) as Array).duplicate()
+	_main.propose_alliance(0, 1, int(FactionAIState.Controller.HUMAN))
+	var others: Array = []
+	for x in range(field.grid_size):
+		for y in range(field.grid_size):
+			if int(field.owners[x][y]) == 0 and not cells4.has(Vector2i(x, y)):
+				others.append(Vector2i(x, y))
+	var moved: int = field.transfer_cells(others, 0, 2)
+	t.eq(moved, others.size(), "D1 revalidation fixture transfers other proposer cells")
+	t.eq(int(field.owner_counts.get(0, 0)), cells4.size(), "D1 proposer holds exactly the proposed cells")
+	var res_last: Dictionary = _main.respond_alliance(0, 1, true, int(FactionAIState.Controller.HUMAN))
+	t.that(not bool(res_last.get("ok", true)), "D1 accept rejects when proposer would lose its last cell")
+	t.eq(str(res_last.get("detail", "")), "proposer_last_cell", "D1 last-cell detail")
+	t.that(not state.are_allies(0, 1), "D1 last-cell rejection creates no alliance")
+	t.eq(int(field.owner_counts.get(0, 0)), cells4.size(), "D1 last-cell rejection leaves proposer cells intact")
+
+
+# --- save cross-constraints with faction count / alive / tick -------------
+
+func _test_save_match_constraints(t: TestAssert) -> void:
+	var s6 = DiplomacyState.new(6)
+	var alive6: Array = [true, true, true, true, true, true]
+	t.that(bool(s6.validate_against_match(100, alive6).get("ok", false)), "D1 empty state matches live 6-faction match")
+	s6.activate_alliance(0, 5, 100, 60)
+	t.that(bool(s6.validate_against_match(100, alive6).get("ok", false)), "D1 alliance state matches tick 100")
+	var chk_future: Dictionary = s6.validate_against_match(99, alive6)
+	t.that(not bool(chk_future.get("ok", true)), "D1 match validation rejects alliance starting in future")
+	t.eq(str(chk_future.get("error", "")), "diplomacy alliance starts in future", "D1 future alliance error")
+	var dead_flags: Array = [true, true, true, true, true, false]
+	var chk_dead: Dictionary = s6.validate_against_match(100, dead_flags)
+	t.eq(str(chk_dead.get("error", "")), "diplomacy dead faction allied", "D1 dead allied faction rejected")
+	var chk_expired: Dictionary = s6.validate_against_match(160, alive6)
+	t.eq(str(chk_expired.get("error", "")), "diplomacy expired protection retained", "D1 expired protection retained rejected")
+	var s_prot = DiplomacyState.new(6)
+	s_prot.activate_alliance(0, 5, 0, 900)
+	s_prot.protection_end_tick[5] = 901
+	var chk_beyond: Dictionary = s_prot.validate_against_match(0, alive6)
+	t.eq(str(chk_beyond.get("error", "")), "diplomacy protection beyond match tick", "D1 protection beyond match tick rejected")
+	var s_pend = DiplomacyState.new(6)
+	s_pend.add_pending(0, 4, 150, [Vector2i(1, 1)])
+	t.that(bool(s_pend.validate_against_match(100, alive6).get("ok", false)), "D1 pending state matches tick inside window")
+	t.eq(str(s_pend.validate_against_match(150, alive6).get("error", "")), "diplomacy pending expiry out of range", "D1 pending must not be expired at save tick")
+	s_pend.pending[0]["expiry_tick"] = 100 + GameConfig.DIPLOMACY_PROPOSAL_EXPIRY_TICKS + 1
+	t.eq(str(s_pend.validate_against_match(100, alive6).get("error", "")), "diplomacy pending expiry out of range", "D1 pending expiry beyond max window rejected")
+	var s_final = DiplomacyState.new(4)
+	s_final.activate_alliance(0, 1, 0, 900)
+	var final_alive: Array = [true, true, false, false]
+	t.eq(str(s_final.validate_against_match(0, final_alive).get("error", "")), "diplomacy final two allied", "D1 final two alliance rejected")
+	var s_final_pending = DiplomacyState.new(4)
+	s_final_pending.add_pending(0, 1, 600, [Vector2i(1, 1)])
+	t.eq(str(s_final_pending.validate_against_match(0, final_alive).get("error", "")), "diplomacy final two pending", "D1 final two pending rejected")
+	var s_cd = DiplomacyState.new(4)
+	s_cd.set_ai_proposal_cooldown(0, 601)
+	t.eq(str(s_cd.validate_against_match(0, [true, true, true, true]).get("error", "")), "diplomacy ai cooldown out of range", "D1 AI cooldown beyond match window rejected")
+	var exported6: Dictionary = s6.export_state()
+	var bad_cooldown: Dictionary = exported6.duplicate(true)
+	bad_cooldown["ai_proposal_cooldown_until"] = [0]
+	t.that(not bool(DiplomacyState.validate_state(bad_cooldown).get("ok", true)), "D1 validation rejects malformed AI cooldown array")
+
+	# Codec cross-validation on real formal saves.
+	var ok: bool = await _start("lab", 0, [1, 1, 1, 1])
+	t.that(ok, "D1 codec-match fixture starts")
+	if not ok:
+		return
+	var a: Dictionary = _main.propose_alliance(0, 1, int(FactionAIState.Controller.HUMAN))
+	var ra: Dictionary = _main.respond_alliance(0, 1, true, int(FactionAIState.Controller.HUMAN))
+	t.that(bool(ra.get("accepted", false)), "D1 codec-match fixture alliance")
+	_main.propose_alliance(2, 3, int(FactionAIState.Controller.HUMAN))
+	var save_result: Dictionary = _main._save_game_progress()
+	t.that(bool(save_result.get("ok", false)), "D1 codec-match save succeeds")
+	var save_path: String = _main._get_save_path(5)
+	var read_result: Dictionary = SaveFlowController._read_save_dictionary(save_path)
+	var payload: Dictionary = (read_result.get("data", {}) as Dictionary).duplicate(true)
+	t.that(not SaveGameCodec.validate_save_data(payload).has("_invalid_reason"), "D1 codec-match good payload validates")
+	var match_tick: int = int(payload.get("match_tick", 0))
+	var bad_six: Dictionary = payload.duplicate(true)
+	bad_six.erase(SaveGameCodec.PAYLOAD_HASH_KEY)
+	bad_six["diplomacy"] = DiplomacyState.new(6).export_state()
+	t.that(SaveGameCodec.validate_save_data(bad_six).has("_invalid_reason"), "D1 codec rejects diplomacy faction count mismatch with match")
+	var bad_future: Dictionary = payload.duplicate(true)
+	bad_future.erase(SaveGameCodec.PAYLOAD_HASH_KEY)
+	bad_future["diplomacy"]["alliance_started_tick"][0] = match_tick + 5
+	bad_future["diplomacy"]["alliance_started_tick"][1] = match_tick + 5
+	t.that(SaveGameCodec.validate_save_data(bad_future).has("_invalid_reason"), "D1 codec rejects alliance started after save tick")
+	var bad_protect: Dictionary = payload.duplicate(true)
+	bad_protect.erase(SaveGameCodec.PAYLOAD_HASH_KEY)
+	bad_protect["diplomacy"]["protection_end_tick"][1] = match_tick + GameConfig.DIPLOMACY_PROTECTION_TICKS + 1
+	t.that(SaveGameCodec.validate_save_data(bad_protect).has("_invalid_reason"), "D1 codec rejects protection exceeding window")
+	var bad_expiry: Dictionary = payload.duplicate(true)
+	bad_expiry.erase(SaveGameCodec.PAYLOAD_HASH_KEY)
+	bad_expiry["diplomacy"]["pending"][0]["expiry_tick"] = match_tick + GameConfig.DIPLOMACY_PROPOSAL_EXPIRY_TICKS + 1
+	t.that(SaveGameCodec.validate_save_data(bad_expiry).has("_invalid_reason"), "D1 codec rejects pending expiry exceeding window")
+	SaveFlowController._remove_if_exists(save_path)
+
+	# Dead-faction and final-two saves.
+	ok = await _start("lab", 0, [1, 1, 1, 1])
+	if not ok:
+		return
+	_main.propose_alliance(0, 1, int(FactionAIState.Controller.HUMAN))
+	_main.respond_alliance(0, 1, true, int(FactionAIState.Controller.HUMAN))
+	_kill_faction(2)
+	var save_dead: Dictionary = _main._save_game_progress()
+	t.that(bool(save_dead.get("ok", false)), "D1 save with one dead faction succeeds")
+	var read_dead: Dictionary = SaveFlowController._read_save_dictionary(save_path)
+	var payload_dead: Dictionary = (read_dead.get("data", {}) as Dictionary).duplicate(true)
+	t.that(not SaveGameCodec.validate_save_data(payload_dead).has("_invalid_reason"), "D1 save with dead third faction validates")
+	var dead_block = DiplomacyState.new(4)
+	dead_block.activate_alliance(0, 2, 0, 900)
+	var bad_dead: Dictionary = payload_dead.duplicate(true)
+	bad_dead.erase(SaveGameCodec.PAYLOAD_HASH_KEY)
+	bad_dead["diplomacy"] = dead_block.export_state()
+	t.that(SaveGameCodec.validate_save_data(bad_dead).has("_invalid_reason"), "D1 codec rejects alliance with dead faction")
+	_kill_faction(3)
+	var save_final: Dictionary = _main._save_game_progress()
+	t.that(bool(save_final.get("ok", false)), "D1 save with two survivors succeeds after forced dissolution")
+	var read_final: Dictionary = SaveFlowController._read_save_dictionary(save_path)
+	var payload_final: Dictionary = (read_final.get("data", {}) as Dictionary).duplicate(true)
+	t.that(not SaveGameCodec.validate_save_data(payload_final).has("_invalid_reason"), "D1 final-two empty diplomacy save validates")
+	var final_block = DiplomacyState.new(4)
+	final_block.activate_alliance(0, 1, 0, 900)
+	var bad_final: Dictionary = payload_final.duplicate(true)
+	bad_final.erase(SaveGameCodec.PAYLOAD_HASH_KEY)
+	bad_final["diplomacy"] = final_block.export_state()
+	t.that(SaveGameCodec.validate_save_data(bad_final).has("_invalid_reason"), "D1 codec rejects final-two alliance save")
+	var final_pending_block = DiplomacyState.new(4)
+	final_pending_block.add_pending(0, 1, 600, [Vector2i(1, 1)])
+	var bad_final_pending: Dictionary = payload_final.duplicate(true)
+	bad_final_pending.erase(SaveGameCodec.PAYLOAD_HASH_KEY)
+	bad_final_pending["diplomacy"] = final_pending_block.export_state()
+	t.that(SaveGameCodec.validate_save_data(bad_final_pending).has("_invalid_reason"), "D1 codec rejects final-two pending save")
+	SaveFlowController._remove_if_exists(save_path)
+
+
+# --- AI predicted-reject skip, failure cooldown and balancing initiative ---
+
+func _test_ai_cooldown_and_balance(t: TestAssert) -> void:
+	# (a) AI targets predicted to reject are skipped instead of spammed.
+	var ok: bool = await _start("lab", 0, [2, 2, 2, 2])
+	t.that(ok, "D1 AI-skip fixture starts")
+	if not ok:
+		return
+	var state = _main.runtime.diplomacy
+	var red = _main.runtime.turrets.get(1)
+	var yellow = _main.runtime.turrets.get(3)
+	red.health = maxi(1, int(red.max_health * 0.5))
+	_main.match_tick = GameConfig.DIPLOMACY_AI_MIN_PROPOSAL_TICK
+	_main._maybe_ai_diplomacy(1, _main.battle_snapshot())
+	t.eq(state.pending.size(), 0, "D1 AI does not propose to AI targets predicted to reject")
+	t.that(not state.has_pending_for(1), "D1 pressured AI stays quiet when all AI targets reject")
+	yellow.health = maxi(1, int(yellow.max_health * 0.2))
+	_main._maybe_ai_diplomacy(1, _main.battle_snapshot())
+	t.that(state.are_allies(1, 3), "D1 pressured AI proposes once a target is predicted to accept")
+
+	# (b) Failed human-target proposal puts the AI on a short cooldown.
+	ok = await _start("command", 0, [1, 2, 2, 2])
+	t.that(ok, "D1 AI cooldown fixture starts")
+	if not ok:
+		return
+	state = _main.runtime.diplomacy
+	red = _main.runtime.turrets.get(1)
+	yellow = _main.runtime.turrets.get(3)
+	red.health = maxi(1, int(red.max_health * 0.5))
+	yellow.health = int(yellow.max_health)
+	_main.match_tick = GameConfig.DIPLOMACY_AI_MIN_PROPOSAL_TICK
+	_main._maybe_ai_diplomacy(1, _main.battle_snapshot())
+	t.eq(state.pending_index(1, 0), 0, "D1 AI falls back to unpredictable human target")
+	var rej: Dictionary = _main.respond_alliance(1, 0, false, int(FactionAIState.Controller.HUMAN))
+	t.that(bool(rej.get("ok", false)), "D1 human rejects AI proposal")
+	t.eq(int(state.ai_proposal_cooldown_until[1]), _main.match_tick + GameConfig.DIPLOMACY_AI_PROPOSAL_FAIL_COOLDOWN_TICKS,
+		"D1 rejected AI proposal starts failure cooldown")
+	_main._maybe_ai_diplomacy(1, _main.battle_snapshot())
+	t.eq(state.pending.size(), 0, "D1 AI does not immediately re-propose during cooldown")
+	_main.match_tick += GameConfig.DIPLOMACY_AI_PROPOSAL_FAIL_COOLDOWN_TICKS
+	_main._maybe_ai_diplomacy(1, _main.battle_snapshot())
+	t.eq(state.pending_index(1, 0), 0, "D1 AI may propose again after cooldown expires")
+	SaveFlowController._remove_if_exists(_main._get_save_path(5))
+
+	# (c) A dominant third faction lets a healthy AI seek a balancing alliance.
+	ok = await _start("command", 0, [1, 2, 2, 2])
+	t.that(ok, "D1 AI-balance fixture starts")
+	if not ok:
+		return
+	state = _main.runtime.diplomacy
+	var field = _main.runtime.battlefield
+	var green_cells: Array = []
+	for x in range(field.grid_size):
+		for y in range(field.grid_size):
+			if int(field.owners[x][y]) == 2:
+				green_cells.append(Vector2i(x, y))
+	var give: Array = green_cells.slice(0, maxi(0, green_cells.size() - 20))
+	var gave: int = field.transfer_cells(give, 2, 0)
+	t.eq(gave, give.size(), "D1 balance fixture transfers land to blue leader")
+	var blue_cells: int = int(field.owner_counts.get(0, 0))
+	var red_cells: int = int(field.owner_counts.get(1, 0))
+	t.that(float(blue_cells) >= float(red_cells) * GameConfig.DIPLOMACY_AI_BALANCE_THRESHOLD_RATIO,
+		"D1 blue is clearly dominant over red")
+	var red_t = _main.runtime.turrets.get(1)
+	red_t.health = int(red_t.max_health)
+	_main.match_tick = GameConfig.DIPLOMACY_AI_MIN_PROPOSAL_TICK
+	_main._maybe_ai_diplomacy(1, _main.battle_snapshot())
+	t.that(state.are_allies(1, 3), "D1 healthy AI balances a dominant third faction via alliance")
+
+
+# --- permanent final-two no-alliance rule ----------------------------------
+
+func _test_final_two_permanent_rule(t: TestAssert) -> void:
+	var ok: bool = await _start("lab", 0, [1, 1, 1, 1])
+	t.that(ok, "D1 final-two fixture starts")
+	if not ok:
+		return
+	var state = _main.runtime.diplomacy
+	_main.propose_alliance(0, 1, int(FactionAIState.Controller.HUMAN))
+	t.eq(state.pending.size(), 1, "D1 final-two fixture has a pending proposal")
+	_kill_faction(2)
+	t.eq(state.pending.size(), 1, "D1 three survivors keep pending proposal")
+	_kill_faction(3)
+	t.eq(state.pending.size(), 0, "D1 reaching final two clears pending proposals")
+	t.eq(str(_main.get_diplomacy_proposal_terms(0, 1).get("reason", "")), "two_left", "D1 final two proposal reason is two_left")
+	var after_block: Dictionary = _main.propose_alliance(0, 1, int(FactionAIState.Controller.HUMAN))
+	t.that(not bool(after_block.get("ok", true)), "D1 final two forbids new proposal")
+	t.eq(str(after_block.get("reason", "")), "two_left", "D1 final two refusal reason")
+	# Even after clearing the timed block, the permanent two-survivor rule holds.
+	state.set_proposal_block(0, 1, 0)
+	state.set_proposal_block(1, 0, 0)
+	t.eq(str(_main.get_diplomacy_proposal_terms(0, 1).get("reason", "")), "two_left", "D1 final two ban is permanent beyond timed block")
+	# A stale/forged pending proposal cannot be accepted with two survivors.
+	state.add_pending(0, 1, _main.match_tick + 600, [Vector2i(1, 1)])
+	var stale_accept: Dictionary = _main.respond_alliance(0, 1, true, int(FactionAIState.Controller.HUMAN))
+	t.that(not bool(stale_accept.get("ok", true)), "D1 stale final-two proposal acceptance refused")
+	t.eq(str(stale_accept.get("reason", "")), "two_left", "D1 stale final-two acceptance reason")
+	t.that(not state.are_allies(0, 1), "D1 stale final-two acceptance creates no alliance")

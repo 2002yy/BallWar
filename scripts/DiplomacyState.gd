@@ -31,6 +31,9 @@ var protection_end_tick: Array[int] = []
 var betrayal_count: Array[int] = []
 # n x n matrix: proposal_block_until[proposer][target] (absolute tick).
 var proposal_block_until: Array = []
+# Per-faction AI pause after a failed/expired proposal (absolute tick). Kept
+# alongside the human-usable block matrix so human re-proposals stay allowed.
+var ai_proposal_cooldown_until: Array[int] = []
 # Pending bilateral proposals: {proposer, target, expiry_tick, cells:[Vector2i]}.
 var pending: Array = []
 
@@ -47,6 +50,7 @@ func reset() -> void:
 	protection_end_tick.clear()
 	betrayal_count.clear()
 	proposal_block_until.clear()
+	ai_proposal_cooldown_until.clear()
 	pending.clear()
 	for i in range(faction_count):
 		ally.append(-1)
@@ -54,6 +58,7 @@ func reset() -> void:
 		alliance_started_tick.append(0)
 		protection_end_tick.append(0)
 		betrayal_count.append(0)
+		ai_proposal_cooldown_until.append(0)
 		var row: Array[int] = []
 		for j in range(faction_count):
 			row.append(0)
@@ -110,7 +115,19 @@ func proposal_blocked(proposer: int, target: int, tick: int) -> bool:
 func set_proposal_block(proposer: int, target: int, until_tick: int) -> void:
 	if not _valid_faction(proposer) or not _valid_faction(target) or proposer == target:
 		return
-	proposal_block_until[proposer][target] = maxi(0, until_tick)
+	proposal_block_until[proposer][target] = maxi(0, mini(MAX_TICK, until_tick))
+
+
+func ai_proposal_cooling(faction: int, tick: int) -> bool:
+	if not _valid_faction(faction):
+		return true
+	return tick < int(ai_proposal_cooldown_until[faction])
+
+
+func set_ai_proposal_cooldown(faction: int, until_tick: int) -> void:
+	if not _valid_faction(faction):
+		return
+	ai_proposal_cooldown_until[faction] = clampi(until_tick, 0, MAX_TICK)
 
 
 func has_pending_for(faction: int) -> bool:
@@ -182,6 +199,14 @@ func expire_pending(tick: int) -> Array:
 			kept.append(entry)
 	pending = kept
 	return expired
+
+
+# Removes every pending proposal and returns them in stored order. Used when
+# only two factions remain: new alliances are permanently forbidden.
+func clear_pending() -> Array:
+	var dropped: Array = pending.duplicate()
+	pending.clear()
+	return dropped
 
 
 func activate_alliance(proposer: int, target: int, tick: int, protection_ticks: int) -> bool:
@@ -308,6 +333,7 @@ func export_state() -> Dictionary:
 		"protection_end_tick": protection_end_tick.duplicate(),
 		"betrayal_count": betrayal_count.duplicate(),
 		"proposal_block_until": block_out,
+		"ai_proposal_cooldown_until": ai_proposal_cooldown_until.duplicate(),
 		"pending": pending_out,
 	}
 
@@ -403,6 +429,14 @@ static func validate_state(data, expected_count: int = -1) -> Dictionary:
 				return {"ok": false, "error": "diplomacy proposal_block value"}
 			if i == j and int(row[j]) != 0:
 				return {"ok": false, "error": "diplomacy self proposal block"}
+	# optional AI cooldown array (older blocks without it restore zeros).
+	if block.has("ai_proposal_cooldown_until"):
+		var cooldown = block.get("ai_proposal_cooldown_until")
+		if not (cooldown is Array) or (cooldown as Array).size() != count:
+			return {"ok": false, "error": "diplomacy ai cooldown shape"}
+		for value in cooldown:
+			if not _is_int(value) or int(value) < 0 or int(value) > MAX_TICK:
+				return {"ok": false, "error": "diplomacy ai cooldown value"}
 	# Pending proposals: distinct pairs, each faction involved at most once,
 	# no allied faction, valid cells.
 	var pending_raw = block.get("pending")
@@ -451,6 +485,58 @@ static func validate_state(data, expected_count: int = -1) -> Dictionary:
 	return {"ok": true, "error": ""}
 
 
+# Cross-validation against the live match: faction count/alive flags, the current
+# tick, and the permanent two-survivor no-alliance rule. Used on restore.
+func validate_against_match(tick: int, alive_flags: Array) -> Dictionary:
+	if tick < 0 or tick > MAX_TICK:
+		return {"ok": false, "error": "diplomacy match tick"}
+	if alive_flags.size() != faction_count:
+		return {"ok": false, "error": "diplomacy alive shape"}
+	var alive_count: int = 0
+	var alive: Array[bool] = []
+	for i in range(faction_count):
+		if not (alive_flags[i] is bool):
+			return {"ok": false, "error": "diplomacy alive type"}
+		var is_alive: bool = bool(alive_flags[i])
+		alive.append(is_alive)
+		if is_alive:
+			alive_count += 1
+		if not is_alive:
+			if has_ally(i):
+				return {"ok": false, "error": "diplomacy dead faction allied"}
+			for entry in pending:
+				if int(entry.get("proposer", -1)) == i or int(entry.get("target", -1)) == i:
+					return {"ok": false, "error": "diplomacy dead faction pending"}
+		if has_ally(i) and int(alliance_started_tick[i]) > tick:
+			return {"ok": false, "error": "diplomacy alliance starts in future"}
+		var protect: int = int(protection_end_tick[i])
+		if protect != 0:
+			if protect <= tick:
+				return {"ok": false, "error": "diplomacy expired protection retained"}
+			if protect > tick + GameConfig.DIPLOMACY_PROTECTION_TICKS:
+				return {"ok": false, "error": "diplomacy protection beyond match tick"}
+	if alive_count <= 2:
+		for i in range(faction_count):
+			if has_ally(i):
+				return {"ok": false, "error": "diplomacy final two allied"}
+		if not pending.is_empty():
+			return {"ok": false, "error": "diplomacy final two pending"}
+	for entry in pending:
+		var expiry: int = int(entry.get("expiry_tick", 0))
+		if expiry <= tick or expiry > tick + GameConfig.DIPLOMACY_PROPOSAL_EXPIRY_TICKS:
+			return {"ok": false, "error": "diplomacy pending expiry out of range"}
+	var max_block: int = maxi(GameConfig.DIPLOMACY_BETRAYAL_BLOCK_TICKS, GameConfig.DIPLOMACY_FORCED_DISSOLVE_BLOCK_TICKS)
+	for i in range(faction_count):
+		for j in range(faction_count):
+			var block_until: int = int(proposal_block_until[i][j])
+			if block_until > tick + max_block:
+				return {"ok": false, "error": "diplomacy proposal block out of range"}
+		var cooldown: int = int(ai_proposal_cooldown_until[i])
+		if cooldown > tick + GameConfig.DIPLOMACY_AI_PROPOSAL_FAIL_COOLDOWN_TICKS:
+			return {"ok": false, "error": "diplomacy ai cooldown out of range"}
+	return {"ok": true, "error": ""}
+
+
 # Pure state assignment after strict validation. No land transfer is replayed.
 func import_state(data, expected_count: int = -1) -> bool:
 	if not bool(validate_state(data, expected_count).get("ok", false)):
@@ -462,6 +548,7 @@ func import_state(data, expected_count: int = -1) -> bool:
 	protection_end_tick.clear()
 	betrayal_count.clear()
 	proposal_block_until.clear()
+	ai_proposal_cooldown_until.clear()
 	pending.clear()
 	for i in range(faction_count):
 		ally.append(int(data["ally"][i]))
@@ -473,6 +560,8 @@ func import_state(data, expected_count: int = -1) -> bool:
 		for j in range(faction_count):
 			row.append(int(data["proposal_block_until"][i][j]))
 		proposal_block_until.append(row)
+		var cooldown_src = data.get("ai_proposal_cooldown_until", null)
+		ai_proposal_cooldown_until.append(int(cooldown_src[i]) if cooldown_src is Array else 0)
 	for entry in data.get("pending", []):
 		var cells: Array = []
 		for raw_cell in entry.get("cells", []):

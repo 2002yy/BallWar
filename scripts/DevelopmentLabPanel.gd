@@ -19,6 +19,7 @@ var _diplomacy_propose_btn: Button = null
 var _diplomacy_accept_btn: Button = null
 var _diplomacy_reject_btn: Button = null
 var _diplomacy_betray_btn: Button = null
+var _diplomacy_terms_label: Label = null
 var _controller_buttons: Array = []
 var _observer_buttons: Array = []
 var _refresh_timer: float = 0.0
@@ -205,6 +206,14 @@ func _build() -> void:
 		_diplomacy_betray_btn.pressed.connect(_on_diplomacy_betray)
 		diplo_row.add_child(_diplomacy_betray_btn)
 		box.add_child(diplo_row)
+		# Full terms of an incoming/outgoing proposal: proposer, compensation
+		# cells, protection period and remaining response time.
+		_diplomacy_terms_label = Label.new()
+		_diplomacy_terms_label.name = "DiplomacyTermsLabel"
+		_diplomacy_terms_label.add_theme_font_size_override("font_size", 12)
+		_diplomacy_terms_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.62))
+		_diplomacy_terms_label.visible = false
+		box.add_child(_diplomacy_terms_label)
 
 	for faction_id in range(4):
 		var row := HBoxContainer.new()
@@ -451,6 +460,35 @@ func _refresh() -> void:
 		var has_pending_in: bool = dactor_ok and int(dsummary.get("pending_in", -1)) >= 0
 		_diplomacy_accept_btn.disabled = blocked_switch or not has_pending_in
 		_diplomacy_reject_btn.disabled = blocked_switch or not has_pending_in
+		_diplomacy_accept_btn.text = "接受"
+		_diplomacy_reject_btn.text = "拒绝"
+		if _diplomacy_terms_label != null:
+			if has_pending_in:
+				var incoming_proposer: int = int(dsummary.get("pending_in", -1))
+				var in_terms: Dictionary = _main.get_diplomacy_pending_terms(incoming_proposer, human_actor)
+				var in_cells: int = int(in_terms.get("cells", 0))
+				var in_prot_sec: float = float(in_terms.get("protection_ticks", GameConfig.DIPLOMACY_PROTECTION_TICKS)) / 60.0
+				var in_rem_sec: float = float(in_terms.get("remaining_ticks", 0)) / 60.0
+				_diplomacy_terms_label.visible = true
+				_diplomacy_terms_label.text = "收到 %s 提案：割让 %d 格 · 保护期 %d 秒 · 剩余响应 %.1f 秒" % [
+					GameConfig.faction_nickname(incoming_proposer), in_cells,
+					int(round(in_prot_sec)), in_rem_sec,
+				]
+				_diplomacy_accept_btn.text = "接受(%d格)" % in_cells
+			elif dactor_ok and int(dsummary.get("pending_out", -1)) >= 0:
+				var outgoing_target: int = int(dsummary.get("pending_out", -1))
+				var out_terms: Dictionary = _main.get_diplomacy_pending_terms(human_actor, outgoing_target)
+				var out_cells: int = int(out_terms.get("cells", 0))
+				var out_prot_sec: float = float(out_terms.get("protection_ticks", GameConfig.DIPLOMACY_PROTECTION_TICKS)) / 60.0
+				var out_rem_sec: float = float(out_terms.get("remaining_ticks", 0)) / 60.0
+				_diplomacy_terms_label.visible = true
+				_diplomacy_terms_label.text = "已向 %s 提议：补偿 %d 格 · 保护期 %d 秒 · 剩余响应 %.1f 秒" % [
+					GameConfig.faction_nickname(outgoing_target), out_cells,
+					int(round(out_prot_sec)), out_rem_sec,
+				]
+			else:
+				_diplomacy_terms_label.visible = false
+				_diplomacy_terms_label.text = ""
 		var can_betray_now: bool = dactor_ok and int(dsummary.get("ally", -1)) >= 0 and int(dsummary.get("protection_remaining", 0)) <= 0
 		_diplomacy_betray_btn.disabled = blocked_switch or not can_betray_now
 
