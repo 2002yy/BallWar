@@ -86,7 +86,8 @@ static func capture(
 	is_game_over_value: bool,
 	selected_next: Dictionary = {},
 	last_dispatched: Dictionary = {},
-	fire_system = null
+	fire_system = null,
+	diplomacy = null
 ) -> BattleSnapshot:
 	var snapshot_tick_value: int = maxi(0, snapshot_tick)
 	var counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
@@ -108,7 +109,7 @@ static func capture(
 	for faction in range(FACTION_COUNT):
 		factions.append(_faction_state(
 			faction, counts, chambers, roster, development, telemetry,
-			grid * grid, snapshot_tick_value, selected_next, last_dispatched, fire_system
+			grid * grid, snapshot_tick_value, selected_next, last_dispatched, fire_system, diplomacy
 		))
 	return create(snapshot_tick_value, grid, is_game_over_value, factions, window)
 
@@ -124,7 +125,8 @@ static func _faction_state(
 	_state_tick: int,
 	selected_next: Dictionary,
 	last_dispatched: Dictionary,
-	fire_system = null
+	fire_system = null,
+	diplomacy = null
 ) -> Dictionary:
 	var chamber = chambers.get(faction, null) if chambers is Dictionary else null
 	var live_ids: Array = []
@@ -236,6 +238,18 @@ static func _faction_state(
 				upgrade_level_min = level
 	var upgrade_cost: int = GameConfig.get_turret_upgrade_cost(upgrade_level_min) if upgrade_level_min >= 0 else 0
 
+	# D1 diplomacy summary (dynamic faction ids; -1 when no ally/diplomacy).
+	var ally_id: int = -1
+	var alliance_initiator: bool = false
+	var protection_remaining: int = 0
+	if diplomacy != null and diplomacy.has_method("are_allies"):
+		if diplomacy.has_method("ally_of"):
+			ally_id = int(diplomacy.ally_of(faction))
+		if ally_id >= 0:
+			alliance_initiator = diplomacy.is_initiator(faction) if diplomacy.has_method("is_initiator") else false
+			if diplomacy.has_method("protection_remaining"):
+				protection_remaining = int(diplomacy.protection_remaining(faction, _state_tick))
+
 	return {
 		"faction_id": faction,
 		"alive": live_count > 0,
@@ -274,6 +288,9 @@ static func _faction_state(
 		"production_entities_delta": int(entities_delta.get("value", 0)),
 		"production_entities_delta_ok": bool(entities_delta.get("ok", false)),
 		"production_entities_delta_full": bool(entities_delta.get("full", false)),
+		"ally_id": ally_id,
+		"alliance_initiator": alliance_initiator,
+		"protection_remaining": protection_remaining,
 		"buildable": buildable,
 		"fire_mode": fire_mode,
 		"fire_inventory": fire_inventory,

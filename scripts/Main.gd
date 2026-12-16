@@ -392,6 +392,9 @@ func _physics_process(_delta: float) -> void:
 	# children (turrets/bullets) process it, so the order is deterministic.
 	if runtime.fire_system != null:
 		runtime.fire_system.tick(MatchClock.STEP_SECONDS, self)
+	# D1: diplomacy expiry / forced-dissolution checks commit before children
+	# (turrets/bullets) step this tick, so relations are fixed for the tick.
+	_tick_diplomacy()
 	for chamber in runtime.chambers.values():
 		if is_instance_valid(chamber):
 			chamber.set_game_elapsed_time(game_elapsed_time)
@@ -2282,8 +2285,13 @@ func _lucky_blast_candidates(faction_id: int) -> Array:
 	var field = runtime.battlefield
 	for x in range(field.grid_size):
 		for y in range(field.grid_size):
-			if int(field.owners[x][y]) != faction_id:
-				out.append(Vector2i(x, y))
+			var owner: int = int(field.owners[x][y])
+			if owner == faction_id:
+				continue
+			# D1 ally immunity: an ally's territory is never a blast target.
+			if runtime.diplomacy != null and runtime.diplomacy.are_allies(faction_id, owner):
+				continue
+			out.append(Vector2i(x, y))
 	last_blast_query_us = Time.get_ticks_usec() - started
 	return out
 
@@ -2300,7 +2308,11 @@ func _apply_lucky_blast(center: Vector2i, radius: int, faction_id: int) -> int:
 		for dy in range(-radius, radius + 1):
 			if dx * dx + dy * dy > radius * radius:
 				continue
-			changed += field.claim_cell(center + Vector2i(dx, dy), faction_id)
+			var cell := center + Vector2i(dx, dy)
+			# D1 ally immunity: a blast radius never takes allied territory.
+			if runtime.diplomacy != null and runtime.diplomacy.are_allies(faction_id, field.owner_at(cell)):
+				continue
+			changed += field.claim_cell(cell, faction_id)
 	return changed
 
 # F2-A: in the decoupled pipeline the turret queue drains independently of the
@@ -2340,6 +2352,13 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 		# never transferred/refunded/deleted).
 		if runtime.fire_system != null:
 			runtime.fire_system.cancel_flood(faction_id)
+		# D1: elimination clears the alliance (no land inheritance, no blame).
+		if runtime.diplomacy != null:
+			var former_ally: int = runtime.diplomacy.on_faction_eliminated(faction_id)
+			if former_ally >= 0:
+				_war_review_record("diplomacy", faction_id, "dissolve ally=%d eliminated" % former_ally, 0, {
+					"phase": "ally_eliminated", "faction": faction_id, "ally": former_ally,
+				})
 	if runtime.chambers.has(faction_id):
 		var chamber: ControlChamber = runtime.chambers[faction_id]
 		if eliminated:
@@ -2872,6 +2891,354 @@ func _on_production_bullet_spawned(faction_id: int, logical_weight: int = 1) -> 
 		runtime.telemetry.note_production_shot(faction_id, logical_weight)
 
 
+# --- D1 diplomacy ----------------------------------------------------------
+
+func _ensure_diplomacy_state() -> void:
+	if runtime.diplomacy == null:
+		runtime.diplomacy = DiplomacyState.new(runtime.faction_count)
+	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
+		runtime.bullet_pool.diplomacy = runtime.diplomacy
+
+
+func get_diplomacy_state():
+	return runtime.diplomacy
+
+
+func _diplomacy_faction_alive(faction_id: int) -> bool:
+	if faction_id < 0 or faction_id >= runtime.faction_count:
+		return false
+	if runtime.turret_roster == null:
+		return runtime.turrets.has(faction_id) and runtime.turrets[faction_id] != null and not bool(runtime.turrets[faction_id].is_destroyed)
+	return not runtime.turret_roster.live_ids(faction_id).is_empty()
+
+
+# Proposer-owned cells 4-adjacent to target-owned cells, sorted deterministically.
+func _diplomacy_border_cells(proposer: int, target: int) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var field = runtime.battlefield
+	if field == null or not is_instance_valid(field):
+		return out
+	var grid: int = int(field.grid_size)
+	for x in range(grid):
+		for y in range(grid):
+			if int(field.owners[x][y]) != proposer:
+				continue
+			var touches: bool = false
+			for delta in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var nx: int = x + delta.x
+				var ny: int = y + delta.y
+				if nx < 0 or ny < 0 or nx >= grid or ny >= grid:
+					continue
+				if int(field.owners[nx][ny]) == target:
+					touches = true
+					break
+			if touches:
+				out.append(Vector2i(x, y))
+	out.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		if a.x == b.x:
+			return a.y < b.y
+		return a.x < b.x
+	)
+	return out
+
+
+func get_diplomacy_proposal_terms(proposer: int, target: int) -> Dictionary:
+	if runtime.diplomacy == null:
+		return {"ok": false, "reason": "no_diplomacy", "cells": [], "eligible": [], "count": 0}
+	var state = runtime.diplomacy
+	if not state._valid_faction(proposer) or not state._valid_faction(target):
+		return {"ok": false, "reason": "faction", "cells": [], "eligible": [], "count": 0}
+	if proposer == target:
+		return {"ok": false, "reason": "self", "cells": [], "eligible": [], "count": 0}
+	if not _diplomacy_faction_alive(proposer) or not _diplomacy_faction_alive(target):
+		return {"ok": false, "reason": "dead", "cells": [], "eligible": [], "count": 0}
+	if state.has_ally(proposer) or state.has_ally(target):
+		return {"ok": false, "reason": "has_ally", "cells": [], "eligible": [], "count": 0}
+	if state.proposal_blocked(proposer, target, match_tick):
+		return {"ok": false, "reason": "blocked", "cells": [], "eligible": [], "count": 0}
+	if state.has_pending_for(proposer) or state.has_pending_for(target):
+		return {"ok": false, "reason": "pending", "cells": [], "eligible": [], "count": 0}
+	var eligible: Array[Vector2i] = _diplomacy_border_cells(proposer, target)
+	if eligible.is_empty():
+		return {"ok": false, "reason": "no_border", "cells": [], "eligible": [], "count": 0}
+	var field = runtime.battlefield
+	var proposer_cells: int = int(field.owner_counts.get(proposer, 0))
+	var target_cells: int = int(field.owner_counts.get(target, 0))
+	var desired: int = DiplomacyState.compensation_cell_count(proposer_cells, target_cells, eligible.size())
+	if desired <= 0:
+		return {"ok": false, "reason": "no_compensation", "cells": [], "eligible": eligible, "count": 0}
+	var chosen: Array[Vector2i] = []
+	for i in range(desired):
+		chosen.append(eligible[i])
+	return {"ok": true, "reason": "", "cells": chosen, "eligible": eligible, "count": desired}
+
+
+func _diplomacy_ai_evaluation(proposer: int, target: int, land_count: int) -> Dictionary:
+	var snapshot: BattleSnapshot = battle_snapshot()
+	var pdata: Dictionary = snapshot.faction(proposer)
+	var tdata: Dictionary = snapshot.faction(target)
+	var personality: int = int(runtime.ai_state.personality[target]) if runtime.ai_state != null else -1
+	return DiplomacyAI.evaluate_proposal(
+		int(pdata.get("territory_cells", 0)),
+		int(tdata.get("territory_cells", 0)),
+		float(tdata.get("health_total", 0)) / float(maxi(1, int(tdata.get("health_max_total", 1)))),
+		int(tdata.get("territory_delta", 0)),
+		bool(tdata.get("territory_delta_ok", false)),
+		land_count,
+		int(runtime.diplomacy.betrayal_count[proposer]) if runtime.diplomacy != null else 0,
+		personality
+	)
+
+
+# Bilateral proposal. Target AI decides immediately; a human/script target
+# stores a pending proposal (expires after DIPLOMACY_PROPOSAL_EXPIRY_TICKS)
+# and answers through respond_alliance(). No land moves before acceptance.
+func propose_alliance(proposer: int, target: int, actor: int = 0) -> Dictionary:
+	if runtime.diplomacy == null or not runtime.formal_mode or is_game_over or _restore_barrier_active or is_simulation_frozen():
+		return {"ok": false, "reason": "inactive", "accepted": false, "pending": false, "cells": 0}
+	var state = runtime.diplomacy
+	if not state._valid_faction(proposer) or not state._valid_faction(target):
+		return {"ok": false, "reason": "faction", "accepted": false, "pending": false, "cells": 0}
+	if not _actor_allowed(proposer, actor):
+		return {"ok": false, "reason": "actor", "accepted": false, "pending": false, "cells": 0}
+	var terms: Dictionary = get_diplomacy_proposal_terms(proposer, target)
+	if not bool(terms.get("ok", false)):
+		return {"ok": false, "reason": str(terms.get("reason", "terms")), "accepted": false, "pending": false, "cells": 0}
+	var cells: Array = terms.get("cells", [])
+	if not state.add_pending(proposer, target, match_tick + GameConfig.DIPLOMACY_PROPOSAL_EXPIRY_TICKS, cells.duplicate()):
+		return {"ok": false, "reason": "pending", "accepted": false, "pending": false, "cells": 0}
+	_war_review_record("diplomacy", proposer, "propose target=%d cells=%d" % [target, cells.size()], target, {
+		"phase": "propose", "proposer": proposer, "target": target, "cells": cells.size(),
+	})
+	if runtime.ai_state != null and runtime.ai_state.is_ai(target):
+		var evaluation: Dictionary = _diplomacy_ai_evaluation(proposer, target, cells.size())
+		var resolved: Dictionary = _resolve_diplomacy_proposal(
+			proposer, target, bool(evaluation.get("accept", false)),
+			int(FactionAIState.Controller.AI), str(evaluation.get("reason", ""))
+		)
+		resolved["pending"] = false
+		resolved["evaluation"] = evaluation
+		return resolved
+	return {
+		"ok": true, "reason": "", "accepted": false, "pending": true,
+		"proposer": proposer, "target": target, "cells": cells.size(),
+		"expiry_tick": match_tick + GameConfig.DIPLOMACY_PROPOSAL_EXPIRY_TICKS,
+	}
+
+
+func respond_alliance(proposer: int, target: int, accept: bool, actor: int = 0) -> Dictionary:
+	if runtime.diplomacy == null or not runtime.formal_mode or is_game_over or _restore_barrier_active or is_simulation_frozen():
+		return {"ok": false, "reason": "inactive", "accepted": false, "pending": false, "cells": 0}
+	var state = runtime.diplomacy
+	if not state._valid_faction(target) or not state._valid_faction(proposer):
+		return {"ok": false, "reason": "faction", "accepted": false, "pending": false, "cells": 0}
+	if not _actor_allowed(target, actor):
+		return {"ok": false, "reason": "actor", "accepted": false, "pending": false, "cells": 0}
+	var entry: Dictionary = state.get_pending(proposer, target)
+	if entry.is_empty():
+		return {"ok": false, "reason": "no_proposal", "accepted": false, "pending": false, "cells": 0}
+	if match_tick >= int(entry.get("expiry_tick", 0)):
+		state.remove_pending(proposer, target)
+		_war_review_record("diplomacy", proposer, "expire target=%d" % target, target, {
+			"phase": "proposal_expire", "proposer": proposer, "target": target,
+		})
+		return {"ok": false, "reason": "expired", "accepted": false, "pending": false, "cells": 0}
+	return _resolve_diplomacy_proposal(proposer, target, accept, actor, "")
+
+
+func _resolve_diplomacy_proposal(proposer: int, target: int, accept: bool, responder_actor: int, reason: String) -> Dictionary:
+	var state = runtime.diplomacy
+	var entry: Dictionary = state.remove_pending(proposer, target)
+	if entry.is_empty():
+		return {"ok": false, "reason": "no_proposal", "accepted": false, "pending": false, "cells": 0}
+	if not accept:
+		_war_review_record("diplomacy", proposer, "reject target=%d %s" % [target, reason], target, {
+			"phase": "reject", "proposer": proposer, "target": target, "reason": reason,
+		})
+		return {"ok": true, "reason": reason, "accepted": false, "pending": false, "cells": 0, "proposer": proposer, "target": target}
+	# Re-validate everything before the atomic transfer + relation commit.
+	if state.has_ally(proposer) or state.has_ally(target):
+		return {"ok": false, "reason": "has_ally", "accepted": false, "pending": false, "cells": 0}
+	if not _diplomacy_faction_alive(proposer) or not _diplomacy_faction_alive(target):
+		return {"ok": false, "reason": "dead", "accepted": false, "pending": false, "cells": 0}
+	var cells: Array = entry.get("cells", [])
+	var transferred: int = runtime.battlefield.transfer_cells(cells, proposer, target)
+	if transferred <= 0 or transferred != cells.size():
+		if transferred > 0:
+			runtime.battlefield.transfer_cells(cells, target, proposer)
+		return {"ok": false, "reason": "transfer_failed", "accepted": false, "pending": false, "cells": 0}
+	if not state.activate_alliance(proposer, target, match_tick, GameConfig.DIPLOMACY_PROTECTION_TICKS):
+		runtime.battlefield.transfer_cells(cells, target, proposer)
+		return {"ok": false, "reason": "activate_failed", "accepted": false, "pending": false, "cells": 0}
+	_war_review_record("diplomacy", proposer, "accept target=%d cells=%d" % [target, transferred], target, {
+		"phase": "accept", "proposer": proposer, "target": target, "cells": transferred,
+		"protection_end_tick": int(state.protection_end_tick[target]),
+	})
+	_show_center_banner(
+		"外交结盟",
+		"%s 与 %s 结盟；%s 获得 %d 格土地补偿" % [
+			GameConfig.faction_nickname(proposer), GameConfig.faction_nickname(target),
+			GameConfig.faction_nickname(target), transferred,
+		],
+		GameConfig.faction_color(proposer).lightened(0.25),
+		true
+	)
+	_refresh_add_ball_button(proposer)
+	_refresh_add_ball_button(target)
+	return {
+		"ok": true, "reason": "", "accepted": true, "pending": false, "cells": transferred,
+		"proposer": proposer, "target": target,
+		"protection_end_tick": int(state.protection_end_tick[target]),
+	}
+
+
+func betray_alliance(faction_id: int, actor: int = 0) -> Dictionary:
+	if runtime.diplomacy == null or not runtime.formal_mode or is_game_over or _restore_barrier_active or is_simulation_frozen():
+		return {"ok": false, "reason": "inactive", "partner": -1}
+	var state = runtime.diplomacy
+	if not state._valid_faction(faction_id):
+		return {"ok": false, "reason": "faction", "partner": -1}
+	if not _actor_allowed(faction_id, actor):
+		return {"ok": false, "reason": "actor", "partner": -1}
+	if not state.has_ally(faction_id):
+		return {"ok": false, "reason": "no_ally", "partner": -1}
+	if not state.can_betray(faction_id, match_tick):
+		return {
+			"ok": false, "reason": "protection", "partner": int(state.ally[faction_id]),
+			"protection_remaining": state.protection_remaining(faction_id, match_tick),
+		}
+	var result: Dictionary = state.break_alliance(faction_id, match_tick, true, GameConfig.DIPLOMACY_BETRAYAL_BLOCK_TICKS)
+	if not bool(result.get("ok", false)):
+		return result
+	var partner: int = int(result.get("partner", -1))
+	_war_review_record("diplomacy", faction_id, "betray partner=%d" % partner, partner, {
+		"phase": "betray", "faction": faction_id, "partner": partner,
+		"betrayal_count": int(state.betrayal_count[faction_id]),
+	})
+	_show_center_banner(
+		"外交背叛",
+		"%s 背叛了 %s！盟约解除，土地不退" % [
+			GameConfig.faction_nickname(faction_id), GameConfig.faction_nickname(partner),
+		],
+		Color(1.0, 0.52, 0.32),
+		true
+	)
+	_refresh_add_ball_button(faction_id)
+	_refresh_add_ball_button(partner)
+	return {
+		"ok": true, "reason": "betrayal", "partner": partner,
+		"betrayal_count": int(state.betrayal_count[faction_id]),
+		"block_until": int(state.proposal_block_until[faction_id][partner]),
+	}
+
+
+func get_diplomacy_summary(faction_id: int) -> Dictionary:
+	if runtime.diplomacy == null or faction_id < 0 or faction_id >= runtime.faction_count:
+		return {"active": false, "ally": -1, "initiator": false, "protection_remaining": 0, "pending_in": -1, "pending_out": -1}
+	var state = runtime.diplomacy
+	var pending_in: int = -1
+	var pending_out: int = -1
+	for entry in state.pending:
+		if int(entry.get("target", -1)) == faction_id:
+			pending_in = int(entry.get("proposer", -1))
+		elif int(entry.get("proposer", -1)) == faction_id:
+			pending_out = int(entry.get("target", -1))
+	return {
+		"active": true,
+		"ally": state.ally_of(faction_id),
+		"initiator": state.is_initiator(faction_id),
+		"protection_remaining": state.protection_remaining(faction_id, match_tick),
+		"betrayals": int(state.betrayal_count[faction_id]),
+		"pending_in": pending_in,
+		"pending_out": pending_out,
+	}
+
+
+func _tick_diplomacy() -> void:
+	if runtime.diplomacy == null or not runtime.formal_mode or is_game_over:
+		return
+	var state = runtime.diplomacy
+	if _restore_barrier_active:
+		return
+	var expired_proposals: Array = state.expire_pending(match_tick)
+	for entry in expired_proposals:
+		var proposer: int = int(entry.get("proposer", -1))
+		var target: int = int(entry.get("target", -1))
+		_war_review_record("diplomacy", proposer, "expire target=%d" % target, target, {
+			"phase": "proposal_expire", "proposer": proposer, "target": target,
+		})
+	for receiver in state.expire_protections(match_tick):
+		_war_review_record("diplomacy", int(receiver), "protection_end ally=%d" % int(state.ally[receiver]), int(state.ally[receiver]), {
+			"phase": "protection_expire", "receiver": int(receiver), "ally": int(state.ally[receiver]),
+		})
+	# Independent factions: when only two live factions remain and they are
+	# allied, the alliance ends (no shared victory, no land return) and normal
+	# war resumes after a short re-proposal block / announcement.
+	if runtime.turret_roster != null:
+		var live: Array = runtime.turret_roster.live_factions()
+		if live.size() == 2 and state.are_allies(int(live[0]), int(live[1])):
+			var a: int = int(live[0])
+			var b: int = int(live[1])
+			state.break_alliance(a, match_tick, false, 0)
+			var block_until: int = match_tick + GameConfig.DIPLOMACY_FORCED_DISSOLVE_BLOCK_TICKS
+			state.set_proposal_block(a, b, block_until)
+			state.set_proposal_block(b, a, block_until)
+			_war_review_record("diplomacy", a, "forced_dissolve ally=%d" % b, b, {
+				"phase": "forced_dissolve", "a": a, "b": b, "block_until": block_until,
+			})
+			_show_center_banner("盟约到期", "只剩两方，战争继续", Color(1.0, 0.72, 0.36), true)
+
+
+func _maybe_ai_diplomacy(faction_id: int, snapshot) -> void:
+	if runtime.diplomacy == null or runtime.ai_state == null or snapshot == null:
+		return
+	var state = runtime.diplomacy
+	if not state._valid_faction(faction_id) or not _diplomacy_faction_alive(faction_id):
+		return
+	var data: Dictionary = snapshot.faction(faction_id)
+	var health_ratio: float = float(data.get("health_total", 0)) / float(maxi(1, int(data.get("health_max_total", 1))))
+	var delta: int = int(data.get("territory_delta", 0))
+	var delta_ok: bool = bool(data.get("territory_delta_ok", false))
+	if not state.has_ally(faction_id):
+		if state.has_pending_for(faction_id) or match_tick < GameConfig.DIPLOMACY_AI_MIN_PROPOSAL_TICK:
+			return
+		var pressured: bool = health_ratio < 0.65 or (delta_ok and delta <= -40)
+		if not pressured:
+			return
+		var best_target: int = -1
+		var best_score: float = -999.0
+		for other in range(runtime.faction_count):
+			if other == faction_id:
+				continue
+			if not _diplomacy_faction_alive(other):
+				continue
+			var terms: Dictionary = get_diplomacy_proposal_terms(faction_id, other)
+			if not bool(terms.get("ok", false)):
+				continue
+			var eval_result: Dictionary = _diplomacy_ai_evaluation(faction_id, other, int(terms.get("count", 0)))
+			var score: float = float(eval_result.get("score", -999.0))
+			if score > best_score:
+				best_score = score
+				best_target = other
+		if best_target >= 0:
+			propose_alliance(faction_id, best_target, int(FactionAIState.Controller.AI))
+		return
+	# Initiated-alliance AI betrayal: only after a long alliance, only from the
+	# initiator side, only when safe and the ally is clearly faltering.
+	if not state.is_initiator(faction_id):
+		return
+	if match_tick - int(state.alliance_started_tick[faction_id]) < GameConfig.DIPLOMACY_AI_BETRAY_MIN_TICKS:
+		return
+	var ally_id: int = state.ally_of(faction_id)
+	if ally_id < 0 or not _diplomacy_faction_alive(ally_id):
+		return
+	var ally_data: Dictionary = snapshot.faction(ally_id)
+	var ally_health: float = float(ally_data.get("health_total", 0)) / float(maxi(1, int(ally_data.get("health_max_total", 1))))
+	var own_safe: bool = health_ratio > 0.60 and (not delta_ok or delta >= -10)
+	if own_safe and ally_health < 0.35:
+		betray_alliance(faction_id, int(FactionAIState.Controller.AI))
+
+
 # The single read entry point for AI, HUD and reports. Returns values only.
 func battle_snapshot() -> BattleSnapshot:
 	return BattleSnapshotScript.capture(
@@ -2884,7 +3251,8 @@ func battle_snapshot() -> BattleSnapshot:
 		is_game_over,
 		runtime.selected_next_turret,
 		runtime.last_dispatched_turret,
-		runtime.fire_system
+		runtime.fire_system,
+		runtime.diplomacy
 	)
 
 
@@ -3034,6 +3402,8 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 		runtime.fire_system.set_aggregation_weight(
 			int(clean.get("fire_aggregation_weight", GameConfig.FIRE_AGGREGATION_WEIGHT_DEFAULT))
 		)
+	# D1: formal matches run the diplomacy layer; classic/lab keep it null.
+	_ensure_diplomacy_state()
 	runtime.formal_slot_was_occupied = slot_was_occupied
 	runtime.formal_overwrite_confirmed = overwrite_confirmed
 	runtime.formal_save_written = false
@@ -3730,6 +4100,7 @@ func _run_ai_decision_round() -> void:
 		# F2-E prototype: an AI faction dumps its inventory once it is full enough
 		# and the skill is off cooldown. Deterministic, no RNG.
 		_maybe_ai_fire_flood(faction)
+		_maybe_ai_diplomacy(faction, snapshot)
 		round_log["factions"][faction] = {
 			"goal": chosen_goal,
 			"goal_name": FactionAIPlanner.goal_name(chosen_goal),
@@ -4117,6 +4488,24 @@ func _restore_fire_system(block) -> bool:
 	return true
 
 
+func _restore_diplomacy(block) -> bool:
+	if not runtime.formal_mode:
+		if runtime.diplomacy != null:
+			return false
+		return true
+	if runtime.diplomacy == null:
+		runtime.diplomacy = DiplomacyState.new(runtime.faction_count)
+	var has_block: bool = block is Dictionary and not (block as Dictionary).is_empty()
+	if has_block:
+		if not runtime.diplomacy.import_state(block, runtime.faction_count):
+			return false
+	# A historical formal save without a diplomacy block starts with an empty
+	# diplomacy state (no alliances, no pending proposals, zero credit history).
+	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
+		runtime.bullet_pool.diplomacy = runtime.diplomacy
+	return true
+
+
 func _restore_gravity_lens(data, match_tick: int = -1) -> bool:
 	if data == null or not data is Dictionary or (data as Dictionary).is_empty():
 		runtime.gravity_field = null
@@ -4183,6 +4572,7 @@ func _save_game_progress() -> Dictionary:
 		"central_collapse": runtime.central_collapse.export_state() if runtime.central_collapse != null else {},
 		"gravity_lens": runtime.gravity_field.export_state() if runtime.gravity_field != null else {},
 		"fire_system": runtime.fire_system.export_state() if runtime.fire_system != null else {},
+		"diplomacy": runtime.diplomacy.export_state() if runtime.diplomacy != null else {},
 		"war_review": runtime.war_review.export_state() if runtime.war_review != null else {},
 		"combat_turrets": runtime.combat_turrets,
 		"turret_roster": runtime.turret_roster,
@@ -4758,6 +5148,8 @@ func _apply_saved_state(restore_input) -> bool:
 	if not _restore_gravity_lens(gravity_block, int(restore_data.get("match_tick", -1))):
 		return false
 	if not _restore_fire_system(restore_data.get("fire_system", null)):
+		return false
+	if not _restore_diplomacy(restore_data.get("diplomacy", null)):
 		return false
 	if not _restore_war_review(restore_data.get("war_review", null), int(restore_data.get("match_tick", -1))):
 		return false

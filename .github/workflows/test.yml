@@ -68,6 +68,7 @@ jobs:
               FireSystemTestRunner.gd
               TurretUpgradeTestRunner.gd
               FireAggregationTestRunner.gd
+              DiplomacyTestRunner.gd
               ChamberV033TestRunner.gd
               MatchRandomTestRunner.gd
               FireLedgerTestRunner.gd

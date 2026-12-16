@@ -1262,6 +1262,20 @@ static func validate_fire_system_block(clean: Dictionary) -> Dictionary:
 	return {"ok": true}
 
 
+static func validate_diplomacy_block(clean: Dictionary) -> Dictionary:
+	if not clean.has("diplomacy"):
+		return {"ok": true}
+	var block = clean.get("diplomacy")
+	if not block is Dictionary or (block as Dictionary).is_empty():
+		return {"ok": false, "error": "diplomacy block invalid"}
+	if not clean.has("formal_state"):
+		return {"ok": false, "error": "diplomacy requires a formal match"}
+	var check: Dictionary = DiplomacyState.validate_state(block)
+	if not bool(check.get("ok", false)):
+		return {"ok": false, "error": "diplomacy block invalid: %s" % str(check.get("error", "unknown"))}
+	return {"ok": true}
+
+
 static func validate_gravity_lens_block(clean: Dictionary) -> Dictionary:
 	if not clean.has("gravity_lens"):
 		return {"ok": true}
@@ -1464,6 +1478,10 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 	var fire_system_check: Dictionary = validate_fire_system_block(clean)
 	if not bool(fire_system_check.get("ok", false)):
 		clean["_invalid_reason"] = "fire_system block invalid: %s" % str(fire_system_check.get("error", "unknown"))
+		return clean
+	var diplomacy_check: Dictionary = validate_diplomacy_block(clean)
+	if not bool(diplomacy_check.get("ok", false)):
+		clean["_invalid_reason"] = "diplomacy block invalid: %s" % str(diplomacy_check.get("error", "unknown"))
 		return clean
 	var war_review_check: Dictionary = validate_war_review_block(clean)
 	if not bool(war_review_check.get("ok", false)):

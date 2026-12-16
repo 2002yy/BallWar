@@ -222,6 +222,8 @@ static func kind_label(kind: String) -> String:
 			return "火力泄洪"
 		"turret_upgrade":
 			return "炮台升级"
+		"diplomacy":
+			return "外交"
 		"build":
 			return "建设辅助炮台"
 		"facility_claim":

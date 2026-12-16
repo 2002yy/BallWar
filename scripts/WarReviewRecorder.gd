@@ -13,11 +13,11 @@ const MAX_RECORDS: int = SOFT_MAX_RECORDS
 const SUMMARY_INTERVAL_TICKS: int = 1800
 const KEY_KINDS: Array[String] = [
 	"buy_ball", "buy_blast", "build", "facility_claim", "turret_destroyed",
-	"event_preview", "event_apply", "event_reward", "elimination", "end", "session_start", "fire_flood", "turret_upgrade",
+	"event_preview", "event_apply", "event_reward", "elimination", "end", "session_start", "fire_flood", "turret_upgrade", "diplomacy",
 ]
 const ALL_KINDS: Array[String] = [
 	"buy_ball", "buy_blast", "build", "facility_claim", "turret_destroyed",
-	"event_preview", "event_apply", "event_reward", "elimination", "end", "summary", "session_start", "fire_flood", "turret_upgrade",
+	"event_preview", "event_apply", "event_reward", "elimination", "end", "summary", "session_start", "fire_flood", "turret_upgrade", "diplomacy",
 ]
 
 var records: Array[Dictionary] = []
@@ -218,7 +218,7 @@ static func validate_state(data, match_tick: int = -1) -> Dictionary:
 			return {"ok": false, "error": "war review tick outside the save"}
 		if second != int(tick / 60):
 			return {"ok": false, "error": "war review second mismatch"}
-		if faction < -1 or faction > 3:
+		if faction < -1 or faction > GameConfig.FACTION_ID_MAX:
 			return {"ok": false, "error": "war review faction"}
 		if entity_id < 0:
 			return {"ok": false, "error": "war review entity"}
