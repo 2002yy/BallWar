@@ -74,10 +74,11 @@ func _approximately_rotated_set(actual: Array, expected: Array, tolerance: float
 
 func _test_registry(t: TestAssert) -> void:
 	var planned: Array[String] = MapRules.planned_map_ids()
-	t.eq(planned.size(), 3, "M1 planned map ids registered")
+	t.eq(planned.size(), 4, "M1 planned map ids registered")
 	t.that(MapRules.is_known(MapRules.HEXAGON_6), "M1 hexagon identity is known")
 	t.that(MapRules.is_known(MapRules.OCTAGON_8), "M1 octagon identity is known")
 	t.that(MapRules.is_known(MapRules.FOUR_NATIONS), "M1 asymmetric four nations identity is known")
+	t.that(MapRules.is_known(MapRules.STRATEGIC_CROSSROADS), "M1-3 strategic crossroads identity is known")
 	t.eq(MapRules.faction_count(MapRules.HEXAGON_6), 6, "M1 hexagon declares 6 factions")
 	t.eq(MapRules.faction_count(MapRules.OCTAGON_8), 8, "M1 octagon declares 8 factions")
 	t.eq(MapRules.faction_count(MapRules.FOUR_NATIONS), 4, "M1 four nations declares 4 factions")
@@ -93,8 +94,11 @@ func _test_registry(t: TestAssert) -> void:
 	# Planned maps remain gated off until their own slices land; formal list stays 3.
 	t.that(MapRules.is_formal_available(MapRules.HEXAGON_6), "M1-1 hexagon is formal-enabled")
 	t.that(MapRules.is_formal_available(MapRules.OCTAGON_8), "M1-2 octagon is formal-enabled")
+	t.that(MapRules.is_formal_available(MapRules.STRATEGIC_CROSSROADS), "M1-3 strategic crossroads is formal-enabled")
 	t.that(not MapRules.is_formal_available(MapRules.FOUR_NATIONS), "M1 four nations not formal until M1-4")
-	t.eq(MapRules.formal_map_ids().size(), 5, "M1 formal map list includes the five accepted maps")
+	t.eq(MapRules.formal_map_ids().size(), 6, "M1 formal map list includes the six accepted maps")
+	t.eq(MapRules.default_grid_size(MapRules.STRATEGIC_CROSSROADS), 40, "M1-3 crossroads default grid is 40x40")
+	t.eq(MapRules.allowed_grid_sizes(MapRules.STRATEGIC_CROSSROADS), [40], "M1-3 crossroads only offers 40x40")
 	t.eq(MapRules.default_grid_size(MapRules.HEXAGON_6), 60, "M1 hexagon default grid candidate is 60x60")
 	t.eq(MapRules.allowed_grid_sizes(MapRules.HEXAGON_6), [40, 60], "M1 hexagon supports 60 default and 40 compact")
 	t.eq(MapRules.default_grid_size(MapRules.OCTAGON_8), 60, "M1-2 octagon default grid candidate is 60x60")

@@ -1695,8 +1695,8 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 		if not owners_ok:
 			clean["_invalid_reason"] = "save owner grid shape"
 			return clean
-		var allow_neutral: bool = MapRules.territory_allows_neutral(_save_territory_rule(clean))
 		var map_id_owner: String = _save_map_id(clean)
+		var allow_neutral: bool = MapRules.neutral_allowed_for_map(map_id_owner, _save_territory_rule(clean))
 		var fc_owner: int = _expected_factions(clean)
 		var shape_owner: String = MapRules.shape_id(map_id_owner)
 		var neutral_owner_value: int = MapDefinition.neutral_owner_for_faction_count(fc_owner)

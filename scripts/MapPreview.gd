@@ -67,6 +67,27 @@ func _draw() -> void:
 		var y: float = origin.y + float(index) * cell
 		draw_line(Vector2(x, origin.y), Vector2(x, origin.y + side), Color(1, 1, 1, 0.08), 1.0)
 		draw_line(Vector2(origin.x, y), Vector2(origin.x + side, y), Color(1, 1, 1, 0.08), 1.0)
+	# M1-3 initial neutral regions and typed walls (permanent vs breakable).
+	for raw in MapRules.initial_neutral_regions(map_id):
+		if not raw is Dictionary:
+			continue
+		var n_origin = raw.get("origin", null)
+		var n_size = raw.get("size", null)
+		var nox: int = 0
+		var noy: int = 0
+		var nsx: int = 0
+		var nsy: int = 0
+		if n_origin is Array and n_size is Array and n_origin.size() == 2 and n_size.size() == 2:
+			nox = int(n_origin[0])
+			noy = int(n_origin[1])
+			nsx = int(n_size[0])
+			nsy = int(n_size[1])
+		for nx in range(nox, nox + nsx):
+			for ny in range(noy, noy + nsy):
+				if nx < 0 or ny < 0 or nx >= grid_size or ny >= grid_size:
+					continue
+				draw_rect(Rect2(origin + Vector2(float(nx), float(ny)) * cell, Vector2(cell + 0.5, cell + 0.5)),
+					Color(0.56, 0.60, 0.67, 0.95), true)
 	var layout: String = MapRules.facility_layout(map_id)
 	if not layout.is_empty():
 		for point in MapRules.facility_points_for_layout(grid_size, layout.to_lower()):
@@ -74,12 +95,14 @@ func _draw() -> void:
 			draw_circle(center, maxf(3.0, cell * 0.9), Color(0.62, 0.70, 0.78))
 	var fortress_layout: String = MapRules.fortress_layout(map_id)
 	if not fortress_layout.is_empty():
-		for spec in FortressLayouts.specs(fortress_layout, grid_size):
+		for spec in MapRules.wall_specs(map_id, grid_size):
 			var spec_origin: Vector2i = spec["origin"]
 			var spec_size: Vector2i = spec["size"]
+			var breakable: bool = bool(spec.get("breakable", false))
+			var wall_color: Color = Color(1.0, 0.54, 0.16, 0.96) if breakable else Color(0.52, 0.74, 0.84, 0.96)
 			draw_rect(
 				Rect2(origin + Vector2(spec_origin) * cell, Vector2(spec_size) * cell),
-				Color(0.58, 0.63, 0.68, 0.9),
+				wall_color,
 				true
 			)
 	draw_rect(Rect2(origin, Vector2(side, side)), Color(0.46, 0.78, 0.96, 0.55), false, 1.0)

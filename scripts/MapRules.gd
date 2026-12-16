@@ -13,6 +13,7 @@ const BORDER_FORTRESS: String = "border_fortress"
 const HEXAGON_6: String = "hexagon_6"
 const OCTAGON_8: String = "octagon_8"
 const FOUR_NATIONS: String = "four_nations"
+const STRATEGIC_CROSSROADS: String = "strategic_crossroads"
 const DEFAULT_MAP: String = CLASSIC_PLAINS
 const DEFAULT_VERSION: int = 1
 const TERRITORY_CLASSIC: String = "classic"
@@ -76,6 +77,24 @@ const DEFINITIONS: Dictionary = {
 		"default_grid_size": 60,
 		"allowed_grid_sizes": [40, 60],
 		"formal_available": true,
+	},
+	STRATEGIC_CROSSROADS: {
+		"display": "战略十字路口",
+		"version": 1,
+		"entity_capacity": 8,
+		"allows_neutral": true,
+		"facility_layout": "",
+		"fortress_layout": "strategic_crossroads",
+		"faction_count": 4,
+		"shape": "",
+		"layout": "legacy_classic",
+		"default_grid_size": 40,
+		"allowed_grid_sizes": [40],
+		"initial_neutral_regions": [
+			{"origin": [16, 16], "size": [8, 8]},
+		],
+		"formal_available": true,
+		"experimental_available": true,
 	},
 	FOUR_NATIONS: {
 		"display": "四国纷争",
@@ -141,7 +160,35 @@ static func uses_polygon_layout(map_id: String) -> bool:
 
 
 static func planned_map_ids() -> Array[String]:
-	return [HEXAGON_6, OCTAGON_8, FOUR_NATIONS]
+	return [HEXAGON_6, OCTAGON_8, FOUR_NATIONS, STRATEGIC_CROSSROADS]
+
+
+static func is_experimental_available(map_id: String) -> bool:
+	return bool(definition(map_id).get("experimental_available", false))
+
+
+static func is_playable_available(map_id: String) -> bool:
+	return is_formal_available(map_id) or is_experimental_available(map_id)
+
+
+static func initial_neutral_regions(map_id: String) -> Array:
+	var raw = definition(map_id).get("initial_neutral_regions", [])
+	if raw is Array:
+		return (raw as Array).duplicate(true)
+	return []
+
+
+static func has_initial_neutral_regions(map_id: String) -> bool:
+	return not initial_neutral_regions(map_id).is_empty()
+
+
+# Neutral ownership is allowed when the legacy territory rule requests it or
+# when the map definition itself declares initial neutral regions (M1-3).
+# Polygon maps continue to reject neutral territory in this slice.
+static func neutral_allowed_for_map(map_id: String, territory_rule: String) -> bool:
+	if uses_polygon_layout(map_id):
+		return false
+	return territory_allows_neutral(territory_rule) or has_initial_neutral_regions(map_id)
 
 
 static func default_grid_size(map_id: String) -> int:
@@ -238,7 +285,7 @@ static func parse_save_identity(clean: Dictionary) -> Dictionary:
 			return {"ok": false, "error": "map identity sources disagree"}
 	var map_id: String = ids[0]
 	var map_version: int = versions[0]
-	if not is_formal_available(map_id):
+	if not is_playable_available(map_id):
 		return {"ok": false, "error": "map is not available for formal play"}
 	if not clean.has("formal_state") and map_id != CLASSIC_PLAINS:
 		return {"ok": false, "error": "non-formal save cannot use a formal map"}
@@ -325,6 +372,8 @@ static func rules_summary(map_id: String) -> String:
 			return "正六边形 6 方 · 60° 旋转对称 · 扇区初始领土"
 		OCTAGON_8:
 			return "正八边形 8 方 · 45° 旋转对称 · 扇区初始领土"
+		STRATEGIC_CROSSROADS:
+			return "战略十字路口 · 4 方 · 永久墙/可破坏闸口 · 中央 8×8 中立领土"
 		FOUR_NATIONS:
 			return "四国纷争 · 不对称 4 方设计候选（未启用）"
 		_:

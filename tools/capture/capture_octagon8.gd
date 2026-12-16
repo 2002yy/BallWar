@@ -117,7 +117,7 @@ func _run() -> void:
 	var setup = _main._formal_setup_panel
 	_check(setup != null, "formal setup panel opens")
 	if setup != null:
-		_check(setup._map_option.item_count == 5, "setup lists five formal maps")
+		_check(setup._map_option.item_count == 6, "setup lists six formal maps")
 		var oct_index: int = setup._map_ids.find(MapRules.OCTAGON_8)
 		_check(oct_index >= 0, "setup lists octagon_8")
 		if oct_index >= 0:

@@ -1,0 +1,69 @@
+{
+  "name": "strategic_crossroads_load_w4",
+  "map_id": "strategic_crossroads",
+  "grid": 40,
+  "seed": 20303,
+  "seconds": 27,
+  "play_mode": "spectate",
+  "experimental": false,
+  "aggregation": 4,
+  "invariants": false,
+  "actions": [
+    {
+      "tick": 60,
+      "type": "add_inventory",
+      "faction": 0,
+      "amount": 900
+    },
+    {
+      "tick": 60,
+      "type": "add_inventory",
+      "faction": 1,
+      "amount": 900
+    },
+    {
+      "tick": 60,
+      "type": "add_inventory",
+      "faction": 2,
+      "amount": 900
+    },
+    {
+      "tick": 60,
+      "type": "add_inventory",
+      "faction": 3,
+      "amount": 900
+    },
+    {
+      "tick": 120,
+      "type": "flood",
+      "faction": 0
+    },
+    {
+      "tick": 120,
+      "type": "flood",
+      "faction": 1
+    },
+    {
+      "tick": 120,
+      "type": "flood",
+      "faction": 2
+    },
+    {
+      "tick": 120,
+      "type": "flood",
+      "faction": 3
+    },
+    {
+      "tick": 300,
+      "type": "snapshot"
+    },
+    {
+      "tick": 900,
+      "type": "snapshot"
+    },
+    {
+      "tick": 1500,
+      "type": "snapshot"
+    }
+  ]
+}

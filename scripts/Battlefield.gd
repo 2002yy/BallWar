@@ -198,7 +198,57 @@ func reset_quadrants() -> void:
 			col.append(f)
 			owner_counts[f] = int(owner_counts.get(f, 0)) + 1
 		owners.append(col)
+	apply_initial_neutral_regions()
 	_rebuild_cell_texture()
+
+
+# M1-3: map-defined initial neutral regions (independent from the legacy
+# territory_rule neutral experiment). Applies to effective cells after the
+# classic quadrant fill; ownership denominator stays grid_size * grid_size.
+func apply_initial_neutral_regions() -> int:
+	var regions: Array = MapRules.initial_neutral_regions(map_id)
+	if regions.is_empty():
+		return 0
+	var changed: int = 0
+	for raw in regions:
+		if not raw is Dictionary:
+			continue
+		var origin = raw.get("origin", null)
+		var size = raw.get("size", null)
+		var ox: int = 0
+		var oy: int = 0
+		var sx: int = 0
+		var sy: int = 0
+		if origin is Vector2i and size is Vector2i:
+			ox = origin.x
+			oy = origin.y
+			sx = size.x
+			sy = size.y
+		elif origin is Array and size is Array and origin.size() == 2 and size.size() == 2:
+			if not (origin[0] is int and origin[1] is int and size[0] is int and size[1] is int):
+				continue
+			ox = int(origin[0])
+			oy = int(origin[1])
+			sx = int(size[0])
+			sy = int(size[1])
+		else:
+			continue
+		if sx <= 0 or sy <= 0 or ox < 0 or oy < 0 or ox + sx > grid_size or oy + sy > grid_size:
+			continue
+		for x in range(ox, ox + sx):
+			for y in range(oy, oy + sy):
+				if not is_effective_cell(Vector2i(x, y)):
+					continue
+				var old: int = int(owners[x][y])
+				if old == neutral_owner_id():
+					continue
+				if not owner_counts.has(old):
+					continue
+				owner_counts[old] = maxi(0, int(owner_counts[old]) - 1)
+				neutral_count += 1
+				owners[x][y] = neutral_owner_id()
+				changed += 1
+	return changed
 
 
 # M1 polygon initial territory: balanced connected sectors from MapDefinition.

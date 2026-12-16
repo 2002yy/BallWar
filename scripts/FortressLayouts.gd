@@ -13,6 +13,7 @@ const LABELS := {
 	"A": "分散墙体（基线）",
 	"B": "边境工事（实验，贴边）",
 	"B1": "边境工事（内缩一格）",
+	"strategic_crossroads": "战略十字路口（永久墙/可破坏闸口）",
 	"C": "中央要塞",
 	"D": "分区战场",
 }
@@ -26,6 +27,8 @@ static func specs(layout_id: String, grid_size: int) -> Array:
 	if not grid_size in [10, 20, 30, 40, 50, 60]:
 		return []
 	match layout_id:
+		"strategic_crossroads":
+			return _strategic_crossroads_layout(grid_size)
 		"B":
 			return _border_layout(grid_size)
 		"B1":
@@ -40,6 +43,24 @@ static func specs(layout_id: String, grid_size: int) -> Array:
 
 # Experimental layouts. A keeps the baseline; B/C/D are data-driven positions
 # measured from the no-wall fire map. None enters the normal map pool.
+# M1-3 candidate A: 40x40, 90-degree rotationally symmetric 8-wall crossroad
+# (4 long permanent walls + 4 2x2 breakable gates) around the central 8x8
+# neutral region. Wall types are data; the map definition is authoritative.
+static func _strategic_crossroads_layout(grid_size: int) -> Array:
+	if grid_size != 40:
+		return []
+	return [
+		_spec(Vector2i(19, 7), Vector2i(2, 7), false),
+		_spec(Vector2i(19, 14), Vector2i(2, 2), true),
+		_spec(Vector2i(26, 19), Vector2i(7, 2), false),
+		_spec(Vector2i(24, 19), Vector2i(2, 2), true),
+		_spec(Vector2i(19, 26), Vector2i(2, 7), false),
+		_spec(Vector2i(19, 24), Vector2i(2, 2), true),
+		_spec(Vector2i(7, 19), Vector2i(7, 2), false),
+		_spec(Vector2i(14, 19), Vector2i(2, 2), true),
+	]
+
+
 static func _border_layout(grid_size: int) -> Array:
 	# B: four 2x2 forts at the rim ends of the two quadrant borders. The no-wall
 	# fire map puts the capture hotspots at (0, c-1), (c-1, 0), (n-2, c-1) and
