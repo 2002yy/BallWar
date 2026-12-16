@@ -573,6 +573,67 @@ static func _count_range(counts: Array) -> int:
 	return hi - lo
 
 
+# M1-4 T0: generic map-defined initial territory from disjoint axis-aligned
+# rectangles. Every grid cell must be assigned exactly once; it returns owners[x][y]
+# in the same x-outer/y-inner order as runtime Battlefield. Overlap, gaps,
+# out-of-bounds and unknown faction ids fail without partial output.
+static func fill_region_owners(regions: Array, grid_size: int, faction_count: int) -> Dictionary:
+	if regions.is_empty() or grid_size <= 0 or faction_count < 2 or faction_count > 8:
+		return {"ok": false, "error": "invalid region input", "owners": [], "counts": []}
+	var owners: Array = []
+	for x in range(grid_size):
+		var column: Array[int] = []
+		for y in range(grid_size):
+			column.append(CELL_EXCLUDED)
+		owners.append(column)
+	var seen_factions: Dictionary = {}
+	for raw_region in regions:
+		if not raw_region is Dictionary:
+			return {"ok": false, "error": "region entry", "owners": [], "counts": []}
+		var region: Dictionary = raw_region
+		var faction_raw = region.get("faction", null)
+		if not (faction_raw is int) or int(faction_raw) < 0 or int(faction_raw) >= faction_count:
+			return {"ok": false, "error": "region faction", "owners": [], "counts": []}
+		var faction: int = int(faction_raw)
+		seen_factions[faction] = true
+		var rects = region.get("rects", [])
+		if not rects is Array or (rects as Array).is_empty():
+			return {"ok": false, "error": "region rects", "owners": [], "counts": []}
+		for raw_rect in rects:
+			if not raw_rect is Array or (raw_rect as Array).size() != 4:
+				return {"ok": false, "error": "region rect shape", "owners": [], "counts": []}
+			var rect: Array = raw_rect
+			for value in rect:
+				if not (value is int):
+					return {"ok": false, "error": "region rect integer", "owners": [], "counts": []}
+			var ox: int = int(rect[0])
+			var oy: int = int(rect[1])
+			var width: int = int(rect[2])
+			var height: int = int(rect[3])
+			if width <= 0 or height <= 0 or ox < 0 or oy < 0 or ox + width > grid_size or oy + height > grid_size:
+				return {"ok": false, "error": "region rect bounds", "owners": [], "counts": []}
+			for x in range(ox, ox + width):
+				for y in range(oy, oy + height):
+					if int(owners[x][y]) != CELL_EXCLUDED:
+						return {"ok": false, "error": "region rect overlap", "owners": [], "counts": []}
+					owners[x][y] = faction
+	if seen_factions.size() != faction_count:
+		return {"ok": false, "error": "region faction missing", "owners": [], "counts": []}
+	var counts: Array[int] = []
+	for _f in range(faction_count):
+		counts.append(0)
+	for x in range(grid_size):
+		for y in range(grid_size):
+			var owner: int = int(owners[x][y])
+			if owner == CELL_EXCLUDED:
+				return {"ok": false, "error": "region grid gap", "owners": [], "counts": []}
+			counts[owner] += 1
+	for faction_id in range(faction_count):
+		if counts[faction_id] <= 0:
+			return {"ok": false, "error": "region faction empty", "owners": [], "counts": []}
+	return {"ok": true, "error": "", "owners": owners, "counts": counts, "total": grid_size * grid_size}
+
+
 static func validate_partition(shape_id: String, grid_size: int, faction_count: int, owners: Array) -> Dictionary:
 	var sides: int = sides_for_shape(shape_id)
 	if sides <= 0 or grid_size <= 0 or faction_count != sides:
@@ -614,6 +675,43 @@ static func validate_partition(shape_id: String, grid_size: int, faction_count: 
 
 static func _is_int(value) -> bool:
 	return typeof(value) == TYPE_INT
+
+
+# M1-4 internal comparison only: the original OpenCode A-region scheme (north
+# corridor blocks fortress/industry contact). Never registered as a map id.
+static func four_nations_alt_a_regions() -> Array:
+	return [
+		{"faction": 0, "rects": [[0, 0, 16, 21]]},
+		{"faction": 1, "rects": [[20, 0, 20, 19]]},
+		{"faction": 2, "rects": [[16, 0, 4, 21], [20, 19, 20, 21]]},
+		{"faction": 3, "rects": [[0, 21, 20, 19]]},
+	]
+
+
+# Undirected edge count between faction pairs sharing a horizontal/vertical
+# cell border. Keys are "min-max" sorted; deterministic pure geometry helper.
+static func region_adjacency_edges(owners: Array, grid_size: int, faction_count: int = 4) -> Dictionary:
+	var edges: Dictionary = {}
+	for x in range(grid_size):
+		for y in range(grid_size):
+			var owner: int = int(owners[x][y])
+			if owner < 0 or owner >= faction_count:
+				continue
+			if x + 1 < grid_size:
+				var right: int = int(owners[x + 1][y])
+				if right >= 0 and right < faction_count and right != owner:
+					var lo: int = mini(owner, right)
+					var hi: int = maxi(owner, right)
+					var key: String = "%d-%d" % [lo, hi]
+					edges[key] = int(edges.get(key, 0)) + 1
+			if y + 1 < grid_size:
+				var below: int = int(owners[x][y + 1])
+				if below >= 0 and below < faction_count and below != owner:
+					var lo2: int = mini(owner, below)
+					var hi2: int = maxi(owner, below)
+					var key2: String = "%d-%d" % [lo2, hi2]
+					edges[key2] = int(edges.get(key2, 0)) + 1
+	return edges
 
 
 static func four_nations_candidate_design() -> Dictionary:

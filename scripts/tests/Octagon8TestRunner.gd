@@ -435,8 +435,9 @@ func _test_oct_compact_and_config(t: TestAssert) -> void:
 	var neutral_oct: Dictionary = _config("spectate", -1, controllers, personalities, 60)
 	neutral_oct["territory_rule"] = MapRules.TERRITORY_NEUTRAL_EXPERIMENT
 	t.that(not bool(FormalMatchConfigScript.validate(neutral_oct).get("ok", true)), "M1-2 polygon map rejects neutral territory rule")
-	# Remaining unfinished map remains rejected by formal entry.
-	t.that(not MapRules.is_formal_available(MapRules.FOUR_NATIONS), "M1-2 four_nations remains formal-unavailable")
+	# M1-4 four_nations is now implemented and formal-enabled; this runner keeps
+	# checking that it no longer blocks the octagon/polygon rules.
+	t.that(MapRules.is_formal_available(MapRules.FOUR_NATIONS), "M1-4 four_nations is formal-enabled")
 
 
 func _test_oct_polygon_boundary_and_range(t: TestAssert) -> void:
@@ -682,7 +683,7 @@ func _test_oct_setup_ui(t: TestAssert) -> void:
 	t.that(panel != null, "M1-2 setup panel opens")
 	if panel == null:
 		return
-	t.eq(panel._map_option.item_count, 6, "M1-2 setup lists six formal maps")
+	t.eq(panel._map_option.item_count, 7, "M1-2 setup lists seven formal maps")
 	var oct_index: int = panel._map_ids.find(OCT)
 	t.that(oct_index >= 0, "M1-2 setup includes octagon_8")
 	panel._map_option.select(oct_index)

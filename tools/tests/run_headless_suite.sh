@@ -178,6 +178,7 @@ DEFAULT_RUNNERS=(
 	Hexagon6TestRunner
 	Octagon8TestRunner
 	StrategicCrossroadsTestRunner
+	FourNationsTestRunner
 	MapDefinitionTestRunner
 	GlobalPhaseEventTestRunner
 	NeutralTerritoryTestRunner

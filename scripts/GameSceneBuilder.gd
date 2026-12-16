@@ -43,12 +43,26 @@ static func create_battlefield(owner, game_layer: Node, grid_size: int, current_
 static func create_turrets(owner, game_layer: Node, battlefield, bullet_container, current_layout: Dictionary = {}, random_streams: MatchRandom = null) -> Dictionary:
     var turrets: Dictionary = {}
     var positions: Dictionary = current_layout.get("turret_positions", {})
-    if positions.is_empty():
-        var size: float = battlefield.grid_size * battlefield.cell_size
-        var origin: Vector2 = battlefield.position
-        var count: int = int(battlefield.get("faction_count"))
-        var shape_id: String = str(battlefield.get("shape_id"))
+    var aim_at_center: Dictionary = {}
+    var size: float = battlefield.grid_size * battlefield.cell_size
+    var origin: Vector2 = battlefield.position
+    var count: int = int(battlefield.get("faction_count"))
+    var shape_id: String = str(battlefield.get("shape_id"))
+    # M1-4 T0: map definition may supply continuous turret spawn coordinates and
+    # an explicit aim mode. They are authoritative over the classic layout
+    # snapshot; maps without them keep the historical layout path unchanged.
+    var spawn_map_id: String = str(battlefield.get("map_id")) if battlefield.get("map_id") != null else ""
+    var map_spawns: Array = MapRules.turret_spawns(spawn_map_id)
+    if not map_spawns.is_empty():
         positions = {}
+        for entry in map_spawns:
+            var spawn_faction: int = int(entry.get("faction", -1))
+            if spawn_faction < 0 or spawn_faction >= count or positions.has(spawn_faction):
+                continue
+            var spawn_cell: Vector2 = entry.get("cell", Vector2.ZERO)
+            positions[spawn_faction] = origin + spawn_cell * float(battlefield.cell_size)
+            aim_at_center[spawn_faction] = str(entry.get("aim", "")) == "center"
+    if positions.is_empty():
         if shape_id != "":
             var points: Array = MapDefinition.edge_midpoints_local(shape_id, size, 0.08)
             for faction in range(count):
@@ -69,6 +83,8 @@ static func create_turrets(owner, game_layer: Node, battlefield, bullet_containe
             turret.sweep_random = random_streams.get_stream(MatchRandom.Stream.TURRET, faction_id)
             turret.projectile_random = random_streams.get_stream(MatchRandom.Stream.PROJECTILE, faction_id)
         turret.setup(faction_id, positions[faction_id], battlefield, bullet_container)
+        if bool(aim_at_center.get(faction_id, false)):
+            turret.aim_at_center = true
         turret.name = "Turret_%s" % GameConfig.faction_name(faction_id)
         turret.destroyed.connect(Callable(owner, "_on_turret_destroyed"))
         turret.burst_lock_changed.connect(Callable(owner, "_on_turret_burst_lock_changed"))

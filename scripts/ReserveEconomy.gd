@@ -53,6 +53,14 @@ func balance(faction: int) -> int:
 	return _balances[faction] if _valid_faction(faction) else 0
 
 
+# M1-4 T0: initial map resource as pure starting state (no purchase, no RNG).
+func set_initial_balance(faction: int, amount: int) -> bool:
+	if not _valid_faction(faction) or amount < 0 or amount > CAPACITY:
+		return false
+	_balances[faction] = amount
+	return true
+
+
 func add_ball_cost() -> int:
 	if _add_ball_cost_override > 0:
 		return _add_ball_cost_override

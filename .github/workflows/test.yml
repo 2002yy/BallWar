@@ -114,6 +114,7 @@ jobs:
               Hexagon6TestRunner.gd
               Octagon8TestRunner.gd
               StrategicCrossroadsTestRunner.gd
+              FourNationsTestRunner.gd
               GlobalPhaseEventTestRunner.gd
               IntegrationTestRunner.gd
               LayoutSanityTestRunner.gd

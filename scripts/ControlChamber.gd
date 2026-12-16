@@ -199,6 +199,34 @@ func add_control_ball_for_purchase() -> bool:
 func _add_initial_control_ball_silent() -> void:
 	_add_control_ball_internal(false)
 
+
+# M1-4 T0: apply a map-defined starting control-ball count as pure initial
+# state. Missing balls use the silent initial path (no purchase/gate signals,
+# no production stats); extra balls are removed from the end so a reduced
+# fixture keeps the original first ball unchanged.
+func set_initial_control_ball_count(count: int) -> bool:
+	if count < 0 or count > GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER or is_damaged:
+		return false
+	var changed: bool = false
+	while balls.size() > count:
+		var ball = balls.pop_back()
+		if ball != null and is_instance_valid(ball):
+			var ball_id: int = ball.get_instance_id()
+			stuck_states.erase(ball_id)
+			ball_stay_times.erase(ball_id)
+			if release_ball == ball:
+				release_ball = null
+			ball.queue_free()
+		changed = true
+	while balls.size() < count:
+		if not _add_control_ball_internal(false):
+			return false
+		changed = true
+	if changed:
+		_update_label()
+		_force_visual_redraw()
+	return true
+
 func _add_control_ball_internal(should_emit_ball_count_signal: bool, allow_locked: bool = false) -> bool:
 	if is_damaged or (is_locked and not allow_locked):
 		return false

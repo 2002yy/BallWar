@@ -51,15 +51,33 @@ func _draw() -> void:
 			var sp: Vector2 = origin + (spawn_points[sp_idx] as Vector2)
 			draw_circle(sp, 3.0, GameConfig.faction_color(sp_idx).lightened(0.35))
 		return
-	var half: int = grid_size / 2
-	for qx in range(2):
-		for qy in range(2):
-			var faction: int = qx + qy * 2
-			var rect := Rect2(
-				origin + Vector2(float(qx * half) * cell, float(qy * half) * cell),
-				Vector2(float(half) * cell, float(half) * cell)
-			)
-			draw_rect(rect, GameConfig.faction_color(faction).darkened(0.35), true)
+	# M1-4: maps with declared initial territory draw their real partition;
+	# classic/legacy square maps keep the historical quadrant schematic.
+	var custom_owners: Array = []
+	if MapRules.has_initial_territory_regions(map_id):
+		var filled: Dictionary = MapDefinition.fill_region_owners(
+			MapRules.initial_territory_regions(map_id), grid_size, MapRules.faction_count(map_id)
+		)
+		if bool(filled.get("ok", false)):
+			custom_owners = filled.get("owners", [])
+	if not custom_owners.is_empty():
+		for px in range(grid_size):
+			for py in range(grid_size):
+				var owner: int = int(custom_owners[px][py])
+				if owner < 0:
+					continue
+				draw_rect(Rect2(origin + Vector2(float(px), float(py)) * cell, Vector2(cell + 0.5, cell + 0.5)),
+					GameConfig.faction_color(owner).darkened(0.35), true)
+	else:
+		var half: int = grid_size / 2
+		for qx in range(2):
+			for qy in range(2):
+				var faction: int = qx + qy * 2
+				var rect := Rect2(
+					origin + Vector2(float(qx * half) * cell, float(qy * half) * cell),
+					Vector2(float(half) * cell, float(half) * cell)
+				)
+				draw_rect(rect, GameConfig.faction_color(faction).darkened(0.35), true)
 	for index in range(1, grid_size):
 		if index % 5 != 0:
 			continue
@@ -105,4 +123,26 @@ func _draw() -> void:
 				wall_color,
 				true
 			)
+	# M1-4: map-defined turret spawns and asymmetric country names.
+	var spawns: Array = MapRules.turret_spawns(map_id)
+	for raw_spawn in spawns:
+		if not raw_spawn is Dictionary:
+			continue
+		var spawn: Dictionary = raw_spawn
+		var spawn_faction: int = int(spawn.get("faction", -1))
+		var spawn_cell: Vector2 = spawn.get("cell", Vector2.ZERO)
+		var marker_pos: Vector2 = origin + spawn_cell * cell
+		var color: Color = GameConfig.faction_color(clampi(spawn_faction, 0, 3))
+		draw_circle(marker_pos, maxf(2.6, cell * 0.95), color.lightened(0.30))
+		draw_circle(marker_pos, maxf(1.2, cell * 0.42), Color(0.02, 0.05, 0.07, 0.95))
+		var label: String = MapRules.faction_display_name(map_id, spawn_faction) if not MapRules.faction_setup(map_id).is_empty() else ""
+		if label != "":
+			var font_size: int = 9 if side < 150.0 else 10
+			var text_pos: Vector2 = marker_pos + Vector2(cell * 1.1, -font_size * 0.5)
+			text_pos.x = clampf(text_pos.x, origin.x + 2.0, origin.x + side - float(font_size * label.length() + 4))
+			text_pos.y = clampf(text_pos.y, origin.y + float(font_size), origin.y + side - 3.0)
+			draw_string(ThemeDB.fallback_font, text_pos + Vector2(0.5, 0.5), label,
+				HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, Color(0.02, 0.05, 0.07, 0.85))
+			draw_string(ThemeDB.fallback_font, text_pos, label,
+				HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, color.lightened(0.62))
 	draw_rect(Rect2(origin, Vector2(side, side)), Color(0.46, 0.78, 0.96, 0.55), false, 1.0)

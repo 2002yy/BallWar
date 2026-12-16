@@ -32,8 +32,15 @@ static func apply_pause_toggle(tree_ref, pause_overlay, pause_button, save_game_
 	_apply_pause_visuals(pause_overlay, pause_button, true)
 	return true
 
+static func _winner_name(owner, faction_id: int) -> String:
+	var runtime_ref = owner.get("runtime") if owner != null and is_instance_valid(owner) else null
+	if runtime_ref != null and runtime_ref.get("map_id") != null:
+		return MapRules.faction_display_name(str(runtime_ref.map_id), faction_id)
+	return GameConfig.faction_name(faction_id)
+
+
 static func finish_with_winner(owner, winner_label, faction_id: int, sub_text: String) -> void:
-	var title_text: String = "%s \u80dc\u5229\uff01" % GameConfig.faction_name(faction_id)
+	var title_text: String = "%s \u80dc\u5229\uff01" % _winner_name(owner, faction_id)
 	var accent: Color = GameConfig.faction_color(faction_id).lightened(0.35)
 	_apply_game_over(owner, winner_label, title_text, sub_text, accent)
 

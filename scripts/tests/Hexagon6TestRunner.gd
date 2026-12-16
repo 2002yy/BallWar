@@ -436,7 +436,7 @@ func _test_hex_setup_ui(t: TestAssert) -> void:
 	t.that(panel != null, "M1-1 setup panel opens")
 	if panel == null:
 		return
-	t.eq(panel._map_option.item_count, 6, "M1-1 setup lists six formal maps")
+	t.eq(panel._map_option.item_count, 7, "M1-1 setup lists seven formal maps")
 	var hex_index: int = panel._map_ids.find(MapRules.HEXAGON_6)
 	t.that(hex_index >= 0, "M1-1 setup includes hexagon_6")
 	panel._map_option.select(hex_index)

@@ -50,6 +50,9 @@ var territory_rule: String = MapRules.TERRITORY_CLASSIC
 var map_has_facilities: bool = false
 var map_facility_layout: String = ""
 var map_fortress_layout: String = ""
+# M1-4: new-match map initial conditions (territory/spawns/setup) are applied
+# exactly once through formal initialization; restore never re-applies them.
+var map_initial_setup_applied: bool = false
 var human_faction: int = -1
 var observed_faction: int = 0
 var formal_slot_was_occupied: bool = false
@@ -114,6 +117,7 @@ func reset() -> void:
     map_has_facilities = false
     map_facility_layout = ""
     map_fortress_layout = ""
+    map_initial_setup_applied = false
     human_faction = -1
     observed_faction = 0
     formal_slot_was_occupied = false

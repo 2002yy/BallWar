@@ -102,12 +102,42 @@ const DEFINITIONS: Dictionary = {
 		"entity_capacity": 8,
 		"allows_neutral": false,
 		"facility_layout": "",
-		"fortress_layout": "",
+		"fortress_layout": "four_nations",
 		"faction_count": 4,
 		"shape": "",
 		"layout": "legacy_classic",
 		"design_id": "four_nations_conflict",
-		"formal_available": false,
+		"default_grid_size": 40,
+		"allowed_grid_sizes": [40],
+		# M1-4 candidate B: four connected, exact, 1600-cell asymmetric regions.
+		# faction 0 fortress 336 / 1 industry 380 / 2 expansion 504 / 3 military 380.
+		"initial_territory_regions": [
+			{"faction": 0, "rects": [[0, 0, 16, 21]]},
+			{"faction": 1, "rects": [[16, 0, 20, 19]]},
+			{"faction": 2, "rects": [[36, 0, 4, 19], [16, 19, 24, 2], [20, 21, 20, 19]]},
+			{"faction": 3, "rects": [[0, 21, 20, 19]]},
+		],
+		# Continuous grid coordinates (cell units, not cell indices); cell_size
+		# converts to local pixels. All primaries aim at the battlefield centre.
+		"turret_spawns": [
+			{"faction": 0, "cell": [5.5, 5.5], "aim": "center"},
+			{"faction": 1, "cell": [32.5, 5.5], "aim": "center"},
+			{"faction": 2, "cell": [33.5, 33.5], "aim": "center"},
+			{"faction": 3, "cell": [6.5, 33.5], "aim": "center"},
+		],
+		# Initial faction setup (UI level 1/2/3; runtime internal upgrade_level is
+		# level - 1). Applied once at new-match formal initialization only.
+		"faction_setup": [
+			{"faction": 0, "archetype": "fortress", "display": "要塞", "initial_control_balls": 1, "turret_level": 1, "extra_resources": {"reserve": 0, "materials": 0, "fire_inventory": 0}},
+			{"faction": 1, "archetype": "industry", "display": "工业", "initial_control_balls": 2, "turret_level": 1, "extra_resources": {"reserve": 0, "materials": 0, "fire_inventory": 0}},
+			{"faction": 2, "archetype": "expansion", "display": "扩张", "initial_control_balls": 1, "turret_level": 1, "extra_resources": {"reserve": 0, "materials": 0, "fire_inventory": 0}},
+			# T2 tuning candidate (distinct from the Lv.2 turret itself): a small
+			# opening fire inventory lets the II-level turret actually convert its
+			# +50% cadence before the slow chamber production catches up.
+			{"faction": 3, "archetype": "military", "display": "军事", "initial_control_balls": 1, "turret_level": 2, "extra_resources": {"reserve": 0, "materials": 0, "fire_inventory": 200}},
+		],
+		"experimental_available": true,
+		"formal_available": true,
 	},
 }
 
@@ -180,6 +210,242 @@ static func initial_neutral_regions(map_id: String) -> Array:
 
 static func has_initial_neutral_regions(map_id: String) -> bool:
 	return not initial_neutral_regions(map_id).is_empty()
+
+
+# M1-4 T0: map-defined asymmetric initial conditions. Maps without these keys
+# keep the historical classic initialization unchanged.
+static func initial_territory_regions(map_id: String) -> Array:
+	var raw = definition(map_id).get("initial_territory_regions", [])
+	if raw is Array:
+		return (raw as Array).duplicate(true)
+	return []
+
+
+static func has_initial_territory_regions(map_id: String) -> bool:
+	return not initial_territory_regions(map_id).is_empty()
+
+
+static func turret_spawns(map_id: String) -> Array:
+	var raw = definition(map_id).get("turret_spawns", [])
+	var out: Array = []
+	if not raw is Array:
+		return out
+	for item in raw:
+		if not item is Dictionary:
+			continue
+		var cell_raw = (item as Dictionary).get("cell", null)
+		var cell := Vector2.ZERO
+		if cell_raw is Array and (cell_raw as Array).size() == 2:
+			cell = Vector2(float((cell_raw as Array)[0]), float((cell_raw as Array)[1]))
+		elif cell_raw is Vector2:
+			cell = cell_raw
+		else:
+			continue
+		out.append({
+			"faction": int((item as Dictionary).get("faction", -1)),
+			"cell": cell,
+			"aim": str((item as Dictionary).get("aim", "center")),
+		})
+	return out
+
+
+static func faction_setup(map_id: String) -> Array:
+	var raw = definition(map_id).get("faction_setup", [])
+	var out: Array = []
+	if not raw is Array:
+		return out
+	for item in raw:
+		if not item is Dictionary:
+			continue
+		var extra = (item as Dictionary).get("extra_resources", {})
+		var resources: Dictionary = {"reserve": 0, "materials": 0, "fire_inventory": 0}
+		if extra is Dictionary:
+			for key in ["reserve", "materials", "fire_inventory"]:
+				resources[key] = int((extra as Dictionary).get(key, 0))
+		out.append({
+			"faction": int((item as Dictionary).get("faction", -1)),
+			"archetype": str((item as Dictionary).get("archetype", "standard")),
+			"display": str((item as Dictionary).get("display", "")),
+			"initial_control_balls": int((item as Dictionary).get("initial_control_balls", 1)),
+			"turret_level": int((item as Dictionary).get("turret_level", 1)),
+			"extra_resources": resources,
+		})
+	return out
+
+
+static func has_custom_initial_setup(map_id: String) -> bool:
+	return has_initial_territory_regions(map_id) or not turret_spawns(map_id).is_empty() or not faction_setup(map_id).is_empty()
+
+
+static func faction_display_name(map_id: String, faction_id: int) -> String:
+	for entry in faction_setup(map_id):
+		if int(entry.get("faction", -1)) == faction_id and str(entry.get("display", "")) != "":
+			return str(entry["display"])
+	return GameConfig.faction_name(faction_id)
+
+
+# nickname=true gives the war-review short names on default maps; asymmetric
+# maps use their country names for both surfaces.
+static func faction_display_names(map_id: String, count: int, nickname: bool = false) -> Dictionary:
+	var out: Dictionary = {}
+	var custom: Dictionary = {}
+	for entry in faction_setup(map_id):
+		var label: String = str(entry.get("display", ""))
+		if label != "":
+			custom[int(entry.get("faction", -1))] = label
+	for faction_id in range(count):
+		if custom.has(faction_id):
+			out[faction_id] = str(custom[faction_id])
+		elif nickname:
+			out[faction_id] = GameConfig.faction_nickname(faction_id)
+		else:
+			out[faction_id] = GameConfig.faction_name(faction_id)
+	return out
+
+
+# Single validation/authority for map-defined initial conditions. Returns the
+# normalized data so runtime, preview and tests never parse the definition
+# twice. Maps without custom initial conditions return ok=true with empty lists.
+static func validate_initial_conditions(map_id: String, grid_size: int) -> Dictionary:
+	var result: Dictionary = {
+		"ok": true,
+		"error": "",
+		"territory_regions": initial_territory_regions(map_id),
+		"turret_spawns": turret_spawns(map_id),
+		"faction_setup": faction_setup(map_id),
+	}
+	if not is_known(map_id):
+		result["ok"] = false
+		result["error"] = "unknown map"
+		return result
+	var fc: int = faction_count(map_id)
+	var regions: Array = result["territory_regions"]
+	var spawns: Array = result["turret_spawns"]
+	var setup: Array = result["faction_setup"]
+	if regions.is_empty() and spawns.is_empty() and setup.is_empty():
+		return result
+	if grid_size <= 0:
+		result["ok"] = false
+		result["error"] = "initial conditions grid"
+		return result
+	if not setup.is_empty():
+		if setup.size() != fc:
+			result["ok"] = false
+			result["error"] = "faction setup count"
+			return result
+		var seen: Dictionary = {}
+		var max_inventory: int = maxi(GameConfig.FACTION_FIRE_INVENTORY_CAP, GameConfig.WILD_MAX_PENDING_COUNT)
+		for raw in setup:
+			if not raw is Dictionary:
+				result["ok"] = false
+				result["error"] = "faction setup entry"
+				return result
+			var entry: Dictionary = raw
+			var fid: int = int(entry.get("faction", -1))
+			if fid < 0 or fid >= fc or seen.has(fid):
+				result["ok"] = false
+				result["error"] = "faction setup id"
+				return result
+			seen[fid] = true
+			if not MapDefinition.ARCHETYPES.has(str(entry.get("archetype", ""))):
+				result["ok"] = false
+				result["error"] = "faction setup archetype"
+				return result
+			if str(entry.get("display", "")) == "":
+				result["ok"] = false
+				result["error"] = "faction setup display"
+				return result
+			var balls: int = int(entry.get("initial_control_balls", 0))
+			if balls < 1 or balls > GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER:
+				result["ok"] = false
+				result["error"] = "faction setup control balls"
+				return result
+			var level: int = int(entry.get("turret_level", 0))
+			if level < 1 or level > GameConfig.TURRET_UPGRADE_MAX_LEVEL + 1:
+				result["ok"] = false
+				result["error"] = "faction setup turret level"
+				return result
+			var extra = entry.get("extra_resources", {})
+			if not extra is Dictionary:
+				result["ok"] = false
+				result["error"] = "faction setup extra resources"
+				return result
+			for key in (extra as Dictionary).keys():
+				if not (key in ["reserve", "materials", "fire_inventory"]):
+					result["ok"] = false
+					result["error"] = "faction setup resource key"
+					return result
+				var value = (extra as Dictionary)[key]
+				if not (value is int) or int(value) < 0:
+					result["ok"] = false
+					result["error"] = "faction setup resource value"
+					return result
+			if int((extra as Dictionary).get("reserve", 0)) > ReserveEconomy.CAPACITY:
+				result["ok"] = false
+				result["error"] = "faction setup reserve cap"
+				return result
+			if int((extra as Dictionary).get("materials", 0)) > ConstructionState.CAPACITY:
+				result["ok"] = false
+				result["error"] = "faction setup materials cap"
+				return result
+			if int((extra as Dictionary).get("fire_inventory", 0)) > max_inventory:
+				result["ok"] = false
+				result["error"] = "faction setup fire inventory cap"
+				return result
+	var owners: Array = []
+	if not regions.is_empty():
+		var fill: Dictionary = MapDefinition.fill_region_owners(regions, grid_size, fc)
+		if not bool(fill.get("ok", false)):
+			result["ok"] = false
+			result["error"] = "territory regions: %s" % str(fill.get("error", "invalid"))
+			return result
+		owners = fill.get("owners", [])
+		var full_mask: Array = []
+		for x in range(grid_size):
+			var column: Array[bool] = []
+			for y in range(grid_size):
+				column.append(true)
+			full_mask.append(column)
+		for faction_id in range(fc):
+			if not MapDefinition.faction_connected(owners, full_mask, grid_size, faction_id):
+				result["ok"] = false
+				result["error"] = "territory regions disconnected faction %d" % faction_id
+				return result
+		result["counts"] = fill.get("counts", [])
+	if not spawns.is_empty():
+		if spawns.size() != fc:
+			result["ok"] = false
+			result["error"] = "turret spawn count"
+			return result
+		var seen_spawn: Dictionary = {}
+		for raw in spawns:
+			if not raw is Dictionary:
+				result["ok"] = false
+				result["error"] = "turret spawn entry"
+				return result
+			var entry: Dictionary = raw
+			var fid: int = int(entry.get("faction", -1))
+			if fid < 0 or fid >= fc or seen_spawn.has(fid):
+				result["ok"] = false
+				result["error"] = "turret spawn faction"
+				return result
+			seen_spawn[fid] = true
+			var cell: Vector2 = entry.get("cell", Vector2.ZERO)
+			if not cell.is_finite() or cell.x < 0.0 or cell.y < 0.0 or cell.x >= float(grid_size) or cell.y >= float(grid_size):
+				result["ok"] = false
+				result["error"] = "turret spawn cell bounds"
+				return result
+			if str(entry.get("aim", "")) != "center":
+				result["ok"] = false
+				result["error"] = "turret spawn aim"
+				return result
+			if not owners.is_empty():
+				var cell_index := Vector2i(floori(cell.x), floori(cell.y))
+				if int(owners[cell_index.x][cell_index.y]) != fid:
+					result["ok"] = false
+					result["error"] = "turret spawn outside faction territory"
+					return result
+	return result
 
 
 # Neutral ownership is allowed when the legacy territory rule requests it or
@@ -375,7 +641,7 @@ static func rules_summary(map_id: String) -> String:
 		STRATEGIC_CROSSROADS:
 			return "战略十字路口 · 4 方 · 永久墙/可破坏闸口 · 中央 8×8 中立领土"
 		FOUR_NATIONS:
-			return "四国纷争 · 不对称 4 方设计候选（未启用）"
+			return "四国纷争 · 1600格不对称 4 方\n要塞 336格 · 1球 · I级 · 2道永久墙\n工业 380格 · 2球 · I级（经济优势）\n扩张 504格 · 1球 · I级（地缘/外交优势）\n军事 380格 · 1球 · II级炮台 · 初始火力 200"
 		_:
 			return "4 主炮 + 每方 1 座辅助塔；无中立设施与墙体；容量 8"
 

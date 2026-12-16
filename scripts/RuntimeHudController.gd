@@ -128,7 +128,15 @@ static func territory_ratio(count: int, total_cells: int, faction_total: int = 0
 	return clampf(float(count) / float(denominator), 0.0, 1.0)
 
 
-static func update_meta(timer_label, stage_label, leader_label, current_score_counts: Dictionary, game_elapsed_time: float, total_cells: int = 0, faction_count: int = 4) -> void:
+static func _faction_label(faction_names: Dictionary, faction_id: int) -> String:
+	if faction_names.has(faction_id) and str(faction_names[faction_id]) != "":
+		return str(faction_names[faction_id])
+	if faction_names.has(str(faction_id)) and str(faction_names[str(faction_id)]) != "":
+		return str(faction_names[str(faction_id)])
+	return GameConfig.faction_name(faction_id)
+
+
+static func update_meta(timer_label, stage_label, leader_label, current_score_counts: Dictionary, game_elapsed_time: float, total_cells: int = 0, faction_count: int = 4, faction_names: Dictionary = {}) -> void:
 	if timer_label != null and is_instance_valid(timer_label):
 		timer_label.text = format_time_text(game_elapsed_time)
 	if stage_label != null and is_instance_valid(stage_label):
@@ -153,7 +161,7 @@ static func update_meta(timer_label, stage_label, leader_label, current_score_co
 
 		if leaders.size() == 1:
 			var leader_id: int = int(leaders[0])
-			leader_label.text = "领先：%s %d%%" % [GameConfig.faction_name(leader_id), percent]
+			leader_label.text = "领先：%s %d%%" % [_faction_label(faction_names, leader_id), percent]
 			leader_label.add_theme_color_override("font_color", GameConfig.faction_color(leader_id).lightened(0.42))
 		else:
 			leader_label.text = "并列：%d%%" % percent
@@ -168,7 +176,8 @@ static func update_top_bar(
 	turret_states: Dictionary,
 	is_mobile_layout: bool,
 	show_lab_route: bool = false,
-	total_cells: int = 0
+	total_cells: int = 0,
+	faction_names: Dictionary = {}
 ) -> void:
 	# O2 double-layer faction card. Layer 1: identity + territory share.
 	# Layer 2: a real proportional bar + turret state.
@@ -233,7 +242,7 @@ static func update_top_bar(
 
 		var name_label: Label = top_bar_name_labels.get(faction_id, null) as Label
 		if name_label != null:
-			name_label.text = GameConfig.faction_name(faction_id)
+			name_label.text = _faction_label(faction_names, faction_id)
 			name_label.add_theme_color_override("font_color",
 				Color(0.44, 0.47, 0.53) if eliminated
 				else GameConfig.faction_color(faction_id).lightened(0.45))
