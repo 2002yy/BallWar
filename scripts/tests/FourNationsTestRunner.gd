@@ -275,7 +275,7 @@ func _test_entry_initial_state_and_ui(t: TestAssert) -> void:
 	var formal_now: bool = MapRules.is_formal_available(MAP_ID)
 	t.eq(formal_now, true, "M1-4 four_nations is open as a formal map after acceptance")
 	var formal_ids: Array[String] = MapRules.formal_map_ids()
-	t.eq(formal_ids.size(), 7, "M1-4 formal map list has seven maps")
+	t.eq(formal_ids.size(), 8, "M1-4 formal map list has eight maps after M1-5")
 	t.that(formal_ids.has(MAP_ID), "M1-4 four_nations appears in formal map list")
 	# Normal formal entry (experimental flag false) and experimental-path start.
 	var controllers: Array = [2, 2, 2, 2]
@@ -375,7 +375,7 @@ func _test_entry_initial_state_and_ui(t: TestAssert) -> void:
 	var setup_panel = _main._formal_setup_panel
 	t.that(setup_panel != null, "M1-4 setup panel opens")
 	if setup_panel != null:
-		t.eq(setup_panel._map_option.item_count, 7, "M1-4 setup lists seven formal maps")
+		t.eq(setup_panel._map_option.item_count, 8, "M1-4 setup lists eight formal maps")
 		var four_index: int = setup_panel._map_ids.find(MAP_ID)
 		t.that(four_index >= 0, "M1-4 setup includes four_nations")
 		if four_index >= 0:

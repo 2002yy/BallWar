@@ -179,6 +179,7 @@ DEFAULT_RUNNERS=(
 	Octagon8TestRunner
 	StrategicCrossroadsTestRunner
 	FourNationsTestRunner
+	CentralCitadelTestRunner
 	MapDefinitionTestRunner
 	GlobalPhaseEventTestRunner
 	NeutralTerritoryTestRunner

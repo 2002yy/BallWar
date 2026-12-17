@@ -14,6 +14,7 @@ const HEXAGON_6: String = "hexagon_6"
 const OCTAGON_8: String = "octagon_8"
 const FOUR_NATIONS: String = "four_nations"
 const STRATEGIC_CROSSROADS: String = "strategic_crossroads"
+const CENTRAL_CITADEL: String = "central_citadel"
 const DEFAULT_MAP: String = CLASSIC_PLAINS
 const DEFAULT_VERSION: int = 1
 const TERRITORY_CLASSIC: String = "classic"
@@ -139,6 +140,46 @@ const DEFINITIONS: Dictionary = {
 		"experimental_available": true,
 		"formal_available": true,
 	},
+	CENTRAL_CITADEL: {
+		"display": "中央孤城",
+		"version": 1,
+		"entity_capacity": 14,
+		"allows_neutral": false,
+		"facility_layout": "",
+		"fortress_layout": "central_citadel",
+		"faction_count": 7,
+		"shape": "hexagon_6",
+		"layout": "polygon_inner_region_sector",
+		"default_grid_size": 60,
+		"allowed_grid_sizes": [60],
+		# M1-5: polygon shape (hexagon) carries 7 factions: faction 0 is the
+		# inner scaled hexagon (0.42), outer factions 1..6 are 60-degree sectors.
+		"initial_polygon_partition": {
+			"inner_faction": 0,
+			"inner_scale": 0.42,
+			"outer_factions": [1, 2, 3, 4, 5, 6],
+		},
+		"turret_spawns": [
+			{"faction": 0, "cell": [30, 30], "aim": "ring360", "scan_speed": 0.95},
+			{"faction": 1, "polar": {"center": [30, 30], "radius": 23, "angle_deg": 0}, "aim": "center"},
+			{"faction": 2, "polar": {"center": [30, 30], "radius": 23, "angle_deg": 60}, "aim": "center"},
+			{"faction": 3, "polar": {"center": [30, 30], "radius": 23, "angle_deg": 120}, "aim": "center"},
+			{"faction": 4, "polar": {"center": [30, 30], "radius": 23, "angle_deg": 180}, "aim": "center"},
+			{"faction": 5, "polar": {"center": [30, 30], "radius": 23, "angle_deg": 240}, "aim": "center"},
+			{"faction": 6, "polar": {"center": [30, 30], "radius": 23, "angle_deg": 300}, "aim": "center"},
+		],
+		"faction_setup": [
+			{"faction": 0, "archetype": "standard", "display": "中央", "initial_control_balls": 3, "turret_level": 2, "extra_resources": {"reserve": 0, "materials": 0, "fire_inventory": 256}},
+			{"faction": 1, "archetype": "standard", "display": "外围1", "initial_control_balls": 1, "turret_level": 1, "extra_resources": {"reserve": 0, "materials": 0, "fire_inventory": 0}},
+			{"faction": 2, "archetype": "standard", "display": "外围2", "initial_control_balls": 1, "turret_level": 1, "extra_resources": {"reserve": 0, "materials": 0, "fire_inventory": 0}},
+			{"faction": 3, "archetype": "standard", "display": "外围3", "initial_control_balls": 1, "turret_level": 1, "extra_resources": {"reserve": 0, "materials": 0, "fire_inventory": 0}},
+			{"faction": 4, "archetype": "standard", "display": "外围4", "initial_control_balls": 1, "turret_level": 1, "extra_resources": {"reserve": 0, "materials": 0, "fire_inventory": 0}},
+			{"faction": 5, "archetype": "standard", "display": "外围5", "initial_control_balls": 1, "turret_level": 1, "extra_resources": {"reserve": 0, "materials": 0, "fire_inventory": 0}},
+			{"faction": 6, "archetype": "standard", "display": "外围6", "initial_control_balls": 1, "turret_level": 1, "extra_resources": {"reserve": 0, "materials": 0, "fire_inventory": 0}},
+		],
+		"experimental_available": true,
+		"formal_available": true,
+	},
 }
 
 
@@ -190,7 +231,7 @@ static func uses_polygon_layout(map_id: String) -> bool:
 
 
 static func planned_map_ids() -> Array[String]:
-	return [HEXAGON_6, OCTAGON_8, FOUR_NATIONS, STRATEGIC_CROSSROADS]
+	return [HEXAGON_6, OCTAGON_8, FOUR_NATIONS, STRATEGIC_CROSSROADS, CENTRAL_CITADEL]
 
 
 static func is_experimental_available(map_id: String) -> bool:
@@ -225,6 +266,26 @@ static func has_initial_territory_regions(map_id: String) -> bool:
 	return not initial_territory_regions(map_id).is_empty()
 
 
+static func initial_polygon_partition(map_id: String) -> Dictionary:
+	var raw = definition(map_id).get("initial_polygon_partition", {})
+	if not raw is Dictionary or (raw as Dictionary).is_empty():
+		return {}
+	var outer_raw = (raw as Dictionary).get("outer_factions", [])
+	var outer: Array = []
+	if outer_raw is Array:
+		for value in outer_raw:
+			outer.append(int(value))
+	return {
+		"inner_faction": int((raw as Dictionary).get("inner_faction", -1)),
+		"inner_scale": float((raw as Dictionary).get("inner_scale", 0.0)),
+		"outer_factions": outer,
+	}
+
+
+static func has_initial_polygon_partition(map_id: String) -> bool:
+	return not initial_polygon_partition(map_id).is_empty()
+
+
 static func turret_spawns(map_id: String) -> Array:
 	var raw = definition(map_id).get("turret_spawns", [])
 	var out: Array = []
@@ -239,14 +300,35 @@ static func turret_spawns(map_id: String) -> Array:
 			cell = Vector2(float((cell_raw as Array)[0]), float((cell_raw as Array)[1]))
 		elif cell_raw is Vector2:
 			cell = cell_raw
+		elif (item as Dictionary).get("polar", null) is Dictionary:
+			# Analytic polar spawn: runtime computes from trig so the map table
+			# never stores rounded physical coordinates.
+			var polar: Dictionary = (item as Dictionary).get("polar", {})
+			var center_raw = polar.get("center", null)
+			if not center_raw is Array or (center_raw as Array).size() != 2:
+				continue
+			var center := Vector2(float((center_raw as Array)[0]), float((center_raw as Array)[1]))
+			var radius: float = float(polar.get("radius", 0.0))
+			var angle_deg: float = float(polar.get("angle_deg", 0.0))
+			var angle: float = deg_to_rad(angle_deg)
+			cell = center + Vector2(cos(angle), sin(angle)) * radius
 		else:
 			continue
 		out.append({
 			"faction": int((item as Dictionary).get("faction", -1)),
 			"cell": cell,
 			"aim": str((item as Dictionary).get("aim", "center")),
+			"scan_speed": float((item as Dictionary).get("scan_speed", 0.95)),
 		})
 	return out
+
+
+# Optional 360-degree ring scan speed for a map-defined turret spawn (rad/s).
+static func turret_scan_speed(map_id: String, faction_id: int) -> float:
+	for entry in turret_spawns(map_id):
+		if int(entry.get("faction", -1)) == faction_id:
+			return float(entry.get("scan_speed", 0.95))
+	return 0.95
 
 
 static func faction_setup(map_id: String) -> Array:
@@ -274,7 +356,8 @@ static func faction_setup(map_id: String) -> Array:
 
 
 static func has_custom_initial_setup(map_id: String) -> bool:
-	return has_initial_territory_regions(map_id) or not turret_spawns(map_id).is_empty() or not faction_setup(map_id).is_empty()
+	return has_initial_territory_regions(map_id) or has_initial_polygon_partition(map_id) \
+		or not turret_spawns(map_id).is_empty() or not faction_setup(map_id).is_empty()
 
 
 static func faction_display_name(map_id: String, faction_id: int) -> String:
@@ -311,6 +394,7 @@ static func validate_initial_conditions(map_id: String, grid_size: int) -> Dicti
 		"ok": true,
 		"error": "",
 		"territory_regions": initial_territory_regions(map_id),
+		"polygon_partition": initial_polygon_partition(map_id),
 		"turret_spawns": turret_spawns(map_id),
 		"faction_setup": faction_setup(map_id),
 	}
@@ -320,9 +404,10 @@ static func validate_initial_conditions(map_id: String, grid_size: int) -> Dicti
 		return result
 	var fc: int = faction_count(map_id)
 	var regions: Array = result["territory_regions"]
+	var polygon_spec: Dictionary = result["polygon_partition"]
 	var spawns: Array = result["turret_spawns"]
 	var setup: Array = result["faction_setup"]
-	if regions.is_empty() and spawns.is_empty() and setup.is_empty():
+	if regions.is_empty() and polygon_spec.is_empty() and spawns.is_empty() and setup.is_empty():
 		return result
 	if grid_size <= 0:
 		result["ok"] = false
@@ -393,7 +478,29 @@ static func validate_initial_conditions(map_id: String, grid_size: int) -> Dicti
 				result["error"] = "faction setup fire inventory cap"
 				return result
 	var owners: Array = []
-	if not regions.is_empty():
+	if not polygon_spec.is_empty():
+		var shape_id: String = shape_id(map_id)
+		if shape_id == "":
+			result["ok"] = false
+			result["error"] = "polygon partition without polygon shape"
+			return result
+		if not regions.is_empty():
+			result["ok"] = false
+			result["error"] = "map cannot define both polygon partition and square regions"
+			return result
+		var outer_factions: Array = polygon_spec.get("outer_factions", [])
+		var partition: Dictionary = MapDefinition.partition_cells_inner_region(
+			shape_id, grid_size, int(polygon_spec.get("inner_faction", -1)),
+			float(polygon_spec.get("inner_scale", 0.0)), outer_factions, fc
+		)
+		if not bool(partition.get("ok", false)):
+			result["ok"] = false
+			result["error"] = "polygon partition: %s" % str(partition.get("error", "invalid"))
+			return result
+		owners = partition.get("owners", [])
+		result["counts"] = partition.get("counts", [])
+		result["total"] = int(partition.get("total", 0))
+	elif not regions.is_empty():
 		var fill: Dictionary = MapDefinition.fill_region_owners(regions, grid_size, fc)
 		if not bool(fill.get("ok", false)):
 			result["ok"] = false
@@ -435,12 +542,23 @@ static func validate_initial_conditions(map_id: String, grid_size: int) -> Dicti
 				result["ok"] = false
 				result["error"] = "turret spawn cell bounds"
 				return result
-			if str(entry.get("aim", "")) != "center":
+			var aim_mode: String = str(entry.get("aim", ""))
+			if not (aim_mode in ["center", "ring360"]):
 				result["ok"] = false
 				result["error"] = "turret spawn aim"
 				return result
+			var scan_speed: float = float(entry.get("scan_speed", 0.95))
+			if not is_finite(scan_speed) or scan_speed <= 0.0 or scan_speed > 10.0:
+				result["ok"] = false
+				result["error"] = "turret spawn scan speed"
+				return result
 			if not owners.is_empty():
 				var cell_index := Vector2i(floori(cell.x), floori(cell.y))
+				if not MapDefinition.is_effective_cell(MapDefinition.effective_mask(shape_id(map_id), grid_size), cell_index) \
+					and shape_id(map_id) != "":
+					result["ok"] = false
+					result["error"] = "turret spawn outside map shape"
+					return result
 				if int(owners[cell_index.x][cell_index.y]) != fid:
 					result["ok"] = false
 					result["error"] = "turret spawn outside faction territory"
@@ -642,6 +760,8 @@ static func rules_summary(map_id: String) -> String:
 			return "战略十字路口 · 4 方 · 永久墙/可破坏闸口 · 中央 8×8 中立领土"
 		FOUR_NATIONS:
 			return "四国纷争 · 1600格不对称 4 方\n要塞 336格 · 1球 · I级 · 2道永久墙\n工业 380格 · 2球 · I级（经济优势）\n扩张 504格 · 1球 · I级（地缘/外交优势）\n军事 380格 · 1球 · II级炮台 · 初始火力 200"
+		CENTRAL_CITADEL:
+			return "中央孤城 · 七方自由战争 · 60×60 正六边形\n中央：416格 · 3球 · II级 · 256初始火力 · 6组永久墙 · 360°环形扫描\n外围六国：约320格 · 1球 · I级；与中央接壤但彼此争夺"
 		_:
 			return "4 主炮 + 每方 1 座辅助塔；无中立设施与墙体；容量 8"
 

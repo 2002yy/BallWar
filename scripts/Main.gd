@@ -5840,8 +5840,19 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 			turret = Turret.new()
 			turret.facility = (facility_mode and entity_id <= 6) or (construction_mode and has_facilities and entity_id <= 6)
 			turret.setup(faction_id, runtime.battlefield.to_global(local_position), runtime.battlefield, runtime.bullet_pool)
-			turret.aim_at_center = (construction_mode and entity_id > (6 if has_facilities else fc)) \
-				or (entity_id <= fc and map_has_spawns)
+			turret.aim_at_center = construction_mode and entity_id > (6 if has_facilities else fc)
+			if entity_id <= fc and map_has_spawns:
+				for spawn_entry in MapRules.turret_spawns(runtime.map_id):
+					if int(spawn_entry.get("faction", -1)) != faction_id:
+						continue
+					var spawn_aim: String = str(spawn_entry.get("aim", "center"))
+					if spawn_aim == "ring360":
+						turret.ring_scan = true
+						turret.ring_scan_speed = float(spawn_entry.get("scan_speed", 0.95))
+						turret.aim_at_center = false
+					elif spawn_aim == "center":
+						turret.aim_at_center = true
+					break
 			turret.name = "RestoredTurret_%d" % entity_id
 			turret.show_lab_aim = true
 			if runtime.match_random != null:

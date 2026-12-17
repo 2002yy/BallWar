@@ -281,8 +281,20 @@ func reset_defined_territory() -> bool:
 func reset_polygon_territory() -> bool:
 	if shape_id == "":
 		return false
-	var partition: Dictionary = MapDefinition.partition_cells(shape_id, grid_size, faction_count)
+	var polygon_spec: Dictionary = MapRules.initial_polygon_partition(map_id)
+	var partition: Dictionary = {}
+	if not polygon_spec.is_empty():
+		# M1-5: polygon shape with map-defined inner region + outer sectors
+		# (faction count is independent from polygon side count).
+		partition = MapDefinition.partition_cells_inner_region(
+			shape_id, grid_size, int(polygon_spec.get("inner_faction", -1)),
+			float(polygon_spec.get("inner_scale", 0.0)),
+			polygon_spec.get("outer_factions", []), faction_count
+		)
+	else:
+		partition = MapDefinition.partition_cells(shape_id, grid_size, faction_count)
 	if not bool(partition.get("ok", false)):
+		push_error("[Battlefield] invalid polygon initial territory: %s" % str(partition.get("error", "unknown")))
 		return false
 	owners = (partition.get("owners", []) as Array).duplicate(true)
 	owner_counts = _empty_owner_counts()

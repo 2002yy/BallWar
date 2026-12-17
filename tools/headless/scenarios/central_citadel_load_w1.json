@@ -1,0 +1,30 @@
+{
+  "name": "central_citadel_load_w1",
+  "map_id": "central_citadel",
+  "grid": 60,
+  "seed": 20505,
+  "seconds": 27,
+  "play_mode": "spectate",
+  "experimental": false,
+  "aggregation": 1,
+  "invariants": false,
+  "actions": [
+    {"tick": 60, "type": "add_inventory", "faction": 0, "amount": 300},
+    {"tick": 60, "type": "add_inventory", "faction": 1, "amount": 300},
+    {"tick": 60, "type": "add_inventory", "faction": 2, "amount": 300},
+    {"tick": 60, "type": "add_inventory", "faction": 3, "amount": 300},
+    {"tick": 60, "type": "add_inventory", "faction": 4, "amount": 300},
+    {"tick": 60, "type": "add_inventory", "faction": 5, "amount": 300},
+    {"tick": 60, "type": "add_inventory", "faction": 6, "amount": 300},
+    {"tick": 120, "type": "flood", "faction": 0},
+    {"tick": 120, "type": "flood", "faction": 1},
+    {"tick": 120, "type": "flood", "faction": 2},
+    {"tick": 120, "type": "flood", "faction": 3},
+    {"tick": 120, "type": "flood", "faction": 4},
+    {"tick": 120, "type": "flood", "faction": 5},
+    {"tick": 120, "type": "flood", "faction": 6},
+    {"tick": 300, "type": "snapshot"},
+    {"tick": 900, "type": "snapshot"},
+    {"tick": 1500, "type": "snapshot"}
+  ]
+}

@@ -7,7 +7,7 @@ class_name FortressLayouts
 # empty spec list selects that legacy construction. B/C/D are experimental and
 # never enter the normal map pool.
 
-const IDS: Array[String] = ["A", "B", "B1", "C", "D", "four_nations"]
+const IDS: Array[String] = ["A", "B", "B1", "C", "D", "four_nations", "central_citadel"]
 
 const LABELS := {
 	"A": "分散墙体（基线）",
@@ -15,6 +15,7 @@ const LABELS := {
 	"B1": "边境工事（内缩一格）",
 	"strategic_crossroads": "战略十字路口（永久墙/可破坏闸口）",
 	"four_nations": "四国纷争（要塞永久墙）",
+	"central_citadel": "中央孤城（六向永久墙块）",
 	"C": "中央要塞",
 	"D": "分区战场",
 }
@@ -32,6 +33,8 @@ static func specs(layout_id: String, grid_size: int) -> Array:
 			return _strategic_crossroads_layout(grid_size)
 		"four_nations":
 			return _four_nations_layout(grid_size)
+		"central_citadel":
+			return _central_citadel_layout(grid_size)
 		"B":
 			return _border_layout(grid_size)
 		"B1":
@@ -72,6 +75,21 @@ static func _four_nations_layout(grid_size: int) -> Array:
 	return [
 		_spec(Vector2i(12, 3), Vector2i(2, 7), false),
 		_spec(Vector2i(3, 16), Vector2i(7, 2), false),
+	]
+
+
+# M1-5: six 2x2 permanent wall blocks around the central turret at (30,30).
+# Axis-aligned rectangles keep the existing wall physics; gaps stay open.
+static func _central_citadel_layout(grid_size: int) -> Array:
+	if grid_size != 60:
+		return []
+	return [
+		_spec(Vector2i(37, 29), Vector2i(2, 2), false),
+		_spec(Vector2i(33, 36), Vector2i(2, 2), false),
+		_spec(Vector2i(25, 36), Vector2i(2, 2), false),
+		_spec(Vector2i(21, 29), Vector2i(2, 2), false),
+		_spec(Vector2i(25, 22), Vector2i(2, 2), false),
+		_spec(Vector2i(33, 22), Vector2i(2, 2), false),
 	]
 
 
