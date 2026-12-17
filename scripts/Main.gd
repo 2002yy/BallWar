@@ -35,9 +35,6 @@ func _resolve_view_size() -> Vector2:
 # collision radii are untouched: only the display transform changes, so a bigger
 # screen shows the same match, bigger.
 const BOARD_SPACE: Vector2 = Vector2(VIEW_W, VIEW_H)
-const BOARD_TOP_RESERVE: float = 100.0
-const BOARD_BOTTOM_RESERVE: float = 62.0
-const BOARD_SIDE_PAD: float = 10.0
 
 # G2-B2 lab matches may run shorter than the production menu minimum. This is
 # match-local and cleared on cleanup; it never changes the saved preference.
@@ -64,9 +61,9 @@ var _board_layout: Dictionary = {}
 
 
 func _board_avail_rect(view: Vector2) -> Rect2:
-	var top: float = BOARD_TOP_RESERVE
-	var bottom: float = maxf(top + 120.0, view.y - BOARD_BOTTOM_RESERVE)
-	return Rect2(Vector2(BOARD_SIDE_PAD, top), Vector2(maxf(320.0, view.x - BOARD_SIDE_PAD * 2.0), bottom - top))
+	# V07-0: one shared region contract (top status band, central battlefield
+	# region, bottom feedback band) from LayoutCoordinator.
+	return LayoutCoordinator.board_display_rect(view, is_mobile_layout)
 
 
 # Bounding box of everything that belongs to the board: battlefield, the four
@@ -93,14 +90,15 @@ func _fit_scale(avail: Rect2, content: Rect2) -> float:
 	return minf(avail.size.x / content.size.x, avail.size.y / content.size.y)
 
 
-# Scale 1.0 is defined as "the design canvas", so 1120x720 keeps its exact
-# hand-tuned look and every other viewport grows from there.
+# V07-0: the board display transform is fitted directly into the central
+# battlefield region (not normalised against a fixed 1120x720 baseline and not
+# capped at "1.0 at design size"). Display-only: simulation coordinates, logical
+# cell_size, bullet speeds, collision and RNG are untouched.
 func _board_transform(layout: Dictionary = {}) -> Transform2D:
 	var src: Dictionary = layout if not layout.is_empty() else _board_layout
 	var content: Rect2 = _board_content_rect(src)
-	var base: float = _fit_scale(_board_avail_rect(BOARD_SPACE), content)
 	var raw: float = _fit_scale(_board_avail_rect(_view_size), content)
-	var s: float = 1.0 if base <= 0.0 else clampf(raw / base, 1.0, 1.45)
+	var s: float = clampf(raw, 0.35, 1.45)
 	# Test-only override, used by the display-scale invariance regression.
 	var forced: String = OS.get_environment("BALLWAR_BOARD_SCALE").strip_edges()
 	if forced != "":
@@ -172,6 +170,7 @@ var player_settings: Dictionary = {}
 var menu_layer
 var game_layer
 var _formal_setup_panel = null
+var _background_rect: ColorRect = null
 var selected_grid_size: int = 40
 var selected_palette_name: String = "默认随机"
 var selected_quality_name: String = GameConfig.QUALITY_MEDIUM
@@ -265,16 +264,51 @@ func _set_ui_runtime_ref(key: String, value) -> void:
 func _build_runtime_layout(grid_size: int) -> Dictionary:
 	var layout: Dictionary = LayoutProfiles.get_profile(grid_size).duplicate(true)
 	layout.merge(LayoutCoordinator.calculate_layout(grid_size, _view_size, is_mobile_layout, runtime.faction_count, runtime.map_id), true)
-	# Add-ball buttons live on a CanvasLayer, so they are not affected by
-	# board_root's transform; feed them the already-transformed positions or they
-	# would drift away from the chambers once the board is scaled.
+	# V07-0: board-space layout is uniform-scaled by the board display transform.
+	# Everything that lives on the un-scaled UI layers (HUD, add-ball buttons,
+	# event log, chassis, roulette) consumes screen-space geometry derived from
+	# that same transform, so HUD collision avoidance cannot drift from the
+	# actual drawn chambers/buttons when the board grows.
 	if not _board_layout.is_empty():
 		var xf: Transform2D = _board_transform(_board_layout)
+		var scale_x: float = xf.get_scale().x
+		var bf: Rect2 = _board_layout.get("battlefield_rect", Rect2())
+		layout["battlefield_rect"] = Rect2(xf * bf.position, bf.size * scale_x)
+		var chambers := {}
+		for fid in _board_layout.get("chamber_positions", {}).keys():
+			chambers[fid] = xf * Vector2(_board_layout["chamber_positions"][fid])
+		layout["chamber_positions"] = chambers
+		var chamber_size: Vector2 = _board_layout.get("chamber_size", Vector2.ZERO) * scale_x
+		layout["chamber_size"] = chamber_size
 		var moved := {}
 		for fid in _board_layout.get("add_ball_button_positions", {}).keys():
 			moved[fid] = xf * Vector2(_board_layout["add_ball_button_positions"][fid])
 		layout["add_ball_button_positions"] = moved
 		layout["add_ball_positions"] = moved
+		var button_size: Vector2 = _board_layout.get("add_ball_button_size", Vector2.ZERO) * scale_x
+		layout["add_ball_button_size"] = button_size
+		var turrets := {}
+		for fid in _board_layout.get("turret_positions", {}).keys():
+			turrets[fid] = xf * Vector2(_board_layout["turret_positions"][fid])
+		layout["turret_positions"] = turrets
+		# Action buttons adapt to the transformed board extent: vertical right
+		# rail when it fits, compact top-band row on narrow 16:10/4:3 views.
+		var content_rect: Rect2 = _board_content_rect(layout)
+		var top_panel_w: float = float(layout.get("top_panel_w", 710.0))
+		if runtime.faction_count > 6:
+			top_panel_w = maxf(top_panel_w, 780.0)
+		if is_mobile_layout:
+			top_panel_w = minf(top_panel_w, 660.0)
+		var side_choice: Dictionary = LayoutCoordinator.choose_side_buttons(_view_size, content_rect, is_mobile_layout, top_panel_w)
+		layout["side_button_size"] = side_choice["size"]
+		layout["side_button_positions"] = side_choice["positions"]
+		layout["hud_positions"] = LayoutCoordinator.recalculate_hud_positions(
+			_view_size, layout, is_mobile_layout, chambers, chamber_size, moved, button_size
+		)
+		layout["regions"] = LayoutCoordinator.calculate_regions(
+			_view_size, is_mobile_layout, layout["hud_positions"], chambers, chamber_size,
+			moved, button_size, layout.get("side_button_positions", {}), layout.get("side_button_size", Vector2.ZERO)
+		)
 	return layout
 
 
@@ -310,10 +344,13 @@ func _ready() -> void:
 		add_child(dev_speed)
 		dev_speed.setup(self)
 		dev_speed.clock.step_completed.connect(_flush_battle_view)
-	_view_size = _resolve_view_size()
-	is_mobile_layout = _detect_mobile_layout()
 	player_settings = PlayerSettingsStore.load_settings()
 	DisplaySettings.apply(player_settings)
+	# V07-0: real desktop launches default to maximized and honour an explicit
+	# saved display mode; headless/test/probe runs are skipped inside.
+	DisplaySettings.apply_window_mode(player_settings)
+	_view_size = _resolve_view_size()
+	is_mobile_layout = _detect_mobile_layout()
 	presentation_events = PresentationEventsScript.new()
 	audio_manager = AudioManagerScript.new()
 	audio_manager.name = "AudioManager"
@@ -338,7 +375,25 @@ func _on_viewport_resized() -> void:
 	var new_size: Vector2 = _resolve_view_size()
 	if new_size.is_equal_approx(_view_size):
 		return
+	_apply_view_size(new_size)
+
+
+# Single live-layout application path for real viewport resize, maximize and
+# display-mode switches. Also directly callable by headless geometry tests.
+func _apply_view_size(new_size: Vector2) -> void:
 	_view_size = new_size
+	is_mobile_layout = _detect_mobile_layout()
+	if _background_rect != null and is_instance_valid(_background_rect):
+		_background_rect.size = _view_size
+	# Menu / formal setup are screen-space CanvasLayers: refit in place so the
+	# selected page, options and signal connections survive a live resize.
+	if menu_layer != null and is_instance_valid(menu_layer) and menu_layer.has_method("refit") \
+			and (game_layer == null or not is_instance_valid(game_layer)):
+		var menu_layout: Dictionary = _build_runtime_layout(LayoutProfiles.sanitize_grid_size(selected_grid_size))
+		menu_layer.refit(_view_size, menu_layout, _get_save_slot_summaries())
+	if _formal_setup_panel != null and is_instance_valid(_formal_setup_panel):
+		if _formal_setup_panel.has_method("refit"):
+			_formal_setup_panel.refit(_view_size)
 	if game_layer == null or not is_instance_valid(game_layer):
 		return
 	_sync_runtime_context(_runtime_grid_size())
@@ -347,16 +402,30 @@ func _on_viewport_resized() -> void:
 	var hud_canvas = _hud_ref("ui_canvas")
 	if hud_canvas != null and is_instance_valid(hud_canvas) and hud_canvas.has_method("setup_static"):
 		hud_canvas.setup_static(self, _view_size, runtime.current_layout, is_mobile_layout)
-	# Rebuild the add-ball buttons rather than moving them. They live on their own
-	# CanvasLayer, which does not inherit board_root, and their positions are also
-	# touched by the idle animation, so assigning position afterwards lost the
-	# race (observed: right-hand buttons ended up on top of their chambers).
-	# Re-running the original creation path is the only version guaranteed to
-	# agree with a fresh start.
-	var stale = game_layer.get_node_or_null("ControlButtons")
-	if stale != null and is_instance_valid(stale):
-		stale.queue_free()
-	_create_control_buttons()
+	if runtime.event_view != null and is_instance_valid(runtime.event_view) and runtime.event_view.has_method("setup"):
+		runtime.event_view.setup(_view_size, runtime.current_layout, is_mobile_layout)
+	# V07-0: update add-ball buttons in place. Recreating the CanvasLayer on
+	# every resize left the old nodes alive until the end of the frame (duplicate
+	# visuals/flicker) and re-ran signal wiring; in-place layout keeps identity,
+	# pressed connections and button status while moving/resizing hit areas.
+	var buttons: Dictionary = _ui_runtime_ref("add_ball_buttons", {})
+	if not buttons.is_empty():
+		var new_base: Dictionary = GameHudView.update_control_button_layout(buttons, runtime.current_layout)
+		_set_ui_runtime_ref("add_ball_button_base_positions", new_base)
+		for faction_id in buttons.keys():
+			_refresh_add_ball_button(int(faction_id))
+	else:
+		var stale = game_layer.get_node_or_null("ControlButtons")
+		if stale != null and is_instance_valid(stale):
+			stale.queue_free()
+		_create_control_buttons()
+	for panel_name in ["DevelopmentLabPanel", "FormalMatchPanel"]:
+		var cmd_panel = game_layer.get_node_or_null(panel_name)
+		if cmd_panel != null and is_instance_valid(cmd_panel) and cmd_panel.has_method("refit"):
+			cmd_panel.refit(_view_size)
+	var war_review_page = _war_review_page
+	if war_review_page != null and is_instance_valid(war_review_page) and war_review_page.has_method("refit"):
+		war_review_page.refit(_view_size)
 
 
 func _physics_process(_delta: float) -> void:
@@ -516,14 +585,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _detect_mobile_layout() -> bool:
-	if OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios"):
-		return true
-	if DisplayServer.get_name() == "headless" or GameConfig.is_test_mode():
-		return false
-	var screen_size: Vector2i = GameConfig.get_safe_screen_size()
-	if screen_size.x <= 1400 or screen_size.y <= 900:
-		return true
-	return false
+	# V07-0: mobile layout is selected by actual device platform only. Low
+	# resolution desktops (1280x720, 1366x768, small VM displays) must use the
+	# compact desktop layout, not the touch layout.
+	return OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios")
 
 func _toggle_settings_panel() -> void:
 	var settings_panel = _hud_ref("settings_panel")
@@ -548,6 +613,7 @@ func _create_background() -> void:
 	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(background)
 	background.z_index = -100
+	_background_rect = background
 
 func _create_start_menu() -> void:
 	if menu_layer != null:
@@ -1213,6 +1279,8 @@ func _create_development_panel() -> void:
 	panel.name = "DevelopmentLabPanel"
 	game_layer.add_child(panel)
 	panel.setup(self)
+	if panel.has_method("refit"):
+		panel.refit(_view_size)
 
 
 func _bind_multi_turret_signals(turret: Turret, connect_sfx: bool) -> void:
@@ -2799,12 +2867,17 @@ func _set_formal_panel_paused(paused_now: bool) -> void:
 
 func _on_player_settings_changed(settings: Dictionary) -> void:
 	var event_log_changed: bool = bool(player_settings.get("show_event_log", true)) != bool(settings.get("show_event_log", true))
+	var previous_window_mode: String = DisplaySettings.window_mode_from_settings(player_settings)
 	player_settings = settings.duplicate()
 	# Volume moves the bus graph immediately; the panel already wrote the value
 	# through, so a restart is not needed for any of these.
 	_apply_audio_settings()
 	_apply_performance_setting()
 	DisplaySettings.apply(player_settings)
+	if DisplaySettings.window_mode_from_settings(player_settings) != previous_window_mode:
+		# Explicit user choice from the settings panel: apply immediately even
+		# if this process was launched with a fixed probe resolution.
+		DisplaySettings.apply_window_mode(player_settings, true)
 	if event_log_changed:
 		_apply_event_log_setting()
 
@@ -4470,6 +4543,8 @@ func _create_formal_panel() -> void:
 	panel.name = "FormalMatchPanel"
 	game_layer.add_child(panel)
 	panel.setup(self, true, runtime.human_faction)
+	if panel.has_method("refit"):
+		panel.refit(_view_size)
 
 
 func set_observed_faction(faction_id: int) -> bool:
@@ -4953,6 +5028,8 @@ func _show_formal_setup() -> void:
 	_formal_setup_panel.name = "FormalPlaySetupPanel"
 	add_child(_formal_setup_panel)
 	_formal_setup_panel.setup(self)
+	if _formal_setup_panel.has_method("refit"):
+		_formal_setup_panel.refit(_view_size)
 	if menu_layer != null and is_instance_valid(menu_layer):
 		menu_layer.visible = false
 

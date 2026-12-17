@@ -18,6 +18,139 @@ const EVENT_LOG_SIDE_GAP: float = 8.0
 const EVENT_LOG_TOP_GAP: float = 54.0
 const EVENT_LOG_LINE_HEIGHT: float = 20.0
 
+# V07-0 desktop adaptive regions. The logical viewport is the stretched canvas
+# (1280x720 on every 16:9 physical resolution; Godot scales physical pixels).
+# Explicit bands instead of scattered constants:
+#   top status band     y 0 .. 86        (top panel at y=4, height 82)
+#   battlefield region  y 90 .. view-40  (board fills this; 1080p ~850-900 px)
+#   bottom feedback     y view-40 .. view (event + perf rows on the left)
+#   player command      reserved on the right end of the bottom band for V07-1
+#   left / right rails  control chambers + add-ball / action buttons
+const DESKTOP_TOP_STATUS_H: float = 88.0
+const DESKTOP_TOP_RESERVE: float = 92.0
+const DESKTOP_BOTTOM_FEEDBACK_H: float = 40.0
+# 2 px breathing gap between the board region (ends at view.y - 42) and the
+# feedback text band (starts at view.y - 40), so 7/8-faction chambers never
+# touch the bottom band edge.
+const DESKTOP_BOTTOM_RESERVE: float = 42.0
+const DESKTOP_TOP_PANEL_Y: float = 4.0
+const DESKTOP_TOP_PANEL_H: float = 84.0
+const LEGACY_MOBILE_TOP_RESERVE: float = 100.0
+const LEGACY_MOBILE_BOTTOM_RESERVE: float = 62.0
+const LEGACY_MOBILE_FEEDBACK_H: float = 48.0
+const SETTINGS_PANEL_SIZE_DESKTOP := Vector2(300.0, 400.0)
+const SETTINGS_PANEL_SIZE_MOBILE := Vector2(278.0, 388.0)
+
+
+# The central battlefield region: the authority for how much room the board
+# display transform may use. Kept in LayoutCoordinator so the board transform,
+# HUD, chassis and probes all share one contract.
+static func board_display_rect(viewport_size: Vector2, is_mobile: bool) -> Rect2:
+	var top: float = LEGACY_MOBILE_TOP_RESERVE if is_mobile else DESKTOP_TOP_RESERVE
+	var bottom_reserve: float = LEGACY_MOBILE_BOTTOM_RESERVE if is_mobile else DESKTOP_BOTTOM_RESERVE
+	var bottom: float = maxf(top + 120.0, viewport_size.y - bottom_reserve)
+	return Rect2(
+		Vector2(SIDE_MARGIN, top),
+		Vector2(maxf(320.0, viewport_size.x - SIDE_MARGIN * 2.0), bottom - top)
+	)
+
+
+# Screen-space HUD positions recomputed against the transformed board geometry
+# (chambers / add-ball buttons are screen-space for HUD collision avoidance).
+static func recalculate_hud_positions(
+	viewport_size: Vector2,
+	layout: Dictionary,
+	is_mobile: bool,
+	chamber_positions: Dictionary,
+	chamber_size: Vector2,
+	add_ball_positions: Dictionary,
+	add_ball_size: Vector2
+) -> Dictionary:
+	var side_positions: Dictionary = layout.get("side_button_positions", _calculate_side_buttons(
+		viewport_size.x - SIDE_BUTTON_WIDTH - SIDE_MARGIN,
+		Vector2(SIDE_BUTTON_WIDTH, SIDE_BUTTON_HEIGHT)
+	))
+	var side_size: Vector2 = layout.get("side_button_size", Vector2(SIDE_BUTTON_WIDTH, SIDE_BUTTON_HEIGHT))
+	return _calculate_hud_positions(
+		viewport_size,
+		layout,
+		is_mobile,
+		side_positions,
+		side_size,
+		chamber_positions,
+		chamber_size,
+		add_ball_positions,
+		add_ball_size
+	)
+
+
+static func calculate_regions(
+	viewport_size: Vector2,
+	is_mobile: bool,
+	hud_positions: Dictionary,
+	chamber_positions: Dictionary,
+	chamber_size: Vector2,
+	add_ball_positions: Dictionary,
+	add_ball_size: Vector2,
+	side_button_positions: Dictionary = {},
+	side_button_size: Vector2 = Vector2.ZERO
+) -> Dictionary:
+	var top_h: float = LEGACY_MOBILE_TOP_RESERVE if is_mobile else DESKTOP_TOP_STATUS_H
+	var feedback_h: float = LEGACY_MOBILE_FEEDBACK_H if is_mobile else DESKTOP_BOTTOM_FEEDBACK_H
+	var feedback_y: float = maxf(0.0, viewport_size.y - feedback_h)
+	var center_x: float = viewport_size.x * 0.5
+	var left_has: bool = false
+	var right_has: bool = false
+	var left_rect := Rect2()
+	var right_rect := Rect2()
+	var left_items: Array = []
+	var right_items: Array = []
+	for pos in chamber_positions.values():
+		var r := Rect2(pos, chamber_size)
+		if r.position.x + r.size.x * 0.5 < center_x:
+			left_items.append(r)
+		else:
+			right_items.append(r)
+	for pos in add_ball_positions.values():
+		var r := Rect2(pos, add_ball_size)
+		if r.position.x + r.size.x * 0.5 < center_x:
+			left_items.append(r)
+		else:
+			right_items.append(r)
+	for r in left_items:
+		if not left_has:
+			left_rect = r
+			left_has = true
+		else:
+			left_rect = left_rect.merge(r)
+	for r in right_items:
+		if not right_has:
+			right_rect = r
+			right_has = true
+		else:
+			right_rect = right_rect.merge(r)
+	for key in side_button_positions.keys():
+		var sr := Rect2(side_button_positions[key], side_button_size)
+		if not right_has:
+			right_rect = sr
+			right_has = true
+		else:
+			right_rect = right_rect.merge(sr)
+	var fallback_h: float = maxf(0.0, viewport_size.y - top_h - (viewport_size.y - feedback_y))
+	if not left_has:
+		left_rect = Rect2(SIDE_MARGIN, top_h, 0.0, fallback_h)
+	if not right_has:
+		right_rect = Rect2(viewport_size.x - SIDE_MARGIN, top_h, 0.0, fallback_h)
+	return {
+		"top_status_rect": Rect2(0.0, 0.0, viewport_size.x, top_h),
+		"battlefield_region_rect": board_display_rect(viewport_size, is_mobile),
+		"left_rail_rect": left_rect,
+		"right_rail_rect": right_rect,
+		"player_command_rect": hud_positions.get("player_command_rect", Rect2()),
+		"feedback_content_rect": hud_positions.get("bottom_hud_rect", Rect2()),
+		"bottom_feedback_rect": Rect2(0.0, feedback_y, viewport_size.x, feedback_h),
+	}
+
 # 四角 → 阵营 ID 的唯一权威映射。正式战斗的炮台/控制仓坐标与主菜单预览的
 # 四象限/炮台/控制仓都从这里取，避免两处各写一份导致角落错位。
 # 顺序固定为：左上、右上、左下、右下。
@@ -107,11 +240,21 @@ static func calculate_layout(grid_size: int, viewport_size: Vector2, is_mobile: 
 	var button_gap: float = profile.get("button_gap", 11.0) + (4.0 if is_mobile else 0.0)
 	var add_ball_button_positions := _calculate_add_ball_positions(chamber_positions, chamber_size, button_size, button_gap, viewport_size)
 
-	var side_button_size: Vector2 = Vector2(114.0, 46.0) if is_mobile else Vector2(SIDE_BUTTON_WIDTH, SIDE_BUTTON_HEIGHT)
-	var side_x: float = viewport_size.x - side_button_size.x - SIDE_MARGIN
-	var side_button_positions := _calculate_side_buttons(side_x, side_button_size)
+	var content_rect := _calculate_content_rect(bf_rect, chamber_positions, chamber_size, add_ball_button_positions, button_size)
+	var top_panel_w: float = float(profile.get("top_panel_w", 710.0))
+	if count > 6:
+		top_panel_w = maxf(top_panel_w, 780.0)
+	if is_mobile:
+		top_panel_w = minf(top_panel_w, 660.0)
+	var side_choice := choose_side_buttons(viewport_size, content_rect, is_mobile, top_panel_w)
+	var side_button_size: Vector2 = side_choice["size"]
+	var side_button_positions: Dictionary = side_choice["positions"]
 
 	var hud_positions := _calculate_hud_positions(viewport_size, profile, is_mobile, side_button_positions, side_button_size, chamber_positions, chamber_size, add_ball_button_positions, button_size)
+	var regions := calculate_regions(
+		viewport_size, is_mobile, hud_positions, chamber_positions, chamber_size,
+		add_ball_button_positions, button_size, side_button_positions, side_button_size
+	)
 	var roulette_stage_rect := _calculate_roulette(grid_size, viewport_size, is_mobile, bf_rect)
 	var start_menu_layout := _calculate_start_menu_layout(viewport_size, is_mobile)
 
@@ -139,6 +282,7 @@ static func calculate_layout(grid_size: int, viewport_size: Vector2, is_mobile: 
 		"side_button_positions": side_button_positions,
 		"side_button_size": side_button_size,
 		"hud_positions": hud_positions,
+		"regions": regions,
 		"roulette_stage_rect": roulette_stage_rect,
 		"start_menu_layout": start_menu_layout,
 	}
@@ -237,11 +381,59 @@ static func _calculate_add_ball_positions(chamber_positions: Dictionary, chamber
 		result[faction_id] = Vector2(x_pos, y_pos)
 	return result
 
-static func _calculate_side_buttons(side_x: float, side_button_size: Vector2) -> Dictionary:
+static func _calculate_content_rect(bf_rect: Rect2, chamber_positions: Dictionary, chamber_size: Vector2, add_ball_positions: Dictionary, button_size: Vector2) -> Rect2:
+	var lo: Vector2 = bf_rect.position
+	var hi: Vector2 = bf_rect.end
+	for pos in chamber_positions.values():
+		lo = Vector2(minf(lo.x, pos.x), minf(lo.y, pos.y))
+		hi = Vector2(maxf(hi.x, pos.x + chamber_size.x), maxf(hi.y, pos.y + chamber_size.y))
+	for pos in add_ball_positions.values():
+		lo = Vector2(minf(lo.x, pos.x), minf(lo.y, pos.y))
+		hi = Vector2(maxf(hi.x, pos.x + button_size.x), maxf(hi.y, pos.y + button_size.y))
+	return Rect2(lo, hi - lo)
+
+
+static func _calculate_side_buttons(side_x: float, side_button_size: Vector2, top: float = 92.0) -> Dictionary:
+	# V07-0: start below the desktop top status band (y 0..88) so the action
+	# rail never intrudes on the top HUD.
 	return {
-		"settings": Vector2(side_x, 84.0),
-		"pause": Vector2(side_x, 84.0 + side_button_size.y + SIDE_GAP),
-		"exit": Vector2(side_x, 84.0 + (side_button_size.y + SIDE_GAP) * 2.0),
+		"settings": Vector2(side_x, top),
+		"pause": Vector2(side_x, top + side_button_size.y + SIDE_GAP),
+		"exit": Vector2(side_x, top + (side_button_size.y + SIDE_GAP) * 2.0),
+	}
+
+
+# Pick a right-rail vertical action stack when it fits beside the transformed
+# board content; otherwise tuck a compact horizontal row into the right end of
+# the top status band (narrow 16:10 / 4:3 logical viewports). Never overlaps the
+# board, chambers, add-ball buttons or top status panel.
+static func choose_side_buttons(viewport_size: Vector2, content_rect: Rect2, is_mobile: bool, top_panel_w: float = 710.0) -> Dictionary:
+	if is_mobile:
+		var mobile_size := Vector2(114.0, 46.0)
+		var mobile_x: float = viewport_size.x - mobile_size.x - SIDE_MARGIN
+		return {"size": mobile_size, "positions": _calculate_side_buttons(mobile_x, mobile_size, 84.0)}
+	var vertical_size := Vector2(SIDE_BUTTON_WIDTH, SIDE_BUTTON_HEIGHT)
+	var right_x: float = viewport_size.x - SIDE_MARGIN - vertical_size.x
+	var stack_bottom: float = 92.0 + vertical_size.y * 3.0 + SIDE_GAP * 2.0
+	if right_x >= content_rect.end.x + 6.0 and stack_bottom <= viewport_size.y - DESKTOP_BOTTOM_RESERVE:
+		return {"size": vertical_size, "positions": _calculate_side_buttons(right_x, vertical_size, 92.0)}
+	var panel_right: float = (viewport_size.x + top_panel_w) * 0.5
+	var area_left: float = panel_right + 8.0
+	var area_right: float = viewport_size.x - SIDE_MARGIN
+	var gap: float = 4.0
+	var row_h: float = 30.0
+	var avail_w: float = maxf(3.0 * 46.0 + gap * 2.0, area_right - area_left)
+	var btn_w: float = clampf(floorf((avail_w - gap * 2.0) / 3.0), 46.0, 84.0)
+	var total_w: float = btn_w * 3.0 + gap * 2.0
+	var start_x: float = clampf(area_right - total_w, maxf(SIDE_MARGIN, area_left - 4.0), maxf(SIDE_MARGIN, area_right - total_w))
+	var row_y: float = DESKTOP_TOP_PANEL_Y + (DESKTOP_TOP_PANEL_H - row_h) * 0.5
+	return {
+		"size": Vector2(btn_w, row_h),
+		"positions": {
+			"settings": Vector2(start_x, row_y),
+			"pause": Vector2(start_x + btn_w + gap, row_y),
+			"exit": Vector2(start_x + (btn_w + gap) * 2.0, row_y),
+		},
 	}
 
 static func _calculate_hud_positions(
@@ -260,11 +452,17 @@ static func _calculate_hud_positions(
 	if chamber_positions.size() > 6:
 		# Eight compact faction cards need a little more horizontal room.
 		top_panel_w = maxf(top_panel_w, 780.0)
+	var top_panel_y: float = 8.0
 	if is_mobile:
 		top_panel_w = minf(top_panel_w, 660.0)
 		top_panel_h = 98.0
+	else:
+		# V07-0 compact desktop status band: remove decorative padding, keep the
+		# same card anatomy and readable font sizes.
+		top_panel_y = DESKTOP_TOP_PANEL_Y
+		top_panel_h = minf(top_panel_h, DESKTOP_TOP_PANEL_H)
 
-	var top_panel_rect := Rect2(Vector2((viewport_size.x - top_panel_w) * 0.5, 8.0), Vector2(top_panel_w, top_panel_h))
+	var top_panel_rect := Rect2(Vector2((viewport_size.x - top_panel_w) * 0.5, top_panel_y), Vector2(top_panel_w, top_panel_h))
 
 	# V03.2C: the persistent title, brand badge and palette name are gone from the
 	# battle screen, so the same panel height now carries one 22 px info row plus
@@ -307,12 +505,21 @@ static func _calculate_hud_positions(
 	# separation than splitting the row in half.
 	var row_margin: float = maxf(SAFE_MARGIN, (viewport_size.x - top_panel_w) * 0.5)
 	var row_inner: float = maxf(120.0, viewport_size.x - row_margin * 2.0)
-	var event_row_y: float = viewport_size.y - 48.0
-	var dev_row_y: float = viewport_size.y - 26.0
-
+	# V07-0 compact bottom feedback band (40 px): two tight rows on the left,
+	# with a dedicated right-hand slice reserved for the V07-1 player command
+	# area. The old band wasted 48 px and overlapped the enlarged board.
+	var event_row_y: float = viewport_size.y - 40.0
+	var dev_row_y: float = viewport_size.y - 20.0
+	var command_w: float = clampf(round(viewport_size.x * 0.16), 140.0, 260.0)
+	var command_x: float = viewport_size.x - SAFE_MARGIN - command_w
+	if row_margin + row_inner > command_x - 6.0:
+		row_inner = maxf(120.0, command_x - 6.0 - row_margin)
+	# Row heights match the labels' theme minimum heights (20 + 18 = 38 px) so
+	# the two compact feedback rows never clamp into each other.
 	var event_label_rect := Rect2(Vector2(row_margin, event_row_y), Vector2(row_inner, 20.0))
-	var fps_bg_rect := Rect2(Vector2(row_margin, dev_row_y - 2.0), Vector2(row_inner, 20.0))
-	var fps_label_rect := Rect2(Vector2(row_margin + 6.0, dev_row_y - 1.0), Vector2(row_inner - 12.0, 18.0))
+	var fps_bg_rect := Rect2(Vector2(row_margin, dev_row_y), Vector2(row_inner, 18.0))
+	var fps_label_rect := Rect2(Vector2(row_margin + 6.0, dev_row_y), Vector2(row_inner - 12.0, 18.0))
+	var player_command_rect := Rect2(Vector2(command_x, viewport_size.y - 40.0), Vector2(command_w, 38.0))
 
 	var bottom_hud_rect := Rect2(
 		Vector2(minf(fps_bg_rect.position.x, event_label_rect.position.x), minf(event_label_rect.position.y, fps_bg_rect.position.y)),
@@ -322,10 +529,9 @@ static func _calculate_hud_positions(
 		)
 	)
 
-	# Tall enough for the three volume rows added in A4 plus the P4.2 frame-rate
-	# and vsync rows. The panel hangs below the exit button, so the size is
-	# bounded by the viewport height rather than by a fixed constant.
-	var settings_panel_size: Vector2 = Vector2(278.0, 336.0) if is_mobile else Vector2(300.0, 344.0)
+	# Tall enough for the three volume rows, fps/vsync, and the V07-0 display
+	# mode row. The panel hangs below the exit button, bounded by view height.
+	var settings_panel_size: Vector2 = SETTINGS_PANEL_SIZE_MOBILE if is_mobile else SETTINGS_PANEL_SIZE_DESKTOP
 	var exit_button_pos: Vector2 = side_button_positions.get("exit", Vector2.ZERO)
 	var settings_panel_x: float = clampf(
 		exit_button_pos.x - settings_panel_size.x + side_button_size.x,
@@ -362,6 +568,7 @@ static func _calculate_hud_positions(
 		"fps_label_rect": fps_label_rect,
 		"event_label_rect": event_label_rect,
 		"bottom_hud_rect": bottom_hud_rect,
+		"player_command_rect": player_command_rect,
 		"settings_panel_rect": settings_panel_rect,
 		"event_log_rect": event_log_rect,
 		"event_log_toggle_rect": event_log_toggle_rect,

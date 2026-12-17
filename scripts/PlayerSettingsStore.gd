@@ -10,6 +10,10 @@ static func default_settings() -> Dictionary:
 		"show_event_log": true,
 		"fps_limit": DisplaySettings.FPS_DEFAULT,
 		"vsync_enabled": true,
+		# V07-0: first desktop launch defaults to maximized; explicit user
+		# choices persist. Older settings files without the key get the default.
+		"window_mode": DisplaySettings.WINDOW_MODE_MAXIMIZED,
+		"windowed_rect": [],
 		"master_volume": 0.7,
 		"sfx_volume": 0.55,
 		"music_volume": 0.6,
@@ -62,10 +66,27 @@ static func sanitize_settings(settings: Dictionary) -> Dictionary:
 		"show_event_log": _coerce_bool(settings.get("show_event_log", defaults["show_event_log"]), bool(defaults["show_event_log"])),
 		"fps_limit": DisplaySettings.fps_from_settings(settings),
 		"vsync_enabled": _coerce_bool(settings.get("vsync_enabled", defaults["vsync_enabled"]), bool(defaults["vsync_enabled"])),
+		"window_mode": DisplaySettings.normalize_window_mode(settings.get("window_mode", defaults["window_mode"])),
+		"windowed_rect": _sanitize_rect(settings.get("windowed_rect", [])),
 		"master_volume": _coerce_unit(settings.get("master_volume", defaults["master_volume"]), float(defaults["master_volume"])),
 		"sfx_volume": _coerce_unit(settings.get("sfx_volume", defaults["sfx_volume"]), float(defaults["sfx_volume"])),
 		"music_volume": _coerce_unit(settings.get("music_volume", defaults["music_volume"]), float(defaults["music_volume"])),
 	}
+
+
+static func _sanitize_rect(value) -> Array:
+	if not (value is Array) or (value as Array).size() < 4:
+		return []
+	var out: Array = []
+	for i in range(4):
+		var item = (value as Array)[i]
+		if not (item is int or item is float):
+			return []
+		var n: float = float(item)
+		if not is_finite(n):
+			return []
+		out.append(int(round(n)))
+	return out
 
 
 static func _coerce_unit(value, default_value: float) -> float:

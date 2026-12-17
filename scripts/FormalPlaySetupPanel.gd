@@ -34,6 +34,10 @@ var _overwrite_dialog: ConfirmationDialog
 var _pending_config: Dictionary = {}
 var _overwrite_confirmed: bool = false
 var _aggregation_user_selected: bool = false
+# V07-0: live resize support for the formal setup sheet.
+var _panel: PanelContainer = null
+var _scroll: ScrollContainer = null
+var _base_panel_size: Vector2 = Vector2(480.0, 420.0)
 
 
 func setup(main) -> void:
@@ -42,6 +46,32 @@ func setup(main) -> void:
 	_build()
 	_apply_map_selection()
 	_refresh_visibility()
+
+
+func _logical_view_size() -> Vector2:
+	if _main != null and is_instance_valid(_main):
+		var main_view = _main.get("_view_size")
+		if main_view is Vector2:
+			return main_view
+	var viewport = get_viewport()
+	if viewport != null:
+		return viewport.get_visible_rect().size
+	return Vector2(1120.0, 720.0)
+
+
+func refit(view_size: Vector2) -> void:
+	if _panel == null or not is_instance_valid(_panel):
+		return
+	var panel_w: float = minf(_base_panel_size.x, maxf(320.0, view_size.x - 40.0))
+	var panel_h: float = minf(_base_panel_size.y, maxf(280.0, view_size.y - 40.0))
+	_panel.custom_minimum_size = Vector2(panel_w, panel_h)
+	_panel.size = Vector2(panel_w, panel_h)
+	if _scroll != null and is_instance_valid(_scroll):
+		_scroll.custom_minimum_size = Vector2(panel_w - 36.0, maxf(120.0, panel_h - 78.0))
+	var pos := Vector2(20.0, 20.0)
+	pos.x = maxf(12.0, minf(pos.x, view_size.x - panel_w - 12.0))
+	pos.y = maxf(12.0, minf(pos.y, view_size.y - panel_h - 12.0))
+	_panel.position = pos
 
 
 func _on_map_selected(index: int) -> void:
@@ -197,9 +227,11 @@ func _build() -> void:
 	add_child(shade)
 
 	var panel := PanelContainer.new()
-	var view: Vector2 = Vector2(get_window().size)
-	var panel_w: float = minf(480.0, maxf(360.0, view.x - 40.0))
-	var panel_h: float = minf(420.0, maxf(320.0, view.y - 40.0))
+	var view: Vector2 = _logical_view_size()
+	var panel_w: float = minf(480.0, maxf(320.0, view.x - 40.0))
+	var panel_h: float = minf(420.0, maxf(280.0, view.y - 40.0))
+	_base_panel_size = Vector2(panel_w, panel_h)
+	_panel = panel
 	panel.custom_minimum_size = Vector2(panel_w, panel_h)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.04, 0.07, 0.09, 0.98)
@@ -221,6 +253,7 @@ func _build() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(panel_w - 36.0, panel_h - 78.0)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll = scroll
 	outer.add_child(scroll)
 
 	var box := VBoxContainer.new()

@@ -9,6 +9,7 @@ signal settings_changed(settings: Dictionary)
 @onready var low_effect_check: CheckButton = get_node("PanelMargin/MainVBox/LowEffectCheck")
 @onready var event_log_check: CheckButton = get_node("PanelMargin/MainVBox/EventLogCheck")
 @onready var vsync_check: CheckButton = get_node("PanelMargin/MainVBox/VsyncCheck")
+@onready var display_mode_option: OptionButton = get_node("PanelMargin/MainVBox/DisplayModeRow/DisplayModeOption")
 @onready var fps_option: OptionButton = get_node("PanelMargin/MainVBox/FpsLimitRow/FpsLimitOption")
 @onready var master_slider: HSlider = get_node("PanelMargin/MainVBox/MasterVolumeRow/MasterVolumeSlider")
 @onready var sfx_slider: HSlider = get_node("PanelMargin/MainVBox/SfxVolumeRow/SfxVolumeSlider")
@@ -26,6 +27,7 @@ const VOLUME_SAVE_DELAY := 0.35
 func _ready() -> void:
 	current_settings = PlayerSettingsStoreClass.load_settings()
 	_populate_fps_options()
+	_populate_display_mode_options()
 	_apply_settings_to_controls()
 	# V03.2C: 配色名称从战场顶栏撤下来了，改在这里显示。本局配色是开局选定的，
 	# 战斗中不给切换入口（切换会动到领土/炮台的呈现状态，不在本阶段范围内）。
@@ -36,6 +38,7 @@ func _ready() -> void:
 	low_effect_check.toggled.connect(_on_setting_toggled)
 	event_log_check.toggled.connect(_on_setting_toggled)
 	vsync_check.toggled.connect(_on_setting_toggled)
+	display_mode_option.item_selected.connect(_on_display_mode_selected)
 	fps_option.item_selected.connect(_on_fps_selected)
 	master_slider.value_changed.connect(_on_volume_changed)
 	sfx_slider.value_changed.connect(_on_volume_changed)
@@ -62,11 +65,31 @@ func _populate_fps_options() -> void:
 	fps_option.tooltip_text = "只限制渲染帧率，物理模拟固定 60 Hz"
 
 
+func _populate_display_mode_options() -> void:
+	display_mode_option.clear()
+	for i in range(DisplaySettings.WINDOW_MODES.size()):
+		display_mode_option.add_item(DisplaySettings.WINDOW_MODE_LABELS[i], i)
+	display_mode_option.tooltip_text = "窗口化、最大化或无边框中全屏；选择会保存并在下次启动恢复"
+
+
+func _select_display_mode(mode_value: String) -> void:
+	var normalized: String = DisplaySettings.normalize_window_mode(mode_value)
+	var index: int = DisplaySettings.WINDOW_MODES.find(normalized)
+	if index < 0 or display_mode_option.item_count <= 0:
+		index = 0
+	for i in range(display_mode_option.item_count):
+		if display_mode_option.get_item_id(i) == index:
+			display_mode_option.select(i)
+			return
+	display_mode_option.select(0)
+
+
 func _apply_settings_to_controls() -> void:
 	performance_check.set_pressed_no_signal(bool(current_settings.get("show_performance_info", true)))
 	low_effect_check.set_pressed_no_signal(bool(current_settings.get("low_effect_mode", false)))
 	event_log_check.set_pressed_no_signal(bool(current_settings.get("show_event_log", true)))
 	vsync_check.set_pressed_no_signal(bool(current_settings.get("vsync_enabled", true)))
+	_select_display_mode(DisplaySettings.window_mode_from_settings(current_settings))
 	_select_fps(int(current_settings.get("fps_limit", 60)))
 	master_slider.set_value_no_signal(_unit(current_settings, "master_volume", 0.7))
 	sfx_slider.set_value_no_signal(_unit(current_settings, "sfx_volume", 0.55))
@@ -100,6 +123,15 @@ func _on_setting_toggled(_pressed: bool) -> void:
 
 func _on_fps_selected(index: int) -> void:
 	current_settings["fps_limit"] = fps_option.get_item_id(index)
+	PlayerSettingsStoreClass.save_settings(current_settings)
+	settings_changed.emit(current_settings.duplicate())
+
+
+func _on_display_mode_selected(index: int) -> void:
+	var item_id: int = display_mode_option.get_item_id(index)
+	if item_id < 0 or item_id >= DisplaySettings.WINDOW_MODES.size():
+		return
+	current_settings["window_mode"] = DisplaySettings.WINDOW_MODES[item_id]
 	PlayerSettingsStoreClass.save_settings(current_settings)
 	settings_changed.emit(current_settings.duplicate())
 

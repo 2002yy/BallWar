@@ -51,6 +51,27 @@ func set_war_review_available(available: bool) -> void:
 		_war_review_button.visible = bool(available)
 
 
+# V07-0: live resize refit for the command/dev panel and its collapse toggle.
+# Keeps every control inside the logical viewport and anchored to the right
+# edge when the panel itself is wider than the available strip.
+func refit(view_size: Vector2) -> void:
+	if _panel_container == null or not is_instance_valid(_panel_container):
+		return
+	var panel_w: float = float(_panel_container.custom_minimum_size.x)
+	var max_w: float = maxf(320.0, view_size.x - 24.0)
+	if panel_w > max_w:
+		_panel_container.custom_minimum_size.x = max_w
+		panel_w = max_w
+	# The panel itself starts below the V07-0 top status band; its collapse
+	# toggle lives in the free left end of the top status band, clear of the
+	# centered top panel, the action buttons and the enlarged battlefield.
+	_panel_container.position = Vector2(16.0, 92.0)
+	if _panel_toggle_button != null and is_instance_valid(_panel_toggle_button):
+		var toggle_w: float = maxf(72.0, float(_panel_toggle_button.custom_minimum_size.x))
+		var toggle_x: float = clampf(14.0, 8.0, maxf(8.0, view_size.x - toggle_w - 8.0))
+		_panel_toggle_button.position = Vector2(toggle_x, 30.0)
+
+
 func _faction_label(faction_id: int) -> String:
 	if faction_id >= 0 and _main != null and _main.runtime != null:
 		var map_id: String = str(_main.runtime.map_id)
@@ -61,7 +82,7 @@ func _faction_label(faction_id: int) -> String:
 
 func _build() -> void:
 	var panel := PanelContainer.new()
-	panel.position = Vector2(16, 84)
+	panel.position = Vector2(16, 92)
 	var panel_fc: int = int(_main.runtime.faction_count)
 	var dense: bool = panel_fc > 6
 	panel.custom_minimum_size = Vector2(820 if panel_fc > 4 else 780, 0)
@@ -84,7 +105,7 @@ func _build() -> void:
 	_panel_toggle_button.name = "PanelCollapseButton"
 	_panel_toggle_button.text = "收起指挥"
 	_panel_toggle_button.add_theme_font_size_override("font_size", 12)
-	_panel_toggle_button.position = Vector2(16.0 + float(panel.custom_minimum_size.x) + 6.0, 84.0)
+	_panel_toggle_button.position = Vector2(14.0, 30.0)
 	_panel_toggle_button.custom_minimum_size = Vector2(120, 32)
 	_panel_toggle_button.tooltip_text = "收起/展开策略指挥面板，便于观察棋盘；收起时保留当前发展方向"
 	_panel_toggle_button.pressed.connect(_toggle_panel_visibility)

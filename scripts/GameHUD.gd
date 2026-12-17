@@ -343,7 +343,7 @@ func _layout_bottom_hud(view_size: Vector2, mobile_mode: bool, current_layout: D
 	fps_label.position = fps_label_rect.position
 	fps_label.size = fps_label_rect.size
 	fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT as HorizontalAlignment
-	fps_label.add_theme_font_size_override("font_size", 10)
+	fps_label.add_theme_font_size_override("font_size", 10 if not mobile_mode else 9)
 
 	var default_event_rect := Rect2(
 		Vector2(view_size.x - 272.0, view_size.y - 84.0),
@@ -353,6 +353,8 @@ func _layout_bottom_hud(view_size: Vector2, mobile_mode: bool, current_layout: D
 	event_label.position = event_label_rect.position
 	event_label.size = event_label_rect.size
 	event_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment
+	# V07-0 compact desktop feedback row: keep the text legible inside 18 px.
+	event_label.add_theme_font_size_override("font_size", 12 if mobile_mode else 13)
 
 func _layout_pause_overlay(view_size: Vector2) -> void:
 	pause_overlay.position = Vector2.ZERO
