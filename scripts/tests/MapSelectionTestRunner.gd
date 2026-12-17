@@ -73,6 +73,7 @@ func _test_setup_panel(t: TestAssert) -> void:
 	var option = panel._map_option
 	t.that(option != null, "C5 setup panel has a map selector")
 	t.eq(option.item_count, 8, "C5 setup panel lists eight maps")
+	t.eq(panel._aggregation_option.get_selected_id(), 1, "M1-6B setup defaults classic 4-faction to W=1")
 	for index in range(option.item_count):
 		option.select(index)
 		panel._on_map_selected(index)
@@ -81,6 +82,30 @@ func _test_setup_panel(t: TestAssert) -> void:
 		t.eq(str(panel._map_preview.map_id), map_id, "C5 preview follows selection %s" % map_id)
 		t.that(str(panel._map_rules_label.text).contains(MapRules.display_name(map_id)),
 			"C5 rules label names %s" % map_id)
+		var expected_w: int = FormalPlaySetupPanel.default_aggregation_weight_for_faction_count(MapRules.faction_count(map_id))
+		t.eq(panel._aggregation_option.get_selected_id(), expected_w,
+			"M1-6B setup recommends W=%d for %s" % [expected_w, map_id])
+	# Explicit manual choice survives later map changes.
+	var oct_index: int = panel._map_ids.find(MapRules.OCTAGON_8)
+	var classic_index: int = panel._map_ids.find(MapRules.CLASSIC_PLAINS)
+	if oct_index >= 0 and classic_index >= 0:
+		panel._map_option.select(oct_index)
+		panel._on_map_selected(oct_index)
+		t.eq(panel._aggregation_option.get_selected_id(), 4, "M1-6B octagon default starts at W=4")
+		panel._select_aggregation_weight(1)
+		panel._on_aggregation_selected(panel._aggregation_option.selected)
+		panel._map_option.select(classic_index)
+		panel._on_map_selected(classic_index)
+		panel._map_option.select(oct_index)
+		panel._on_map_selected(oct_index)
+		t.eq(panel._aggregation_option.get_selected_id(), 1, "M1-6B manual aggregation choice survives map changes")
+		# Explicit select on a 6-faction map is still allowed (manual W=2).
+		var hex_index: int = panel._map_ids.find(MapRules.HEXAGON_6)
+		panel._aggregation_option.select(panel._aggregation_option.get_item_index(2))
+		panel._on_aggregation_selected(panel._aggregation_option.selected)
+		panel._map_option.select(hex_index)
+		panel._on_map_selected(hex_index)
+		t.eq(panel._aggregation_option.get_selected_id(), 2, "M1-6B six-faction manual/default recommendation is W=2")
 	_main._close_formal_setup()
 	await process_frame
 
