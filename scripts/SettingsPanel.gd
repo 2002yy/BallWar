@@ -2,6 +2,7 @@ extends Control
 class_name SettingsPanelController
 
 const PlayerSettingsStoreClass = preload("res://scripts/PlayerSettingsStore.gd")
+const NeutralThemeScript = preload("res://scripts/ui/NeutralTheme.gd")
 
 signal settings_changed(settings: Dictionary)
 
@@ -25,6 +26,7 @@ const VOLUME_SAVE_DELAY := 0.35
 
 
 func _ready() -> void:
+	_apply_neutral_style(self)
 	current_settings = PlayerSettingsStoreClass.load_settings()
 	_populate_fps_options()
 	_populate_display_mode_options()
@@ -47,6 +49,24 @@ func _ready() -> void:
 	sfx_slider.drag_ended.connect(_on_volume_drag_ended)
 	music_slider.drag_ended.connect(_on_volume_drag_ended)
 	get_node("PanelMargin/MainVBox/CloseButton").pressed.connect(hide_panel)
+
+
+func _apply_neutral_style(node: Node) -> void:
+	if node is Button and not (node is CheckButton):
+		NeutralThemeScript.apply_button(node as Button, 13)
+	elif node is OptionButton:
+		var opt: OptionButton = node as OptionButton
+		opt.add_theme_font_size_override("font_size", 12)
+		opt.add_theme_color_override("font_color", NeutralThemeScript.TEXT)
+	elif node is Label:
+		var lbl: Label = node as Label
+		if lbl.name == "TitleLabel":
+			lbl.add_theme_font_size_override("font_size", 16)
+			lbl.add_theme_color_override("font_color", NeutralThemeScript.TEXT)
+		elif lbl.name != "HintLabel":
+			lbl.add_theme_color_override("font_color", NeutralThemeScript.TEXT_MUTED)
+	for child in node.get_children():
+		_apply_neutral_style(child)
 
 
 func _process(delta: float) -> void:
@@ -85,7 +105,7 @@ func _select_display_mode(mode_value: String) -> void:
 
 
 func _apply_settings_to_controls() -> void:
-	performance_check.set_pressed_no_signal(bool(current_settings.get("show_performance_info", true)))
+	performance_check.set_pressed_no_signal(bool(current_settings.get("show_performance_info", false)))
 	low_effect_check.set_pressed_no_signal(bool(current_settings.get("low_effect_mode", false)))
 	event_log_check.set_pressed_no_signal(bool(current_settings.get("show_event_log", true)))
 	vsync_check.set_pressed_no_signal(bool(current_settings.get("vsync_enabled", true)))
@@ -113,6 +133,7 @@ func _unit(settings: Dictionary, key: String, fallback: float) -> float:
 
 
 func _on_setting_toggled(_pressed: bool) -> void:
+	# (V07-1 fix note) keep the original setting keys/semantics.
 	current_settings["show_performance_info"] = performance_check.button_pressed
 	current_settings["low_effect_mode"] = low_effect_check.button_pressed
 	current_settings["show_event_log"] = event_log_check.button_pressed

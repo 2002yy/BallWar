@@ -177,7 +177,10 @@ static func update_top_bar(
 	is_mobile_layout: bool,
 	show_lab_route: bool = false,
 	total_cells: int = 0,
-	faction_names: Dictionary = {}
+	faction_names: Dictionary = {},
+	status_texts: Dictionary = {},
+	highlight_faction: int = -1,
+	observed_faction: int = -1
 ) -> void:
 	# O2 double-layer faction card. Layer 1: identity + territory share.
 	# Layer 2: a real proportional bar + turret state.
@@ -253,10 +256,35 @@ static func update_top_bar(
 				state_label.text = "已淘汰"
 				state_label.add_theme_color_override("font_color", Color(0.92, 0.42, 0.40))
 			else:
-				if not show_lab_route:
-					state_label.text = "炮台存活"
-				state_label.add_theme_color_override("font_color", Color(0.66, 0.74, 0.84))
+				if status_texts.has(faction_id):
+					state_label.text = str(status_texts[faction_id])
+					if faction_id == highlight_faction:
+						state_label.add_theme_color_override("font_color", Color(0.62, 0.90, 1.0))
+					elif faction_id == observed_faction:
+						state_label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.46))
+					elif state_label.text == "盟友":
+						state_label.add_theme_color_override("font_color", Color(0.62, 0.9, 0.7))
+					elif state_label.text == "待复" or state_label.text == "已提":
+						state_label.add_theme_color_override("font_color", Color(1.0, 0.75, 0.4))
+					else:
+						state_label.add_theme_color_override("font_color", Color(0.62, 0.68, 0.76))
+				else:
+					if not show_lab_route:
+						state_label.text = "炮台存活"
+					state_label.add_theme_color_override("font_color", Color(0.66, 0.74, 0.84))
 
+		# Highlight own / observed cards in formal player views without changing
+		# any control permission or state.
+		var card_bg: ColorRect = segment.get_node_or_null("CardBg") as ColorRect
+		if card_bg != null:
+			if eliminated:
+				card_bg.color = Color(0.08, 0.09, 0.11, 0.88)
+			elif faction_id == highlight_faction:
+				card_bg.color = Color(0.12, 0.24, 0.34, 0.95)
+			elif faction_id == observed_faction:
+				card_bg.color = Color(0.22, 0.18, 0.10, 0.92)
+			else:
+				card_bg.color = Color(0.09, 0.105, 0.13, 0.90)
 		# An eliminated faction's card is dimmed as a whole, so "0% but alive"
 		# and "0% and eliminated" never read the same at a glance.
 		segment.modulate = Color(0.58, 0.58, 0.62, 1.0) if eliminated else Color(1, 1, 1, 1)

@@ -1,7 +1,11 @@
 extends CanvasLayer
 class_name GameHUD
 
+signal faction_card_clicked(faction_id: int)
+
 const SettingsPanelScene = preload("res://scenes/ui/SettingsPanel.tscn")
+const NeutralThemeScript = preload("res://scripts/ui/NeutralTheme.gd")
+var _neutral_styled: bool = false
 
 # O2: real gap between the four faction cards, not a drawn separator.
 const CARD_GAP: float = 6.0
@@ -42,6 +46,54 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_collect_top_bar_nodes()
 	_load_settings_panel()
+	_apply_neutral_style()
+
+
+func _apply_neutral_style() -> void:
+	if _neutral_styled:
+		return
+	_neutral_styled = true
+	# V07-1 clean neutral top status: no thick mechanical frame / dev clutter.
+	NeutralThemeScript.apply_panel(top_panel, false, 10, 0)
+	top_panel_bg.color = Color(0.064, 0.075, 0.094, 0.94)
+	top_panel_accent.visible = false
+	top_panel_header.color = Color(0, 0, 0, 0)
+	if stage_label != null:
+		stage_label.visible = false
+	if mode_label != null:
+		mode_label.visible = false
+	if leader_label != null:
+		leader_label.add_theme_font_size_override("font_size", 12)
+		leader_label.add_theme_color_override("font_color", Color(0.68, 0.74, 0.82))
+	if timer_label != null:
+		timer_label.add_theme_font_size_override("font_size", 19)
+		timer_label.add_theme_color_override("font_color", Color(0.96, 0.98, 1.0))
+	top_bar_shell.self_modulate = Color(0, 0, 0, 0)
+	for btn in [settings_button, pause_button, exit_button, resume_button, save_exit_button]:
+		NeutralThemeScript.apply_button(btn, 13)
+	if pause_panel != null:
+		NeutralThemeScript.apply_panel(pause_panel, false, 12, 14)
+	if winner_label != null:
+		winner_label.add_theme_font_size_override("font_size", 28)
+
+
+func _wire_card_click(segment: Panel, faction_id: int) -> void:
+	if segment == null or not is_instance_valid(segment):
+		return
+	segment.mouse_filter = Control.MOUSE_FILTER_STOP
+	segment.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	segment.tooltip_text = "点击查看阵营详情（不改变控制权限）"
+	var cb: Callable = Callable(self, "_on_card_gui_input").bind(faction_id)
+	if not segment.gui_input.is_connected(cb):
+		segment.gui_input.connect(cb)
+
+
+func _on_card_gui_input(event: InputEvent, faction_id: int) -> void:
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			get_viewport().set_input_as_handled()
+			faction_card_clicked.emit(faction_id)
 
 func setup_static(controller_ref, view_size: Vector2, current_layout: Dictionary = {}, mobile_mode: bool = false) -> void:
 	var layout: Dictionary = current_layout if not current_layout.is_empty() else LayoutProfiles.get_profile(40)
@@ -178,6 +230,10 @@ func _collect_top_bar_nodes() -> void:
 			top_bar_labels[extra_id] = extra.get_node_or_null("ValueLabel")
 			top_bar_name_labels[extra_id] = extra.get_node_or_null("NameLabel")
 			top_bar_state_labels[extra_id] = extra.get_node_or_null("StateLabel")
+	for fid in top_bar_segments.keys():
+		var seg: Panel = top_bar_segments[fid] as Panel
+		if seg != null:
+			_wire_card_click(seg, int(fid))
 
 # M1: clone the existing BlueSegment card for factions 4..7 on 6/8-player maps.
 # T0 review: when the same HUD is laid out for fewer factions (e.g. a six/eight
@@ -214,6 +270,7 @@ func _ensure_faction_segments(faction_count: int) -> void:
 		top_bar_labels[faction_id] = seg.get_node_or_null("ValueLabel")
 		top_bar_name_labels[faction_id] = seg.get_node_or_null("NameLabel")
 		top_bar_state_labels[faction_id] = seg.get_node_or_null("StateLabel")
+		_wire_card_click(seg, faction_id)
 
 
 func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
@@ -259,6 +316,7 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 		if card_bg != null:
 			card_bg.position = Vector2.ZERO
 			card_bg.size = Vector2(card_w, card_h)
+			card_bg.color = Color(0.09, 0.105, 0.13, 0.90)
 
 		var track: ColorRect = segment.get_node_or_null("Track") as ColorRect
 		if track != null:

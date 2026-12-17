@@ -84,6 +84,7 @@ jobs:
               EventRouletteSceneTestRunner.gd
               SettingsPanelSceneTestRunner.gd
               DesktopLayoutTestRunner.gd
+              PlayerUIRefactorTestRunner.gd
           - label: State persistence and integration
             scripts: |
               GameStateCoordinatorTestRunner.gd

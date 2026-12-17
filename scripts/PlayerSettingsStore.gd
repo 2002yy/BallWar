@@ -5,7 +5,8 @@ const SETTINGS_PATH := "user://player_settings.json"
 
 static func default_settings() -> Dictionary:
 	return {
-		"show_performance_info": OS.is_debug_build(),
+		# V07-1: developer FPS/telemetry is opt-in via the debug/settings entry.
+		"show_performance_info": false,
 		"low_effect_mode": false,
 		"show_event_log": true,
 		"fps_limit": DisplaySettings.FPS_DEFAULT,

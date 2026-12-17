@@ -853,7 +853,7 @@ func _test_player_settings_bool_sanitization() -> void:
 	_assert_eq(typeof(loaded.get("show_performance_info", null)), TYPE_BOOL, "player settings should normalize show_performance_info to bool")
 	_assert_eq(typeof(loaded.get("low_effect_mode", null)), TYPE_BOOL, "player settings should normalize low_effect_mode to bool")
 	_assert_eq(typeof(loaded.get("show_event_log", null)), TYPE_BOOL, "player settings should normalize show_event_log to bool")
-	_assert_eq(bool(loaded.get("show_performance_info", not OS.is_debug_build())), OS.is_debug_build(), "player settings should fall back to default for invalid bool strings")
+	_assert_eq(bool(loaded.get("show_performance_info", not OS.is_debug_build())), false, "player settings should fall back to default (debug info hidden) for invalid bool strings")
 	_assert_true(bool(loaded.get("low_effect_mode", false)), "player settings should parse truthy strings")
 	_assert_true(not bool(loaded.get("show_event_log", true)), "player settings should parse numeric zero as false")
 
