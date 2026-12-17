@@ -1,0 +1,11 @@
+{
+  "name": "m16a_natural_central_citadel",
+  "map_id": "central_citadel",
+  "grid": 60,
+  "seed": 20515,
+  "seconds": 30,
+  "play_mode": "spectate",
+  "aggregation": 1,
+  "invariants": false,
+  "actions": []
+}

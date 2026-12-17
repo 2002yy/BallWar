@@ -30,13 +30,29 @@ Environment overrides: `BALLWAR_HEADLESS_SEED`, `BALLWAR_HEADLESS_SECONDS`,
 `BALLWAR_HEADLESS_INVARIANTS=1`, `BALLWAR_HEADLESS_FAST=1`,
 `BALLWAR_HEADLESS_SCENARIO=<path>`.
 
-Output is one `[HeadlessRunner] {json}` line: per-faction produced / regular
-fired / flood fired / flood casts / inventory peak / inventory-positive time /
-conservation gap (current epoch), territory, active-bullet peak and average,
-tick time average/max, action log, invariant checks and failures, and
-`state_digest_light`. F3 adds `aggregation_weight` (top-level) and per-faction
-`regular_emitted` (logical fire in regular shells), `regular_entities`,
-`flood_entities` and `emit_accum` (logical fire held for shell assembly).
+Output is one `[HeadlessRunner] {json}` line: per-faction fire accounting,
+territory, active-bullet peak and average, tick time average/max, action log,
+invariant checks and failures, and `state_digest_light`. Fire accounting keeps
+these quantities separate:
+- `initial_inventory` (map-granted starting fire, captured once after match start)
+- `natural_produced` (chamber output = `accepted_total - injected_fire`)
+- `injected_fire` (accepted amount from scenario `add_inventory` actions)
+- `regular_drawn` (logical fire deducted from inventory by regular turrets,
+  including `pending_regular_emission` / `emit_accum` still awaiting shell assembly)
+- `regular_fired` / `regular_emitted` (logical fire actually carried by regular shells)
+- `flood_fired`, `flood_casts`, `flood_entities`
+- `remaining_inventory`, `reserved_for_flood`, `inventory_peak`,
+  `inventory_positive_seconds`
+- `fire_balance_gap` (epoch-aware: on a fresh match equals `initial + natural +
+  injected - regular_fired - flood_fired - pending_regular_emission -
+  remaining_inventory`; after save/restore the counters restart from the
+  restored inventory baseline so `epoch_index > 0` and the same identity is
+  checked for the post-restore epoch)
+
+`produced` is retained as the historical `accepted_total` alias and includes
+test injection; new reports should read `natural_produced`, `injected_fire` and
+`initial_inventory` explicitly. F3 adds top-level `aggregation_weight`,
+per-faction `regular_entities`, and `flood_entities`.
 
 FireSystem save schema v4 records the locked gear `aggregation_weight` and
 per-faction `emit_accum` / `flood_emit_budget`; v1–v3 saves still restore with

@@ -152,6 +152,14 @@ func _run() -> void:
 	if not started:
 		_scenario_error("formal match failed to start")
 		return
+	# Fire report baseline: map-defined starting inventory is present immediately
+	# after start_formal_match, before any physics tick. Capture it before the
+	# await below so a turret that fires on the first tick is not mistaken for a
+	# smaller initial grant.
+	var initial_inventory: Array = []
+	if _main.runtime.fire_system != null:
+		for faction in range(int(_main.runtime.fire_system.faction_count)):
+			initial_inventory.append(int(_main.runtime.fire_system.inventory[faction]))
 	await process_frame
 
 	var wall_start: int = Time.get_ticks_usec()
@@ -210,23 +218,64 @@ func _run() -> void:
 	var pool = _main.runtime.bullet_pool
 	var per_faction: Array = []
 	var report_fc: int = int(fs.faction_count) if fs != null else int(_main.runtime.faction_count)
+	var injected_totals: Array = []
+	for _f in range(report_fc):
+		injected_totals.append(0)
+	for entry in action_log:
+		if str(entry.get("type", "")) != "add_inventory":
+			continue
+		var ef: int = int(entry.get("faction", -1))
+		if ef >= 0 and ef < report_fc and bool(entry.get("ok", false)):
+			injected_totals[ef] = int(injected_totals[ef]) + int(entry.get("accepted", 0))
 	for faction in range(report_fc):
-		var produced: int = int(fs.accepted_total[faction]) if fs != null else 0
-		var regular: int = int(fs.drawn_total[faction]) if fs != null else 0
+		var accepted_total: int = int(fs.accepted_total[faction]) if fs != null else 0
+		var injected: int = int(injected_totals[faction]) if faction < injected_totals.size() else 0
+		var natural: int = accepted_total - injected
+		var initial: int = int(initial_inventory[faction]) if faction < initial_inventory.size() else 0
+		var drawn: int = int(fs.drawn_total[faction]) if fs != null else 0
+		var regular_emitted: int = int(fs.regular_emitted_total[faction]) if fs != null else 0
 		var flood: int = int(fs.flood_emitted_total[faction]) if fs != null else 0
 		var inventory: int = int(fs.inventory[faction]) if fs != null else 0
+		var pending_emission: int = int(fs.emit_accum[faction]) if fs != null else 0
+		# Epoch-aware balance: on a fresh match epoch_base_inventory equals the
+		# map-granted initial inventory, so this is initial + natural + injected =
+		# regular fired + flood fired + pending shell assembly + remaining. After
+		# save/restore the runtime counters restart from the restored inventory
+		# baseline, so the same identity holds for the post-restore epoch.
+		var balance_gap: int = 0
+		if fs != null:
+			balance_gap = int(fs.epoch_base_inventory[faction]) \
+				+ (accepted_total - int(fs.epoch_base_accepted[faction])) \
+				- (regular_emitted - int(fs.epoch_base_regular_emitted[faction])) \
+				- (flood - int(fs.epoch_base_flood[faction])) \
+				- (pending_emission - int(fs.epoch_base_emit_accum[faction])) \
+				- inventory
 		per_faction.append({
 			"faction": faction,
-			"produced": produced,
-			"regular_fired": regular,
+			# `produced` is kept as the historical accepted_total alias (includes
+			# test-injected fire). Use natural_produced for natural chamber output.
+			"produced": accepted_total,
+			"accepted_total": accepted_total,
+			"initial_inventory": initial,
+			"injected_fire": injected,
+			"natural_produced": natural,
+			"regular_drawn": drawn,
+			"regular_fired": regular_emitted,
+			"regular_emitted": regular_emitted,
+			"pending_regular_emission": pending_emission,
 			"flood_fired": flood,
+			"remaining_inventory": inventory,
+			"reserved_for_flood": fs.reserved(faction) if fs != null else 0,
+			# Epoch-aware zero check (see above). For a fresh match this is
+			# initial + natural + injected = regular fired + flood fired
+			#   + pending shell assembly + remaining inventory.
+			"fire_balance_gap": balance_gap,
 			"flood_casts": int(fs.flood_casts[faction]) if fs != null else 0,
 			# F3 aggregation diagnostics: logical fire emitted in shells vs
 			# physical entities, plus the fixed gear and held fire budget.
-			"regular_emitted": int(fs.regular_emitted_total[faction]) if fs != null else 0,
 			"regular_entities": int(fs.regular_entities_total[faction]) if fs != null else 0,
 			"flood_entities": int(fs.flood_entities_total[faction]) if fs != null else 0,
-			"emit_accum": int(fs.emit_accum[faction]) if fs != null else 0,
+			"emit_accum": pending_emission,
 			"inventory_peak": int(fs.inventory_peak[faction]) if fs != null else 0,
 			"inventory_positive_seconds": float(fs.inventory_positive_ticks[faction]) / float(MatchClock.TICKS_PER_SECOND) if fs != null else 0.0,
 			"conservation_gap": fs.conservation_gap(faction) if fs != null else 0,
