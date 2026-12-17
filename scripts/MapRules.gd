@@ -29,6 +29,8 @@ const DEFINITIONS: Dictionary = {
 		"allows_neutral": false,
 		"facility_layout": "",
 		"fortress_layout": "",
+		# M1-6C / V07-0 ruling: symmetric silent starting fire for new matches.
+		"initial_fire_inventory": 32,
 		"formal_available": true,
 	},
 	BORDER_FACILITY: {
@@ -77,6 +79,8 @@ const DEFINITIONS: Dictionary = {
 		"layout": "polygon_equal_angle_sector",
 		"default_grid_size": 60,
 		"allowed_grid_sizes": [40, 60],
+		# M1-6C / V07-0 ruling: symmetric silent starting fire for new matches.
+		"initial_fire_inventory": 32,
 		"formal_available": true,
 	},
 	STRATEGIC_CROSSROADS: {
@@ -355,9 +359,17 @@ static func faction_setup(map_id: String) -> Array:
 	return out
 
 
+# M1-6C: symmetric silent starting fire shared by every faction when a map has
+# no per-faction setup block. It is initial state (grant_initial_inventory),
+# never production or test injection, and is applied once at new-match setup.
+static func initial_fire_inventory(map_id: String) -> int:
+	return int(definition(map_id).get("initial_fire_inventory", 0))
+
+
 static func has_custom_initial_setup(map_id: String) -> bool:
 	return has_initial_territory_regions(map_id) or has_initial_polygon_partition(map_id) \
-		or not turret_spawns(map_id).is_empty() or not faction_setup(map_id).is_empty()
+		or not turret_spawns(map_id).is_empty() or not faction_setup(map_id).is_empty() \
+		or initial_fire_inventory(map_id) > 0
 
 
 static func faction_display_name(map_id: String, faction_id: int) -> String:
@@ -397,6 +409,7 @@ static func validate_initial_conditions(map_id: String, grid_size: int) -> Dicti
 		"polygon_partition": initial_polygon_partition(map_id),
 		"turret_spawns": turret_spawns(map_id),
 		"faction_setup": faction_setup(map_id),
+		"initial_fire_inventory": initial_fire_inventory(map_id),
 	}
 	if not is_known(map_id):
 		result["ok"] = false
@@ -407,11 +420,21 @@ static func validate_initial_conditions(map_id: String, grid_size: int) -> Dicti
 	var polygon_spec: Dictionary = result["polygon_partition"]
 	var spawns: Array = result["turret_spawns"]
 	var setup: Array = result["faction_setup"]
-	if regions.is_empty() and polygon_spec.is_empty() and spawns.is_empty() and setup.is_empty():
+	var symmetric_fire: int = int(result["initial_fire_inventory"])
+	if regions.is_empty() and polygon_spec.is_empty() and spawns.is_empty() and setup.is_empty() and symmetric_fire == 0:
 		return result
 	if grid_size <= 0:
 		result["ok"] = false
 		result["error"] = "initial conditions grid"
+		return result
+	var symmetric_cap: int = maxi(GameConfig.FACTION_FIRE_INVENTORY_CAP, GameConfig.WILD_MAX_PENDING_COUNT)
+	if symmetric_fire < 0 or symmetric_fire > symmetric_cap:
+		result["ok"] = false
+		result["error"] = "symmetric initial fire range"
+		return result
+	if symmetric_fire > 0 and not setup.is_empty():
+		result["ok"] = false
+		result["error"] = "symmetric initial fire cannot combine with faction setup"
 		return result
 	if not setup.is_empty():
 		if setup.size() != fc:

@@ -643,7 +643,7 @@ func _test_restart_switch_and_developed_restore(t: TestAssert) -> void:
 	for f in range(4):
 		t.eq(crt.chambers[f].balls.size(), 1, "M1-4 switch classic faction %d has one ball" % f)
 		t.eq(int(crt.turrets[f].upgrade_level), 0, "M1-4 switch classic faction %d level 0" % f)
-		t.eq(int(crt.fire_system.inventory[f]), 0, "M1-4 switch classic faction %d fire inventory 0" % f)
+		t.eq(int(crt.fire_system.inventory[f]), 32, "M1-4 switch classic faction %d fire inventory equals M1-6C symmetric 32 (no four-nations residue)" % f)
 		t.that(not bool(crt.turrets[f].aim_at_center), "M1-4 switch classic keeps historical corner aim %d" % f)
 	# Switch back to four_nations fresh.
 	await _fresh_main("FourNations_SwitchBack")

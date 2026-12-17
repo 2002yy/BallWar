@@ -81,6 +81,15 @@ func _start() -> bool:
 	await process_frame
 	SaveFlowController._remove_if_exists(_main._get_save_path(5))
 	var ok: bool = _main.start_formal_match(_config())
+	if ok:
+		# M1-6C gives classic new matches 32 silent starting fire (see
+		# MapSelectionTestRunner). These F2 fixtures isolate the fire system
+		# from that stock, so zero inventory and epoch baseline.
+		var fs_fixture = _main.runtime.fire_system
+		for fi in range(4):
+			fs_fixture.inventory[fi] = 0
+			fs_fixture.epoch_base_inventory[fi] = 0
+			fs_fixture.inventory_peak[fi] = 0
 	await process_frame
 	return ok
 

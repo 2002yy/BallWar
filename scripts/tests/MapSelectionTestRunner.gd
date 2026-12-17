@@ -25,6 +25,7 @@ func _run() -> void:
 	await _test_classic(t)
 	await _test_facility(t)
 	await _test_fortress(t)
+	await _test_m16c_initial_fire(t)
 	await _dispose_async()
 	t.report("MapSelectionTest")
 	quit(0 if t.failures.is_empty() else 1)
@@ -170,6 +171,109 @@ func _test_fortress(t: TestAssert) -> void:
 	t.eq(_main.runtime.battlefield.fortress.wall_count(), 4, "C5 B1 has four walls")
 	t.eq(_main.runtime.development.construction.max_auxiliary_id, 8, "C5 fortress capacity is eight")
 	await _save_map(t, MapRules.BORDER_FORTRESS)
+
+
+func _test_m16c_initial_fire(t: TestAssert) -> void:
+	# M1-6C ruling: classic_plains and octagon_8 start every faction with 32
+	# silent initial fire once; four_nations/central_citadel keep their maps.
+	for map_id in [MapRules.CLASSIC_PLAINS, MapRules.OCTAGON_8]:
+		t.eq(MapRules.initial_fire_inventory(map_id), 32, "M1-6C %s declares 32 symmetric initial fire" % map_id)
+		var check: Dictionary = MapRules.validate_initial_conditions(map_id, 40)
+		t.that(bool(check.get("ok", false)) and int(check.get("initial_fire_inventory", 0)) == 32,
+			"M1-6C %s validation exposes symmetric fire 32" % map_id)
+		t.that(bool(MapRules.has_custom_initial_setup(map_id)), "M1-6C %s counts as custom initial setup" % map_id)
+	t.eq(MapRules.initial_fire_inventory(MapRules.FOUR_NATIONS), 0, "M1-6C four nations symmetric fire stays 0")
+	t.eq(MapRules.initial_fire_inventory(MapRules.CENTRAL_CITADEL), 0, "M1-6C central citadel symmetric fire stays 0")
+	t.eq(int((MapRules.faction_setup(MapRules.FOUR_NATIONS)[3].get("extra_resources", {}) as Dictionary).get("fire_inventory", -1)), 200,
+		"M1-6C four nations military initial 200 unchanged")
+	t.eq(int((MapRules.faction_setup(MapRules.CENTRAL_CITADEL)[0].get("extra_resources", {}) as Dictionary).get("fire_inventory", -1)), 256,
+		"M1-6C central initial 256 unchanged")
+
+	# Fresh classic start: exact 32 inventory, not accepted production, gap 0.
+	GameConfig.reset_runtime_defaults()
+	_main = MainScene.new()
+	_main.name = "MapSelectionInitialFire"
+	_main.selected_grid_size = 40
+	_main.selected_palette_name = "经典"
+	_main.selected_quality_name = GameConfig.QUALITY_MEDIUM
+	_main.selected_game_mode_name = GameConfig.GAME_MODE_BASIC
+	_main.selected_save_slot = 5
+	_main.match_seed = 20001
+	get_root().add_child(_main)
+	await process_frame
+	SaveFlowController._remove_if_exists(_main._get_save_path(5))
+	t.that(_main.start_formal_match(_config(MapRules.CLASSIC_PLAINS)), "M1-6C classic formal start succeeds")
+	var rt = _main.runtime
+	for f in range(4):
+		t.eq(int(rt.fire_system.inventory[f]), 32, "M1-6C classic faction %d starts with 32 fire" % f)
+		t.eq(int(rt.fire_system.accepted_total[f]), 0, "M1-6C classic faction %d initial fire is not production" % f)
+		t.eq(int(rt.fire_system.conservation_gap(f)), 0, "M1-6C classic faction %d conservation gap 0" % f)
+	t.that(bool(rt.map_initial_setup_applied), "M1-6C classic initial setup applied once")
+	t.that(_main._apply_map_initial_setup(), "M1-6C repeated initial setup call is no-op")
+	for f in range(4):
+		t.eq(int(rt.fire_system.inventory[f]), 32, "M1-6C repeated setup does not re-grant fire %d" % f)
+	# Let shots fire, then save/restore: inventory must resume actual state,
+	# never re-grant 32 or reset to initial.
+	for _i in range(12):
+		await physics_frame
+	var before_save: Array = rt.fire_system.inventory.duplicate()
+	var accepted_before_save: Array = rt.fire_system.accepted_total.duplicate()
+	t.that(int(before_save[0]) < 32, "M1-6C classic turret consumed initial fire before save")
+	_main.match_tick = maxi(int(_main.match_tick), 30)
+	_main.game_elapsed_time = maxf(float(_main.game_elapsed_time), 0.5)
+	rt.telemetry.tick = _main.match_tick
+	var saved: Dictionary = _main._save_game_progress()
+	t.that(bool(saved.get("ok", false)), "M1-6C classic save succeeds")
+	await _dispose_async()
+	_main = MainScene.new()
+	_main.name = "MapSelectionInitialFireRestore"
+	_main.selected_grid_size = 40
+	_main.selected_palette_name = "经典"
+	_main.selected_quality_name = GameConfig.QUALITY_MEDIUM
+	_main.selected_game_mode_name = GameConfig.GAME_MODE_BASIC
+	_main.selected_save_slot = 5
+	_main.match_seed = 20001
+	get_root().add_child(_main)
+	await process_frame
+	_main._continue_saved_game()
+	var guard: int = 0
+	while guard < 900:
+		guard += 1
+		if _main.runtime != null and _main.runtime.battlefield != null \
+			and not _main.is_simulation_frozen() and _main.bullet_restore_queue.pending_count() == 0:
+			break
+		await process_frame
+	var rr = _main.runtime
+	t.that(not bool(rr.map_initial_setup_applied), "M1-6C restore does not re-run initial setup")
+	for f in range(4):
+		t.that(int(rr.fire_system.inventory[f]) <= int(before_save[f]), "M1-6C restore inventory %d is continuous (no re-grant)" % f)
+		t.eq(int(rr.fire_system.conservation_gap(f)), 0, "M1-6C restored faction %d conservation gap 0" % f)
+	t.that(int(rr.fire_system.accepted_total[0]) <= int(accepted_before_save[0]) + 10,
+		"M1-6C restore does not fabricate a new initial-fire production grant")
+	await _dispose_async()
+
+	# Octagon 8 factions: all eight start at 32 silent fire, gap 0.
+	GameConfig.reset_runtime_defaults()
+	_main = MainScene.new()
+	_main.name = "MapSelectionOctagonFire"
+	_main.selected_grid_size = 60
+	_main.selected_palette_name = "经典"
+	_main.selected_quality_name = GameConfig.QUALITY_MEDIUM
+	_main.selected_game_mode_name = GameConfig.GAME_MODE_BASIC
+	_main.selected_save_slot = 5
+	_main.match_seed = 20002
+	get_root().add_child(_main)
+	await process_frame
+	var oct_cfg: Dictionary = FormalMatchConfigScript.make(
+		"spectate", -1, [2, 2, 2, 2, 2, 2, 2, 2], [0, 1, 2, 3, 0, 1, 2, 3], 20002, 60,
+		"elimination", 15, 0, int(FactionAIState.PROFILE_VERSION), 5, true,
+		MapRules.OCTAGON_8, MapRules.DEFAULT_VERSION, MapRules.TERRITORY_CLASSIC
+	)
+	t.that(_main.start_formal_match(oct_cfg), "M1-6C octagon formal start succeeds")
+	for f in range(8):
+		t.eq(int(_main.runtime.fire_system.inventory[f]), 32, "M1-6C octagon faction %d starts with 32 fire" % f)
+		t.eq(int(_main.runtime.fire_system.accepted_total[f]), 0, "M1-6C octagon faction %d initial fire not production" % f)
+		t.eq(int(_main.runtime.fire_system.conservation_gap(f)), 0, "M1-6C octagon faction %d conservation gap 0" % f)
 
 
 func _dispose_async() -> void:
