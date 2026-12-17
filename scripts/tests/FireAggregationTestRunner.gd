@@ -92,6 +92,16 @@ func _start(aggregation_weight: int = 1, play_mode: String = "command", human_fa
 	await process_frame
 	SaveFlowController._remove_if_exists(_main._get_save_path(5))
 	var ok: bool = _main.start_formal_match(_config(play_mode, human_faction, aggregation_weight))
+	if ok:
+		# M1-6C gives classic new matches 32 silent starting fire (verified in
+		# MapSelectionTestRunner). These F3 arithmetic fixtures isolate the fire
+		# pipeline from that starting stock, so zero the fixture inventory and
+		# its epoch baseline before adding controlled amounts.
+		var fs_fixture = _main.runtime.fire_system
+		for fi in range(4):
+			fs_fixture.inventory[fi] = 0
+			fs_fixture.epoch_base_inventory[fi] = 0
+			fs_fixture.inventory_peak[fi] = 0
 	await process_frame
 	return ok
 

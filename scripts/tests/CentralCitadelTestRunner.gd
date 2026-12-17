@@ -785,7 +785,7 @@ func _test_switch_restart_and_final_two(t: TestAssert) -> void:
 		t.eq(crt.chambers[f].balls.size(), 1, "M1-5 switch classic faction %d one ball" % f)
 		t.eq(int(crt.turrets[f].upgrade_level), 0, "M1-5 switch classic faction %d level 0" % f)
 		t.that(not bool(crt.turrets[f].ring_scan), "M1-5 switch classic faction %d no ring scan residue" % f)
-	t.eq(int(crt.fire_system.inventory[0]), 0, "M1-5 switch classic fire inventory 0")
+	t.eq(int(crt.fire_system.inventory[0]), 32, "M1-5 switch classic fire inventory equals M1-6C symmetric 32 (no central residue)")
 	await _fresh_main("CentralCitadel_SwitchBack")
 	paused = false
 	var back_ok: bool = _main.start_formal_match(_config(MAP_ID, "spectate", -1, AI_CONTROLLERS, PERSONALITIES), true)

@@ -4411,7 +4411,19 @@ func _apply_map_initial_setup() -> bool:
 	if runtime.map_initial_setup_applied:
 		return true
 	var entries: Array = MapRules.faction_setup(runtime.map_id)
+	var symmetric_fire: int = MapRules.initial_fire_inventory(runtime.map_id)
+	if entries.is_empty() and symmetric_fire <= 0:
+		runtime.map_initial_setup_applied = true
+		return true
 	if entries.is_empty():
+		# M1-6C: symmetric silent starting fire for ordinary maps (32 on
+		# classic_plains / octagon_8). Pure initial state, granted once here;
+		# no production accounting and never replayed on restore.
+		if runtime.fire_system == null:
+			return false
+		for faction_id in range(runtime.faction_count):
+			if not runtime.fire_system.grant_initial_inventory(faction_id, symmetric_fire):
+				return false
 		runtime.map_initial_setup_applied = true
 		return true
 	for raw in entries:
