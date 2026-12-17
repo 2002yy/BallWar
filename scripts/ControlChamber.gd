@@ -107,6 +107,7 @@ var is_locked: bool = false
 var damage_anim_t: float = 0.0
 var gate_height: float = GATE_HEIGHT
 var game_elapsed_time: float = 0.0
+var mode_badge: Label = null
 var status_anim_t: float = 0.0
 var visual_redraw_timer: float = 0.0
 
@@ -424,7 +425,31 @@ func _create_labels() -> void:
 	ball_label.add_theme_constant_override("outline_size", 3)
 	add_child(ball_label)
 
+	# V07-1: compact own-faction development badge (direction + income for the
+	# player). Enemy/spectate chambers keep the uniform chamber structure.
+	mode_badge = Label.new()
+	mode_badge.position = Vector2(8, 31)
+	mode_badge.size = Vector2(chamber_size.x - 16.0, 14)
+	mode_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	mode_badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	mode_badge.add_theme_font_size_override("font_size", 10)
+	mode_badge.add_theme_color_override("font_color", Color(0.76, 0.92, 1.0, 0.95))
+	mode_badge.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	mode_badge.add_theme_constant_override("outline_size", 2)
+	mode_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mode_badge.visible = false
+	add_child(mode_badge)
+
 	_update_label()
+
+
+func set_development_badge(text: String, own_highlight: bool = false) -> void:
+	if mode_badge == null or not is_instance_valid(mode_badge):
+		return
+	mode_badge.visible = text != ""
+	mode_badge.text = text
+	mode_badge.add_theme_color_override("font_color",
+		GameConfig.faction_color(faction_id).lightened(0.65) if own_highlight else Color(0.78, 0.86, 0.94, 0.92))
 
 func _relaunch_control_ball(ball) -> void:
 	if ball == null:

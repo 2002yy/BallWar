@@ -63,7 +63,61 @@ var _board_layout: Dictionary = {}
 func _board_avail_rect(view: Vector2) -> Rect2:
 	# V07-0: one shared region contract (top status band, central battlefield
 	# region, bottom feedback band) from LayoutCoordinator.
-	return LayoutCoordinator.board_display_rect(view, is_mobile_layout)
+	var region: Rect2 = LayoutCoordinator.board_display_rect(view, is_mobile_layout)
+	# V07-1: wide-screen command side panel is reserved without scaling the
+	# board down; the field height still drives the fit.
+	var side_rect: Rect2 = _player_side_panel_rect(view)
+	if side_rect.size.x > 0.0:
+		var right_limit: float = side_rect.position.x - 12.0
+		var width: float = maxf(320.0, right_limit - region.position.x)
+		region = Rect2(region.position, Vector2(width, region.size.y))
+	return region
+
+
+func _v071_formal_player_ui_active() -> bool:
+	if not runtime.formal_mode:
+		return false
+	var play_mode: String = str(runtime.formal_config.get("play_mode", ""))
+	return play_mode == FormalMatchConfigScript.PLAY_COMMAND or play_mode == FormalMatchConfigScript.PLAY_SPECTATE
+
+
+func _player_side_panel_enabled() -> bool:
+	if not runtime.formal_mode:
+		return false
+	if str(runtime.formal_config.get("play_mode", "")) != FormalMatchConfigScript.PLAY_COMMAND:
+		return false
+	var human: int = int(runtime.human_faction)
+	if human < 0 or human >= runtime.faction_count:
+		return false
+	if runtime.turret_roster != null and runtime.turret_roster.live_ids(human).is_empty():
+		return false
+	return true
+
+
+func _player_side_panel_rect(view: Vector2) -> Rect2:
+	if not _player_side_panel_enabled() or is_mobile_layout:
+		return Rect2()
+	if view.x < 1240.0:
+		return Rect2()
+	var physical_h: int = 1080
+	if DisplayServer.get_name().to_lower() != "headless":
+		physical_h = DisplayServer.window_get_size().y
+	if physical_h < 950:
+		return Rect2()
+	var side_w: float = 294.0
+	var top: float = 92.0
+	var bottom: float = view.y - 42.0
+	var h: float = bottom - top
+	if h < 420.0:
+		return Rect2()
+	return Rect2(Vector2(view.x - 10.0 - side_w, top), Vector2(side_w, h))
+
+
+func _hide_chamber_action_buttons() -> bool:
+	if not runtime.formal_mode:
+		return false
+	var play_mode: String = str(runtime.formal_config.get("play_mode", ""))
+	return play_mode == FormalMatchConfigScript.PLAY_COMMAND or play_mode == FormalMatchConfigScript.PLAY_SPECTATE
 
 
 # Bounding box of everything that belongs to the board: battlefield, the four
@@ -78,9 +132,10 @@ func _board_content_rect(layout: Dictionary) -> Rect2:
 	for pos in layout.get("chamber_positions", {}).values():
 		lo = Vector2(minf(lo.x, pos.x), minf(lo.y, pos.y))
 		hi = Vector2(maxf(hi.x, pos.x + chamber_size.x), maxf(hi.y, pos.y + chamber_size.y))
-	for pos in layout.get("add_ball_button_positions", {}).values():
-		lo = Vector2(minf(lo.x, pos.x), minf(lo.y, pos.y))
-		hi = Vector2(maxf(hi.x, pos.x + button_size.x), maxf(hi.y, pos.y + button_size.y))
+	if not bool(layout.get("hide_add_ball_buttons", false)):
+		for pos in layout.get("add_ball_button_positions", {}).values():
+			lo = Vector2(minf(lo.x, pos.x), minf(lo.y, pos.y))
+			hi = Vector2(maxf(hi.x, pos.x + button_size.x), maxf(hi.y, pos.y + button_size.y))
 	return Rect2(lo, hi - lo)
 
 
@@ -134,6 +189,7 @@ const DevSpeedPanelScript = preload("res://scripts/DevSpeedPanel.gd")
 const ReserveLabPanelScript = preload("res://scripts/ReserveLabPanel.gd")
 const ConstructionLabPanelScript = preload("res://scripts/ConstructionLabPanel.gd")
 const DevelopmentLabPanelScript = preload("res://scripts/DevelopmentLabPanel.gd")
+const PlayerCommandPanelScript = preload("res://scripts/PlayerCommandPanel.gd")
 const ConstructionPreviewScript = preload("res://scripts/ConstructionPreview.gd")
 const IsolatedUserProfile = preload("res://scripts/IsolatedUserProfile.gd")
 const LEGACY_SAVE_PATH: String = "user://ballwar_save.json"
@@ -170,6 +226,8 @@ var player_settings: Dictionary = {}
 var menu_layer
 var game_layer
 var _formal_setup_panel = null
+var _player_command_panel = null
+var _window_pixel_size: Vector2i = Vector2i.ZERO
 var _background_rect: ColorRect = null
 var selected_grid_size: int = 40
 var selected_palette_name: String = "默认随机"
@@ -297,6 +355,8 @@ func _build_runtime_layout(grid_size: int) -> Dictionary:
 		var top_panel_w: float = float(layout.get("top_panel_w", 710.0))
 		if runtime.faction_count > 6:
 			top_panel_w = maxf(top_panel_w, 780.0)
+		# (Top-band action row is computed against the transformed board content;
+		#  it sits in the free right margin beside the centered top panel.)
 		if is_mobile_layout:
 			top_panel_w = minf(top_panel_w, 660.0)
 		var side_choice: Dictionary = LayoutCoordinator.choose_side_buttons(_view_size, content_rect, is_mobile_layout, top_panel_w)
@@ -309,6 +369,8 @@ func _build_runtime_layout(grid_size: int) -> Dictionary:
 			_view_size, is_mobile_layout, layout["hud_positions"], chambers, chamber_size,
 			moved, button_size, layout.get("side_button_positions", {}), layout.get("side_button_size", Vector2.ZERO)
 		)
+		if _player_side_panel_rect(_view_size).size.x > 0.0:
+			layout["regions"]["battlefield_region_rect"] = _board_avail_rect(_view_size)
 	return layout
 
 
@@ -318,6 +380,7 @@ func _build_board_layout(grid_size: int) -> Dictionary:
 	# not a second layout system.
 	var layout: Dictionary = LayoutProfiles.get_profile(grid_size).duplicate(true)
 	layout.merge(LayoutCoordinator.calculate_layout(grid_size, BOARD_SPACE, is_mobile_layout, runtime.faction_count, runtime.map_id), true)
+	layout["hide_add_ball_buttons"] = _hide_chamber_action_buttons()
 	return layout
 
 func _sync_runtime_context(grid_size: int) -> void:
@@ -349,6 +412,7 @@ func _ready() -> void:
 	# V07-0: real desktop launches default to maximized and honour an explicit
 	# saved display mode; headless/test/probe runs are skipped inside.
 	DisplaySettings.apply_window_mode(player_settings)
+	_window_pixel_size = get_window().size if get_window() != null else Vector2i.ZERO
 	_view_size = _resolve_view_size()
 	is_mobile_layout = _detect_mobile_layout()
 	presentation_events = PresentationEventsScript.new()
@@ -373,8 +437,10 @@ func _ready() -> void:
 # their own CanvasLayer and therefore do not inherit board_root's transform).
 func _on_viewport_resized() -> void:
 	var new_size: Vector2 = _resolve_view_size()
-	if new_size.is_equal_approx(_view_size):
+	var new_pixels: Vector2i = get_window().size if get_window() != null else Vector2i.ZERO
+	if new_size.is_equal_approx(_view_size) and new_pixels == _window_pixel_size:
 		return
+	_window_pixel_size = new_pixels
 	_apply_view_size(new_size)
 
 
@@ -402,6 +468,9 @@ func _apply_view_size(new_size: Vector2) -> void:
 	var hud_canvas = _hud_ref("ui_canvas")
 	if hud_canvas != null and is_instance_valid(hud_canvas) and hud_canvas.has_method("setup_static"):
 		hud_canvas.setup_static(self, _view_size, runtime.current_layout, is_mobile_layout)
+		# _layout_top_bar_segments resets default card names; restore custom map
+		# names, statuses and own/observed highlights after every layout pass.
+		_on_scores_changed(current_score_counts)
 	if runtime.event_view != null and is_instance_valid(runtime.event_view) and runtime.event_view.has_method("setup"):
 		runtime.event_view.setup(_view_size, runtime.current_layout, is_mobile_layout)
 	# V07-0: update add-ball buttons in place. Recreating the CanvasLayer on
@@ -412,6 +481,7 @@ func _apply_view_size(new_size: Vector2) -> void:
 	if not buttons.is_empty():
 		var new_base: Dictionary = GameHudView.update_control_button_layout(buttons, runtime.current_layout)
 		_set_ui_runtime_ref("add_ball_button_base_positions", new_base)
+		_apply_chamber_action_button_visibility(buttons)
 		for faction_id in buttons.keys():
 			_refresh_add_ball_button(int(faction_id))
 	else:
@@ -419,7 +489,7 @@ func _apply_view_size(new_size: Vector2) -> void:
 		if stale != null and is_instance_valid(stale):
 			stale.queue_free()
 		_create_control_buttons()
-	for panel_name in ["DevelopmentLabPanel", "FormalMatchPanel"]:
+	for panel_name in ["DevelopmentLabPanel", "FormalMatchPanel", "PlayerCommandPanel"]:
 		var cmd_panel = game_layer.get_node_or_null(panel_name)
 		if cmd_panel != null and is_instance_valid(cmd_panel) and cmd_panel.has_method("refit"):
 			cmd_panel.refit(_view_size)
@@ -683,6 +753,9 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 	# board layout, battlefield, turrets and chambers are built.
 	if not map_config.is_empty():
 		runtime.formal_config = map_config.duplicate(true)
+		runtime.formal_mode = map_config.has("play_mode")
+		runtime.human_faction = int(map_config.get("human_faction", -1))
+		runtime.observed_faction = int(map_config.get("observed_faction", 0))
 		if not _apply_map_identity(map_config):
 			return
 	# Cleanup clears any previous lab override; set the new match-local value
@@ -1210,7 +1283,7 @@ func _start_development_match(
 		if chamber == null or not is_instance_valid(chamber):
 			continue
 		_wire_development_chamber(chamber, int(faction_id))
-		chamber.set_development_mode_flags(false, false)
+		_apply_development_derived(int(faction_id))
 	runtime.bullet_pool.set_tracked_turrets(runtime.combat_turrets)
 	_install_lab_route_switchers()
 	for faction_id in runtime.chambers.keys():
@@ -1236,6 +1309,13 @@ func _apply_development_derived(faction_id: int) -> void:
 		current == int(DevelopmentState.Mode.RESERVE),
 		current == int(DevelopmentState.Mode.CONSTRUCTION)
 	)
+	if chamber.has_method("set_development_badge"):
+		var badge_text: String = ""
+		if not runtime.formal_mode:
+			badge_text = ["生产 · 火力", "储备 · 收益", "建设 · 建材"][clampi(current, 0, 2)]
+		elif _v071_formal_player_ui_active() and faction_id == int(runtime.human_faction):
+			badge_text = ["生产 · 供火", "储备 · 收益", "建设 · 建材"][clampi(current, 0, 2)]
+		chamber.set_development_badge(badge_text, faction_id == int(runtime.human_faction))
 
 
 func set_development_mode(faction_id: int, target: int, actor: int = 0) -> bool:
@@ -1406,6 +1486,9 @@ func _create_ui() -> void:
 	game_hud.layer = 3
 	game_layer.add_child(game_hud)
 	game_hud.setup_static(self, _view_size, runtime.current_layout, is_mobile_layout)
+	var card_click_cb: Callable = Callable(self, "_on_hud_faction_card_clicked")
+	if game_hud.has_signal("faction_card_clicked") and not game_hud.is_connected("faction_card_clicked", card_click_cb):
+		game_hud.connect("faction_card_clicked", card_click_cb)
 	var hud_nodes: Dictionary = game_hud.get_static_parts()
 
 	runtime.set_hud_parts(hud_nodes)
@@ -1459,8 +1542,18 @@ func _create_control_buttons() -> void:
 	var button_nodes: Dictionary = GameHudView.create_control_buttons(self, game_layer, runtime.chambers, runtime.current_layout, _view_size, is_mobile_layout)
 	_set_ui_runtime_ref("add_ball_buttons", button_nodes.get("add_ball_buttons", {}))
 	_set_ui_runtime_ref("add_ball_button_base_positions", button_nodes.get("add_ball_button_base_positions", {}))
+	_apply_chamber_action_button_visibility(_ui_runtime_ref("add_ball_buttons", {}))
 	for faction_id in _ui_runtime_ref("add_ball_buttons", {}).keys():
 		_refresh_add_ball_button(faction_id)
+
+
+func _apply_chamber_action_button_visibility(buttons: Dictionary) -> void:
+	var hide_buttons: bool = _hide_chamber_action_buttons()
+	for faction_id in buttons.keys():
+		var button = buttons[faction_id]
+		if button != null and is_instance_valid(button):
+			button.visible = not hide_buttons
+			button.mouse_filter = Control.MOUSE_FILTER_IGNORE if hide_buttons else Control.MOUSE_FILTER_STOP
 
 func _add_ball_to_chamber(faction_id: int) -> void:
 	if _development_active():
@@ -2790,6 +2883,27 @@ func _on_scores_changed(counts: Dictionary) -> void:
 		var turret = runtime.turrets.get(faction_id)
 		turret_states[faction_id] = turret != null and is_instance_valid(turret) \
 			and bool(turret.is_destroyed)
+	var status_texts: Dictionary = {}
+	if runtime.formal_mode:
+		for faction_id in range(runtime.faction_count):
+			var alive: bool = runtime.turret_roster == null or not runtime.turret_roster.live_ids(faction_id).is_empty()
+			var label_text: String = "存活"
+			if not alive:
+				label_text = "已淘汰"
+			else:
+				if faction_id == int(runtime.human_faction):
+					label_text = "我方"
+				elif faction_id == int(runtime.observed_faction):
+					label_text = "观察"
+				if runtime.diplomacy != null:
+					var dsum: Dictionary = get_diplomacy_summary(faction_id)
+					if int(dsum.get("ally", -1)) >= 0 and label_text != "我方":
+						label_text = "盟友"
+					elif int(dsum.get("pending_in", -1)) >= 0:
+						label_text += "·待复"
+					elif int(dsum.get("pending_out", -1)) >= 0:
+						label_text += "·已提"
+			status_texts[faction_id] = label_text
 	RuntimeHudController.update_top_bar(
 		counts,
 		_ui_runtime_ref("top_bar_segments", {}),
@@ -2800,7 +2914,10 @@ func _on_scores_changed(counts: Dictionary) -> void:
 		is_mobile_layout,
 		runtime.multi_turret_lab,
 		_battlefield_total_cells(),
-		_faction_display_names()
+		_faction_display_names(),
+		status_texts,
+		int(runtime.human_faction) if runtime.formal_mode else -1,
+		int(runtime.observed_faction) if runtime.formal_mode else -1
 	)
 	RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count, _faction_display_names())
 
@@ -2861,6 +2978,8 @@ func _set_formal_panel_paused(paused_now: bool) -> void:
 		return
 	var panel = game_layer.get_node_or_null("FormalMatchPanel")
 	if panel != null and is_instance_valid(panel):
+		if panel.has_meta("v071_legacy_hidden"):
+			return
 		# The formal panel sits on layer 85, above the pause overlay at layer 3.
 		panel.visible = not paused_now
 
@@ -2882,22 +3001,131 @@ func _on_player_settings_changed(settings: Dictionary) -> void:
 		_apply_event_log_setting()
 
 func _apply_performance_setting() -> void:
-	var enabled: bool = bool(player_settings.get("show_performance_info", OS.is_debug_build()))
+	var enabled: bool = bool(player_settings.get("show_performance_info", false))
 	RuntimeHudController.set_performance_visible(enabled)
+	var compact_bar_hides: bool = _player_command_panel != null and is_instance_valid(_player_command_panel) \
+		and _player_command_panel.is_compact_layout() and _player_command_panel.has_method("_command_live") \
+		and _player_command_panel._command_live()
 	for key in ["fps_label", "fps_bg"]:
 		var control = _hud_ref(key)
 		if control != null and is_instance_valid(control):
-			control.visible = enabled and not is_mobile_layout
+			control.visible = enabled and not is_mobile_layout and not compact_bar_hides
 
 func _apply_event_log_setting() -> void:
 	var enabled: bool = bool(player_settings.get("show_event_log", true))
 	if runtime.event_controller != null and is_instance_valid(runtime.event_controller):
 		runtime.event_controller.event_log_visible = enabled
+	var clean_hide: bool = _v071_formal_player_ui_active()
 	for key in ["event_log_label", "event_log_toggle_btn"]:
 		var control = _hud_ref(key)
 		if control != null and is_instance_valid(control):
-			control.visible = enabled
+			control.visible = enabled and not clean_hide
 	_refresh_event_log()
+
+
+func _toggle_war_event_overlay() -> void:
+	var label = _hud_ref("event_log_label")
+	var toggle = _hud_ref("event_log_toggle_btn")
+	if label == null or not is_instance_valid(label):
+		return
+	var show_now: bool = not label.visible
+	label.visible = show_now
+	if toggle != null and is_instance_valid(toggle):
+		toggle.visible = show_now
+	if show_now:
+		_refresh_event_log()
+
+
+func _toggle_debug_info_ui() -> void:
+	player_settings["show_performance_info"] = not bool(player_settings.get("show_performance_info", false))
+	PlayerSettingsStore.save_settings(player_settings)
+	_apply_performance_setting()
+
+
+func _v07_short_faction_name(fid: int) -> String:
+	if fid < 0 or fid >= runtime.faction_count:
+		return "全局"
+	if not MapRules.faction_setup(runtime.map_id).is_empty():
+		return MapRules.faction_display_name(runtime.map_id, fid)
+	return GameConfig.faction_name(fid)
+
+
+func _format_war_feed_record(entry: Dictionary) -> String:
+	var kind: String = str(entry.get("kind", ""))
+	var fid: int = int(entry.get("faction", -1))
+	var detail: String = str(entry.get("detail", ""))
+	var payload: Dictionary = entry.get("payload", {}) if entry.get("payload") is Dictionary else {}
+	var fname: String = _v07_short_faction_name(fid)
+	match kind:
+		"diplomacy":
+			var partner: int = int(entry.get("entity_id", -1))
+			if payload.has("partner"):
+				partner = int(payload.get("partner", partner))
+			if detail.contains("accept"):
+				return "%s 与 %s 结盟" % [fname, _v07_short_faction_name(partner)]
+			if detail.contains("betray"):
+				return "%s 背叛 %s" % [fname, _v07_short_faction_name(partner)]
+			if detail.contains("forced_dissolve") or detail.contains("dissolve"):
+				return "%s 与 %s 盟约解除" % [fname, _v07_short_faction_name(partner)]
+			if detail.contains("propose"):
+				var target: int = int(payload.get("target", partner))
+				return "%s 向 %s 提议结盟" % [fname, _v07_short_faction_name(target)]
+			if detail.contains("expire"):
+				return "一项结盟提案已过期"
+			if detail.contains("reject"):
+				return "一项结盟提案被拒绝"
+			return "外交关系发生变化"
+		"build":
+			return "%s 建成副炮台" % fname
+		"turret_upgrade":
+			return "%s 升级炮台到 Lv.%d" % [fname, int(payload.get("level", 0)) + 1]
+		"turret_destroyed":
+			if bool(payload.get("eliminated", false)):
+				return ""
+			return "%s 一座炮台被摧毁" % fname
+		"elimination":
+			return "%s 被淘汰" % fname
+		"buy_blast":
+			return "%s 发动幸运爆炸" % fname
+		"fire_flood":
+			return "%s 发动火力泄洪" % fname
+		"event_apply":
+			var event_name: String = str(payload.get("event", ""))
+			if event_name == "central_collapse":
+				return "中央十字崩塌"
+			if event_name == "industrialization":
+				return "全民工业化"
+			if event_name == "gravity_lens":
+				return "引力透镜启动"
+			return "全局事件触发"
+		"event_preview":
+			var event_name2: String = str(payload.get("event", ""))
+			if event_name2 == "central_collapse":
+				return "中央崩塌预警"
+			if event_name2 == "industrialization":
+				return "工业化预警"
+			if event_name2 == "gravity_lens":
+				return "引力透镜预警"
+	return ""
+
+
+func _bottom_event_text_for_ui() -> String:
+	if not _v071_formal_player_ui_active():
+		return ""
+	var items: Array[String] = []
+	if runtime.war_review != null and runtime.war_review.records is Array:
+		var records: Array = runtime.war_review.records
+		for i in range(records.size() - 1, -1, -1):
+			var entry: Dictionary = records[i]
+			var text: String = _format_war_feed_record(entry)
+			if text != "":
+				items.append(text)
+				if items.size() >= 2:
+					break
+	items.reverse()
+	if items.is_empty():
+		return "战争事件：战局展开中"
+	return "战争事件：" + "  ·  ".join(items)
 
 func _refresh_event_log() -> void:
 	var event_log_label = _hud_ref("event_log_label")
@@ -3037,6 +3265,7 @@ func _cleanup_game_layer() -> void:
 		game_layer = null
 	board_root = null
 	board_chassis = null
+	_player_command_panel = null
 	# A fresh match must not inherit the previous one's sound tail. Connections
 	# themselves die with the turrets and chambers, which are recreated per match.
 	if audio_manager != null:
@@ -4536,21 +4765,71 @@ func _apply_map_initial_setup() -> bool:
 func _create_formal_panel() -> void:
 	if game_layer == null:
 		return
-	var existing = game_layer.get_node_or_null("DevelopmentLabPanel")
-	if existing != null and is_instance_valid(existing):
-		existing.queue_free()
+	for node_name in ["DevelopmentLabPanel", "PlayerCommandPanel"]:
+		var existing = game_layer.get_node_or_null(node_name)
+		if existing != null and is_instance_valid(existing):
+			existing.queue_free()
+	_player_command_panel = null
+	# Legacy full-control panel: lab mode keeps it visibly; command/spectate
+	# keep the node (hidden) so existing debug/lab surfaces and tests retain
+	# their full control contract without showing a large overlay by default.
 	var panel = DevelopmentLabPanelScript.new()
 	panel.name = "FormalMatchPanel"
 	game_layer.add_child(panel)
 	panel.setup(self, true, runtime.human_faction)
+	var play_mode: String = str(runtime.formal_config.get("play_mode", ""))
+	if play_mode != FormalMatchConfigScript.PLAY_LAB:
+		panel.set_meta("v071_legacy_hidden", true)
+		_hide_legacy_formal_panel_visuals(panel)
 	if panel.has_method("refit"):
 		panel.refit(_view_size)
+	if play_mode != FormalMatchConfigScript.PLAY_LAB:
+		var player_panel = PlayerCommandPanelScript.new()
+		player_panel.name = "PlayerCommandPanel"
+		game_layer.add_child(player_panel)
+		player_panel.setup(self)
+		_player_command_panel = player_panel
+		_apply_event_log_setting()
+		_apply_performance_setting()
+		_on_scores_changed(current_score_counts)
+
+
+# Command/spectate use the new player-facing UI. The legacy full-control panel
+# remains in the tree (hidden/transparent, input-transparent) so its complete
+# lab/debug data surface stays available and existing debug entry points keep
+# working without showing a large overlay by default.
+func _hide_legacy_formal_panel_visuals(panel) -> void:
+	if panel == null or not is_instance_valid(panel):
+		return
+	var container = panel.get("_panel_container")
+	if container != null and is_instance_valid(container):
+		container.modulate = Color(1.0, 1.0, 1.0, 0.0)
+		_disable_control_input_tree(container)
+		# The internal layout must still settle while the node is alpha-hidden.
+		container.visible = true
+	var toggle = panel.get("_panel_toggle_button")
+	if toggle != null and is_instance_valid(toggle):
+		toggle.visible = false
+		toggle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func _disable_control_input_tree(node: Node) -> void:
+	if node is Control:
+		(node as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for child in node.get_children():
+		_disable_control_input_tree(child)
+
+
+func _on_hud_faction_card_clicked(faction_id: int) -> void:
+	if _player_command_panel != null and is_instance_valid(_player_command_panel):
+		_player_command_panel.select_faction(faction_id)
 
 
 func set_observed_faction(faction_id: int) -> bool:
 	if not runtime.formal_mode or faction_id < 0 or faction_id >= runtime.faction_count:
 		return false
 	runtime.observed_faction = faction_id
+	_on_scores_changed(current_score_counts)
 	return true
 
 

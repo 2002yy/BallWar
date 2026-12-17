@@ -412,11 +412,9 @@ static func choose_side_buttons(viewport_size: Vector2, content_rect: Rect2, is_
 		var mobile_size := Vector2(114.0, 46.0)
 		var mobile_x: float = viewport_size.x - mobile_size.x - SIDE_MARGIN
 		return {"size": mobile_size, "positions": _calculate_side_buttons(mobile_x, mobile_size, 84.0)}
+	# V07-1: action buttons always live in the right end of the top status band
+	# so the right rail stays free for the non-overlapping command panel.
 	var vertical_size := Vector2(SIDE_BUTTON_WIDTH, SIDE_BUTTON_HEIGHT)
-	var right_x: float = viewport_size.x - SIDE_MARGIN - vertical_size.x
-	var stack_bottom: float = 92.0 + vertical_size.y * 3.0 + SIDE_GAP * 2.0
-	if right_x >= content_rect.end.x + 6.0 and stack_bottom <= viewport_size.y - DESKTOP_BOTTOM_RESERVE:
-		return {"size": vertical_size, "positions": _calculate_side_buttons(right_x, vertical_size, 92.0)}
 	var panel_right: float = (viewport_size.x + top_panel_w) * 0.5
 	var area_left: float = panel_right + 8.0
 	var area_right: float = viewport_size.x - SIDE_MARGIN

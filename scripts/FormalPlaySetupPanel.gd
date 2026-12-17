@@ -38,6 +38,10 @@ var _aggregation_user_selected: bool = false
 var _panel: PanelContainer = null
 var _scroll: ScrollContainer = null
 var _base_panel_size: Vector2 = Vector2(480.0, 420.0)
+var _advanced_box: VBoxContainer = null
+var _advanced_toggle: Button = null
+var _advanced_expanded: bool = false
+const NeutralThemeScript = preload("res://scripts/ui/NeutralTheme.gd")
 
 
 func setup(main) -> void:
@@ -318,6 +322,19 @@ func _build() -> void:
 	preview_row.add_child(rules_box)
 	box.add_child(preview_row)
 
+	_advanced_toggle = Button.new()
+	_advanced_toggle.name = "AdvancedOptionsToggle"
+	_advanced_toggle.text = "高级选项 ▸"
+	_advanced_toggle.tooltip_text = "战争规则、地图尺寸、火力聚合、胜利条件、种子、存档槽"
+	_advanced_toggle.pressed.connect(_toggle_advanced_options)
+	NeutralThemeScript.apply_button(_advanced_toggle, 13)
+	box.add_child(_advanced_toggle)
+	_advanced_box = VBoxContainer.new()
+	_advanced_box.name = "AdvancedOptions"
+	_advanced_box.add_theme_constant_override("separation", 8)
+	_advanced_box.visible = _advanced_expanded
+	box.add_child(_advanced_box)
+
 	var rule_row := HBoxContainer.new()
 	rule_row.add_child(_label("战争规则"))
 	_rule_option = OptionButton.new()
@@ -326,12 +343,12 @@ func _build() -> void:
 	_rule_option.select(0)
 	_rule_option.item_selected.connect(func(_index): _refresh_rule_visibility())
 	rule_row.add_child(_rule_option)
-	box.add_child(rule_row)
+	_advanced_box.add_child(rule_row)
 	_rule_hint = Label.new()
 	_rule_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_rule_hint.add_theme_font_size_override("font_size", 11)
 	_rule_hint.add_theme_color_override("font_color", Color(0.62, 0.80, 0.90))
-	box.add_child(_rule_hint)
+	_advanced_box.add_child(_rule_hint)
 
 	var grid_row := HBoxContainer.new()
 	grid_row.add_child(_label("地图尺寸"))
@@ -339,7 +356,7 @@ func _build() -> void:
 	_rebuild_grid_options(MapRules.CLASSIC_PLAINS)
 	_grid_option.item_selected.connect(func(_index): _refresh_map_preview())
 	grid_row.add_child(_grid_option)
-	box.add_child(grid_row)
+	_advanced_box.add_child(grid_row)
 
 	# F3 fire aggregation gear is a match-start rule: chosen here, locked once
 	# the match begins; old saves keep their recorded gear.
@@ -354,7 +371,7 @@ func _build() -> void:
 	_aggregation_option.item_selected.connect(_on_aggregation_selected)
 	_apply_recommended_aggregation(MapRules.faction_count(MapRules.CLASSIC_PLAINS))
 	aggregation_row.add_child(_aggregation_option)
-	box.add_child(aggregation_row)
+	_advanced_box.add_child(aggregation_row)
 
 	var win_row := HBoxContainer.new()
 	win_row.add_child(_label("胜利条件"))
@@ -364,7 +381,7 @@ func _build() -> void:
 	_win_option.select(0)
 	_win_option.item_selected.connect(func(_index): _refresh_visibility())
 	win_row.add_child(_win_option)
-	box.add_child(win_row)
+	_advanced_box.add_child(win_row)
 
 	_minutes_row = HBoxContainer.new()
 	_minutes_row.add_child(_label("限时时长"))
@@ -373,7 +390,7 @@ func _build() -> void:
 	_minutes_spin.max_value = GameConfig.TIMED_MODE_MAX_MINUTES
 	_minutes_spin.value = 15
 	_minutes_row.add_child(_minutes_spin)
-	box.add_child(_minutes_row)
+	_advanced_box.add_child(_minutes_row)
 
 	var seed_row := HBoxContainer.new()
 	seed_row.add_child(_label("种子"))
@@ -385,7 +402,7 @@ func _build() -> void:
 	random_seed.text = "随机"
 	random_seed.pressed.connect(func(): _seed_edit.text = str(_random_seed()))
 	seed_row.add_child(random_seed)
-	box.add_child(seed_row)
+	_advanced_box.add_child(seed_row)
 
 	var slot_row := HBoxContainer.new()
 	slot_row.add_child(_label("存档槽"))
@@ -396,7 +413,7 @@ func _build() -> void:
 	_slot_option.select(clampi(int(_main.selected_save_slot), 1, 5) - 1)
 	_slot_option.item_selected.connect(func(_index): _overwrite_confirmed = false)
 	slot_row.add_child(_slot_option)
-	box.add_child(slot_row)
+	_advanced_box.add_child(slot_row)
 
 	_lab_box = VBoxContainer.new()
 	_lab_box.add_theme_constant_override("separation", 4)
@@ -425,13 +442,40 @@ func _build() -> void:
 	_overwrite_dialog.title = "覆盖存档"
 	_overwrite_dialog.confirmed.connect(_on_overwrite_confirmed)
 	add_child(_overwrite_dialog)
+	_apply_neutral_style(panel)
+
+
+func _toggle_advanced_options() -> void:
+	_advanced_expanded = not _advanced_expanded
+	if _advanced_box != null and is_instance_valid(_advanced_box):
+		_advanced_box.visible = _advanced_expanded
+	if _advanced_toggle != null and is_instance_valid(_advanced_toggle):
+		_advanced_toggle.text = "高级选项 ▾" if _advanced_expanded else "高级选项 ▸"
+
+
+func _apply_neutral_style(node: Node) -> void:
+	if node is Button:
+		NeutralThemeScript.apply_button(node as Button, 13)
+	elif node is Label:
+		var lbl: Label = node as Label
+		lbl.add_theme_color_override("font_color", NeutralThemeScript.TEXT if lbl.get_theme_font_size("font_size") >= 14 else NeutralThemeScript.TEXT_MUTED)
+	elif node is OptionButton:
+		var opt: OptionButton = node as OptionButton
+		opt.add_theme_font_size_override("font_size", 13)
+		opt.add_theme_color_override("font_color", NeutralThemeScript.TEXT)
+	elif node is LineEdit:
+		var le: LineEdit = node as LineEdit
+		le.add_theme_font_size_override("font_size", 13)
+		le.add_theme_color_override("font_color", NeutralThemeScript.TEXT)
+	for child in node.get_children():
+		_apply_neutral_style(child)
 
 
 func _label(text: String) -> Label:
 	var label := Label.new()
 	label.text = text
 	label.custom_minimum_size = Vector2(92, 0)
-	label.add_theme_color_override("font_color", Color(0.72, 0.86, 0.94))
+	label.add_theme_color_override("font_color", NeutralThemeScript.TEXT_MUTED)
 	return label
 
 

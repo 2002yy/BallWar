@@ -587,6 +587,13 @@ func _update_event_label() -> void:
 	if event_label == null or not is_instance_valid(event_label):
 		return
 	event_label_dirty = false
+	# V07-1: formal command/spectate bottom line shows concise war events from
+	# the read-only war review ledger instead of the roulette countdown.
+	if main_ref != null and is_instance_valid(main_ref) and main_ref.has_method("_bottom_event_text_for_ui"):
+		var war_text: String = str(main_ref._bottom_event_text_for_ui())
+		if war_text != "":
+			event_label.text = war_text
+			return
 	event_label.text = _build_event_status_text()
 
 
