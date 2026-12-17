@@ -392,6 +392,18 @@ func _test_entry_initial_ui_and_ring(t: TestAssert) -> void:
 		panel._refresh()
 		var info0: String = str((panel.get("_info_labels") as Array)[0].text)
 		t.that(info0.contains("引力缺储备") and not info0.contains("引力就绪"), "M1-6A panel gravity label reflects missing reserve")
+		var flood_btn = (panel.get("_flood_buttons") as Array)[0]
+		var fs_panel = _main.runtime.fire_system
+		var planned_plan: int = int(fs_panel.flood_plan_amount(0))
+		t.that(str(flood_btn.text).contains(str(planned_plan)), "M1-6B flood button shows planned release amount")
+		t.that(str(flood_btn.tooltip_text).contains("预计释放 %d" % planned_plan), "M1-6B flood tooltip shows planned logical fire")
+		var inv_saved: int = int(fs_panel.inventory[0])
+		fs_panel.inventory[0] = 1
+		panel._refresh()
+		t.that(str(flood_btn.text).contains("1"), "M1-6B low-inventory flood button still shows amount")
+		t.that(str(flood_btn.tooltip_text).contains("库存较低") and str(flood_btn.tooltip_text).contains("冷却"), "M1-6B low-inventory flood tooltip warns of full cooldown")
+		fs_panel.inventory[0] = inv_saved
+		panel._refresh()
 		paused = resume_for_label
 		panel._refresh()
 		var toggle_btn = panel.get("_panel_toggle_button")
@@ -587,6 +599,15 @@ func _test_human_command_all_factions(t: TestAssert) -> void:
 		if panel != null:
 			panel._refresh()
 			t.eq((panel.get("_info_labels") as Array).size(), 7, "M1-5 human %d panel seven rows" % human_f)
+			var toggle_btn = panel.get("_panel_toggle_button")
+			t.that(toggle_btn != null, "M1-6B human %d panel has collapse toggle" % human_f)
+			if toggle_btn != null:
+				toggle_btn.emit_signal("pressed")
+				t.that(bool(panel.is_panel_collapsed()), "M1-6B human %d panel collapses" % human_f)
+				t.that(str(toggle_btn.text).contains("展开指挥") and str(toggle_btn.text).contains("生产"),
+					"M1-6B human %d collapsed toggle shows expand entry and current mode" % human_f)
+				toggle_btn.emit_signal("pressed")
+				t.that(not bool(panel.is_panel_collapsed()), "M1-6B human %d panel expands again" % human_f)
 		paused = false
 
 

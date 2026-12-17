@@ -85,8 +85,8 @@ func _build() -> void:
 	_panel_toggle_button.text = "收起指挥"
 	_panel_toggle_button.add_theme_font_size_override("font_size", 12)
 	_panel_toggle_button.position = Vector2(16.0 + float(panel.custom_minimum_size.x) + 6.0, 84.0)
-	_panel_toggle_button.custom_minimum_size = Vector2(88, 32)
-	_panel_toggle_button.tooltip_text = "收起/展开策略指挥面板，便于观察棋盘"
+	_panel_toggle_button.custom_minimum_size = Vector2(120, 32)
+	_panel_toggle_button.tooltip_text = "收起/展开策略指挥面板，便于观察棋盘；收起时保留当前发展方向"
 	_panel_toggle_button.pressed.connect(_toggle_panel_visibility)
 	add_child(_panel_toggle_button)
 
@@ -333,25 +333,79 @@ func _process(delta: float) -> void:
 	_refresh()
 
 
+func _current_human_faction() -> int:
+	if _main == null or not is_instance_valid(_main) or _main.runtime == null or _main.runtime.ai_state == null:
+		return -1
+	if _human_faction >= 0 and _human_faction < int(_main.runtime.faction_count) \
+		and int(_main.runtime.ai_state.controller_kind[_human_faction]) == int(FactionAIState.Controller.HUMAN):
+		return _human_faction
+	for faction_id in range(int(_main.runtime.faction_count)):
+		if int(_main.runtime.ai_state.controller_kind[faction_id]) == int(FactionAIState.Controller.HUMAN):
+			return faction_id
+	return -1
+
+
+func _panel_toggle_text() -> String:
+	if not _panel_collapsed:
+		return "收起指挥"
+	var human: int = _current_human_faction()
+	if human >= 0 and _main.runtime.development != null:
+		var mode: int = clampi(int(_main.runtime.development.mode(human)), 0, MODE_LABELS.size() - 1)
+		return "展开指挥·%s" % MODE_LABELS[mode]
+	return "展开指挥"
+
+
+func _apply_panel_toggle_text() -> void:
+	if _panel_toggle_button != null and is_instance_valid(_panel_toggle_button):
+		_panel_toggle_button.text = _panel_toggle_text()
+
+
 func _toggle_panel_visibility() -> void:
 	if _panel_container == null or not is_instance_valid(_panel_container):
 		return
 	_panel_collapsed = not _panel_collapsed
 	_panel_container.visible = not _panel_collapsed
-	if _panel_toggle_button != null and is_instance_valid(_panel_toggle_button):
-		_panel_toggle_button.text = "展开指挥" if _panel_collapsed else "收起指挥"
+	_apply_panel_toggle_text()
 
 
 func is_panel_collapsed() -> bool:
 	return _panel_collapsed
 
 
+func _diplomacy_block_reason_text(reason: String, target_id: int, proposer: int) -> String:
+	var target_label: String = _faction_label(target_id)
+	match reason:
+		"two_left":
+			return "仅剩两方，终局禁止结盟"
+		"has_ally":
+			if _main != null and _main.runtime != null and _main.runtime.diplomacy != null \
+				and proposer >= 0 and int(_main.runtime.diplomacy.ally_of(proposer)) >= 0:
+				return "你已有盟友（每方最多1名盟友）"
+			return "%s 已有盟友（每方最多1名盟友）" % target_label
+		"blocked":
+			return "与 %s 处于背叛/解盟封锁期" % target_label
+		"pending":
+			return "已有待回应的结盟提案"
+		"no_border":
+			return "与 %s 无接壤边界" % target_label
+		"no_compensation":
+			return "没有可用于补偿的边界格"
+		"self":
+			return "不能向自己提议"
+		"dead":
+			return "目标已淘汰或不可用"
+		"inactive":
+			return "对局未启用手动外交"
+		"":
+			return ""
+	return "当前不可提议（%s）" % reason
+
+
 func _refresh() -> void:
 	if _main == null or not is_instance_valid(_main) or _main.runtime == null or not _main._development_active():
 		queue_free()
 		return
-	if _panel_toggle_button != null and is_instance_valid(_panel_toggle_button):
-		_panel_toggle_button.text = "展开指挥" if _panel_collapsed else "收起指挥"
+	_apply_panel_toggle_text()
 	var development: DevelopmentState = _main.runtime.development
 	var economy: ReserveEconomy = development.reserve
 	if economy == null:
@@ -488,17 +542,29 @@ func _refresh() -> void:
 			var flood_active: bool = false
 			var flood_cd: float = 0.0
 			var flood_can: bool = false
+			var flood_planned: int = 0
 			if fire_system != null:
 				flood_active = bool(fire_system.flood_active[faction_id])
 				flood_cd = float(fire_system.flood_cooldown_left(faction_id))
 				flood_can = bool(fire_system.can_cast_flood(faction_id).get("ok", false))
+				flood_planned = int(fire_system.flood_plan_amount(faction_id))
 			flood_button.disabled = flood_disabled or not flood_can
 			if flood_active:
 				flood_button.text = "泄洪中"
 			elif flood_cd > 0.0:
 				flood_button.text = "泄洪%ds" % ceili(flood_cd)
+			elif flood_planned > 0:
+				flood_button.text = "泄洪%d" % flood_planned
 			else:
 				flood_button.text = "泄洪"
+			var flood_tip: String = "预计释放 %d 点逻辑火力（当前可用库存的30%%，上限512）· 冷却%d秒" % [
+				flood_planned, int(GameConfig.FIRE_FLOOD_COOLDOWN)
+			]
+			if flood_planned > 0 and flood_planned <= GameConfig.FIRE_FLOOD_LOW_HINT_AMOUNT:
+				flood_tip += "\n库存较低：仍会释放 %d 发并进入 %d 秒冷却" % [
+					flood_planned, int(GameConfig.FIRE_FLOOD_COOLDOWN)
+				]
+			flood_button.tooltip_text = flood_tip
 
 		var build_button: Button = _build_buttons[faction_id]
 		var build_block: String = _main._construction_build_block(faction_id)
@@ -553,10 +619,15 @@ func _refresh() -> void:
 		var dactor_ok: bool = human_actor >= 0
 		var dsummary: Dictionary = _main.get_diplomacy_summary(human_actor) if dactor_ok else {}
 		var target_id: int = _diplomacy_target.get_selected_id() if _diplomacy_target != null else -1
-		var terms: Dictionary = _main.get_diplomacy_proposal_terms(human_actor, target_id) if dactor_ok else {"ok": false, "count": 0}
-		_diplomacy_propose_btn.disabled = blocked_switch or not dactor_ok or not bool(terms.get("ok", false))
-		_diplomacy_propose_btn.text = ("提议-%d格" % int(terms.get("count", 0))) if bool(terms.get("ok", false)) else "提议"
-		_diplomacy_propose_btn.tooltip_text = "结盟需向目标割让边界土地（%s）" % str(terms.get("reason", ""))
+		var terms: Dictionary = _main.get_diplomacy_proposal_terms(human_actor, target_id) if dactor_ok else {"ok": false, "count": 0, "reason": "inactive"}
+		var terms_ok: bool = bool(terms.get("ok", false))
+		var block_reason_text: String = "" if terms_ok else _diplomacy_block_reason_text(str(terms.get("reason", "")), target_id, human_actor)
+		_diplomacy_propose_btn.disabled = blocked_switch or not dactor_ok or not terms_ok
+		_diplomacy_propose_btn.text = ("提议-%d格" % int(terms.get("count", 0))) if terms_ok else "提议"
+		_diplomacy_propose_btn.tooltip_text = (
+			"结盟需向目标割让边界土地（%d 格）" % int(terms.get("count", 0))
+			if terms_ok else "不可提议：%s" % block_reason_text
+		)
 		var has_pending_in: bool = dactor_ok and int(dsummary.get("pending_in", -1)) >= 0
 		_diplomacy_accept_btn.disabled = blocked_switch or not has_pending_in
 		_diplomacy_reject_btn.disabled = blocked_switch or not has_pending_in
@@ -586,6 +657,9 @@ func _refresh() -> void:
 					_faction_label(outgoing_target), out_cells,
 					int(round(out_prot_sec)), out_rem_sec,
 				]
+			elif dactor_ok and not terms_ok and block_reason_text != "":
+				_diplomacy_terms_label.visible = true
+				_diplomacy_terms_label.text = "无法向 %s 提议：%s" % [_faction_label(target_id), block_reason_text]
 			else:
 				_diplomacy_terms_label.visible = false
 				_diplomacy_terms_label.text = ""
@@ -629,8 +703,21 @@ func _on_blast(faction_id: int) -> void:
 
 
 func _on_flood(faction_id: int) -> void:
-	if _main != null and is_instance_valid(_main):
-		_main._request_fire_flood(faction_id, int(FactionAIState.Controller.HUMAN))
+	if _main == null or not is_instance_valid(_main):
+		return
+	var actor: int = int(FactionAIState.Controller.HUMAN)
+	var result = _main._request_fire_flood(faction_id, actor)
+	if result is Dictionary and bool(result.get("ok", false)):
+		var amount: int = int(result.get("amount", 0))
+		if amount > 0 and amount <= GameConfig.FIRE_FLOOD_LOW_HINT_AMOUNT:
+			_main._show_center_banner(
+				"火力泄洪",
+				"%s 释放 %d 发 · 库存较低，仍进入 %d 秒冷却" % [
+					GameConfig.faction_nickname(faction_id), amount, int(GameConfig.FIRE_FLOOD_COOLDOWN)
+				],
+				GameConfig.faction_color(faction_id),
+				true
+			)
 
 
 func _on_gravity(faction_id: int) -> void:

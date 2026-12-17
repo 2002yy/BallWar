@@ -57,6 +57,9 @@ const FIRE_FLOOD_RANGE_RATIO: float = 0.6
 # AI prototype trigger: dump the inventory once it is this full and the skill is
 # off cooldown. Deterministic, no RNG.
 const FIRE_FLOOD_AI_TRIGGER_RATIO: float = 0.5
+# UI-only lightweight hint: releasing at or below this planned amount still
+# incurs the full cooldown. Does not impose any minimum cast gate.
+const FIRE_FLOOD_LOW_HINT_AMOUNT: int = 16
 # Candidate toggle: whether flood shots may damage turrets at all. Kept on for
 # the first prototype; the range limit is the defence-shaped constraint.
 const FIRE_FLOOD_TURRET_DAMAGE: bool = true

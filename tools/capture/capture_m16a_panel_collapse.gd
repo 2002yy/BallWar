@@ -84,7 +84,7 @@ func _run() -> void:
 	if toggle != null:
 		toggle.emit_signal("pressed")
 	_check(not bool(box.visible) and bool(panel.is_panel_collapsed()), "pressing toggle hides panel")
-	_check(toggle != null and str(toggle.text) == "展开指挥", "toggle text changes to expand")
+	_check(toggle != null and str(toggle.text).contains("展开指挥") and str(toggle.text).contains("生产"), "toggle text changes to expand + current mode")
 	_check(toggle != null and not bool(toggle.disabled), "toggle remains clickable while panel hidden")
 	await _shot("m6a_panel_collapsed_octagon8")
 	if toggle != null:

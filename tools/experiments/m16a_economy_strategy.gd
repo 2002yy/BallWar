@@ -213,6 +213,11 @@ func _run() -> void:
 		await _dispose()
 		quit(2)
 		return
+	var early_fire_env: String = OS.get_environment("EXP_INITIAL_FIRE").strip_edges()
+	var early_fire: int = int(early_fire_env) if early_fire_env != "" else 0
+	if early_fire > 0:
+		for _f in range(FACTION_COUNT):
+			_main.runtime.fire_system.grant_initial_inventory(_f, early_fire)
 	var initial_fire: Array = []
 	for f in range(FACTION_COUNT):
 		initial_fire.append(int(_main.runtime.fire_system.inventory[f]))
@@ -221,6 +226,8 @@ func _run() -> void:
 	var protocol: Dictionary = {
 		"strategy": _strategy, "started": false, "invested": false,
 	}
+	if early_fire > 0:
+		protocol["initial_fire_granted"] = early_fire
 	var snapshots: Array = []
 	var snap_errors: Array = []
 	var next_snap: int = 0
