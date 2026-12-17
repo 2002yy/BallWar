@@ -338,6 +338,20 @@ func _test_terms_and_proposal_flow(t: TestAssert) -> void:
 	t.eq(str(_main.get_diplomacy_proposal_terms(0, 0).get("reason", "")), "self", "D1 self-proposal reason")
 	t.that(not bool(_main.get_diplomacy_proposal_terms(0, 3).get("ok", true)), "D1 non-adjacent diagonal factions have no border deal")
 	t.eq(str(_main.get_diplomacy_proposal_terms(0, 3).get("reason", "")), "no_border", "D1 no-border reason")
+	if dev_panel != null and dev_panel.get("_diplomacy_target") != null:
+		var target_opt: OptionButton = dev_panel._diplomacy_target
+		var idx3: int = target_opt.get_item_index(3)
+		if idx3 >= 0:
+			target_opt.select(idx3)
+		dev_panel._refresh()
+		t.that(bool(dev_panel._diplomacy_propose_btn.disabled), "M1-6B no-border proposal button disabled")
+		t.that(str(dev_panel._diplomacy_propose_btn.tooltip_text).contains("无接壤边界"), "M1-6B no-border tooltip explains reason")
+		t.that(dev_panel._diplomacy_terms_label.visible and str(dev_panel._diplomacy_terms_label.text).contains("无接壤边界"),
+			"M1-6B no-border reason shown in panel")
+		var idx1: int = target_opt.get_item_index(1)
+		if idx1 >= 0:
+			target_opt.select(idx1)
+		dev_panel._refresh()
 
 	# Propose pending: no land, no alliance until the target accepts.
 	var propose_before: int = _war_review_count("propose")
@@ -369,6 +383,15 @@ func _test_terms_and_proposal_flow(t: TestAssert) -> void:
 		"D1 receiver protection end tick is absolute")
 	t.eq(int(state.protection_end_tick[0]), 0, "D1 initiator has no protection block")
 	t.eq(_war_review_count("accept"), 1, "D1 war review records accept")
+	if dev_panel != null and dev_panel.get("_diplomacy_target") != null:
+		var ally_opt: OptionButton = dev_panel._diplomacy_target
+		var idx2: int = ally_opt.get_item_index(2)
+		if idx2 >= 0:
+			ally_opt.select(idx2)
+		dev_panel._refresh()
+		t.that(bool(dev_panel._diplomacy_propose_btn.disabled), "M1-6B has-ally proposal button disabled")
+		t.that(dev_panel._diplomacy_terms_label.visible and str(dev_panel._diplomacy_terms_label.text).contains("你已有盟友"),
+			"M1-6B has-ally reason shown in panel")
 	# Max one ally and no duplicate pending.
 	var third: Dictionary = _main.propose_alliance(0, 2, int(FactionAIState.Controller.HUMAN))
 	t.that(not bool(third.get("ok", true)), "D1 allied faction cannot propose another alliance")
@@ -996,6 +1019,15 @@ func _test_final_two_permanent_rule(t: TestAssert) -> void:
 	_kill_faction(3)
 	t.eq(state.pending.size(), 0, "D1 reaching final two clears pending proposals")
 	t.eq(str(_main.get_diplomacy_proposal_terms(0, 1).get("reason", "")), "two_left", "D1 final two proposal reason is two_left")
+	var final_panel = _main.find_child("FormalMatchPanel", true, false)
+	if final_panel != null and final_panel.get("_diplomacy_target") != null:
+		var opt_f: OptionButton = final_panel._diplomacy_target
+		var idxf: int = opt_f.get_item_index(1)
+		if idxf >= 0:
+			opt_f.select(idxf)
+		final_panel._refresh()
+		t.that(final_panel._diplomacy_terms_label.visible and str(final_panel._diplomacy_terms_label.text).contains("仅剩两方"),
+			"M1-6B final-two reason shown in panel")
 	var after_block: Dictionary = _main.propose_alliance(0, 1, int(FactionAIState.Controller.HUMAN))
 	t.that(not bool(after_block.get("ok", true)), "D1 final two forbids new proposal")
 	t.eq(str(after_block.get("reason", "")), "two_left", "D1 final two refusal reason")

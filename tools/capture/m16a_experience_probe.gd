@@ -27,6 +27,13 @@ const MAPS: Array = ["classic_plains", "octagon_8", "four_nations", "central_cit
 var _main = null
 var _out_dir: String = ""
 var _failures: int = 0
+# Optional M1-6B early-fire experiment overrides; defaults preserve the M1-6A
+# four-map linear experience probe exactly.
+var _maps: Array = MAPS.duplicate()
+var _seed: int = SEED
+var _initial_fire: int = 0
+var _shot_prefix: String = "m6a"
+var _json_name: String = "m16a_experience.json"
 
 
 func _initialize() -> void:
@@ -41,8 +48,8 @@ func _config(map_id: String) -> Dictionary:
 		controllers.append(1 if f == 0 else 2)
 		personalities.append(f % 4)
 	return FormalMatchConfigScript.make(
-		"command", 0, controllers, personalities, SEED, MapRules.default_grid_size(map_id),
-		"elimination", 15, 0, 2, 5, true,
+		"command", 0, controllers, personalities, _seed, MapRules.default_grid_size(map_id),
+		"elimination", 15, 0, int(FactionAIState.PROFILE_VERSION), 5, true,
 		map_id, MapRules.DEFAULT_VERSION, MapRules.TERRITORY_CLASSIC,
 		FormalMatchConfigScript.RULE_STANDARD, "", 0, 0, 0, 0
 	)
@@ -219,6 +226,9 @@ func _run_map(map_id: String, results: Array) -> void:
 		return
 	var rt = _main.runtime
 	var fs = rt.fire_system
+	if _initial_fire > 0 and fs != null:
+		for _f in range(int(rt.faction_count)):
+			fs.grant_initial_inventory(_f, _initial_fire)
 	var field = rt.battlefield
 	var fc: int = int(rt.faction_count)
 	var panel = _main.game_layer.get_node_or_null("FormalMatchPanel")
@@ -240,7 +250,8 @@ func _run_map(map_id: String, results: Array) -> void:
 		"initial_territory": initial_counts,
 		"initial_own_territory": initial_own,
 		"initial_fire": initial_fire,
-		"seed": SEED,
+		"initial_fire_granted": _initial_fire,
+		"seed": _seed,
 		"snapshots": [],
 		"firsts": {},
 		"actions": [],
@@ -250,7 +261,7 @@ func _run_map(map_id: String, results: Array) -> void:
 	var init_snap: Dictionary = _snapshot(rt, fs, panel, 0)
 	record["snapshots"].append(init_snap)
 	await process_frame
-	await _shot("m6a_%s_00s" % map_id)
+	await _shot("%s_%s_00s" % [_shot_prefix, map_id])
 	var flags: Dictionary = {
 		"global_territory_change": false,
 		"own_territory_change": false,
@@ -468,7 +479,7 @@ func _run_map(map_id: String, results: Array) -> void:
 		if due_index >= 0:
 			var csec: int = int(CHECKPOINTS[due_index])
 			await process_frame
-			await _shot("m6a_%s_%ds" % [map_id, csec])
+			await _shot("%s_%s_%ds" % [_shot_prefix, map_id, csec])
 			# take an after-action snapshot for comparison.
 			record["snapshots"].append(_snapshot(rt, fs, panel, int(_main.match_tick)))
 	# end loop
@@ -509,19 +520,31 @@ func _run() -> void:
 	_main.selected_quality_name = GameConfig.QUALITY_MEDIUM
 	_main.selected_game_mode_name = GameConfig.GAME_MODE_BASIC
 	_main.selected_save_slot = 5
-	_main.match_seed = SEED
+	var maps_env: String = OS.get_environment("CAPTURE_MAPS").strip_edges()
+	if maps_env != "":
+		_maps = []
+		for part in maps_env.split(",", false):
+			_maps.append(part.strip_edges())
+	_seed = int(OS.get_environment("CAPTURE_SEED")) if OS.get_environment("CAPTURE_SEED").strip_edges() != "" else SEED
+	_initial_fire = int(OS.get_environment("CAPTURE_INITIAL_FIRE")) if OS.get_environment("CAPTURE_INITIAL_FIRE").strip_edges() != "" else 0
+	if OS.get_environment("CAPTURE_PREFIX").strip_edges() != "":
+		_shot_prefix = OS.get_environment("CAPTURE_PREFIX").strip_edges()
+	if OS.get_environment("CAPTURE_JSON_NAME").strip_edges() != "":
+		_json_name = OS.get_environment("CAPTURE_JSON_NAME").strip_edges()
+	_main.match_seed = _seed
 	var results: Array = []
 	var wall_start: int = Time.get_ticks_usec()
-	for map_id in MAPS:
-		await _run_map(map_id, results)
+	for map_id in _maps:
+		await _run_map(str(map_id), results)
 	var out: Dictionary = {
 		"ok": _failures == 0,
-		"seed": SEED,
+		"seed": _seed,
+		"initial_fire_granted": _initial_fire,
 		"resolution": "1280x720",
 		"maps": results,
 		"wall_seconds_total": snappedf(float(Time.get_ticks_usec() - wall_start) / 1000000.0, 0.01),
 	}
-	var f: FileAccess = FileAccess.open("%s/m16a_experience.json" % _out_dir, FileAccess.WRITE)
+	var f: FileAccess = FileAccess.open("%s/%s" % [_out_dir, _json_name], FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify(out))
 		f.close()
