@@ -33,6 +33,7 @@ var _faction_row: HBoxContainer
 var _overwrite_dialog: ConfirmationDialog
 var _pending_config: Dictionary = {}
 var _overwrite_confirmed: bool = false
+var _aggregation_user_selected: bool = false
 
 
 func setup(main) -> void:
@@ -136,7 +137,45 @@ func _apply_map_selection() -> void:
 	_rebuild_faction_options(faction_count, map_id)
 	_rebuild_grid_options(map_id)
 	_rebuild_lab_rows(faction_count, map_id)
+	_apply_recommended_aggregation(faction_count)
 	_refresh_map_preview()
+
+
+# M1-6B T4: recommended new-match default aggregation by faction count. Old
+# saves and existing mid-match configs keep their recorded weight; the player
+# can still explicitly choose any of 1/2/4 in setup.
+static func default_aggregation_weight_for_faction_count(faction_count: int) -> int:
+	var count: int = maxi(2, int(faction_count))
+	if count >= 7:
+		return 4
+	if count >= 5:
+		return 2
+	return 1
+
+
+func _on_aggregation_selected(_index: int) -> void:
+	# Any signal from the OptionButton is a deliberate player choice; keep it
+	# across later map changes until a fresh setup panel is opened.
+	_aggregation_user_selected = true
+
+
+func _apply_recommended_aggregation(faction_count: int) -> void:
+	if _aggregation_option == null:
+		return
+	var recommended: int = default_aggregation_weight_for_faction_count(faction_count)
+	if not _aggregation_user_selected:
+		var index: int = _aggregation_option.get_item_index(recommended)
+		if index >= 0:
+			_aggregation_option.select(index)
+	_aggregation_option.tooltip_text = "按人数推荐默认 ×%d（2–4方 ×1 / 5–6方 ×2 / 7–8方 ×4）；可手动选择，开局后锁定，旧存档保留原档位" % recommended
+
+
+func _select_aggregation_weight(weight: int) -> void:
+	if _aggregation_option == null:
+		return
+	var index: int = _aggregation_option.get_item_index(weight)
+	if index >= 0:
+		_aggregation_option.select(index)
 
 
 func _refresh_map_preview() -> void:
@@ -279,6 +318,8 @@ func _build() -> void:
 		_aggregation_option.add_item(label, int(weight))
 	_aggregation_option.select(0)
 	_aggregation_option.tooltip_text = "每枚炮弹携带的逻辑火力；逻辑火力总量不变，开局后锁定"
+	_aggregation_option.item_selected.connect(_on_aggregation_selected)
+	_apply_recommended_aggregation(MapRules.faction_count(MapRules.CLASSIC_PLAINS))
 	aggregation_row.add_child(_aggregation_option)
 	box.add_child(aggregation_row)
 
