@@ -387,6 +387,24 @@ func _test_entry_initial_ui_and_ring(t: TestAssert) -> void:
 		t.that(str(panel._diplomacy_target.get_item_text(0)).contains("中央"), "M1-5 panel diplomacy target uses central name")
 		t.eq((panel.get("_gravity_buttons") as Array).size(), 7, "M1-5 panel has seven gravity buttons")
 		t.eq((panel.get("_mode_buttons") as Array).size(), 7, "M1-5 panel has seven mode rows")
+		var resume_for_label: bool = paused
+		paused = false
+		panel._refresh()
+		var info0: String = str((panel.get("_info_labels") as Array)[0].text)
+		t.that(info0.contains("引力缺储备") and not info0.contains("引力就绪"), "M1-6A panel gravity label reflects missing reserve")
+		paused = resume_for_label
+		panel._refresh()
+		var toggle_btn = panel.get("_panel_toggle_button")
+		var panel_box = panel.get("_panel_container")
+		t.that(toggle_btn != null and panel_box != null, "M1-6A panel provides collapse toggle and container")
+		if toggle_btn != null and panel_box != null:
+			t.that(bool(panel_box.visible) and not bool(panel.is_panel_collapsed()), "M1-6A command panel starts expanded")
+			toggle_btn.emit_signal("pressed")
+			t.that(not bool(panel_box.visible) and bool(panel.is_panel_collapsed()), "M1-6A toggle collapses command panel")
+			t.eq(str(toggle_btn.text), "展开指挥", "M1-6A collapsed toggle offers expand")
+			toggle_btn.emit_signal("pressed")
+			t.that(bool(panel_box.visible) and not bool(panel.is_panel_collapsed()), "M1-6A toggle expands command panel")
+			t.eq(str(toggle_btn.text), "收起指挥", "M1-6A expanded toggle offers collapse")
 	var subtitle: String = _main._formal_banner_subtitle(_config(MAP_ID, "command", 0, HUMAN_CONTROLLERS, PERSONALITIES))
 	t.that(subtitle.contains("中央"), "M1-5 command subtitle uses central name")
 	t.that(_main.runtime.war_review != null, "M1-5 war review recorder available")

@@ -28,6 +28,9 @@ var _formal_mode: bool = false
 var _human_faction: int = -1
 var _formal_status_label: Label = null
 var _war_review_button: Button = null
+var _panel_container: PanelContainer = null
+var _panel_toggle_button: Button = null
+var _panel_collapsed: bool = false
 
 const MODE_LABELS: Array[String] = ["生产", "储备", "建设"]
 const GOAL_LABELS: Array[String] = ["生产", "投资加球", "准备爆炸", "建设炮台", "升级炮台"]
@@ -73,6 +76,19 @@ func _build() -> void:
 	style.content_margin_bottom = 8
 	panel.add_theme_stylebox_override("panel", style)
 	add_child(panel)
+	_panel_container = panel
+	# M1-6A T1: on 7/8-faction boards the command panel covers almost the whole
+	# board. Keep a small always-visible toggle so the player can inspect the
+	# live battlefield without losing access to the panel.
+	_panel_toggle_button = Button.new()
+	_panel_toggle_button.name = "PanelCollapseButton"
+	_panel_toggle_button.text = "收起指挥"
+	_panel_toggle_button.add_theme_font_size_override("font_size", 12)
+	_panel_toggle_button.position = Vector2(16.0 + float(panel.custom_minimum_size.x) + 6.0, 84.0)
+	_panel_toggle_button.custom_minimum_size = Vector2(88, 32)
+	_panel_toggle_button.tooltip_text = "收起/展开策略指挥面板，便于观察棋盘"
+	_panel_toggle_button.pressed.connect(_toggle_panel_visibility)
+	add_child(_panel_toggle_button)
 
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 4)
@@ -317,10 +333,25 @@ func _process(delta: float) -> void:
 	_refresh()
 
 
+func _toggle_panel_visibility() -> void:
+	if _panel_container == null or not is_instance_valid(_panel_container):
+		return
+	_panel_collapsed = not _panel_collapsed
+	_panel_container.visible = not _panel_collapsed
+	if _panel_toggle_button != null and is_instance_valid(_panel_toggle_button):
+		_panel_toggle_button.text = "展开指挥" if _panel_collapsed else "收起指挥"
+
+
+func is_panel_collapsed() -> bool:
+	return _panel_collapsed
+
+
 func _refresh() -> void:
 	if _main == null or not is_instance_valid(_main) or _main.runtime == null or not _main._development_active():
 		queue_free()
 		return
+	if _panel_toggle_button != null and is_instance_valid(_panel_toggle_button):
+		_panel_toggle_button.text = "展开指挥" if _panel_collapsed else "收起指挥"
 	var development: DevelopmentState = _main.runtime.development
 	var economy: ReserveEconomy = development.reserve
 	if economy == null:
@@ -382,6 +413,12 @@ func _refresh() -> void:
 				info.text += " · 引力%d秒" % ceili(float(gsum.get("remaining_ticks", 0)) / 60.0)
 			elif int(gsum.get("cooldown_remaining", 0)) > 0:
 				info.text += " · 引力冷%d" % ceili(float(gsum.get("cooldown_remaining", 0)) / 60.0)
+			elif str(gsum.get("block", "")) == "reserve":
+				info.text += " · 引力缺储备"
+			elif str(gsum.get("block", "")) == "dead":
+				info.text += " · 引力不可用"
+			elif str(gsum.get("block", "")) == "inactive":
+				info.text += " · 引力未启用"
 			else:
 				info.text += " · 引力就绪"
 		if _formal_mode and faction_id < _observer_buttons.size():
