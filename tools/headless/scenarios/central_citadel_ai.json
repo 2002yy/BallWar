@@ -1,0 +1,14 @@
+{
+  "name": "central_citadel_ai",
+  "map_id": "central_citadel",
+  "grid": 60,
+  "seed": 20515,
+  "seconds": 450,
+  "play_mode": "spectate",
+  "experimental": false,
+  "invariants": false,
+  "actions": [
+    {"tick": 1800, "type": "snapshot"},
+    {"tick": 7200, "type": "snapshot"}
+  ]
+}

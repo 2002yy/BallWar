@@ -634,6 +634,99 @@ static func fill_region_owners(regions: Array, grid_size: int, faction_count: in
 	return {"ok": true, "error": "", "owners": owners, "counts": counts, "total": grid_size * grid_size}
 
 
+# M1-5: map-defined polygon territory inside the effective polygon mask. The
+# inner faction owns the polygon scaled by inner_scale around the centre; every
+# remaining effective cell goes to an outer faction via the deterministic
+# equal-angle sector rule. Excluded cells stay CELL_EXCLUDED (-1). This decouples
+# polygon geometry from faction count (e.g. hexagon geometry with 7 factions).
+static func partition_cells_inner_region(
+	shape_id: String,
+	grid_size: int,
+	inner_faction: int,
+	inner_scale: float,
+	outer_factions: Array,
+	faction_count: int = -1
+) -> Dictionary:
+	if not is_shape(shape_id) or grid_size <= 0:
+		return {"ok": false, "error": "invalid shape or grid"}
+	if not is_finite(inner_scale) or inner_scale <= 0.0 or inner_scale >= 1.0:
+		return {"ok": false, "error": "invalid inner scale"}
+	var outer_count: int = outer_factions.size()
+	if outer_count < 1 or outer_count > 7:
+		return {"ok": false, "error": "invalid outer faction count"}
+	var total_factions: int = faction_count if faction_count > 0 else outer_count + 1
+	if total_factions < 2 or total_factions > 8 or total_factions != outer_count + 1:
+		return {"ok": false, "error": "faction count mismatch"}
+	if inner_faction < 0 or inner_faction >= total_factions:
+		return {"ok": false, "error": "invalid inner faction"}
+	var seen: Dictionary = {inner_faction: true}
+	for raw_outer in outer_factions:
+		if not (raw_outer is int):
+			return {"ok": false, "error": "outer faction type"}
+		var outer: int = int(raw_outer)
+		if outer < 0 or outer >= total_factions or seen.has(outer):
+			return {"ok": false, "error": "invalid outer faction"}
+		seen[outer] = true
+	var mask: Array = effective_mask(shape_id, grid_size)
+	var normals: Array = edge_normals(shape_id)
+	var inner_limit: float = apothem(shape_id) * inner_scale
+	var owners: Array = []
+	var counts: Array[int] = []
+	for _f in range(total_factions):
+		counts.append(0)
+	var total: int = 0
+	var excluded: int = 0
+	for x in range(grid_size):
+		var column: Array[int] = []
+		for y in range(grid_size):
+			if not bool(mask[x][y]):
+				column.append(CELL_EXCLUDED)
+				excluded += 1
+				continue
+			var point: Vector2 = normalized_cell_center(Vector2i(x, y), grid_size)
+			var inside_inner: bool = true
+			for normal in normals:
+				if point.dot(normal) > inner_limit + GEOMETRY_EPSILON:
+					inside_inner = false
+					break
+			var owner: int = inner_faction
+			if not inside_inner:
+				var sector: int = sector_for_point(point, outer_count)
+				owner = int(outer_factions[sector])
+			column.append(owner)
+			counts[owner] += 1
+			total += 1
+		owners.append(column)
+	var all_present: bool = true
+	var connected: bool = true
+	for faction_id in range(total_factions):
+		if counts[faction_id] <= 0:
+			all_present = false
+		if counts[faction_id] > 0 and not faction_connected(owners, mask, grid_size, faction_id):
+			connected = false
+	var ok: bool = all_present and connected
+	var error: String = ""
+	if not all_present:
+		error = "inner/sector partition has empty faction"
+	elif not connected:
+		error = "inner/sector partition disconnected"
+	return {
+		"ok": ok,
+		"error": error,
+		"shape": shape_id,
+		"grid_size": grid_size,
+		"faction_count": total_factions,
+		"inner_faction": inner_faction,
+		"inner_scale": inner_scale,
+		"mask": mask,
+		"owners": owners,
+		"counts": counts,
+		"total": total,
+		"excluded": excluded,
+		"connected": connected,
+	}
+
+
 static func validate_partition(shape_id: String, grid_size: int, faction_count: int, owners: Array) -> Dictionary:
 	var sides: int = sides_for_shape(shape_id)
 	if sides <= 0 or grid_size <= 0 or faction_count != sides:

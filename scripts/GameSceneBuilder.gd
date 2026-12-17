@@ -44,6 +44,8 @@ static func create_turrets(owner, game_layer: Node, battlefield, bullet_containe
     var turrets: Dictionary = {}
     var positions: Dictionary = current_layout.get("turret_positions", {})
     var aim_at_center: Dictionary = {}
+    var ring_scan: Dictionary = {}
+    var scan_speed: Dictionary = {}
     var size: float = battlefield.grid_size * battlefield.cell_size
     var origin: Vector2 = battlefield.position
     var count: int = int(battlefield.get("faction_count"))
@@ -61,7 +63,10 @@ static func create_turrets(owner, game_layer: Node, battlefield, bullet_containe
                 continue
             var spawn_cell: Vector2 = entry.get("cell", Vector2.ZERO)
             positions[spawn_faction] = origin + spawn_cell * float(battlefield.cell_size)
-            aim_at_center[spawn_faction] = str(entry.get("aim", "")) == "center"
+            var spawn_aim: String = str(entry.get("aim", "center"))
+            aim_at_center[spawn_faction] = spawn_aim == "center"
+            ring_scan[spawn_faction] = spawn_aim == "ring360"
+            scan_speed[spawn_faction] = float(entry.get("scan_speed", 0.95))
     if positions.is_empty():
         if shape_id != "":
             var points: Array = MapDefinition.edge_midpoints_local(shape_id, size, 0.08)
@@ -83,7 +88,10 @@ static func create_turrets(owner, game_layer: Node, battlefield, bullet_containe
             turret.sweep_random = random_streams.get_stream(MatchRandom.Stream.TURRET, faction_id)
             turret.projectile_random = random_streams.get_stream(MatchRandom.Stream.PROJECTILE, faction_id)
         turret.setup(faction_id, positions[faction_id], battlefield, bullet_container)
-        if bool(aim_at_center.get(faction_id, false)):
+        if bool(ring_scan.get(faction_id, false)):
+            turret.ring_scan = true
+            turret.ring_scan_speed = float(scan_speed.get(faction_id, 0.95))
+        elif bool(aim_at_center.get(faction_id, false)):
             turret.aim_at_center = true
         turret.name = "Turret_%s" % GameConfig.faction_name(faction_id)
         turret.destroyed.connect(Callable(owner, "_on_turret_destroyed"))

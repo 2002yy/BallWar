@@ -1,0 +1,15 @@
+{
+  "name": "central_citadel_save",
+  "map_id": "central_citadel",
+  "grid": 60,
+  "seed": 20505,
+  "seconds": 12,
+  "play_mode": "spectate",
+  "experimental": false,
+  "invariants": true,
+  "actions": [
+    {"tick": 120, "type": "save"},
+    {"tick": 180, "type": "load"},
+    {"tick": 240, "type": "snapshot"}
+  ]
+}

@@ -39,6 +39,12 @@ var sweep_phase: float = 0.0
 var sweep_speed: float = 0.95
 var center_angle: float = 0.0
 var sweep_amplitude: float = deg_to_rad(50.0) # total sweep about 100 degrees
+# M1-5: optional map-defined 360-degree ring scan (e.g. a central turret where
+# "aim at map centre" is meaningless). Rotation only; no auto-aim, cadence,
+# fire-power or instant-turn changes. Deterministic from sweep_phase and saved
+# through the existing turret sweep_phase/rotation fields.
+var ring_scan: bool = false
+var ring_scan_speed: float = 0.95
 
 var max_health: int = GameConfig.TURRET_MAX_HEALTH
 var health: int = GameConfig.TURRET_MAX_HEALTH
@@ -91,9 +97,15 @@ func set_all_turrets(turret_map: Dictionary) -> void:
 	all_turrets = turret_map
 
 func _ready() -> void:
-	center_angle = _facility_aim_angle() if (facility or aim_at_center) else _inward_center_angle()
-	sweep_phase = sweep_random.randf_range(0.0, TAU)
-	rotation = center_angle
+	if ring_scan:
+		center_angle = 0.0
+		sweep_speed = ring_scan_speed if is_finite(ring_scan_speed) and ring_scan_speed > 0.0 else 0.95
+		sweep_phase = sweep_random.randf_range(0.0, TAU)
+		rotation = center_angle + sweep_phase
+	else:
+		center_angle = _facility_aim_angle() if (facility or aim_at_center) else _inward_center_angle()
+		sweep_phase = sweep_random.randf_range(0.0, TAU)
+		rotation = center_angle
 	z_index = 15
 	queue_redraw()
 
@@ -101,7 +113,10 @@ func _physics_process(_delta: float) -> void:
 	var delta: float = MatchClock.STEP_SECONDS
 	if not is_destroyed:
 		sweep_phase += delta * sweep_speed
-		rotation = center_angle + sin(sweep_phase) * sweep_amplitude
+		if ring_scan:
+			rotation = center_angle + sweep_phase
+		else:
+			rotation = center_angle + sin(sweep_phase) * sweep_amplitude
 
 	if burst_remaining > 0 and not is_destroyed:
 		burst_timer -= delta

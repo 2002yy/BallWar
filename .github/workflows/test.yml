@@ -115,6 +115,7 @@ jobs:
               Octagon8TestRunner.gd
               StrategicCrossroadsTestRunner.gd
               FourNationsTestRunner.gd
+              CentralCitadelTestRunner.gd
               GlobalPhaseEventTestRunner.gd
               IntegrationTestRunner.gd
               LayoutSanityTestRunner.gd
