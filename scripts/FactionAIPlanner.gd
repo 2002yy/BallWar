@@ -11,8 +11,9 @@ class_name FactionAIPlanner
 # Reachable but unaffordable goals keep a nonzero score because "accumulate and
 # wait" is a valid stage of that goal. Permanently impossible goals score 0.
 
-const PROFILE_VERSION: int = 2
 const PROFILE_LEGACY: int = 1
+const PROFILE_M16A: int = 2
+const PROFILE_VERSION: int = 3
 const DECISION_INTERVAL_TICKS: int = 60
 const MIN_GOAL_HOLD_TICKS: int = 300
 const SWITCH_THRESHOLD: float = 1.15
@@ -22,6 +23,15 @@ const MAX_CONTROL_BALLS: int = 8
 const BALL_DECAY: float = 0.13
 const BALANCE_CAPACITY: int = 400
 const BUILD_COST: int = 50
+# Profile 3 flood value heuristic (lightweight, no trajectory prediction).
+const FLOOD_NORMAL_INVENTORY_RATIO: float = 0.50
+const FLOOD_HIGH_INVENTORY_RATIO: float = 0.65
+const FLOOD_OVERFLOW_INVENTORY_RATIO: float = 0.90
+const FLOOD_THREATENED_INVENTORY_RATIO: float = 0.125
+const FLOOD_SEVERE_INVENTORY_RATIO: float = 0.0625
+const FLOOD_MIN_PLANNED_AMOUNT: int = 32
+const FLOOD_NORMAL_DIRECTION_MIN: float = 0.30
+const FLOOD_HIGH_DIRECTION_MIN: float = 0.15
 
 const _WEIGHTS: Dictionary = {
 	int(FactionAIState.Personality.ASSAULT): {
@@ -71,6 +81,27 @@ const _PROFILE_2_OVERRIDES: Dictionary = {
 	},
 }
 
+# Profile 3 (M1-6B) keeps every personality distinct, but no personality may
+# structurally ignore basic survival building or the upgrade path. DEFENSE
+# keeps its 2.5 build weight from profile 2.
+const _PROFILE_3_OVERRIDES: Dictionary = {
+	int(FactionAIState.Personality.ASSAULT): {
+		int(FactionAIState.Goal.BUILD_AUXILIARY): 1.45,
+		int(FactionAIState.Goal.UPGRADE_TURRET): 1.25,
+	},
+	int(FactionAIState.Personality.ECONOMY): {
+		int(FactionAIState.Goal.BUILD_AUXILIARY): 1.25,
+		int(FactionAIState.Goal.UPGRADE_TURRET): 1.15,
+	},
+	int(FactionAIState.Personality.BLAST): {
+		int(FactionAIState.Goal.BUILD_AUXILIARY): 1.30,
+		int(FactionAIState.Goal.UPGRADE_TURRET): 1.10,
+	},
+	int(FactionAIState.Personality.DEFENSE): {
+		int(FactionAIState.Goal.UPGRADE_TURRET): 1.15,
+	},
+}
+
 
 static func weights_for(personality: int, profile: int = PROFILE_VERSION) -> Dictionary:
 	var out: Dictionary = (_WEIGHTS.get(personality, _WEIGHTS[int(FactionAIState.Personality.ASSAULT)]) as Dictionary).duplicate()
@@ -78,6 +109,10 @@ static func weights_for(personality: int, profile: int = PROFILE_VERSION) -> Dic
 		var overrides: Dictionary = _PROFILE_2_OVERRIDES[personality]
 		for goal in overrides.keys():
 			out[goal] = overrides[goal]
+	if profile >= 3 and _PROFILE_3_OVERRIDES.has(personality):
+		var overrides3: Dictionary = _PROFILE_3_OVERRIDES[personality]
+		for goal in overrides3.keys():
+			out[goal] = overrides3[goal]
 	return out
 
 
@@ -203,16 +238,40 @@ static func score_goal(
 				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "switch_backoff"}
 			if state.failure_blocks(faction, int(FactionAIState.Action.BUILD_AUXILIARY), current_tick):
 				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "retry_backoff"}
-			value = clampf(0.5 + 0.7 * (1.0 - health_ratio) + (0.25 if live_turrets == 1 else 0.0), 0.3, 1.5)
+			if profile >= 3:
+				# Survival value: a lone turret is one hit from elimination, so
+				# a second entity matters under damage, territory pressure, or
+				# when protecting a territorial lead. No free resources or
+				# special map rule is involved; the price and site rules stay
+				# unchanged.
+				var own_share: float = float(int(data.get("territory_cells", 0))) / float(maxi(1, snapshot.total_cells))
+				var average_share: float = 1.0 / float(maxi(1, snapshot.faction_count()))
+				var leading: bool = own_share > average_share * 1.15
+				var delta_ok: bool = bool(data.get("territory_delta_ok", false))
+				var losing_ground: bool = delta_ok and int(data.get("territory_delta", 0)) <= -20
+				var lone_damaged: bool = live_turrets == 1 and (
+					health_ratio < 0.72 or pressure >= 0.30 or losing_ground
+					or bool(data.get("chamber_damaged", false))
+				)
+				value = 0.45 + 0.7 * (1.0 - health_ratio)
+				if live_turrets == 1:
+					value += 0.30
+				if lone_damaged:
+					value += 0.45
+				if live_turrets == 1 and leading:
+					value += 0.25
+				value += 0.30 * pressure
+				value = clampf(value, 0.3, 1.85)
+			else:
+				value = clampf(0.5 + 0.7 * (1.0 - health_ratio) + (0.25 if live_turrets == 1 else 0.0), 0.3, 1.5)
 			factor = 0.75 + 0.25 * clampf(float(materials) / float(BUILD_COST), 0.0, 1.0)
 		int(FactionAIState.Goal.UPGRADE_TURRET):
-			# F2-C1 investment intent: only in the new fire economy and only after
-			# the auxiliary is built (building keeps priority; no materials are
-			# spent on upgrades while saving up for a build). Affordability alone
-			# never drives the goal: inventory pressure or hot production does.
+			# F2-C1 / M1-6B: any live, non-maxed turret can be upgraded. Profile 1
+			# and 2 keep the historical auxiliary prerequisite for old saves; new
+			# profile 3 evaluates actual throughput/inventory pressure instead.
 			if not bool(data.get("fire_mode", false)):
 				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "no_fire_mode"}
-			if aux_id == 0:
+			if profile < 3 and aux_id == 0:
 				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "need_auxiliary"}
 			var min_level: int = int(data.get("upgrade_level_min", -1))
 			if min_level < 0 or min_level >= GameConfig.TURRET_UPGRADE_MAX_LEVEL:
@@ -229,13 +288,29 @@ static func score_goal(
 				return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "switch_backoff"}
 			var fire_inv: int = maxi(0, int(data.get("fire_inventory", 0)))
 			var inv_ratio: float = clampf(float(fire_inv) / float(maxi(1, GameConfig.get_faction_fire_inventory_cap())), 0.0, 1.0)
-			var ball_ratio: float = float(balls) / float(maxi(1, max_balls))
-			var production_hot: float = clampf((ball_ratio - 0.5) * 2.0, 0.0, 1.0)
-			var load: float = maxf(production_hot, inv_ratio)
-			var turret_bonus: float = 0.15 if live_turrets >= 2 else 0.0
-			value = clampf(0.4 + 0.6 * load + turret_bonus + 0.35 * pressure, 0.25, 1.6)
+			var recent_saturation: float = 0.0
+			if profile >= 3:
+				# Bottleneck from recent actual firing (logical fire per second)
+				# compared with the base single-turret cadence per live turret.
+				# A faction producing almost nothing never upgrades merely
+				# because it can afford the material cost.
+				if bool(data.get("shots_delta_ok", false)):
+					var recent_rate: float = float(int(data.get("shots_delta", 0))) / 30.0
+					var base_capacity: float = 30.0 * float(maxi(1, live_turrets))
+					recent_saturation = clampf((recent_rate / base_capacity - 0.5) / 0.5, 0.0, 1.0)
+				var buffer_pressure: float = clampf((inv_ratio - 0.25) / 0.50, 0.0, 1.0)
+				var load: float = maxf(recent_saturation, buffer_pressure)
+				var turret_bonus: float = 0.12 if live_turrets >= 2 else 0.0
+				value = clampf(0.22 + 1.0 * load + turret_bonus + 0.20 * pressure, 0.20, 1.65)
+				reason = "lvl=%d mats=%d/%d inv=%d recent=%.2f load=%.2f" % [min_level, materials, upgrade_cost, fire_inv, recent_saturation, load]
+			else:
+				var ball_ratio: float = float(balls) / float(maxi(1, max_balls))
+				var production_hot: float = clampf((ball_ratio - 0.5) * 2.0, 0.0, 1.0)
+				var load_old: float = maxf(production_hot, inv_ratio)
+				var turret_bonus_old: float = 0.15 if live_turrets >= 2 else 0.0
+				value = clampf(0.4 + 0.6 * load_old + turret_bonus_old + 0.35 * pressure, 0.25, 1.6)
+				reason = "lvl=%d mats=%d/%d inv=%d" % [min_level, materials, upgrade_cost, fire_inv]
 			factor = 0.75 + 0.25 * clampf(float(materials) / float(upgrade_cost), 0.0, 1.0)
-			reason = "lvl=%d mats=%d/%d inv=%d" % [min_level, materials, upgrade_cost, fire_inv]
 		_:
 			return {"ok": false, "score": 0.0, "value": 0.0, "factor": 0.0, "reason": "unknown_goal"}
 
@@ -259,6 +334,98 @@ static func _emergency(current_goal: int, snapshot: BattleSnapshot, faction: int
 	if bool(data.get("territory_delta_ok", false)) and int(data.get("territory_delta", 0)) <= -60:
 		return true
 	return false
+
+
+# Profile 3 basic survival need: a lone turret without an auxiliary should not
+# ignore building when damaged, losing ground, chamber-damaged, or under
+# sustained territory pressure. The regular BACKOFF and GOAL hold/priority rules
+# still govern execution; this only lets BUILD compete even when PRODUCE's
+# pressure-weighted utility is numerically higher for an aggressive personality.
+static func _single_turret_survival_needed(snapshot: BattleSnapshot, faction: int) -> bool:
+	var data: Dictionary = snapshot.faction(faction)
+	if not bool(data.get("alive", false)):
+		return false
+	if int(data.get("aux_id", 0)) != 0 or int(data.get("live_turrets", 0)) != 1:
+		return false
+	if _health_ratio(data) < 0.72:
+		return true
+	if _pressure(snapshot, faction) >= 0.30:
+		return true
+	if bool(data.get("chamber_damaged", false)):
+		return true
+	if bool(data.get("territory_delta_ok", false)) and int(data.get("territory_delta", 0)) <= -20:
+		return true
+	return false
+
+
+# Profile 3 lightweight Fire Flood value decision. Pure and snapshot-driven;
+# `direction_value` is a coarse 0..1 estimate of non-allied territory in the
+# current flood fan, computed cheaply by Main from the live board. No
+# trajectory prediction or new planning framework is used.
+static func flood_decision(
+	snapshot: BattleSnapshot,
+	faction: int,
+	planned_amount: int,
+	fire_inventory: int,
+	inventory_cap: int,
+	direction_value: float
+) -> Dictionary:
+	if snapshot == null or faction < 0 or faction >= snapshot.faction_count():
+		return {"ok": false, "reason": "invalid", "planned_amount": planned_amount, "direction_value": direction_value}
+	var data: Dictionary = snapshot.faction(faction)
+	if not bool(data.get("alive", false)):
+		return {"ok": false, "reason": "eliminated", "planned_amount": planned_amount, "direction_value": direction_value}
+	if snapshot.history_points == 0:
+		return {"ok": false, "reason": "no_history", "planned_amount": planned_amount, "direction_value": direction_value}
+	if planned_amount < FLOOD_MIN_PLANNED_AMOUNT:
+		return {"ok": false, "reason": "too_small", "planned_amount": planned_amount, "direction_value": direction_value}
+	var cap: int = maxi(1, inventory_cap)
+	var ratio: float = clampf(float(fire_inventory) / float(cap), 0.0, 1.0)
+	var dir_value: float = clampf(direction_value, 0.0, 1.0)
+	var health_ratio: float = _health_ratio(data)
+	var pressure: float = _pressure(snapshot, faction)
+	var delta_ok: bool = bool(data.get("territory_delta_ok", false))
+	var losing_ground: bool = delta_ok and int(data.get("territory_delta", 0)) <= -25
+	var chamber_damaged: bool = bool(data.get("chamber_damaged", false))
+	var severe: bool = health_ratio < 0.35 or chamber_damaged
+	var threatened: bool = health_ratio < 0.65 or pressure >= 0.35 or losing_ground or chamber_damaged
+	# Never dump a large fan purely into allied/own/empty space. If the fan has
+	# no non-allied value, wait for a better orientation; overflow protection
+	# below still fires as soon as the fan has at least some usable value.
+	if dir_value <= 0.0:
+		return {
+			"ok": false, "reason": "no_target", "ratio": ratio, "direction_value": dir_value,
+			"planned_amount": planned_amount, "pressure": pressure, "health_ratio": health_ratio,
+		}
+	if severe and ratio >= FLOOD_SEVERE_INVENTORY_RATIO:
+		return {
+			"ok": true, "reason": "emergency_severe", "ratio": ratio, "direction_value": dir_value,
+			"planned_amount": planned_amount, "pressure": pressure, "health_ratio": health_ratio,
+		}
+	if threatened and ratio >= FLOOD_THREATENED_INVENTORY_RATIO:
+		return {
+			"ok": true, "reason": "emergency_threatened", "ratio": ratio, "direction_value": dir_value,
+			"planned_amount": planned_amount, "pressure": pressure, "health_ratio": health_ratio,
+		}
+	if ratio >= FLOOD_OVERFLOW_INVENTORY_RATIO:
+		return {
+			"ok": true, "reason": "overflow_guard", "ratio": ratio, "direction_value": dir_value,
+			"planned_amount": planned_amount, "pressure": pressure, "health_ratio": health_ratio,
+		}
+	if ratio >= FLOOD_NORMAL_INVENTORY_RATIO and dir_value >= FLOOD_NORMAL_DIRECTION_MIN:
+		return {
+			"ok": true, "reason": "normal_value", "ratio": ratio, "direction_value": dir_value,
+			"planned_amount": planned_amount, "pressure": pressure, "health_ratio": health_ratio,
+		}
+	if ratio >= FLOOD_HIGH_INVENTORY_RATIO and dir_value >= FLOOD_HIGH_DIRECTION_MIN:
+		return {
+			"ok": true, "reason": "stockpile_value", "ratio": ratio, "direction_value": dir_value,
+			"planned_amount": planned_amount, "pressure": pressure, "health_ratio": health_ratio,
+		}
+	return {
+		"ok": false, "reason": "wait", "ratio": ratio, "direction_value": dir_value,
+		"planned_amount": planned_amount, "pressure": pressure, "health_ratio": health_ratio,
+	}
 
 
 static func decide(
@@ -343,10 +510,61 @@ static func decide(
 				chosen = best_goal
 				switched = true
 
+	# Profile 3 emergency-entry hysteresis: if an investment goal was just
+	# aborted by emergency pressure back to PRODUCE, do not re-enter that
+	# investment while the emergency condition persists (prevents 5-second
+	# RESERVE/PRODUCTION or CONSTRUCTION/PRODUCTION bouncing). Building a
+	# missing auxiliary remains allowed as an emergency survival response.
+	var emergency_entry_blocked: bool = false
+	if int(state.profile_version) >= 3 and current_goal == int(FactionAIState.Goal.PRODUCE) \
+		and chosen != current_goal and chosen != int(FactionAIState.Goal.BUILD_AUXILIARY) \
+		and _emergency(chosen, snapshot, faction):
+		chosen = current_goal
+		switched = false
+		emergency_entry_blocked = true
+
+	# Profile 3 commitment: once the AI has actually entered an accumulation
+	# mode for a reachable goal, do not bounce back to PRODUCE on a short-term
+	# utility fluctuation; finish building/upgrading or keep accumulating toward
+	# the purchase unless emergency/failure/unreachable/backoff says otherwise.
+	var commitment_hold: bool = false
+	if int(state.profile_version) >= 3 and not emergency_used and scores.has(current_goal) \
+		and chosen != current_goal and chosen == int(FactionAIState.Goal.PRODUCE):
+		var mode_now: int = int(data.get("mode", -1))
+		# INVEST_BALL intentionally re-evaluates after every purchase (ball value
+		# decays), so only USE_BLAST and the two CONSTRUCTION goals hold their
+		# in-progress mode; a completed blast enters recovery and releases it.
+		var reserve_goal: bool = current_goal == int(FactionAIState.Goal.USE_BLAST) \
+			and mode_now == int(DevelopmentState.Mode.RESERVE)
+		var construction_goal: bool = current_goal in [int(FactionAIState.Goal.BUILD_AUXILIARY), int(FactionAIState.Goal.UPGRADE_TURRET)] \
+			and mode_now == int(DevelopmentState.Mode.CONSTRUCTION)
+		if reserve_goal or construction_goal:
+			chosen = current_goal
+			switched = false
+			commitment_hold = true
+
+	var survival_override: bool = false
+	if int(state.profile_version) >= 3 \
+		and chosen != int(FactionAIState.Goal.BUILD_AUXILIARY) \
+		and scores.has(int(FactionAIState.Goal.BUILD_AUXILIARY)) \
+		and _single_turret_survival_needed(snapshot, faction):
+		chosen = int(FactionAIState.Goal.BUILD_AUXILIARY)
+		switched = chosen != current_goal
+		survival_override = true
+		commitment_hold = false
+		best_goal = chosen
+		best_score = float(scores[chosen].get("score", 0.0))
+
 	var chosen_score: float = float(scores.get(chosen, {}).get("score", 0.0))
 	var reason: String = "%s %.3f best=%s %.3f hold=%d" % [
 		goal_name(chosen), chosen_score, goal_name(best_goal), best_score, hold_elapsed,
 	]
+	if emergency_entry_blocked:
+		reason += " emergency_entry_blocked"
+	if commitment_hold:
+		reason += " commitment=accumulation"
+	if survival_override:
+		reason += " survival=single_turret_build"
 	return {
 		"faction_id": faction,
 		"goal": chosen,
@@ -356,6 +574,7 @@ static func decide(
 		"current_goal": current_goal,
 		"switched": switched,
 		"emergency": emergency_used,
+		"survival_override": survival_override,
 		"reason": reason,
 		"scores": scores,
 		"evaluations": evaluations,

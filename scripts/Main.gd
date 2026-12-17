@@ -1682,12 +1682,11 @@ func _request_fire_flood(faction_id: int, actor: int = 0) -> Dictionary:
 		return {"ok": false, "reason": "faction", "amount": 0}
 	if not _actor_allowed(faction_id, actor):
 		return {"ok": false, "reason": "actor", "amount": 0}
-	var turret = runtime.turrets.get(faction_id)
-	if turret == null or not is_instance_valid(turret) or bool(turret.is_destroyed):
+	var selection: Dictionary = _fire_flood_turret(faction_id)
+	var turret = selection.get("turret", null)
+	if turret == null:
 		return {"ok": false, "reason": "no_turret", "amount": 0}
-	var entity_id: int = 0
-	if runtime.turret_roster != null:
-		entity_id = int(runtime.turret_roster.id_of(turret))
+	var entity_id: int = int(selection.get("entity_id", 0))
 	var result: Dictionary = runtime.fire_system.cast_flood(faction_id, float(turret.rotation), entity_id)
 	if bool(result.get("ok", false)):
 		var amount: int = int(result.get("amount", 0))
@@ -1708,8 +1707,8 @@ func set_fire_reserve_target(faction_id: int, actor: int, target: int) -> bool:
 		return false
 	if not _actor_allowed(faction_id, actor):
 		return false
-	var turret = runtime.turrets.get(faction_id)
-	if turret == null or not is_instance_valid(turret) or bool(turret.is_destroyed):
+	var selection: Dictionary = _fire_flood_turret(faction_id)
+	if selection.get("turret", null) == null:
 		return false
 	if not runtime.fire_system.set_reserve_target(faction_id, target):
 		return false
@@ -1787,9 +1786,9 @@ func get_turret_upgrade_level(entity_id: int) -> int:
 
 # F2-C1 AI investment intent lives in the shared planner (Goal.UPGRADE_TURRET):
 # the AI first decides building vs upgrading vs other goals, then accumulates
-# materials in CONSTRUCTION mode for the chosen intent. This helper only picks
-# the lowest-level live upgradeable turret (auxiliary first on ties) for the
-# executor.
+# materials in CONSTRUCTION mode for the chosen intent. This helper picks the
+# lowest-level live upgradeable turret across the whole roster (auxiliary first
+# on ties), so it works before an auxiliary exists and after a primary dies.
 func _ai_pick_upgrade_target(faction_id: int, aux_id: int) -> Dictionary:
 	if runtime.turret_roster == null:
 		return {"entity_id": 0, "level": -1, "cost": 0}
@@ -1817,16 +1816,128 @@ func _ai_pick_upgrade_target(faction_id: int, aux_id: int) -> Dictionary:
 	}
 
 
-func _maybe_ai_fire_flood(faction_id: int) -> void:
-	if runtime.fire_system == null:
-		return
+# Shared regular/flood turret selection. The representative mapping may lag a
+# destruction in edge paths, so prefer the live representative and otherwise
+# take the lowest live roster entity (normally the auxiliary when the primary
+# is gone). Human and AI both call this through the shared flood entry.
+func _fire_flood_turret(faction_id: int) -> Dictionary:
+	if runtime == null or runtime.fire_system == null:
+		return {"turret": null, "entity_id": 0}
+	if faction_id < 0 or faction_id >= runtime.faction_count:
+		return {"turret": null, "entity_id": 0}
+	if runtime.turret_roster != null:
+		var live_ids: Array[int] = runtime.turret_roster.live_ids(faction_id)
+		if live_ids.is_empty():
+			return {"turret": null, "entity_id": 0}
+		var rep = runtime.turrets.get(faction_id)
+		if rep != null and is_instance_valid(rep) and not bool(rep.is_destroyed):
+			var rep_id: int = int(runtime.turret_roster.id_of(rep))
+			if rep_id > 0 and live_ids.has(rep_id):
+				return {"turret": rep, "entity_id": rep_id}
+		var sorted_ids: Array[int] = live_ids.duplicate()
+		sorted_ids.sort()
+		for entity_id in sorted_ids:
+			var candidate = runtime.turret_roster.entity(int(entity_id))
+			if candidate == null or not is_instance_valid(candidate):
+				continue
+			if bool(candidate.is_destroyed) or int(candidate.faction_id) != faction_id:
+				continue
+			return {"turret": candidate, "entity_id": int(entity_id)}
+		return {"turret": null, "entity_id": 0}
+	var fallback = runtime.turrets.get(faction_id)
+	if fallback != null and is_instance_valid(fallback) and not bool(fallback.is_destroyed):
+		return {"turret": fallback, "entity_id": 0}
+	return {"turret": null, "entity_id": 0}
+
+
+# Coarse fan value for profile-3 AI flood decisions: sample a small fixed fan
+# in front of the selected turret and measure how much of the non-own area is
+# enemy (allies are worth 0; neutral cells are worth a little). Read-only and
+# cheap; it is not a trajectory or threat-map simulation.
+func _fire_flood_direction_value(faction_id: int, turret) -> float:
+	if turret == null or not is_instance_valid(turret):
+		return 0.0
+	var field = runtime.battlefield
+	if field == null or not is_instance_valid(field):
+		return 0.0
+	var cell_size: float = float(field.cell_size)
+	var map_size: float = float(field.grid_size) * cell_size
+	var fan_range: float = map_size * GameConfig.FIRE_FLOOD_RANGE_RATIO
+	var local_origin: Vector2 = field.to_local(turret.global_position)
+	var base_angle: float = float(turret.rotation)
+	var half: float = GameConfig.FIRE_FLOOD_HALF_ANGLE_RAD
+	var ally_id: int = runtime.diplomacy.ally_of(faction_id) if runtime.diplomacy != null else -1
+	var enemy_samples: int = 0
+	var neutral_samples: int = 0
+	var relevant_samples: int = 0
+	for ray in range(9):
+		var t: float = float(ray) / 8.0
+		var angle: float = base_angle - half + 2.0 * half * t
+		var dir := Vector2.RIGHT.rotated(angle)
+		for frac in [0.25, 0.45, 0.65, 0.85]:
+			var point: Vector2 = local_origin + dir * fan_range * float(frac)
+			var cell := Vector2i(int(floor(point.x / cell_size)), int(floor(point.y / cell_size)))
+			if not field.is_inside(cell):
+				continue
+			var owner: int = int(field.owners[cell.x][cell.y])
+			if owner == faction_id or owner == ally_id:
+				continue
+			if owner < 0 or owner == field.neutral_owner_id():
+				neutral_samples += 1
+				relevant_samples += 1
+				continue
+			if runtime.turret_roster != null and runtime.turret_roster.live_ids(owner).is_empty():
+				continue
+			enemy_samples += 1
+			relevant_samples += 1
+	if relevant_samples <= 0:
+		return 0.0
+	return clampf((float(enemy_samples) + 0.25 * float(neutral_samples)) / float(relevant_samples), 0.0, 1.0)
+
+
+func _maybe_ai_fire_flood(faction_id: int, snapshot = null) -> Dictionary:
+	if runtime.fire_system == null or runtime.ai_state == null:
+		return {"evaluated": false, "ok": false, "reason": "inactive"}
+	if faction_id < 0 or faction_id >= runtime.faction_count:
+		return {"evaluated": false, "ok": false, "reason": "faction"}
 	var fs = runtime.fire_system
 	if bool(fs.flood_active[faction_id]) or float(fs.flood_cooldown[faction_id]) > 0.0:
-		return
-	var trigger: int = int(ceil(float(fs.inventory_cap()) * GameConfig.FIRE_FLOOD_AI_TRIGGER_RATIO))
-	if int(fs.inventory[faction_id]) < trigger:
-		return
-	_request_fire_flood(faction_id, int(FactionAIState.Controller.AI))
+		return {"evaluated": false, "ok": false, "reason": "busy"}
+	var profile: int = int(runtime.ai_state.profile_version)
+	if profile < 3:
+		# Frozen historical behaviour for profile 1/2 saves and comparisons.
+		var trigger: int = int(ceil(float(fs.inventory_cap()) * GameConfig.FIRE_FLOOD_AI_TRIGGER_RATIO))
+		if int(fs.inventory[faction_id]) < trigger:
+			return {"evaluated": true, "ok": false, "reason": "threshold", "profile": profile}
+		var legacy_result: Dictionary = _request_fire_flood(faction_id, int(FactionAIState.Controller.AI))
+		return {
+			"evaluated": true, "ok": bool(legacy_result.get("ok", false)),
+			"reason": "threshold", "profile": profile, "cast": bool(legacy_result.get("ok", false)),
+			"amount": int(legacy_result.get("amount", 0)),
+		}
+	var snap = snapshot if snapshot != null else battle_snapshot()
+	if snap == null:
+		return {"evaluated": false, "ok": false, "reason": "no_snapshot"}
+	var selection: Dictionary = _fire_flood_turret(faction_id)
+	var turret = selection.get("turret", null)
+	if turret == null:
+		return {"evaluated": true, "ok": false, "reason": "no_turret", "profile": profile}
+	var planned: int = int(fs.flood_plan_amount(faction_id))
+	var direction_value: float = _fire_flood_direction_value(faction_id, turret)
+	var decision: Dictionary = FactionAIPlanner.flood_decision(
+		snap, faction_id, planned, int(fs.inventory[faction_id]), fs.inventory_cap(), direction_value
+	)
+	decision["evaluated"] = true
+	decision["profile"] = profile
+	decision["cast"] = false
+	if bool(decision.get("ok", false)):
+		var cast_result: Dictionary = _request_fire_flood(faction_id, int(FactionAIState.Controller.AI))
+		decision["cast"] = bool(cast_result.get("ok", false))
+		decision["cast_amount"] = int(cast_result.get("amount", 0))
+		if not bool(cast_result.get("ok", false)):
+			decision["ok"] = false
+			decision["reason"] = "cast_failed:" + str(cast_result.get("reason", ""))
+	return decision
 
 func _build_volley(fire: int) -> Dictionary:
 	if runtime.match_config != null and runtime.match_config.has_method("allocate_volley"):
@@ -2097,18 +2208,61 @@ func _construction_site_issue(faction_id: int, cell: Vector2i) -> String:
 	return ""
 
 
-func _find_default_construction_cell(faction_id: int) -> Vector2i:
+func _find_default_construction_cell(faction_id: int, personality_preference: bool = false) -> Vector2i:
 	var field: Battlefield = runtime.battlefield
 	var primary: Turret = runtime.turrets.get(faction_id)
 	var anchor := Vector2i(field.grid_size / 2, field.grid_size / 2)
 	if primary != null and is_instance_valid(primary):
 		anchor = field.world_to_cell(primary.global_position)
+	var anchor_pos := Vector2(anchor) + Vector2(0.5, 0.5)
+	# Profile-3 AI placement personality: keep legality/clearance identical, but
+	# let DEFENSE prefer safe rear sites, ASSAULT/BLAST prefer forward sites
+	# near the nearest enemy turret, and ECONOMY prefer close-to-own coverage.
+	var enemy_points: Array[Vector2] = []
+	var personality: int = int(FactionAIState.Personality.ASSAULT)
+	if personality_preference and runtime.ai_state != null:
+		personality = int(runtime.ai_state.personality[faction_id])
+		var cell_size: float = float(field.cell_size)
+		var ally_id: int = runtime.diplomacy.ally_of(faction_id) if runtime.diplomacy != null else -1
+		var live_turrets: Array = runtime.combat_turrets.values()
+		for t in live_turrets:
+			if t == null or not is_instance_valid(t) or bool(t.is_destroyed):
+				continue
+			var tf: int = int(t.faction_id)
+			if tf < 0 or tf == faction_id or tf == ally_id or tf >= runtime.faction_count:
+				continue
+			enemy_points.append(field.to_local(t.global_position) / cell_size)
+		if enemy_points.is_empty():
+			enemy_points.append(Vector2.ONE * float(field.grid_size) * 0.5)
 	var best := Vector2i(-1, -1)
 	var best_distance: float = INF
+	var best_score: float = -INF
 	for x in range(field.grid_size):
 		for y in range(field.grid_size):
 			var candidate := Vector2i(x, y)
 			if not _construction_site_issue(faction_id, candidate).is_empty():
+				continue
+			var candidate_pos := Vector2(candidate) + Vector2(0.5, 0.5)
+			if personality_preference:
+				var own_near: float = candidate_pos.distance_to(anchor_pos)
+				var enemy_near: float = INF
+				for ep in enemy_points:
+					enemy_near = minf(enemy_near, candidate_pos.distance_to(ep))
+				if not is_finite(enemy_near):
+					enemy_near = 0.0
+				var score: float = 0.0
+				match personality:
+					int(FactionAIState.Personality.DEFENSE):
+						score = enemy_near - 0.15 * own_near
+					int(FactionAIState.Personality.ECONOMY):
+						score = -1.0 * own_near + 0.25 * enemy_near
+					int(FactionAIState.Personality.BLAST):
+						score = -0.75 * enemy_near - 0.10 * own_near
+					_:
+						score = -1.0 * enemy_near - 0.05 * own_near
+				if score > best_score:
+					best_score = score
+					best = candidate
 				continue
 			var distance: float = Vector2(candidate - anchor).length_squared()
 			if distance < best_distance:
@@ -3955,7 +4109,10 @@ func query_buildable_site(faction_id: int) -> Dictionary:
 	if not _can_build_auxiliary(faction_id):
 		return {"ok": false, "state": unknown_state, "cell": Vector2i(-1, -1)}
 	var started: int = Time.get_ticks_usec()
-	var cell: Vector2i = _find_default_construction_cell(faction_id)
+	var prefer_personality: bool = runtime.ai_state != null \
+		and runtime.ai_state.is_ai(faction_id) \
+		and int(runtime.ai_state.profile_version) >= 3
+	var cell: Vector2i = _find_default_construction_cell(faction_id, prefer_personality)
 	last_site_query_us = Time.get_ticks_usec() - started
 	var state: int = int(BattleTelemetry.Buildable.AVAILABLE) if cell.x >= 0 else int(BattleTelemetry.Buildable.UNAVAILABLE)
 	return {"ok": cell.x >= 0, "state": state, "cell": cell}
@@ -4860,9 +5017,10 @@ func _run_ai_decision_round() -> void:
 			runtime.ai_state.goal[faction] = chosen_goal
 			runtime.ai_state.goal_started_tick[faction] = match_tick
 		var execution: Dictionary = _execute_ai_goal(faction, chosen_goal, snapshot)
-		# F2-E prototype: an AI faction dumps its inventory once it is full enough
-		# and the skill is off cooldown. Deterministic, no RNG.
-		_maybe_ai_fire_flood(faction)
+		# F2-E: profile 1/2 keep the old inventory threshold; profile 3 uses the
+		# lightweight battlefield-value decision (same cast entry, cost and
+		# cooldown). Deterministic, no RNG.
+		var flood_decision_log: Dictionary = _maybe_ai_fire_flood(faction, snapshot)
 		_maybe_ai_diplomacy(faction, snapshot)
 		_maybe_ai_local_gravity(faction, snapshot)
 		round_log["factions"][faction] = {
@@ -4883,6 +5041,7 @@ func _run_ai_decision_round() -> void:
 			"detail": str(execution.get("reason", "")),
 			"cost": int(execution.get("cost", 0)),
 			"changed_cells": int(execution.get("changed_cells", 0)),
+			"flood": flood_decision_log,
 		}
 	last_ai_commit_us = Time.get_ticks_usec() - commit_started
 	last_ai_round = round_log
@@ -4984,9 +5143,11 @@ func _execute_ai_goal(faction_id: int, goal: int, snapshot: BattleSnapshot) -> D
 			if runtime.fire_system == null:
 				return {"action": action, "ok": false, "reason": "no_fire_mode"}
 			var aux_id: int = int(development.auxiliary_id(faction_id))
-			# Building keeps priority: never spend upgrade materials before the
-			# auxiliary exists.
-			if aux_id <= 0:
+			# Profile 1/2 (old saves and historical comparisons) keep the old
+			# auxiliary prerequisite. Profile 3 evaluates any live, non-maxed
+			# turret, including the primary before an auxiliary exists and an
+			# auxiliary after its primary was destroyed.
+			if aux_id <= 0 and int(runtime.ai_state.profile_version) < 3:
 				return {"action": action, "ok": false, "reason": "need_auxiliary"}
 			var target: Dictionary = _ai_pick_upgrade_target(faction_id, aux_id)
 			var target_id: int = int(target.get("entity_id", 0))

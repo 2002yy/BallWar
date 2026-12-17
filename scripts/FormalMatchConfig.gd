@@ -18,7 +18,7 @@ const WIN_CONDITIONS: Array[String] = [WIN_ELIMINATION, WIN_TIME_LIMIT]
 const DEFAULT_SEED: int = 12345
 const DEFAULT_GRID: int = 40
 const ALLOWED_GRIDS: Array[int] = [20, 30, 40, 50, 60]
-const DEFAULT_PROFILE: int = 2
+const DEFAULT_PROFILE: int = FactionAIState.PROFILE_VERSION
 
 const RULE_STANDARD: String = "standard"
 const RULE_DYNAMIC: String = "dynamic"

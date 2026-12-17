@@ -12,12 +12,15 @@ const VERSION: int = 1
 const FACTION_COUNT: int = 4
 const DEFAULT_FACTION_COUNT: int = FACTION_COUNT
 const MAX_FACTION_COUNT: int = 8
-# Profile 1 is the frozen G5-A3 baseline. Profile 2 is the single approved
-# behaviour correction: stronger defensive building and a post-blast recovery
-# period. New matches use profile 2; old saves keep the profile they stored.
+# Profile 1 is the frozen G5-A3 baseline. Profile 2 is the frozen M1-6A
+# baseline: stronger defensive building and a post-blast recovery period.
+# Profile 3 (M1-6B) keeps that recovery contract and adds the bottleneck-aware
+# upgrade/build planner and battlefield-value flood decision. New matches use
+# profile 3; old saves keep the profile they stored.
 const PROFILE_LEGACY: int = 1
-const PROFILE_VERSION: int = 2
-const PROFILE_MAX: int = 2
+const PROFILE_M16A: int = 2
+const PROFILE_VERSION: int = 3
+const PROFILE_MAX: int = 3
 const BLAST_RECOVERY_TICKS: int = 1800
 
 enum Controller { SCRIPT = 0, HUMAN = 1, AI = 2 }
@@ -85,8 +88,8 @@ static func validate_state(data, max_tick: int = -1, expected_count: int = FACTI
 	var has_recovery: bool = data.has("blast_recovery_until_tick")
 	var recovery = data.get("blast_recovery_until_tick", null)
 	if int(profile) >= 2 and not has_recovery:
-		# Profile 2 owns a persisted strategic recovery. Refuse to invent it.
-		return {"ok": false, "error": "ai_state profile 2 recovery missing"}
+		# Profile 2+ owns a persisted strategic recovery. Refuse to invent it.
+		return {"ok": false, "error": "ai_state profile 2+ recovery missing"}
 	if has_recovery and (not recovery is Array or (recovery as Array).size() != expected_count):
 		# Explicit null is not "missing": Profile 1 must reject it rather than
 		# silently converting it to zeros during import.

@@ -26,6 +26,8 @@ func _run() -> void:
 	_test_planner_hold_and_emergency(t)
 	_test_personalities(t)
 	_test_profile_scores(t)
+	_test_m16b_profile3_planner(t)
+	_test_m16b_flood_decision(t)
 	_test_state_validation(t)
 	_test_blast_recovery_rules(t)
 	_test_alternating_backoff(t)
@@ -252,7 +254,8 @@ func _test_planner_goals(t: TestAssert) -> void:
 func _test_planner_hold_and_emergency(t: TestAssert) -> void:
 	var economy: int = int(FactionAIState.Personality.ECONOMY)
 	var snapshot: BattleSnapshot = _snapshot({"health_total": 336, "health_max_total": 560})
-	var holding: FactionAIState = _state_for(economy, int(FactionAIState.Goal.BUILD_AUXILIARY), 0)
+	# Frozen profile-2 hold/emergency semantics (old saves and comparisons).
+	var holding: FactionAIState = _state_for(economy, int(FactionAIState.Goal.BUILD_AUXILIARY), 0, int(FactionAIState.PROFILE_M16A))
 	holding.last_decision_tick[0] = 120
 	var early: Dictionary = FactionAIPlanner.decide(snapshot, holding, 0, 120)
 	t.eq(int(early.get("goal", -1)), int(FactionAIState.Goal.BUILD_AUXILIARY), "G5A2 goal holds before the minimum hold time")
@@ -261,7 +264,7 @@ func _test_planner_hold_and_emergency(t: TestAssert) -> void:
 	t.eq(int(later.get("goal", -1)), int(FactionAIState.Goal.INVEST_BALL), "G5A2 goal switches after the hold time")
 
 	var threatened: BattleSnapshot = _snapshot({"health_total": 112, "health_max_total": 560})
-	var investing: FactionAIState = _state_for(economy, int(FactionAIState.Goal.INVEST_BALL), 100)
+	var investing: FactionAIState = _state_for(economy, int(FactionAIState.Goal.INVEST_BALL), 100, int(FactionAIState.PROFILE_M16A))
 	investing.last_decision_tick[0] = 100
 	var emergency: Dictionary = FactionAIPlanner.decide(threatened, investing, 0, 120)
 	t.eq(int(emergency.get("goal", -1)), int(FactionAIState.Goal.PRODUCE), "G5A2 emergency abort returns to production")
@@ -272,7 +275,7 @@ func _test_profile_scores(t: TestAssert) -> void:
 	# Frozen profile 1 reference point: full health, one ball, zero resources,
 	# equal territory, no pressure, usable history.
 	var snapshot: BattleSnapshot = _snapshot({"control_balls": 1, "territory_cells": 120}, 2)
-	for profile in [int(FactionAIState.PROFILE_LEGACY), int(FactionAIState.PROFILE_VERSION)]:
+	for profile in [int(FactionAIState.PROFILE_LEGACY), int(FactionAIState.PROFILE_M16A), int(FactionAIState.PROFILE_VERSION)]:
 		for personality in range(4):
 			var state: FactionAIState = _state_for(personality, 0, 0, profile)
 			var scores: Dictionary = {}
@@ -287,7 +290,7 @@ func _test_profile_scores(t: TestAssert) -> void:
 	# materials, defense now prefers building (2.5 * 0.75 * 0.75 = 1.406) over
 	# producing (1.0). Profile 1 keeps its frozen 0.956 < 1.0 ordering.
 	var defense1: FactionAIState = _state_for(int(FactionAIState.Personality.DEFENSE), 0, 0, int(FactionAIState.PROFILE_LEGACY))
-	var defense2: FactionAIState = _state_for(int(FactionAIState.Personality.DEFENSE), 0, 0, int(FactionAIState.PROFILE_VERSION))
+	var defense2: FactionAIState = _state_for(int(FactionAIState.Personality.DEFENSE), 0, 0, int(FactionAIState.PROFILE_M16A))
 	var build1: float = float(FactionAIPlanner.score_goal(snapshot, defense1, 0, int(FactionAIState.Goal.BUILD_AUXILIARY), 120).get("score", 0.0))
 	var build2: float = float(FactionAIPlanner.score_goal(snapshot, defense2, 0, int(FactionAIState.Goal.BUILD_AUXILIARY), 120).get("score", 0.0))
 	var produce: float = float(FactionAIPlanner.score_goal(snapshot, defense2, 0, int(FactionAIState.Goal.PRODUCE), 120).get("score", 0.0))
@@ -298,6 +301,202 @@ func _test_profile_scores(t: TestAssert) -> void:
 	t.eq(float(FactionAIPlanner.weights_for(int(FactionAIState.Personality.ASSAULT), 2)[int(FactionAIState.Goal.PRODUCE)]), 1.5, "G5A4 profile 2 leaves assault unchanged")
 	t.eq(float(FactionAIPlanner.weights_for(int(FactionAIState.Personality.ECONOMY), 2)[int(FactionAIState.Goal.INVEST_BALL)]), 1.6, "G5A4 profile 2 leaves economy unchanged")
 	t.eq(float(FactionAIPlanner.weights_for(int(FactionAIState.Personality.BLAST), 2)[int(FactionAIState.Goal.USE_BLAST)]), 1.7, "G5A4 profile 2 leaves blast weight unchanged")
+	# Profile 3 (M1-6B): personality weights remain distinct, but build/upgrade
+	# are no longer structurally excluded for non-DEFENSE personalities.
+	t.eq(float(FactionAIPlanner.weights_for(int(FactionAIState.Personality.DEFENSE), 3)[int(FactionAIState.Goal.BUILD_AUXILIARY)]), 2.5, "M1-6B profile 3 keeps defense build weight 2.5")
+	t.eq(float(FactionAIPlanner.weights_for(int(FactionAIState.Personality.ASSAULT), 3)[int(FactionAIState.Goal.BUILD_AUXILIARY)]), 1.45, "M1-6B profile 3 assault build weight")
+	t.eq(float(FactionAIPlanner.weights_for(int(FactionAIState.Personality.ECONOMY), 3)[int(FactionAIState.Goal.BUILD_AUXILIARY)]), 1.25, "M1-6B profile 3 economy build weight")
+	t.eq(float(FactionAIPlanner.weights_for(int(FactionAIState.Personality.BLAST), 3)[int(FactionAIState.Goal.BUILD_AUXILIARY)]), 1.30, "M1-6B profile 3 blast build weight")
+	t.eq(float(FactionAIPlanner.weights_for(int(FactionAIState.Personality.DEFENSE), 3)[int(FactionAIState.Goal.UPGRADE_TURRET)]), 1.15, "M1-6B profile 3 defense upgrade weight")
+	t.eq(float(FactionAIPlanner.weights_for(int(FactionAIState.Personality.ASSAULT), 2)[int(FactionAIState.Goal.BUILD_AUXILIARY)]), 0.8, "M1-6B profile 2 assault build weight stays frozen")
+
+
+func _test_m16b_profile3_planner(t: TestAssert) -> void:
+	var assault3: FactionAIState = _state_for(int(FactionAIState.Personality.ASSAULT), 0, 0, 3)
+	var assault2: FactionAIState = _state_for(int(FactionAIState.Personality.ASSAULT), 0, 0, 2)
+	# 1) Long empty inventory: upgrade is reachable (no aux prerequisite) but
+	# must not win just because materials are affordable.
+	var empty_inv: BattleSnapshot = _snapshot({
+		"fire_mode": true, "fire_inventory": 0, "shots_delta": 0, "shots_delta_ok": true,
+		"shots_delta_full": true, "upgrade_level_min": 0, "upgrade_cost": 30,
+		"materials": 30, "aux_id": 0, "live_turrets": 1, "control_balls": 0,
+		"mode": int(DevelopmentState.Mode.PRODUCTION),
+	})
+	var upgrade_empty: Dictionary = FactionAIPlanner.score_goal(
+		empty_inv, assault3, 0, int(FactionAIState.Goal.UPGRADE_TURRET), 120)
+	t.that(bool(upgrade_empty.get("ok", false)), "M1-6B p3 upgrade is reachable for primary before auxiliary")
+	t.neq(str(upgrade_empty.get("reason", "")), "need_auxiliary", "M1-6B p3 removes need_auxiliary from upgrade evaluation")
+	var produce_empty: Dictionary = FactionAIPlanner.score_goal(
+		empty_inv, assault3, 0, int(FactionAIState.Goal.PRODUCE), 120)
+	t.that(float(upgrade_empty.get("score", 0.0)) < float(produce_empty.get("score", 0.0)),
+		"M1-6B p3 empty-inventory upgrade score stays below production")
+	var plan_empty: Dictionary = FactionAIPlanner.decide(empty_inv, assault3, 0, 120)
+	t.neq(int(plan_empty.get("goal", -1)), int(FactionAIState.Goal.UPGRADE_TURRET),
+		"M1-6B p3 does not upgrade merely because 30 materials are affordable")
+
+	# Old profile 2 keeps the frozen need_auxiliary rule on the same snapshot.
+	var old_upgrade: Dictionary = FactionAIPlanner.score_goal(
+		empty_inv, assault2, 0, int(FactionAIState.Goal.UPGRADE_TURRET), 120)
+	t.that(not bool(old_upgrade.get("ok", true)), "M1-6B profile 2 still blocks upgrade without auxiliary")
+	t.eq(str(old_upgrade.get("reason", "")), "need_auxiliary", "M1-6B profile 2 need_auxiliary reason preserved")
+
+	# 2) Sufficient inventory + saturated firing: primary upgrades before aux.
+	var full_inv: BattleSnapshot = _snapshot({
+		"fire_mode": true, "fire_inventory": 1600, "shots_delta": 900, "shots_delta_ok": true,
+		"shots_delta_full": true, "upgrade_level_min": 0, "upgrade_cost": 30,
+		"materials": 30, "aux_id": 0, "live_turrets": 1, "control_balls": 0,
+		"mode": int(DevelopmentState.Mode.PRODUCTION),
+	})
+	var plan_full: Dictionary = FactionAIPlanner.decide(full_inv, assault3, 0, 120)
+	t.eq(int(plan_full.get("goal", -1)), int(FactionAIState.Goal.UPGRADE_TURRET),
+		"M1-6B p3 stockpiled inventory + saturated firing picks primary upgrade before aux")
+	t.that(bool(((plan_full.get("evaluations", {}) as Dictionary).get(int(FactionAIState.Goal.UPGRADE_TURRET), {}) as Dictionary).get("ok", false)),
+		"M1-6B p3 primary upgrade evaluation is ok without an auxiliary")
+
+	# 3) Lone threatened turret -> structural survival build for ASSAULT.
+	var threatened: BattleSnapshot = _snapshot({
+		"health_total": 224, "health_max_total": 560, "live_turrets": 1, "aux_id": 0,
+		"territory_delta": -40, "territory_delta_ok": true,
+		"fire_mode": true, "fire_inventory": 0, "shots_delta": 0, "shots_delta_ok": true,
+		"upgrade_level_min": 0, "upgrade_cost": 30, "materials": 0,
+	})
+	var plan_threat: Dictionary = FactionAIPlanner.decide(threatened, assault3, 0, 120)
+	t.eq(int(plan_threat.get("goal", -1)), int(FactionAIState.Goal.BUILD_AUXILIARY),
+		"M1-6B p3 lone threatened assault AI prioritizes survival building")
+	t.that(bool(plan_threat.get("survival_override", false)), "M1-6B p3 survival override explains threatened build")
+	var plan_old_threat: Dictionary = FactionAIPlanner.decide(threatened, assault2, 0, 120)
+	t.neq(int(plan_old_threat.get("goal", -1)), int(FactionAIState.Goal.BUILD_AUXILIARY),
+		"M1-6B profile 2 assault still does not force survival building")
+
+	# 4) Calm healthy single turret does not make every AI build immediately.
+	var calm: BattleSnapshot = _snapshot({
+		"health_total": 560, "health_max_total": 560, "live_turrets": 1, "aux_id": 0,
+		"territory_cells": 120, "territory_delta": 0, "territory_delta_ok": true,
+		"fire_mode": true, "fire_inventory": 0, "shots_delta": 0, "shots_delta_ok": true,
+		"upgrade_level_min": 0, "upgrade_cost": 30, "materials": 0,
+	})
+	var plan_calm: Dictionary = FactionAIPlanner.decide(calm, assault3, 0, 120)
+	t.neq(int(plan_calm.get("goal", -1)), int(FactionAIState.Goal.BUILD_AUXILIARY),
+		"M1-6B p3 calm healthy assault AI does not blindly build")
+	# Leading territory raises single-turret build value.
+	var leading: BattleSnapshot = _snapshot({
+		"health_total": 560, "health_max_total": 560, "live_turrets": 1, "aux_id": 0,
+		"territory_cells": 600, "territory_delta": 0, "territory_delta_ok": true,
+		"fire_mode": true, "fire_inventory": 0, "shots_delta": 0, "shots_delta_ok": true,
+		"upgrade_level_min": 0, "upgrade_cost": 30, "materials": 0,
+	})
+	var build_calm: float = float(FactionAIPlanner.score_goal(calm, assault3, 0, int(FactionAIState.Goal.BUILD_AUXILIARY), 120).get("score", 0.0))
+	var build_lead: float = float(FactionAIPlanner.score_goal(leading, assault3, 0, int(FactionAIState.Goal.BUILD_AUXILIARY), 120).get("score", 0.0))
+	t.gt(build_lead, build_calm, "M1-6B p3 leading single-turret faction values survival build more")
+
+	# 5) Primary destroyed, auxiliary alive: auxiliary remains a valid upgrade.
+	var aux_only: BattleSnapshot = _snapshot({
+		"fire_mode": true, "fire_inventory": 1600, "shots_delta": 900, "shots_delta_ok": true,
+		"shots_delta_full": true, "upgrade_level_min": 0, "upgrade_cost": 30,
+		"materials": 30, "aux_id": 5, "live_turrets": 1, "primary_health": 0,
+		"aux_health": 90, "aux_max_health": 90, "health_total": 90, "health_max_total": 90,
+	})
+	var plan_aux: Dictionary = FactionAIPlanner.decide(aux_only, assault3, 0, 120)
+	t.eq(int(plan_aux.get("goal", -1)), int(FactionAIState.Goal.UPGRADE_TURRET),
+		"M1-6B p3 primary destroyed / aux alive still evaluates upgrade")
+
+	# 6) Accumulation commitment: do not bounce out of RESERVE/CONSTRUCTION and
+	# back just because PRODUCE briefly scores higher after the hold window.
+	var reserve_snap: BattleSnapshot = _snapshot({
+		"health_total": 560, "health_max_total": 560, "live_turrets": 1, "aux_id": 0,
+		"territory_cells": 120, "territory_delta": 0, "territory_delta_ok": true,
+		"mode": int(DevelopmentState.Mode.RESERVE), "reserve": 0,
+		"fire_mode": true, "fire_inventory": 0, "shots_delta": 0, "shots_delta_ok": true,
+		"upgrade_level_min": 0, "upgrade_cost": 30, "materials": 0,
+	})
+	var blast_state: FactionAIState = _state_for(int(FactionAIState.Personality.BLAST), int(FactionAIState.Goal.USE_BLAST), 0, 3)
+	blast_state.last_decision_tick[0] = 120
+	var blast_plan: Dictionary = FactionAIPlanner.decide(reserve_snap, blast_state, 0, 600)
+	t.eq(int(blast_plan.get("goal", -1)), int(FactionAIState.Goal.USE_BLAST),
+		"M1-6B p3 commitment keeps reserve accumulation goal instead of oscillating to PRODUCE")
+	t.that(str(blast_plan.get("reason", "")).contains("commitment=accumulation"), "M1-6B p3 commitment is visible in plan reason")
+	var build_snap: BattleSnapshot = _snapshot({
+		"health_total": 560, "health_max_total": 560, "live_turrets": 1, "aux_id": 0,
+		"territory_cells": 120, "territory_delta": 0, "territory_delta_ok": true,
+		"mode": int(DevelopmentState.Mode.CONSTRUCTION), "materials": 0,
+		"fire_mode": true, "fire_inventory": 0, "shots_delta": 0, "shots_delta_ok": true,
+		"upgrade_level_min": 0, "upgrade_cost": 30,
+	})
+	var build_state: FactionAIState = _state_for(int(FactionAIState.Personality.ASSAULT), int(FactionAIState.Goal.BUILD_AUXILIARY), 0, 3)
+	build_state.last_decision_tick[0] = 120
+	var build_plan: Dictionary = FactionAIPlanner.decide(build_snap, build_state, 0, 600)
+	t.eq(int(build_plan.get("goal", -1)), int(FactionAIState.Goal.BUILD_AUXILIARY),
+		"M1-6B p3 commitment keeps construction goal while accumulating materials")
+	# Emergency may still abort the accumulation immediately.
+	var emergency_snap: BattleSnapshot = _snapshot({
+		"health_total": 112, "health_max_total": 560, "live_turrets": 1, "aux_id": 0,
+		"territory_cells": 120, "territory_delta": 0, "territory_delta_ok": true,
+		"mode": int(DevelopmentState.Mode.RESERVE), "reserve": 0,
+		"fire_mode": true, "fire_inventory": 0, "shots_delta": 0, "shots_delta_ok": true,
+		"upgrade_level_min": 0, "upgrade_cost": 30, "materials": 0,
+	})
+	var emergency_plan: Dictionary = FactionAIPlanner.decide(emergency_snap, blast_state, 0, 600)
+	t.neq(int(emergency_plan.get("goal", -1)), int(FactionAIState.Goal.USE_BLAST),
+		"M1-6B p3 emergency still aborts reserve accumulation")
+	# Emergency-entry hysteresis: after aborting to PRODUCE, do not re-enter
+	# BLAST under the same emergency condition just 5 seconds later.
+	var bounce_snap: BattleSnapshot = _snapshot({
+		"health_total": 560, "health_max_total": 560, "live_turrets": 1, "aux_id": 5,
+		"territory_cells": 40, "territory_delta": 0, "territory_delta_ok": true,
+		"chamber_damaged": true, "mode": int(DevelopmentState.Mode.PRODUCTION),
+		"reserve": 0, "fire_mode": true, "fire_inventory": 0, "shots_delta": 0,
+		"shots_delta_ok": true, "upgrade_level_min": 0, "upgrade_cost": 30, "materials": 0,
+	})
+	var produce_state: FactionAIState = _state_for(int(FactionAIState.Personality.BLAST), int(FactionAIState.Goal.PRODUCE), 0, 3)
+	produce_state.last_decision_tick[0] = 120
+	var bounce_plan: Dictionary = FactionAIPlanner.decide(bounce_snap, produce_state, 0, 600)
+	t.eq(int(bounce_plan.get("goal", -1)), int(FactionAIState.Goal.PRODUCE),
+		"M1-6B p3 emergency entry hysteresis blocks bounce back into investment")
+	t.that(str(bounce_plan.get("reason", "")).contains("emergency_entry_blocked"), "M1-6B p3 emergency block visible in reason")
+
+
+func _test_m16b_flood_decision(t: TestAssert) -> void:
+	var cap: int = GameConfig.get_faction_fire_inventory_cap()
+	var normal_snap: BattleSnapshot = _snapshot({
+		"health_total": 560, "health_max_total": 560, "territory_delta": 0,
+		"territory_delta_ok": true, "chamber_damaged": false,
+	})
+	var none: Dictionary = FactionAIPlanner.flood_decision(normal_snap, 0, 512, 1400, cap, 0.0)
+	t.that(not bool(none.get("ok", true)), "M1-6B flood waits when fan has no non-allied value")
+	t.eq(str(none.get("reason", "")), "no_target", "M1-6B flood no-target reason")
+	var early: Dictionary = FactionAIPlanner.flood_decision(normal_snap, 0, 120, 400, cap, 0.8)
+	t.that(not bool(early.get("ok", true)), "M1-6B flood does not release premature low inventory without threat")
+	t.eq(str(early.get("reason", "")), "wait", "M1-6B flood low-inventory reason")
+	var old_threshold_bad_dir: Dictionary = FactionAIPlanner.flood_decision(normal_snap, 0, 307, 1024, cap, 0.1)
+	t.that(not bool(old_threshold_bad_dir.get("ok", true)), "M1-6B flood waits at old 1024 threshold when direction value is weak")
+	var normal: Dictionary = FactionAIPlanner.flood_decision(normal_snap, 0, 307, 1024, cap, 0.5)
+	t.that(bool(normal.get("ok", false)), "M1-6B flood releases normal ratio with good fan")
+	t.eq(str(normal.get("reason", "")), "normal_value", "M1-6B flood normal-value reason")
+	var high: Dictionary = FactionAIPlanner.flood_decision(normal_snap, 0, 430, 1434, cap, 0.2)
+	t.that(bool(high.get("ok", false)), "M1-6B flood releases high inventory with moderate fan")
+	t.eq(str(high.get("reason", "")), "stockpile_value", "M1-6B flood stockpile-value reason")
+	var overflow: Dictionary = FactionAIPlanner.flood_decision(normal_snap, 0, 512, 1890, cap, 0.05)
+	t.that(bool(overflow.get("ok", false)), "M1-6B flood overflow guard fires before stockpile waste")
+	t.eq(str(overflow.get("reason", "")), "overflow_guard", "M1-6B flood overflow reason")
+	var overflow_ally: Dictionary = FactionAIPlanner.flood_decision(normal_snap, 0, 512, 2000, cap, 0.0)
+	t.that(not bool(overflow_ally.get("ok", true)), "M1-6B high inventory still does not dump into ally-only fan")
+	var threatened_snap: BattleSnapshot = _snapshot({
+		"health_total": 280, "health_max_total": 560, "territory_delta": -40,
+		"territory_delta_ok": true, "chamber_damaged": false,
+	})
+	var emergency: Dictionary = FactionAIPlanner.flood_decision(threatened_snap, 0, 92, 307, cap, 0.1)
+	t.that(bool(emergency.get("ok", false)), "M1-6B emergency releases below old 1024 threshold")
+	t.eq(str(emergency.get("reason", "")), "emergency_threatened", "M1-6B threatened emergency reason")
+	var severe_snap: BattleSnapshot = _snapshot({
+		"health_total": 112, "health_max_total": 560, "territory_delta": 0,
+		"territory_delta_ok": true, "chamber_damaged": false,
+	})
+	var severe: Dictionary = FactionAIPlanner.flood_decision(severe_snap, 0, 43, 144, cap, 0.1)
+	t.that(bool(severe.get("ok", false)), "M1-6B severe emergency allows lower stock ratio")
+	t.eq(str(severe.get("reason", "")), "emergency_severe", "M1-6B severe emergency reason")
+	var tiny: Dictionary = FactionAIPlanner.flood_decision(severe_snap, 0, 20, 67, cap, 1.0)
+	t.that(not bool(tiny.get("ok", true)), "M1-6B flood refuses too-small planned amount")
+	t.eq(str(tiny.get("reason", "")), "too_small", "M1-6B flood too-small reason")
 
 
 func _test_personalities(t: TestAssert) -> void:
@@ -313,7 +512,9 @@ func _test_personalities(t: TestAssert) -> void:
 		int(FactionAIState.Personality.DEFENSE): int(FactionAIState.Goal.BUILD_AUXILIARY),
 	}
 	for personality in expected.keys():
-		var state: FactionAIState = _state_for(personality)
+		# Historical personality baseline uses frozen profile 2; profile 3's
+		# single-turret survival priority is covered by the M1-6B tests.
+		var state: FactionAIState = _state_for(personality, 0, 0, int(FactionAIState.PROFILE_M16A))
 		var plan: Dictionary = FactionAIPlanner.decide(shared, state, 0, 120)
 		t.eq(int(plan.get("goal", -1)), int(expected[personality]), "G5A2 personality %d has a distinct first choice" % personality)
 
