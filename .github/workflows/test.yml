@@ -83,6 +83,7 @@ jobs:
               GameHUDSceneTestRunner.gd
               EventRouletteSceneTestRunner.gd
               SettingsPanelSceneTestRunner.gd
+              DesktopLayoutTestRunner.gd
           - label: State persistence and integration
             scripts: |
               GameStateCoordinatorTestRunner.gd

@@ -50,6 +50,29 @@ static func create_control_buttons(owner, game_layer: Node, chambers: Dictionary
 		"add_ball_button_base_positions": add_ball_button_base_positions,
 	}
 
+
+# V07-0: live resize updates the existing buttons in place (positions, visual
+# size and hit area) instead of recreating the CanvasLayer. Returns the new
+# base positions for UIAnimationController.
+static func update_control_button_layout(add_ball_buttons: Dictionary, current_layout: Dictionary) -> Dictionary:
+	var base_positions: Dictionary = {}
+	var layout_positions: Dictionary = current_layout.get("add_ball_button_positions", current_layout.get("add_ball_positions", {}))
+	var layout_button_size: Vector2 = current_layout.get("add_ball_button_size", current_layout.get("button_size", Vector2(76.0, 46.0)))
+	for factory in add_ball_buttons.keys():
+		var button = add_ball_buttons[factory]
+		if button == null or not is_instance_valid(button):
+			continue
+		var faction_id: int = int(factory)
+		if layout_positions.has(faction_id):
+			button.position = Vector2(layout_positions[faction_id])
+		if layout_button_size.x > 0.0 and layout_button_size.y > 0.0:
+			button.size = layout_button_size
+			button.pivot_offset = layout_button_size * 0.5
+		if button.has_method("queue_redraw"):
+			button.queue_redraw()
+		base_positions[faction_id] = button.position
+	return base_positions
+
 static func refresh_add_ball_button(faction_id: int, add_ball_buttons: Dictionary, chambers: Dictionary) -> void:
 	if not add_ball_buttons.has(faction_id):
 		return

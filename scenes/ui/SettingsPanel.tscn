@@ -62,6 +62,19 @@ theme_override_colors/font_color = Color(0.88, 0.92, 1, 1)
 theme_override_font_sizes/font_size = 14
 button_pressed = true
 
+[node name="DisplayModeRow" type="HBoxContainer" parent="PanelMargin/MainVBox"]
+theme_override_constants/separation = 6
+
+[node name="DisplayModeLabel" type="Label" parent="PanelMargin/MainVBox/DisplayModeRow"]
+custom_minimum_size = Vector2(64, 0)
+text = "显示模式"
+theme_override_colors/font_color = Color(0.88, 0.92, 1, 1)
+theme_override_font_sizes/font_size = 12
+
+[node name="DisplayModeOption" type="OptionButton" parent="PanelMargin/MainVBox/DisplayModeRow"]
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 12
+
 [node name="FpsLimitRow" type="HBoxContainer" parent="PanelMargin/MainVBox"]
 theme_override_constants/separation = 6
 

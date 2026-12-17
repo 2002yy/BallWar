@@ -268,6 +268,18 @@ func setup(p_owner, view_size: Vector2, save_summaries: Array, current_layout: D
 	call_deferred("_settle_layout")
 
 
+# V07-0: live window resize / maximize / fullscreen while the menu (or formal
+# setup overlay) is open. Re-applies the explicit layout in place; page state,
+# options, save slots and signal connections are all preserved.
+func refit(view_size: Vector2, current_layout: Dictionary = {}, _save_summaries: Array = []) -> void:
+	_view_size = view_size
+	if not current_layout.is_empty():
+		_menu_layout = current_layout.get("start_menu_layout", {})
+	_apply_layout(view_size)
+	_fit_pages()
+	call_deferred("_settle_layout")
+
+
 func refresh_slots(save_summaries: Array) -> void:
 	_refresh_slots(save_summaries)
 

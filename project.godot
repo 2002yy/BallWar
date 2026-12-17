@@ -26,6 +26,7 @@ window/size/viewport_width=1120
 window/size/viewport_height=720
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
+window/dpi/allow_hidpi=true
 window/handheld/orientation="landscape"
 
 [input_devices]
