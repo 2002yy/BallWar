@@ -542,6 +542,8 @@ func _tick_flood(faction_id: int, delta: float, main) -> void:
 		var direction: Vector2 = Vector2.RIGHT.rotated(angle).normalized()
 		var muzzle_distance: float = GameConfig.TURRET_RADIUS + 17.0
 		var spawn_position: Vector2 = turret.global_position + direction * muzzle_distance
+		if battlefield is Battlefield:
+			spawn_position = battlefield.muzzle_position(spawn_position)
 		var bullet = pool.spawn_bullet(faction_id, spawn_position, direction, battlefield, turret.all_turrets, weight)
 		if bullet == null:
 			flood_emit_budget[faction_id] = 0

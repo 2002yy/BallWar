@@ -725,6 +725,16 @@ func contains_local_point(point: Vector2, margin: float = 0.0) -> bool:
 	return true
 
 
+# Muzzle flashes, trails and new shots share the same position. A corner
+# turret's fan may extend past a square board before the first physics step.
+func muzzle_position(world: Vector2) -> Vector2:
+	if shape_id != "":
+		return world
+	var local := to_local(world)
+	var clipped := local.clamp(Vector2.ZERO, Vector2.ONE * map_pixel_size())
+	return world if local == clipped else to_global(clipped)
+
+
 # M1-3 T0: earliest boundary crossing fraction t in [0, 1] along a local
 # movement segment, or INF when the segment stays inside the board/polygon.
 # Used by Bullet to order wall and boundary contacts within one tick.
@@ -733,6 +743,11 @@ func boundary_contact_fraction(local_start: Vector2, local_end: Vector2) -> floa
 		return INF
 	var map_size: float = map_pixel_size()
 	if shape_id == "":
+		# A corner muzzle can already be beyond an edge when a flood fans out.
+		# Reuse the normal clamp/bounce unless the step returns inside that edge.
+		if maxf(local_start.x, local_end.x) < 0.0 or minf(local_start.x, local_end.x) > map_size \
+			or maxf(local_start.y, local_end.y) < 0.0 or minf(local_start.y, local_end.y) > map_size:
+			return 0.0
 		var best: float = INF
 		if local_end.x < 0.0 and local_start.x >= 0.0 and local_end.x != local_start.x:
 			best = minf(best, (0.0 - local_start.x) / (local_end.x - local_start.x))

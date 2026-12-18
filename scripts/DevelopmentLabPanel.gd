@@ -85,6 +85,7 @@ func _build() -> void:
 	panel.position = Vector2(16, 92)
 	var panel_fc: int = int(_main.runtime.faction_count)
 	var dense: bool = panel_fc > 6
+	var lab: bool = _formal_mode and _main.runtime.formal_config.get("play_mode") == FormalMatchConfigScript.PLAY_LAB
 	panel.custom_minimum_size = Vector2(820 if panel_fc > 4 else 780, 0)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.04, 0.07, 0.09, 0.92)
@@ -172,13 +173,10 @@ func _build() -> void:
 			observe_row.add_child(observe_button)
 			_observer_buttons.append(observe_button)
 		box.add_child(observe_row)
-		var action_row := HBoxContainer.new()
-		action_row.alignment = BoxContainer.ALIGNMENT_END
 		var restart := Button.new()
 		restart.text = "重开"
 		restart.pressed.connect(func(): _main.restart_formal_match())
-		action_row.add_child(restart)
-		box.add_child(action_row)
+		header.add_child(restart)
 
 	# F2-C0 fire policy row: compact (label + four faction buttons) so it does not
 	# widen the panel. Only shown when the match runs the shared-inventory pipeline.
@@ -343,6 +341,16 @@ func _build() -> void:
 			row.add_child(controller)
 			_controller_buttons.append(controller)
 
+	if lab:
+		NeutralTheme.apply_panel(panel, true, 6, 10)
+		NeutralTheme.apply_button(_panel_toggle_button, 12, true)
+		title.add_theme_color_override("font_color", NeutralTheme.WARN)
+		title.text += "   /   " + MapRules.display_name(_main.runtime.map_id)
+		if panel_fc == 4:
+			for button in box.find_children("*", "Button", true, false):
+				if button is OptionButton:
+					continue
+				NeutralTheme.apply_button(button, 12, button in _controller_buttons)
 	set_process(true)
 
 
@@ -351,7 +359,10 @@ func _process(delta: float) -> void:
 	if _refresh_timer > 0.0:
 		return
 	_refresh_timer = 0.2
-	_refresh()
+	if _panel_collapsed:
+		_apply_panel_toggle_text()
+	else:
+		_refresh()
 
 
 func _current_human_faction() -> int:
@@ -386,7 +397,10 @@ func _toggle_panel_visibility() -> void:
 		return
 	_panel_collapsed = not _panel_collapsed
 	_panel_container.visible = not _panel_collapsed
-	_apply_panel_toggle_text()
+	if _panel_collapsed:
+		_apply_panel_toggle_text()
+	else:
+		_refresh()
 
 
 func is_panel_collapsed() -> bool:

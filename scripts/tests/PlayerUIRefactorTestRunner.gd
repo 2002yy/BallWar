@@ -133,6 +133,7 @@ func _test_command_flow() -> void:
 	var legacy = _legacy()
 	_t.that(legacy != null and is_instance_valid(legacy), "legacy lab panel compatibility node exists")
 	if legacy != null:
+		_t.that(not legacy.is_processing(), "hidden lab panel has no periodic refresh")
 		var legacy_box = legacy.get("_panel_container")
 		_t.that(legacy_box != null and is_instance_valid(legacy_box), "legacy panel container exists")
 		if legacy_box != null:
@@ -388,6 +389,7 @@ func _test_compact_and_spectate() -> void:
 		return
 	var legacy = _legacy()
 	if legacy != null:
+		_t.that(not legacy.is_processing(), "hidden lab panel has no periodic refresh")
 		var legacy_box = legacy.get("_panel_container")
 		_t.that(legacy_box != null and is_equal_approx(float(legacy_box.modulate.a), 0.0), "legacy panel hidden in spectate mode")
 	_t.that(not panel._command_panel.visible, "spectate default has no command panel")
@@ -436,6 +438,7 @@ func _test_elimination_and_lab() -> void:
 	var lab_panel = _legacy()
 	_t.that(lab_panel != null and is_instance_valid(lab_panel), "lab retains FormalMatchPanel")
 	if lab_panel != null:
+		_t.that(lab_panel.is_processing(), "visible laboratory keeps live refresh")
 		var lab_box = lab_panel.get("_panel_container")
 		_t.that(lab_box != null and is_instance_valid(lab_box), "lab panel container exists")
 		if lab_box != null:

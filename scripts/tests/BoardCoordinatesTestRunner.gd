@@ -131,6 +131,19 @@ func _measure_projectiles(main) -> Dictionary:
 	var pool: BulletPool = main.runtime.bullet_pool
 	var turrets: Dictionary = main.runtime.turrets
 	pool.clear_active()
+	# A corner turret's flood muzzle can be past the board before its first tick.
+	var side := field.map_pixel_size()
+	for normal in [Vector2.DOWN, Vector2.UP, Vector2.LEFT, Vector2.RIGHT]:
+		var edge: Vector2 = Vector2.ONE * (side / 2.0) + normal * (side / 2.0)
+		_check(field.muzzle_position(field.to_global(edge + normal * 10.0)).is_equal_approx(field.to_global(edge)),
+			"corner muzzle clipped to %s edge before first step" % normal)
+		var stray: Bullet = pool.spawn_bullet(0, field.to_global(edge + normal * 10.0), normal, field, {})
+		stray.step_tick(STEP)
+		_check(field.to_local(stray.global_position).is_equal_approx(edge) and stray.direction.dot(normal) < 0.0,
+			"outward shot beyond %s edge rebounds immediately" % normal)
+		_check(field.boundary_contact_fraction(edge + normal, edge - normal) == INF,
+			"returning shot crosses back in without a second bounce")
+	pool.clear_active()
 	var projectile: Bullet = pool.spawn_bullet(0, field.to_global(Vector2(60, 130)), Vector2.RIGHT, field, {})
 	for i in range(60):
 		projectile.step_tick(STEP)
