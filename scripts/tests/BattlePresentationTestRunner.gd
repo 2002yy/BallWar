@@ -47,8 +47,16 @@ func _check_origin(gun, p: Vector2, dir: Vector2, weight: int, wave: int) -> voi
 	shots += 1
 	var active: Array = gun.bullet_container.active_bullets
 	var shell = active.back()
+	# Check independently that only the overhanging part of a square-board
+	# muzzle was clipped. The presentation event must still match the pool.
+	var field: Battlefield = gun.battlefield
+	var expected: Vector2 = gun.global_position + dir * (GameConfig.TURRET_RADIUS + 17.0)
+	if field.shape_id == "":
+		var local := field.to_local(expected)
+		var side := field.map_pixel_size()
+		expected = field.to_global(Vector2(clampf(local.x, 0, side), clampf(local.y, 0, side)))
 	if not shell.global_position.is_equal_approx(p) or weight != shell.fire_weight \
-			or not (gun.global_position + dir * (GameConfig.TURRET_RADIUS + 17.0)).is_equal_approx(p):
+			or not expected.is_equal_approx(p) or not shell.direction.is_equal_approx(dir):
 		invalid_shots += 1
 	if wave >= 0:
 		seen_waves[wave] = true

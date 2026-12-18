@@ -571,6 +571,8 @@ func _spawn_bullet(fire_weight: int = 1) -> bool:
 	# 移除 lateral_wave 出生点横向摆动，避免炮口方向与弹道看起来不一致。
 	var muzzle_distance: float = GameConfig.TURRET_RADIUS + 17.0
 	var spawn_position: Vector2 = global_position + shot_direction * muzzle_distance
+	if battlefield is Battlefield:
+		spawn_position = battlefield.muzzle_position(spawn_position)
 
 	if _bullet_container_can_spawn:
 		var spawned = bullet_container.spawn_bullet(
