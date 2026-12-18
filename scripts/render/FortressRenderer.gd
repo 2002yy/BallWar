@@ -101,6 +101,8 @@ func _on_wall_destroyed(wall_id: int) -> void:
 
 
 func _on_wall_reflected(wall_id: int, point: Vector2, normal: Vector2) -> void:
+	if _sparks.size() >= 88:
+		return
 	var dir: Vector2 = normal if normal != Vector2.ZERO else Vector2.RIGHT
 	if _low_effect():
 		_sparks.append({
@@ -126,6 +128,8 @@ func _on_wall_reflected(wall_id: int, point: Vector2, normal: Vector2) -> void:
 
 
 func _spawn_hit_sparks(rect: Rect2, wall_id: int) -> void:
+	if _sparks.size() >= 92:
+		return
 	var center: Vector2 = rect.get_center()
 	for i in range(5):
 		var angle: float = _rng.randf_range(0.0, TAU)
@@ -166,6 +170,8 @@ func _spawn_shards(rect: Rect2, wall_id: int) -> void:
 
 
 func _process(delta: float) -> void:
+	if ArtStyle.miniature_enabled() and _hit_flash.is_empty() and _open_pulse.is_empty() and _sparks.is_empty() and _shards.is_empty():
+		return
 	_pulse += delta
 	for wall_id in _hit_flash.keys():
 		_hit_flash[wall_id] -= delta

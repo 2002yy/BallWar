@@ -454,6 +454,12 @@ func _resolve_visual_profile(active_count: int) -> Dictionary:
 			elif active_count >= GameConfig.get_mid_pressure_threshold():
 				trail_points = GameConfig.get_mid_trail_points()
 
+	# Avoid cycling between full trail rebuilds and emergency clears when
+	# hundreds of W1 shells cross the segment budget. W2/W4 retain their
+	# extra samples in Bullet.configure_visuals. No change to step or fire.
+	if active_count >= GameConfig.get_mid_pressure_threshold():
+		trail_points = mini(trail_points, 1)
+
 	return {
 		"simple_draw": use_simple_draw,
 		"reduce_visual_effects": use_reduced_effects,

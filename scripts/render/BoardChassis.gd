@@ -136,17 +136,27 @@ func _draw_miniature() -> void:
 		_draw_miniature_flat()
 		return
 
+	# Fine survey grid engraved on the outer desk, under the playing surface.
+	for x in range(0, int(_size.x), 24):
+		draw_line(Vector2(x, 0), Vector2(x, _size.y), Color(0.63, 0.74, 0.78, 0.047))
+	for y in range(0, int(_size.y), 24):
+		draw_line(Vector2(0, y), Vector2(_size.x, y), Color(0.63, 0.74, 0.78, 0.047))
+		for x in range(24, int(_size.x), 96):
+			if y % 96 == 0:
+				draw_line(Vector2(x - 3, y), Vector2(x + 3, y), Color(0.75, 0.8, 0.84, 0.21))
+				draw_line(Vector2(x, y - 3), Vector2(x, y + 3), Color(0.75, 0.8, 0.84, 0.21))
 	var mat: Rect2 = _miniature_mat_rect()
 	if mat.size.x > 40.0 and mat.size.y > 40.0:
 		var mat_style := StyleBoxFlat.new()
 		mat_style.bg_color = ArtStyle.TABLE_MAT
 		mat_style.border_color = Color(ArtStyle.TABLE_EDGE, 0.85)
 		mat_style.set_border_width_all(1)
-		mat_style.set_corner_radius_all(22)
+		mat_style.set_corner_radius_all(12)
 		mat_style.shadow_color = Color(0.0, 0.0, 0.0, 0.30)
 		mat_style.shadow_size = 18
 		mat_style.shadow_offset = Vector2(0.0, 8.0)
 		draw_style_box(mat_style, mat)
+		_draw_fittings(mat)
 
 	# Quiet rounded trays under the two chamber columns. These only group the
 	# side devices; they never frame the board like machinery.
@@ -158,7 +168,7 @@ func _draw_miniature() -> void:
 		tray_style.bg_color = Color(0.105, 0.140, 0.180, 0.72)
 		tray_style.border_color = Color(0.20, 0.26, 0.33, 0.85)
 		tray_style.set_border_width_all(1)
-		tray_style.set_corner_radius_all(16)
+		tray_style.set_corner_radius_all(9)
 		draw_style_box(tray_style, tray)
 
 	# Board well: soft recessed plate. Its rounded rim stays visible around a
@@ -174,11 +184,34 @@ func _draw_miniature() -> void:
 		well_style.shadow_size = 14
 		well_style.shadow_offset = Vector2(0.0, 6.0)
 		draw_style_box(well_style, well)
-		# A subtle top-lit inner rim: one soft highlight stroke, no hardware.
-		draw_arc(well.position + Vector2(18.0, 1.0), 16.0, PI * 0.75, PI * 1.25, 8, Color(0.80, 0.86, 0.92, 0.18), 1.0, true)
+		for i in range(1, 80):
+			var t := i / 80.0
+			var length := 4.0 if i % 5 == 0 else 1.8
+			var color := Color("#c9ac77") if i % 5 == 0 else Color("#667883")
+			for side in [-1, 1]:
+				var a := _board.get_center() + _board.size * Vector2(t - 0.5, side * 0.5)
+				var b := _board.get_center() + _board.size * Vector2(side * 0.5, t - 0.5)
+				draw_line(a + Vector2(0, side), a + Vector2(0, side * (length + 1)), color)
+				draw_line(b + Vector2(side, 0), b + Vector2(side * (length + 1), 0), color)
 
 	# Bottom scrim keeps the war-event line readable without a metal dock.
 	draw_rect(Rect2(0.0, _size.y - 46.0, _size.x, 46.0), Color(0.03, 0.05, 0.07, 0.22))
+
+
+func _draw_fittings(mat: Rect2) -> void:
+	var brass := Color("#ad9264")
+	for x in [-1, 1]:
+		for y in [-1, 1]:
+			var corner := mat.get_center() - mat.size * Vector2(x, y) * 0.5
+			var dx := Vector2(x, 0)
+			var dy := Vector2(0, y)
+			var rail := PackedVector2Array([corner + dx * 4 + dy * 54, corner + dx * 4 + dy * 11,
+				corner + dx * 11 + dy * 4, corner + dx * 58 + dy * 4])
+			draw_polyline(rail, Color("#10171b"), 5)
+			draw_polyline(rail, brass, 2)
+			_bolt(corner + (dx + dy) * 11, 2.8)
+		var spine := mat.get_center() - Vector2(x * (mat.size.x * 0.5 - 5), 0)
+		draw_line(spine + Vector2.UP * (mat.size.y * 0.5 - 60), spine + Vector2.DOWN * (mat.size.y * 0.5 - 60), Color("#485660"), 1.0)
 
 
 func _draw_miniature_flat() -> void:

@@ -46,6 +46,10 @@ func _start() -> bool:
 
 
 func _sample(label: String) -> void:
+	var peak_particles := 0
+	var peak_effects := 0
+	var temporary_children := 0
+	var board: Rect2 = _main.runtime.current_layout.get("battlefield_rect", Rect2())
 	var frame_ms: Array = []
 	var slow: Array = []
 	var bullets: Array = []
@@ -56,6 +60,11 @@ func _sample(label: String) -> void:
 		await process_frame
 		var dt: float = float(Time.get_ticks_usec() - t0) / 1000.0
 		frame_ms.append(dt)
+		if "battle_fx" in _main and is_instance_valid(_main.battle_fx):
+			var fx = _main.battle_fx
+			peak_particles = maxi(peak_particles, fx.particles)
+			peak_effects = maxi(peak_effects, fx.effects.size())
+			temporary_children = maxi(temporary_children, fx.get_child_count())
 		if dt > 33.4:
 			slow.append("%d:%.1f" % [i, dt])
 		if _main.runtime != null and _main.runtime.bullet_pool != null:
@@ -73,6 +82,10 @@ func _sample(label: String) -> void:
 		"root": [root.size.x, root.size.y],
 		"logical_view": [_main._view_size.x, _main._view_size.y],
 		"frames": SAMPLE_FRAMES,
+		"board_px": board.size.x * minf(root.size.x / 1120.0, root.size.y / 720.0),
+		"peak_particles": peak_particles,
+		"peak_effects": peak_effects,
+		"temporary_children": temporary_children,
 		"wall_seconds": snappedf(wall_s, 0.01),
 		"sim_ticks": int(_main.match_tick) - tick_start,
 		"avg_ms": snappedf(sum_ms / float(SAMPLE_FRAMES), 0.01),

@@ -10,6 +10,30 @@ extends RefCounted
 const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
 
 
+# Shared radial ink for high density fire. One quad replaces three overlapping
+# discs per shell. The colour comes from the active palette at draw time.
+static var _beads: Dictionary = {}
+
+
+static func _bead(c: CanvasItem, color: Color, r: float, hot: bool) -> void:
+	if not _beads.has(hot):
+		var gradient := Gradient.new()
+		gradient.offsets = PackedFloat32Array([0, 0.39, 0.49, 0.70, 0.78, 0.90, 1.0])
+		var core := Color(1.65, 1.65, 1.5, 1) if hot else Color.WHITE
+		gradient.colors = PackedColorArray([core, core, Color.WHITE, Color.WHITE,
+			Color("#434956"), Color("#252b31"), Color(0.1, 0.1, 0.1, 0)])
+		var tex := GradientTexture2D.new()
+		tex.width = 32
+		tex.height = 32
+		tex.use_hdr = true
+		tex.fill = GradientTexture2D.FILL_RADIAL
+		tex.fill_from = Vector2(0.5, 0.5)
+		tex.fill_to = Vector2(1, 0.5)
+		tex.gradient = gradient
+		_beads[hot] = tex
+	c.draw_texture_rect(_beads[hot], Rect2(-r, -r, r * 2, r * 2), false, color)
+
+
 static func draw(c: CanvasItem, s: Dictionary) -> void:
 	var color: Color = s.get("color", Color.WHITE)
 	var radius: float = float(s.get("radius", 5.0))
@@ -25,12 +49,25 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 	if style == ArtStyle.MINIATURE_MODERN:
 		color = ArtStyle.bullet_color(color)
 
+	if style == ArtStyle.MINIATURE_MODERN and (s.get("reduce", false) or s.get("simple", false)):
+		var salvo := bool(s.get("salvo", false))
+		_bead(c, color, radius * (0.99 if salvo else 1.09), salvo or remaining >= 2)
+		return
+	if style == ArtStyle.MINIATURE_MODERN and bool(s.get("salvo", false)):
+		# Smaller silhouette separates neighboring shots in a tightly spaced fan.
+		var r := radius * 0.78
+		c.draw_circle(Vector2.ZERO, r + 0.95, Color("#1b2630"))
+		c.draw_circle(Vector2.ZERO, r, color)
+		c.draw_circle(Vector2.ZERO, r * (0.42 if remaining < 3 else 0.61), Color("#fff5c8"))
+		return
 	if bool(s.get("simple", false)):
 		c.draw_circle(Vector2.ZERO, radius, color)
 		return
 
 	var reduce: bool = bool(s.get("reduce", false)) or ArtStyle.low_effect()
 	if style == ArtStyle.MINIATURE_MODERN:
+		if remaining >= 2 and not reduce:
+			c.draw_circle(Vector2.ZERO, radius * (1.4 + 0.12 * remaining), Color(color, 0.28))
 		_miniature(c, color, radius, reduce, weight, remaining)
 	elif style == ArtStyle.MECHANIC:
 		_mechanic(c, color, radius, reduce, weight, remaining)

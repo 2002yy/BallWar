@@ -86,6 +86,7 @@ jobs:
               DesktopLayoutTestRunner.gd
               PlayerUIRefactorTestRunner.gd
               ArtRefactorTestRunner.gd
+              BattlePresentationTestRunner.gd
           - label: State persistence and integration
             scripts: |
               GameStateCoordinatorTestRunner.gd

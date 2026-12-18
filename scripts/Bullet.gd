@@ -418,6 +418,8 @@ func configure_visuals(new_simple_draw: bool, new_reduce_visual_effects: bool, n
 	# F3: heavier shells keep a slightly longer trail (visual only; W=1 adds 0).
 	var target_trail_points: int = maxi(0, new_trail_max_points + (fire_weight - 1))
 	var changed: bool = simple_draw != new_simple_draw or reduce_visual_effects != new_reduce_visual_effects or trail_max_points != target_trail_points
+	if not changed and (simple_draw or trail_max_points <= 0 or not trail_points.is_empty()):
+		return
 	simple_draw = new_simple_draw
 	reduce_visual_effects = new_reduce_visual_effects
 	trail_max_points = target_trail_points
@@ -549,6 +551,7 @@ func _draw() -> void:
 	BulletRendererScript.draw(self, {
 		"color": GameConfig.faction_color(faction_id),
 		"radius": _visual_radius(),
+		"salvo": is_flood,
 		"simple": simple_draw,
 		"reduce": reduce_visual_effects,
 		"weight": fire_weight,

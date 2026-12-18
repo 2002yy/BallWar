@@ -30,10 +30,13 @@ static func step_ball(ball, delta: float, physics_input: Dictionary, stuck_state
 	next_position = clamped["position"]
 	next_velocity = clamped["velocity"]
 
+	var last_contact := -1
 	for peg_index in range(pegs.size()):
 		var peg: Vector2 = pegs[peg_index]
 		var peg_collision_radius: float = float(peg_collision_radii[peg_index]) if peg_index < peg_collision_radii.size() else 0.0
 		var collision: Dictionary = _resolve_peg_collision(next_position, next_velocity, ball.radius, peg, peg_collision_radius, random_source)
+		if collision["position"] != next_position:
+			last_contact = peg_index
 		next_position = collision["position"]
 		next_velocity = collision["velocity"]
 
@@ -94,6 +97,7 @@ static func step_ball(ball, delta: float, physics_input: Dictionary, stuck_state
 			gate_result = GATE_RESULT_RIGHT
 
 	return {
+		"peg_contact": last_contact,
 		"gate_result": gate_result,
 		"relaunch_request": relaunch_request,
 		"ball_state_update": {

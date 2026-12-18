@@ -15,6 +15,7 @@ signal ball_landed(faction_id, ball_count)
 signal gate_multiplier_applied(faction_id, multiplier, pending)
 # Probe/diagnostic event: exactly one gate result per landed ball. The reserve
 # model emits "reserve"; a full reserve falls back as "multiplier_fallback".
+signal peg_contact(faction: int, point: Vector2)
 signal gate_hit(faction_id, gate_kind, pending_before, award, ball_id)
 
 const CONTROL_BALL_RADIUS: float = 5.4
@@ -639,6 +640,9 @@ func _physics_process(_delta: float) -> void:
 			float(ball_stay_times.get(ball_id, 0.0)),
 			random_source
 		)
+		var contact: int = step_result.peg_contact
+		if contact >= 0:
+			peg_contact.emit(faction_id, pegs[contact])
 		var ball_state_update: Dictionary = step_result.get("ball_state_update", {})
 		ball.position = ball_state_update.get("position", ball.position)
 		ball.velocity = ball_state_update.get("velocity", ball.velocity)

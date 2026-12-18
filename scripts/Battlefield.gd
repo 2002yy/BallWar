@@ -1,6 +1,7 @@
 ﻿extends Node2D
 class_name Battlefield
 
+signal captured(cell: Vector2i, faction: int)
 signal scores_changed(counts)
 
 const BattlefieldDecorLayerScript = preload("res://scripts/BattlefieldDecorLayer.gd")
@@ -508,6 +509,7 @@ func apply_bullet(cell: Vector2i, faction_id: int) -> String:
 	_paint_cached_cell(cell, faction_id)
 	_request_visual_update()
 	_request_score_emit()
+	captured.emit(cell, faction_id)
 	return "HIT_NEUTRAL_CELL" if old == neutral_owner_id() else "HIT_ENEMY_CELL"
 
 

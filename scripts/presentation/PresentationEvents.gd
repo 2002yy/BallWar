@@ -23,6 +23,17 @@ class_name PresentationEvents
 # split across ammo types. Presentation must not care - it is one sound per
 # release - but anything reading the payload as a shot count would be wrong from
 # the moment ammo types actually fire.
+# World-space shot origins are supplied only after successful production.
+signal shot(turret, origin: Vector2, heading: Vector2, weight: int, wave: int)
+signal captured(cell: Vector2i, faction: int)
+signal structure(kind: StringName, turret)
+signal blast(center: Vector2i, radius: int, faction: int)
+signal proposal(proposer: int, target: int)
+signal eliminated(faction: int)
+signal finished(winner: int)
+signal peg(faction: int, point: Vector2)
+signal gate(faction: int, kind: String, pending: int, award: int, ball_id: int)
+
 signal released(faction_id: int, count: int)
 signal damaged(faction_id: int, amount: int)
 signal destroyed(faction_id: int)
