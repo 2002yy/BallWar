@@ -4840,6 +4840,9 @@ func _create_formal_panel() -> void:
 	panel.setup(self, true, runtime.human_faction)
 	var play_mode: String = str(runtime.formal_config.get("play_mode", ""))
 	if play_mode != FormalMatchConfigScript.PLAY_LAB:
+		# Keep the compatibility controls and explicit _refresh() for probes.
+		# Relayout of every hidden faction row otherwise stalls every 13th frame.
+		panel.set_process(false)
 		panel.set_meta("v071_legacy_hidden", true)
 		_hide_legacy_formal_panel_visuals(panel)
 	if panel.has_method("refit"):
