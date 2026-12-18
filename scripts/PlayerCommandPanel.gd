@@ -45,6 +45,8 @@ var _incoming_btn: Button
 var _resource_labels: Dictionary = {}
 var _direction_buttons: Array = []
 var _direction_hint: Label
+var _battery_view: Control
+var _battery_state := []
 var _tab_buttons: Dictionary = {}
 var _tab_boxes: Dictionary = {}
 var _action_buttons: Dictionary = {}
@@ -208,7 +210,7 @@ func _build() -> void:
 	_event_button.custom_minimum_size = Vector2(58, 28)
 	_event_button.tooltip_text = "显示/隐藏完整事件记录"
 	_event_button.pressed.connect(_on_event_log_pressed)
-	NeutralThemeScript.apply_button(_event_button, 11)
+	_console_button(_event_button, 11)
 	_top_left_buttons.add_child(_event_button)
 	_war_review_button = Button.new()
 	_war_review_button.name = "WarReviewButton"
@@ -216,7 +218,7 @@ func _build() -> void:
 	_war_review_button.custom_minimum_size = Vector2(58, 28)
 	_war_review_button.tooltip_text = "打开战报与战争回顾"
 	_war_review_button.pressed.connect(_on_war_review_pressed)
-	NeutralThemeScript.apply_button(_war_review_button, 11)
+	_console_button(_war_review_button, 11)
 	_top_left_buttons.add_child(_war_review_button)
 	_debug_button = Button.new()
 	_debug_button.name = "DebugToggleButton"
@@ -224,7 +226,7 @@ func _build() -> void:
 	_debug_button.custom_minimum_size = Vector2(58, 28)
 	_debug_button.tooltip_text = "显示/隐藏帧率与运行时调试信息"
 	_debug_button.pressed.connect(_on_debug_pressed)
-	NeutralThemeScript.apply_button(_debug_button, 11)
+	_console_button(_debug_button, 11)
 	_top_left_buttons.add_child(_debug_button)
 
 	_eliminated_notice = Label.new()
@@ -241,6 +243,47 @@ func _build() -> void:
 	_build_faction_popup()
 
 
+# Local finish for the in-match console. Keep theme margins and button hit boxes.
+func _console_button(btn: Button, font_size: int, accent := false) -> void:
+	NeutralThemeScript.apply_button(btn, font_size, accent)
+	for state in ["normal", "hover", "pressed", "disabled"]:
+		var style := btn.get_theme_stylebox(state) as StyleBoxFlat
+		style.set_corner_radius_all(4)
+		style.border_width_bottom = 2
+		style.bg_color = {"normal": Color("#273845"), "hover": Color("#3a5260"),
+			"pressed": Color("#d2b47c"), "disabled": Color("#19242e")}[state]
+		if state == "pressed":
+			style.border_color = Color("#f1d6a2")
+		elif state == "disabled":
+			style.border_color = Color("#2f404a")
+	btn.add_theme_color_override("font_pressed_color", Color("#14222d"))
+	btn.add_theme_color_override("font_disabled_color", Color("#94a2ac"))
+	btn.add_theme_stylebox_override("hover_pressed", btn.get_theme_stylebox("pressed"))
+	var focus := StyleBoxFlat.new()
+	focus.draw_center = false
+	focus.set_border_width_all(1)
+	focus.set_corner_radius_all(4)
+	focus.border_color = Color("#ead29e")
+	btn.add_theme_stylebox_override("focus", focus)
+
+
+func _resource_mark(card: Control, key: String, tint: Color) -> void:
+	var x := card.size.x * 0.5
+	card.draw_line(Vector2(6, 1), Vector2(card.size.x - 6, 1), tint, 2)
+	var p := Vector2(x - 20, 13)
+	if key == "balls":
+		card.draw_circle(p - Vector2(4, 0), 3, tint)
+		card.draw_circle(p - Vector2(5, 1), 1, Color.WHITE)
+	elif key == "materials":
+		for i in 3:
+			card.draw_rect(Rect2(p.x - 3, p.y - 4 + i * 3, 7, 2), tint)
+	elif key == "fire":
+		card.draw_colored_polygon(PackedVector2Array([p + Vector2(1, -5), p + Vector2(3, 3), p + Vector2(-3, 3)]), tint)
+	else:
+		card.draw_rect(Rect2(p - Vector2(3, 4), Vector2(6, 8)), tint, false, 1.2)
+		card.draw_rect(Rect2(p - Vector2(2, 0), Vector2(4, 3)), tint)
+
+
 func _make_action_row(parent: VBoxContainer, key: String, label: String) -> Button:
 	var row := VBoxContainer.new()
 	row.add_theme_constant_override("separation", 1)
@@ -252,7 +295,7 @@ func _make_action_row(parent: VBoxContainer, key: String, label: String) -> Butt
 	button.text = label
 	button.custom_minimum_size = Vector2(0, 26)
 	button.pressed.connect(_on_action_pressed.bind(key))
-	NeutralThemeScript.apply_button(button, 13)
+	_console_button(button, 13)
 	row.add_child(button)
 	var reason := Label.new()
 	reason.name = "Reason_%s" % key
@@ -270,7 +313,11 @@ func _build_command_panel() -> void:
 	_command_panel = PanelContainer.new()
 	_command_panel.name = "CommandPanel"
 	_command_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	NeutralThemeScript.apply_panel(_command_panel, true, 10, 10)
+	NeutralThemeScript.apply_panel(_command_panel, true, 6, 10)
+	var shell := _command_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	shell.bg_color = Color("#111d27")
+	shell.border_width_top = 3
+	shell.shadow_size = 12
 	_root.add_child(_command_panel)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
@@ -289,7 +336,7 @@ func _build_command_panel() -> void:
 	_incoming_btn.name = "IncomingProposalButton"
 	_incoming_btn.visible = false
 	_incoming_btn.pressed.connect(_on_incoming_pressed)
-	NeutralThemeScript.apply_button(_incoming_btn, 12, true)
+	_console_button(_incoming_btn, 12, true)
 	_incoming_btn.add_theme_color_override("font_color", NeutralThemeScript.WARN)
 	box.add_child(_incoming_btn)
 
@@ -300,7 +347,13 @@ func _build_command_panel() -> void:
 		var key: String = item[0]
 		var card := PanelContainer.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_theme_stylebox_override("panel", NeutralThemeScript.card_style())
+		var tone: Color = {"fire": Color("#f0a075"), "reserve": Color("#83d1ba"),
+			"materials": Color("#e5c88c"), "balls": Color("#94c6e9")}[key]
+		var style := NeutralThemeScript.card_style()
+		style.set_corner_radius_all(4)
+		style.bg_color = Color("#1c2b36")
+		card.add_theme_stylebox_override("panel", style)
+		card.draw.connect(_resource_mark.bind(card, key, tone))
 		res_row.add_child(card)
 		var cv := VBoxContainer.new()
 		cv.add_theme_constant_override("separation", 0)
@@ -313,14 +366,14 @@ func _build_command_panel() -> void:
 		var value := Label.new()
 		value.text = "0"
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		NeutralThemeScript.apply_label(value, 18, NeutralThemeScript.TEXT)
+		NeutralThemeScript.apply_label(value, 18, tone)
 		value.name = "Value_%s" % key
 		cv.add_child(value)
 		_resource_labels[key] = value
 
 	var direction_title := Label.new()
 	direction_title.text = "发展方向"
-	NeutralThemeScript.apply_label(direction_title, 11, NeutralThemeScript.TEXT_MUTED)
+	NeutralThemeScript.apply_label(direction_title, 11, NeutralThemeScript.WARN)
 	box.add_child(direction_title)
 	var dir_row := HBoxContainer.new()
 	dir_row.add_theme_constant_override("separation", 4)
@@ -333,7 +386,7 @@ func _build_command_panel() -> void:
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.custom_minimum_size = Vector2(0, 28)
 		btn.pressed.connect(_on_direction_pressed.bind(mode_value))
-		NeutralThemeScript.apply_button(btn, 13)
+		_console_button(btn, 13)
 		dir_row.add_child(btn)
 		_direction_buttons.append(btn)
 	_direction_hint = Label.new()
@@ -354,7 +407,7 @@ func _build_command_panel() -> void:
 		tbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tbtn.custom_minimum_size = Vector2(0, 25)
 		tbtn.pressed.connect(_on_tab_pressed.bind(tid))
-		NeutralThemeScript.apply_button(tbtn, 12)
+		_console_button(tbtn, 12)
 		tabs.add_child(tbtn)
 		_tab_buttons[tid] = tbtn
 
@@ -414,7 +467,7 @@ func _build_command_panel() -> void:
 	_diplomacy_propose_btn.name = "DiplomacyProposeButton"
 	_diplomacy_propose_btn.text = "提议结盟"
 	_diplomacy_propose_btn.pressed.connect(_on_diplomacy_propose)
-	NeutralThemeScript.apply_button(_diplomacy_propose_btn, 12)
+	_console_button(_diplomacy_propose_btn, 12)
 	diplo_box.add_child(_diplomacy_propose_btn)
 	_diplomacy_terms_label = Label.new()
 	_diplomacy_terms_label.name = "DiplomacyTermsLabel"
@@ -430,27 +483,99 @@ func _build_command_panel() -> void:
 	_diplomacy_accept_btn.text = "接受"
 	_diplomacy_accept_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_diplomacy_accept_btn.pressed.connect(_on_diplomacy_respond.bind(true))
-	NeutralThemeScript.apply_button(_diplomacy_accept_btn, 12)
+	_console_button(_diplomacy_accept_btn, 12)
 	response_row.add_child(_diplomacy_accept_btn)
 	_diplomacy_reject_btn = Button.new()
 	_diplomacy_reject_btn.name = "DiplomacyRejectButton"
 	_diplomacy_reject_btn.text = "拒绝"
 	_diplomacy_reject_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_diplomacy_reject_btn.pressed.connect(_on_diplomacy_respond.bind(false))
-	NeutralThemeScript.apply_button(_diplomacy_reject_btn, 12)
+	_console_button(_diplomacy_reject_btn, 12)
 	response_row.add_child(_diplomacy_reject_btn)
 	_diplomacy_betray_btn = Button.new()
 	_diplomacy_betray_btn.name = "DiplomacyBetrayButton"
 	_diplomacy_betray_btn.text = "背叛盟友"
 	_diplomacy_betray_btn.pressed.connect(_on_diplomacy_betray)
-	NeutralThemeScript.apply_button(_diplomacy_betray_btn, 12)
+	_console_button(_diplomacy_betray_btn, 12)
 	diplo_box.add_child(_diplomacy_betray_btn)
 	_diplomacy_summary_label = Label.new()
 	_diplomacy_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_diplomacy_summary_label.add_theme_font_size_override("font_size", 11)
 	_diplomacy_summary_label.add_theme_color_override("font_color", NeutralThemeScript.TEXT_MUTED)
 	diplo_box.add_child(_diplomacy_summary_label)
+	_battery_view = Control.new()
+	_battery_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_battery_view.custom_minimum_size = Vector2(0, 108)
+	_battery_view.draw.connect(_draw_battery)
+	action_root.add_child(_battery_view)
 	_select_tab("develop")
+
+
+# Read-only cutaway of the player's battery. Its gauges share the exact
+# inventory, reserve floor, and remaining allocation used by the fire system.
+func _update_battery(f: int) -> void:
+	var rt = _main.runtime
+	var fs = rt.fire_system
+	if fs == null or rt.turret_roster == null:
+		_battery_view.hide()
+		return
+	var ids: Array = rt.turret_roster.live_ids(f)
+	var hp := 0
+	var capacity := 0
+	for id in ids:
+		var gun = rt.turret_roster.entity(id)
+		hp += gun.health
+		capacity += gun.max_health
+	var state := [f, ids.size(), hp, capacity, fs.inventory[f], fs.get_reserve_target(f),
+		fs.flood_active[f], fs.flood_shots_left[f], fs.get_aggregation_weight()]
+	if state != _battery_state:
+		_battery_state = state
+		_battery_view.queue_redraw()
+
+
+func _draw_battery() -> void:
+	if _battery_state.is_empty():
+		return
+	var c := _battery_view
+	var w := c.size.x
+	var s := _battery_state
+	var tint := GameConfig.faction_color(s[0]).lightened(0.25)
+	var font := ThemeDB.fallback_font
+	var brass := Color("#d4b982")
+	c.draw_rect(Rect2(0, 6, w, 100), Color("#0c161e"))
+	c.draw_line(Vector2(0, 6), Vector2(w, 6), Color("#40515a"))
+	# Engraved elevation of the gun, on an eight-unit drafting grid.
+	for i in 10:
+		c.draw_line(Vector2(6 + 8 * i, 14), Vector2(6 + 8 * i, 88), Color("#1b2b36"))
+		c.draw_line(Vector2(6, 14 + 8 * i), Vector2(78, 14 + 8 * i), Color("#1b2b36"))
+	var p := Vector2(37, 50)
+	c.draw_arc(p, 26, 0, TAU, 36, Color("#567081"), 1.0, true)
+	for i in 12:
+		var v := Vector2.from_angle(i * PI / 6)
+		c.draw_line(p + v * 23, p + v * 28, brass if i % 3 == 0 else Color("#415666"))
+	c.draw_circle(p, 19, Color("#263d4b"))
+	c.draw_arc(p, 18, 0, TAU, 32, tint, 2.3, true)
+	var d := Vector2.from_angle(-0.57)
+	c.draw_line(p, p + d * 38, tint, 10, true)
+	c.draw_line(p, p + d * 36, Color("#182733"), 7, true)
+	c.draw_circle(p, 9, Color("#0d171f"))
+	c.draw_circle(p, 6, brass if s[6] else tint)
+	c.draw_string(font, Vector2(24, 99), "W%d" % s[8], HORIZONTAL_ALIGNMENT_CENTER, 28, 11, brass)
+	var span := w - 102
+	c.draw_string(font, Vector2(91, 25), "在役炮台  %d" % s[1], HORIZONTAL_ALIGNMENT_LEFT, span, 12, tint)
+	var txt := "耐久  %d / %d" % [s[2], s[3]]
+	c.draw_string(font, Vector2(91, 46), txt, HORIZONTAL_ALIGNMENT_LEFT, span, 12, NeutralThemeScript.TEXT)
+	var status := "库存 %d   留存目标 %d" % [s[4], s[5]] if s[5] > 0 else "持续射击   库存 %d" % s[4]
+	if s[6]:
+		status = "泄洪中   待发 %d" % s[7]
+	c.draw_string(font, Vector2(91, 79), status, HORIZONTAL_ALIGNMENT_LEFT, span, 12, brass)
+	for row in 2:
+		var value := float(s[2]) / maxi(1, s[3]) if row == 0 else float(s[4]) / maxi(1, s[5] if s[5] else _main.runtime.fire_system.inventory_cap())
+		var y := 53 + 33 * row
+		c.draw_rect(Rect2(91, y, span, 5), Color("#31414c"))
+		c.draw_rect(Rect2(91, y, span * clampf(value, 0, 1), 5), tint if row == 0 else brass)
+		for i in range(1, 12):
+			c.draw_line(Vector2(91 + i * span / 12, y), Vector2(91 + i * span / 12, y + 5), Color("#0c161e"))
 
 
 func _build_quick_bar() -> void:
@@ -488,7 +613,7 @@ func _build_quick_bar() -> void:
 		btn.toggle_mode = true
 		btn.custom_minimum_size = Vector2(46, 18)
 		btn.pressed.connect(_on_direction_pressed.bind(mode_value))
-		NeutralThemeScript.apply_button(btn, 10)
+		_console_button(btn, 10)
 		_tighten_quick_button(btn)
 		row1.add_child(btn)
 		_quick_direction_buttons.append(btn)
@@ -496,7 +621,7 @@ func _build_quick_bar() -> void:
 	_quick_incoming_btn.visible = false
 	_quick_incoming_btn.custom_minimum_size = Vector2(0, 18)
 	_quick_incoming_btn.pressed.connect(_on_incoming_pressed)
-	NeutralThemeScript.apply_button(_quick_incoming_btn, 10, true)
+	_console_button(_quick_incoming_btn, 10, true)
 	_tighten_quick_button(_quick_incoming_btn)
 	_quick_incoming_btn.add_theme_color_override("font_color", NeutralThemeScript.WARN)
 	row1.add_child(_quick_incoming_btn)
@@ -505,7 +630,7 @@ func _build_quick_bar() -> void:
 	_quick_expand_btn.text = "详情 ▲"
 	_quick_expand_btn.custom_minimum_size = Vector2(62, 18)
 	_quick_expand_btn.pressed.connect(_on_expand_pressed)
-	NeutralThemeScript.apply_button(_quick_expand_btn, 10, true)
+	_console_button(_quick_expand_btn, 10, true)
 	_tighten_quick_button(_quick_expand_btn)
 	row1.add_child(_quick_expand_btn)
 	_quick_event_label = Label.new()
@@ -555,12 +680,12 @@ func _build_faction_popup() -> void:
 	_popup_observe_btn.text = "设为观察"
 	_popup_observe_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_popup_observe_btn.pressed.connect(_on_popup_observe)
-	NeutralThemeScript.apply_button(_popup_observe_btn, 12)
+	_console_button(_popup_observe_btn, 12)
 	row.add_child(_popup_observe_btn)
 	_popup_close_btn = Button.new()
 	_popup_close_btn.text = "关闭"
 	_popup_close_btn.pressed.connect(_on_popup_close)
-	NeutralThemeScript.apply_button(_popup_close_btn, 12)
+	_console_button(_popup_close_btn, 12)
 	row.add_child(_popup_close_btn)
 
 
@@ -856,7 +981,7 @@ func _set_action(key: String, title: String, cost_text: String, detail: String, 
 		button.tooltip_text = reason_text if blocked else (title + "：" + detail)
 	if reason != null and is_instance_valid(reason):
 		reason.text = reason_text if blocked else detail
-		reason.add_theme_color_override("font_color", NeutralThemeScript.WARN if blocked else NeutralThemeScript.TEXT_MUTED)
+		reason.add_theme_color_override("font_color", Color("#c6ad86") if blocked else NeutralThemeScript.TEXT_MUTED)
 
 
 func _refresh_command_controls() -> void:
@@ -873,6 +998,7 @@ func _refresh_command_controls() -> void:
 	var balls: int = chamber.balls.size() if chamber != null and is_instance_valid(chamber) else 0
 	_identity_label.text = "%s · 我的阵营" % _faction_name(f)
 	_identity_label.add_theme_color_override("font_color", GameConfig.faction_color(f).lightened(0.55))
+	_update_battery(f)
 	_resource_labels["fire"].text = str(_main.get_faction_fire_inventory(f))
 	_resource_labels["reserve"].text = str(dev.reserve_balance(f))
 	_resource_labels["materials"].text = str(dev.material_balance(f))

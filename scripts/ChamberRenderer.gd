@@ -123,7 +123,7 @@ static func _draw_miniature(c: CanvasItem, s: Dictionary) -> void:
 	_poly_stroke(c, outer_pts, Color("#1A232C"), 1.8)
 	if not low:
 		# Soft top bevel on the painted cabinet.
-		c.draw_arc(Vector2(size.x * 0.5, 15.5), size.x * 0.5 - 10.0, PI * 1.10, PI * 1.90, 16, Color(1.0, 1.0, 1.0, 0.42), 1.4, true)
+		c.draw_line(Vector2(14, 3), Vector2(size.x - 14, 3), Color(1, 1, 1, 0.46), 1.4, true)
 
 	# Dark title capsule: keeps the faction nickname, mode badge and pending
 	# counter readable on every faction colour.
@@ -616,7 +616,7 @@ static func _draw_slot_text(c: CanvasItem, font: Font, text: String, slot: Rect2
 		actual -= 1
 	if not gate_label_fits(font, text, slot, actual):
 		return
-	GlassSkin.draw_label(c, text, slot.grow(-1.0), font, actual, color, align, 2)
+	GlassSkin.draw_label(c, text, slot.grow(-1.0), font, actual, color, align, 0 if color.get_luminance() < 0.25 else 2)
 
 
 # ---------------------------------------------------------------------------

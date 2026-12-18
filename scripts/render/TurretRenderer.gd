@@ -84,10 +84,22 @@ static func _draw_miniature(c: CanvasItem, s: Dictionary, r: float) -> void:
 		c.draw_arc(Vector2.ZERO, r * 0.74, PI * 0.06, PI * 0.62, 10, Color(0.16, 0.20, 0.24, 0.20), 1.4, true)
 
 	var charge: float = clampf(float(s.get("burst_ratio", 0.0)), 0.0, 1.0)
+	var kick := maxf(float(s.get("muzzle_flash", 0)), float(s.get("salvo_kick", 0)))
+	charge = maxf(charge, maxf(float(s.get("stockpile_ratio", 0)), float(s.get("salvo_kick", 0))))
+	c.draw_set_transform(Vector2.LEFT * kick * kick * 3.6)
 	_draw_miniature_barrel(c, color, r, low, neutral, charge)
+	c.draw_set_transform(Vector2.ZERO)
+	if float(s.get("health_ratio", 1.0)) <= 0.33334:
+		c.draw_arc(Vector2.ZERO, 11.0, 1.0, 4.4, 15, Color("#725240"), 5.0)
+		c.draw_polyline(PackedVector2Array([Vector2(-5, 5), Vector2(-11, 4), Vector2(-9, 8), Vector2(-13, 12)]), Color("#20232c"), 2.0)
+		c.draw_line(Vector2(-12, -4), Vector2(-9, -8), Color("#ffac55"), 2.2)
+
 
 	# Faction core: bright bead on the ivory ring, easy to read at 18 px radius.
 	var core: Color = Color("#8D98A2") if neutral else ArtStyle.accent_color(color)
+	core = core.lerp(Color("#fff2ae"), charge * 0.84)
+	if charge > 0.0:
+		c.draw_circle(Vector2.ZERO, r * 0.58, Color("#ffd673", charge * 0.4))
 	if bool(s.get("locked", false)):
 		core = core.lerp(Color.WHITE, 0.26)
 	c.draw_circle(Vector2.ZERO, r * 0.43, Color("#18222C"))
@@ -100,7 +112,8 @@ static func _draw_miniature(c: CanvasItem, s: Dictionary, r: float) -> void:
 	if neutral:
 		_draw_neutral_ring(c, r * 1.13)
 
-	_draw_muzzle_flash(c, color, r, low, float(s.get("muzzle_flash", 0.0)))
+	if not s.get("presentation_bound", false):
+		_draw_muzzle_flash(c, color, r, low, float(s.get("muzzle_flash", 0.0)))
 	_draw_stockpile_ring(c, s, r)
 	_draw_miniature_level_markers(c, s, r)
 
@@ -379,7 +392,7 @@ static func _draw_wreck(c: CanvasItem, s: Dictionary, r: float) -> void:
 	var t: float = float(s.get("destroy_time", -1.0))
 	var pulse: float = 0.0 if t < 0.0 else minf(1.0, t / 0.7)
 
-	if t >= 0.0:
+	if t >= 0.0 and not s.get("presentation_bound", false):
 		# Impact bloom, then embers. Both fade with the same driver so the effect
 		# never outlives the node's own destroy animation window.
 		c.draw_circle(Vector2.ZERO, r + 24.0 * pulse, Color(1.0, 0.55, 0.18, 0.30 * (1.0 - pulse)))

@@ -25,6 +25,8 @@ class_name FireSystem
 const FACTION_COUNT: int = 4
 const MAX_FACTION_COUNT: int = 8
 
+signal flood_shot(turret, origin: Vector2, heading: Vector2, weight: int, wave: int)
+
 var faction_count: int = FACTION_COUNT
 var inventory: Array[int] = [0, 0, 0, 0]
 # Per-faction flood runtime state. Everything here is part of the save block so
@@ -545,6 +547,7 @@ func _tick_flood(faction_id: int, delta: float, main) -> void:
 			flood_emit_budget[faction_id] = 0
 			return
 		_configure_flood_bullet(bullet, battlefield)
+		flood_shot.emit(turret, spawn_position, direction, weight, flood_wave_index[faction_id])
 		inventory[faction_id] -= weight
 		flood_shots_left[faction_id] -= weight
 		flood_wave_shots_left[faction_id] -= weight

@@ -1,0 +1,427 @@
+extends Node2D
+
+# A single board-local canvas. No timers, tweens or nodes per event. Everything
+# below dies with the board, including the connections to the persistent bus.
+const Art = preload("res://scripts/render/ArtStyle.gd")
+const INK := Color("#192936")
+const HOT := Color("#fff4bf")
+const GOLD := Color("#ffb248")
+const MAX_TRANSIENTS := 112
+var main
+var board
+var clock := 0.0
+var effects: Array[Dictionary] = []
+var smoke: Dictionary = {}
+var flashes: Dictionary = {}
+var truce_edges := PackedVector2Array()
+var _partners := []
+var _border_time := 0.0
+var _dirty_edges := true
+var _had_ink := false
+var _last_shot := {}
+var _last_hit := {}
+var particles := 0
+var high_water := 0
+
+
+func setup(host, bus) -> void:
+	main = host
+	board = get_parent()
+	z_index = 21
+	process_mode = Node.PROCESS_MODE_PAUSABLE
+	bus.shot.connect(_shot)
+	bus.captured.connect(_capture)
+	bus.structure.connect(_structure)
+	bus.blast.connect(_blast)
+	bus.proposal.connect(_proposal)
+	bus.eliminated.connect(_eliminate)
+	bus.finished.connect(_finish)
+	bus.peg.connect(_peg)
+	bus.gate.connect(_gate)
+	bus.multiplier_applied.connect(_multiplier)
+	bus.released.connect(_release)
+	var rt = main.runtime
+	var entities = rt.combat_turrets if not rt.combat_turrets.is_empty() else rt.turrets
+	for gun in entities.values():
+		if is_instance_valid(gun):
+			_damage_state(gun)
+			if main.match_tick <= 1 and not gun.is_destroyed and gun.faction_id >= 0:
+				_add(&"start", to_local(gun.global_position), gun.faction_id, 0.85)
+	_sync_borders()
+
+
+func _add(kind: StringName, p: Vector2, f: int, life: float, data = null, priority := 2) -> void:
+	# Reserve slots for tactical and decisive events even under eight-way fire.
+	var limit: int = [40, 88, MAX_TRANSIENTS][priority]
+	if effects.size() >= limit:
+		if priority < 2:
+			return
+		effects.pop_front()
+	effects.append({"kind": kind, "p": p, "f": f, "life": life, "age": 0.0, "data": data})
+	high_water = maxi(high_water, effects.size())
+
+
+func _shot(gun, origin: Vector2, heading: Vector2, weight: int, wave: int) -> void:
+	var salvo := wave >= 0
+	var id: int = gun.get_instance_id() * 2 + int(salvo)
+	if clock < _last_shot.get(id, -1.0):
+		return
+	_last_shot[id] = clock + (0.075 if salvo else 0.11)
+	if salvo:
+		gun.salvo_kick = 1.0
+		gun.queue_redraw()
+	var f: int = gun.faction_id
+	var p := to_local(origin)
+	var dir := (to_local(origin + heading) - p).normalized()
+	_add(&"shot", p, f, 0.32 if salvo else 0.23, [dir, weight, salvo], 1)
+	if salvo:
+		_flash_card(f, GOLD, 0.32)
+		var p0 := to_local(gun.global_position)
+		_add(&"sweep", p0, f, 0.24, [dir, wave], 1)
+
+
+func _capture(cell: Vector2i, f: int) -> void:
+	_dirty_edges = true
+	if effects.size() < (12 if Art.low_effect() else 40):
+		_add(&"tile", (Vector2(cell) + Vector2.ONE * 0.5) * board.cell_size, f, 0.26, cell, 0)
+
+
+func _damage_state(gun) -> void:
+	if not gun.is_destroyed and gun.health > 0 and gun.health * 3 <= gun.max_health:
+		smoke[gun] = to_local(gun.global_position)
+	else:
+		smoke.erase(gun)
+
+
+func _structure(kind: StringName, gun) -> void:
+	_damage_state(gun)
+	var f: int = gun.faction_id
+	if kind == &"hit":
+		if gun.health <= 0 or clock < _last_hit.get(gun, -1.0):
+			return
+		_last_hit[gun] = clock + 0.09
+		_add(kind, to_local(gun.global_position), f, 0.28, null, 1)
+		return
+	_add(kind, to_local(gun.global_position), f, 1.35 if kind == &"destroy" else 0.82, gun)
+	if kind != &"destroy":
+		_flash_card(f, HOT, 0.72)
+
+
+func _blast(cell: Vector2i, radius: int, f: int) -> void:
+	_dirty_edges = true
+	_add(&"blast", (Vector2(cell) + Vector2.ONE * 0.5) * board.cell_size, f, 0.88, radius * board.cell_size)
+	_flash_card(f, GOLD, 0.9)
+
+
+func _proposal(a: int, b: int) -> void:
+	for f in [a, b]:
+		_flash_card(f, Color("#96ede1"), 1.2)
+	var panel = main._player_command_panel
+	if is_instance_valid(panel) and main.runtime.human_faction in [a, b]:
+		_flash(panel._tab_buttons.get("diplomacy"), Color("#96ede1"), 1.2)
+
+
+func _eliminate(f: int) -> void:
+	_flash_card(f, Color("#ff855d"), 1.4)
+
+
+func _finish(f: int) -> void:
+	if f >= 0:
+		_flash_card(f, HOT, 2.2)
+		var gun = main.runtime.turrets.get(f)
+		if is_instance_valid(gun) and not gun.is_destroyed:
+			_add(&"victory", to_local(gun.global_position), f, 2.0)
+
+
+func _flash_card(f: int, tint: Color, duration: float) -> void:
+	var card = main._ui_runtime_ref("top_bar_segments", {}).get(f)
+	if is_instance_valid(card):
+		_flash(card.get_node_or_null("CardBg"), tint, duration)
+
+
+func _flash(control, tint: Color, duration: float) -> void:
+	if not is_instance_valid(control):
+		return
+	var cb := _draw_flash.bind(control)
+	if not control.draw.is_connected(cb):
+		control.draw.connect(cb)
+	flashes[control] = [tint, duration, duration]
+	control.queue_redraw()
+
+
+func _draw_flash(control) -> void:
+	if not flashes.has(control):
+		return
+	var info: Array = flashes[control]
+	var alpha: float = info[1] / info[2]
+	var rect := Rect2(Vector2.ONE, control.size - Vector2.ONE * 2)
+	control.draw_rect(rect, Color(info[0], alpha * 0.16))
+	control.draw_rect(rect, Color(info[0], alpha), false, 2.0)
+	control.draw_line(rect.position, rect.position + Vector2.RIGHT * rect.size.x * alpha, info[0], 2.0)
+
+
+func _peg(f: int, point: Vector2) -> void:
+	if not Art.low_effect():
+		_add(&"peg", point, f, 0.14, null, 0)
+
+
+func _gate(f: int, kind: String, pending: int, award: int, _ball: int) -> void:
+	var ch = main.runtime.chambers.get(f)
+	if not is_instance_valid(ch):
+		return
+	var snapshot: Dictionary = ch._build_draw_snapshot()
+	var slot := "left_rect"
+	var tint := GOLD
+	match kind:
+		"launch":
+			slot = "right_rect"
+			tint = Color("#ff8750")
+		"reserve", "reserve_legacy":
+			if kind == "reserve_legacy":
+				slot = "reserve_rect"
+			tint = Color("#72ffce")
+		"materials":
+			tint = Color("#a5cdff")
+	var rect: Rect2 = snapshot[slot]
+	_add(&"gate", rect.get_center(), f, 0.48, [rect, tint, award if award > 0 else pending], 1)
+
+
+func _multiplier(f: int, _factor: int, pending: int) -> void:
+	_add(&"pending", Vector2.ZERO, f, 0.55, pending, 1)
+
+
+func _release(f: int, count: int) -> void:
+	if count > 0:
+		_add(&"supply", Vector2.ZERO, f, 0.46, count, 1)
+
+
+# Frontiers are already maintained incrementally by Battlefield. Read just
+# their two adjacent owners, never a full-grid clone or a predicted treaty.
+func _sync_borders() -> void:
+	var dip = main.runtime.diplomacy
+	if dip == null:
+		return
+	var pairs := []
+	for f in main.runtime.faction_count:
+		var b: int = dip.ally_of(f)
+		if b > f:
+			pairs.append(Vector2i(f, b))
+	if pairs != _partners:
+		if not truce_edges.is_empty():
+			_add(&"dissolve", Vector2.ZERO, -1, 0.35, truce_edges)
+		_partners = pairs
+		_dirty_edges = true
+	if not _dirty_edges:
+		return
+	_dirty_edges = false
+	truce_edges = PackedVector2Array()
+	if pairs.is_empty():
+		return
+	for axis in [Vector2i.RIGHT, Vector2i.DOWN]:
+		var keys: Dictionary = board._frontier_h if axis.x else board._frontier_v
+		var normal := Vector2i(axis.y, axis.x)
+		for key in keys:
+			var other: Vector2i = key - normal
+			var a: int = board._cell_border_state(key.x, key.y)
+			var b: int = board._cell_border_state(other.x, other.y)
+			if dip.are_allies(a, b):
+				var p := Vector2(key) * float(board.cell_size)
+				truce_edges.append(p + Vector2(axis) * board.cell_size * 0.18)
+				truce_edges.append(p + Vector2(axis) * board.cell_size * 0.82)
+
+
+func _process(delta: float) -> void:
+	if main.is_simulation_frozen():
+		return
+	clock += delta
+	_border_time -= delta
+	if _border_time <= 0.0:
+		_border_time = 0.1
+		_sync_borders()
+	for control in flashes.keys():
+		if not is_instance_valid(control):
+			flashes.erase(control)
+			continue
+		flashes[control][1] -= delta
+		if flashes[control][1] <= 0.0:
+			flashes.erase(control)
+		control.queue_redraw()
+	for i in range(effects.size() - 1, -1, -1):
+		var e := effects[i]
+		e.age += delta
+		if e.age >= e.life:
+			effects.remove_at(i)
+	for gun in smoke.keys():
+		if not is_instance_valid(gun) or gun.is_destroyed or gun.health * 3 > gun.max_health:
+			smoke.erase(gun)
+	var active := not effects.is_empty() or not smoke.is_empty() or not truce_edges.is_empty()
+	if active or _had_ink:
+		queue_redraw()
+	_had_ink = active
+
+
+func _draw() -> void:
+	particles = 0
+	if not truce_edges.is_empty():
+		draw_multiline(truce_edges, Color(0.08, 0.25, 0.28, 0.8), 4.5)
+		draw_multiline(truce_edges, Color(0.72, 1.0, 0.88, 0.85 + sin(clock * 3.0) * 0.12), 2.5)
+	for point in smoke.values():
+		_plume(point + Vector2(-7, -5), clock * 0.87, 1.0, 0.75)
+	for e in effects:
+		var t: float = e.age / e.life
+		var p: Vector2 = e.p
+		var col := Art.bullet_color(GameConfig.faction_color(e.f)) if e.f >= 0 else HOT
+		match e.kind:
+			&"tile":
+				if board.owner_at(e.data) == e.f:
+					var s := float(board.cell_size) * (0.35 + 0.65 * sqrt(t))
+					var box := Rect2(p - Vector2.ONE * s * 0.5, Vector2.ONE * s)
+					draw_rect(box, Color(col, 0.6 * (1.0 - t)))
+					draw_line(box.position, box.position + Vector2.RIGHT * s, Color(HOT, 1.0 - t), 1.6)
+			&"sweep":
+				var axis: Vector2 = e.data[0]
+				var r := 27.0 + t * 27
+				var side := axis.orthogonal() * (6 + 8 * t)
+				var tip := p + axis * r
+				var v := PackedVector2Array([tip - side, tip + axis * 6, tip + side])
+				draw_polyline(v, Color(INK, 0.58 * (1 - t)), 4.5)
+				draw_polyline(v, Color(HOT, 1 - t), 2.4)
+				for i in 4:
+					var a := axis.angle() + PI - 0.74 + i * 0.40
+					draw_arc(p, 23, a, a + 0.30, 6, Color(GOLD if i <= e.data[1] else INK, 1 - t), 3.0)
+			&"shot":
+				_muzzle(p, e.data[0], e.data[1], e.data[2], t, col)
+			&"hit", &"destroy", &"blast":
+				var r: float = e.data if e.kind == &"blast" else (66.0 if e.kind == &"destroy" else 31.0)
+				_impact(p, t, r, e.kind, col)
+			&"peg", &"gate", &"pending", &"supply":
+				_chamber(e, t, col)
+			&"dissolve":
+				draw_multiline(e.data, Color(0.72, 1.0, 0.88, 0.68 * (1.0 - t)), 2.0)
+			_:
+				_assembly(e, t, col)
+
+
+func _muzzle(p: Vector2, dir: Vector2, weight: int, salvo: bool, t: float, col: Color) -> void:
+	var k := (1.6 if salvo else 0.86) + (weight - 1) * 0.17
+	var side := dir.orthogonal()
+	var flash := maxf(0.0, 1.0 - t * 2.25)
+	if flash > 0.0:
+		var tip := p + dir * (11.0 + 16.0 * flash) * k
+		var w := (3.0 + flash * 4.0) * k
+		draw_colored_polygon(PackedVector2Array([p - dir * 6, p + side * w, tip, p - side * w]), Color(GOLD, 0.72 * flash))
+		draw_line(p - dir * 4, tip.lerp(p, 0.23), Color(HOT, flash), 4.5 * k)
+		if salvo:
+			for signum in [-1, 1]:
+				draw_line(p, p + (dir + side * float(signum)) * w, Color(HOT, flash), 2.3)
+	if Art.low_effect():
+		return
+	for i in (3 if salvo else 1):
+		var q := p + dir * (6 + 15 * t) + side * (i - 1 if salvo else 0) * (3 + t * 11)
+		draw_circle(q + Vector2.UP * t * 6, k * (3 + 6 * t), Color(col.lightened(0.62), 0.26 * (1 - t)))
+		particles += 1
+
+
+func _plume(p: Vector2, phase: float, opacity: float, size: float) -> void:
+	for i in (2 if Art.low_effect() else 6):
+		var t := fposmod(phase + i * 0.167, 1.0)
+		var q := p + Vector2(10 * t + 3 * sin(t * 6 + i), -38 * t) * size
+		var r := (4 + 10 * t) * size
+		draw_circle(q, r, Color(INK, opacity * (1 - t) * 0.49))
+		draw_arc(q, r, 3.4, 5.2, 8, Color(HOT, opacity * (1 - t) * 0.23), 1.3)
+		particles += 1
+
+
+func _impact(p: Vector2, t: float, radius: float, kind: StringName, col: Color) -> void:
+	var big := kind != &"hit"
+	var blast := kind == &"blast"
+	var age := minf(1.0, t * 2.2)
+	var reach := radius * (1.0 - (1.0 - age) * (1.0 - age))
+	var alpha := 1.0 - t
+	if big:
+		draw_arc(p, reach, 0, TAU, 52, Color(HOT, 0.86 * alpha), 1.0 + alpha * 3.0, true)
+		if blast:
+			draw_circle(p, reach, Color(col, 0.32 * alpha))
+		else:
+			_plume(p, t * 1.25, alpha, 1.65)
+	if t < 0.24:
+		draw_circle(p, (0.24 - t) * radius * 1.9, Color(HOT, 0.88 - t * 3.4))
+	var n := 4 if Art.low_effect() else (19 if big else 6)
+	for i in n:
+		var d := Vector2.from_angle(i * 2.4 + p.x)
+		var dist := reach * (0.58 + 0.41 * sin(i * 4.68 + 0.5))
+		var q := p + d * dist
+		if big and i % 3 == 0:
+			draw_circle(q, (3 + t * 13), Color("#ecd5ae", 0.36 * alpha))
+		elif big and i % 3 == 1:
+			var lift := sin(PI * t) * (10 + i)
+			var chip := q + Vector2.UP * lift
+			var axis := d.rotated(t * 8) * (2.0 + alpha * 4.0)
+			draw_circle(q, 3, Color(INK, 0.28 * alpha))
+			draw_line(chip - axis, chip + axis, Color(INK, alpha), 4.5)
+			draw_line(chip - axis, chip, Color(col, alpha), 2)
+		else:
+			draw_line(q, q + d * (3 + alpha * 10), Color(GOLD, alpha), 2.8)
+			draw_line(q, q + d * 5, Color(HOT, alpha), 1.6)
+		particles += 1
+
+
+func _assembly(e: Dictionary, t: float, col: Color) -> void:
+	var p: Vector2 = e.p
+	var k: StringName = e.kind
+	var fade := sin(t * PI)
+	if k == &"claim":
+		draw_circle(p, 18 * (1 - t), Color("#bac4ca", 1 - t))
+		draw_arc(p, 18.5, -PI / 2, TAU * t - PI / 2, 32, col, 4.0)
+	if k == &"build":
+		draw_rect(Rect2(p - Vector2.ONE * 20, Vector2.ONE * 40), Color(INK, 0.82 * (1 - t)))
+		draw_rect(Rect2(p - Vector2.ONE * 20, Vector2.ONE * 40), Color(HOT, fade), false, 1.6)
+	var victory := k == &"victory"
+	var n := 10 if victory else 4
+	for i in n:
+		var dir := Vector2.from_angle(TAU * i / n + PI * 0.25 + (t * 0.7 if victory else 0.0))
+		var r := 19.0 + pow(1 - t, 3) * 25
+		if victory:
+			r = 26.0 + t * 30
+		var q := p + dir * r
+		var side := dir.orthogonal() * 6
+		var v := PackedVector2Array([q + side, q - dir * 4, q - side])
+		draw_polyline(v, Color(INK, fade), 5.0)
+		draw_polyline(v, Color(HOT if victory or k == &"upgrade" else col, fade), 2.5)
+		if k == &"upgrade" or k == &"build":
+			draw_line(q, p + dir * r * (1 - t), Color(HOT, fade), 2.0)
+	draw_circle(p, 7 * fade, Color(HOT, fade * 0.76))
+
+
+func _chamber(e: Dictionary, t: float, col: Color) -> void:
+	var ch = main.runtime.chambers.get(e.f)
+	if not is_instance_valid(ch):
+		return
+	var tr: Transform2D = global_transform.affine_inverse() * ch.global_transform
+	draw_set_transform_matrix(tr)
+	var size: Vector2 = ch.chamber_size
+	var p: Vector2 = e.p
+	var fade := 1.0 - t
+	match e.kind:
+		&"peg":
+			draw_arc(p, 5.0 + 6.0 * t, 0.1, 5.9, 14, Color(HOT, fade), 1.8)
+		&"gate":
+			var rect: Rect2 = e.data[0]
+			var tint: Color = e.data[1]
+			draw_rect(rect, Color(tint, fade * 0.29))
+			draw_rect(rect, Color(HOT, fade), false, 2.0)
+			var n := mini(5, maxi(1, int(e.data[2])))
+			for i in n:
+				var q := Vector2(p.x + (i - (n - 1) * 0.5) * 4, rect.position.y - 3 - t * 15)
+				draw_line(q, q + Vector2.UP * 5, Color(tint, fade), 2.2)
+				particles += 1
+		&"pending", &"supply":
+			var supply: bool = e.kind == &"supply"
+			var tint := col if supply else GOLD
+			var y := lerpf(size.y - ch.gate_height, 10.0, sqrt(t))
+			for x in [4.0, size.x - 4.0]:
+				draw_line(Vector2(x, y), Vector2(x, y + 24), Color(tint, 0.9 * fade), 3.5)
+			var n := mini(12, int(e.data))
+			for i in n:
+				draw_rect(Rect2(10 + i * 5, 19, 3, 4), Color(tint, fade))
+	draw_set_transform_matrix(Transform2D.IDENTITY)

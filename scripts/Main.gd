@@ -57,6 +57,43 @@ var audio_manager = null
 # effects and HUD feedback will subscribe to the same object rather than digging
 # into Turret/ControlChamber state.
 var presentation_events = null
+var battle_fx = null
+var battle_fx_enabled := OS.get_environment("BALLWAR_NO_BATTLE_FX") != "1"
+
+
+func _bind_battle_fx() -> void:
+	if not battle_fx_enabled or _headless_fast or _restore_barrier_active or runtime.battlefield == null:
+		return
+	battle_fx = preload("res://scripts/render/BattleEffects.gd").new()
+	runtime.battlefield.add_child(battle_fx)
+	battle_fx.setup(self, presentation_events)
+	runtime.battlefield.captured.connect(presentation_events.captured.emit)
+	if runtime.fire_system != null:
+		runtime.fire_system.flood_shot.connect(presentation_events.shot.emit)
+	for chamber in runtime.chambers.values():
+		chamber.peg_contact.connect(presentation_events.peg.emit)
+		chamber.gate_hit.connect(presentation_events.gate.emit)
+	var entities = runtime.combat_turrets if not runtime.combat_turrets.is_empty() else runtime.turrets
+	for turret in entities.values():
+		_bind_visual_turret(turret)
+
+
+func _bind_visual_turret(turret) -> void:
+	if battle_fx == null or turret == null or turret.presentation_bound:
+		return
+	turret.presentation_bound = true
+	turret.shot.connect(presentation_events.shot.emit)
+	turret.damaged.connect(_visual_damage.bind(turret))
+	turret.destroyed.connect(_visual_destroy.bind(turret))
+
+
+func _visual_damage(_fid, _amount, turret) -> void:
+	presentation_events.structure.emit(&"hit", turret)
+
+
+func _visual_destroy(_fid, turret) -> void:
+	presentation_events.structure.emit(&"destroy", turret)
+
 var _board_layout: Dictionary = {}
 
 
@@ -502,6 +539,8 @@ func _physics_process(_delta: float) -> void:
 	# Observation runs on the boundary of the tick that already completed: Main
 	# is processed before its children, so at this point the world is exactly the
 	# state produced by `match_tick` steps. See _observe_battle_tick().
+	if battle_fx == null and game_layer != null:
+		_bind_battle_fx()
 	_observe_battle_tick()
 	if not _restore_barrier_active and not is_game_over and not get_tree().paused:
 		if runtime.phase_event != null:
@@ -1051,6 +1090,7 @@ func _on_neutral_claim_requested(turret, faction_id: int) -> void:
 	if entity_id <= 0 or not roster.claim_neutral(entity_id, faction_id):
 		return
 	turret.apply_capture(faction_id, int(runtime.bullet_pool.sim_tick()))
+	presentation_events.structure.emit(&"claim", turret)
 	# The facility keeps its own scan stream; only the firing stream follows the
 	# new owner. get_stream() does not draw, so the claim consumes no RNG.
 	turret.projectile_random = runtime.match_random.get_stream(MatchRandom.Stream.PROJECTILE, faction_id)
@@ -1931,6 +1971,7 @@ func upgrade_turret(entity_id: int, faction_id: int, actor: int = 0) -> Dictiona
 		return {"ok": false, "reason": "spend_failed", "cost": cost, "level": level}
 	turret.upgrade_level = level + 1
 	turret.upgrade_flash = 1.0
+	presentation_events.structure.emit(&"upgrade", turret)
 	turret.queue_redraw()
 	_war_review_record("turret_upgrade", faction_id, "entity=%d level=%d cost=%d" % [entity_id, int(turret.upgrade_level), cost], entity_id, {"level": int(turret.upgrade_level), "cost": cost})
 	_refresh_add_ball_button(faction_id)
@@ -2559,6 +2600,8 @@ func _try_build_auxiliary(faction_id: int, cell: Vector2i, actor: int = 0) -> bo
 		# Built (or otherwise resolved): the cached site probe no longer applies.
 		runtime.telemetry.set_buildable(faction_id, int(BattleTelemetry.Buildable.UNKNOWN))
 	_refresh_add_ball_button(faction_id)
+	_bind_visual_turret(turret)
+	presentation_events.structure.emit(&"build", turret)
 	_war_review_record("build", faction_id, "aux=%d cell=%d,%d" % [
 		entity_id, cell.x, cell.y
 	], entity_id, {"cell": [cell.x, cell.y], "cost": ConstructionState.COST})
@@ -2676,6 +2719,8 @@ func _apply_lucky_blast(center: Vector2i, radius: int, faction_id: int) -> int:
 			if runtime.diplomacy != null and runtime.diplomacy.are_allies(faction_id, field.owner_at(cell)):
 				continue
 			changed += field.claim_cell(cell, faction_id)
+	if changed > 0:
+		presentation_events.blast.emit(center, radius, faction_id)
 	return changed
 
 # F2-A: in the decoupled pipeline the turret queue drains independently of the
@@ -2704,6 +2749,8 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 	if source != null and is_instance_valid(source) and runtime.turret_roster != null:
 		entity_id = int(runtime.turret_roster.id_of(source))
 	var eliminated: bool = runtime.turret_roster == null or runtime.turret_roster.live_ids(faction_id).is_empty()
+	if eliminated:
+		presentation_events.eliminated.emit(faction_id)
 	_war_review_record("turret_destroyed", faction_id, "entity=%d" % entity_id, entity_id, {
 		"primary": runtime.turrets.get(faction_id) == source,
 		"eliminated": eliminated,
@@ -2852,9 +2899,11 @@ func _cancel_pending_industrialization_at_end(tick: int) -> void:
 
 
 func _finish_with_winner(faction_id: int, sub_text: String) -> void:
+	presentation_events.finished.emit(faction_id)
 	GameStateCoordinator.finish_with_winner(self, _hud_ref("winner_label"), faction_id, sub_text)
 
 func _finish_as_draw(sub_text: String) -> void:
+	presentation_events.finished.emit(-1)
 	GameStateCoordinator.finish_as_draw(self, _hud_ref("winner_label"), sub_text)
 
 func _stop_all_actions_for_game_over() -> void:
@@ -3245,6 +3294,9 @@ func _cleanup_menu() -> void:
 	menu_status_label = null
 
 func _cleanup_game_layer() -> void:
+	if is_instance_valid(battle_fx):
+		battle_fx.free()
+	battle_fx = null
 	_cancel_construction_placement()
 	_cancel_local_gravity_targeting()
 	_local_gravity_renderer = null
@@ -3688,6 +3740,7 @@ func propose_alliance(proposer: int, target: int, actor: int = 0) -> Dictionary:
 	var expiry_tick: int = match_tick + GameConfig.DIPLOMACY_PROPOSAL_EXPIRY_TICKS
 	if not state.add_pending(proposer, target, expiry_tick, cells.duplicate()):
 		return {"ok": false, "reason": "pending", "accepted": false, "pending": false, "cells": 0}
+	presentation_events.proposal.emit(proposer, target)
 	_war_review_record("diplomacy", proposer, "propose target=%d cells=%d" % [target, cells.size()], target, {
 		"phase": "propose", "proposer": proposer, "target": target, "cells": cells.size(),
 	})

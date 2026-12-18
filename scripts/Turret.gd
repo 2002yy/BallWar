@@ -7,6 +7,10 @@ class_name Turret
 const TurretRendererScript = preload("res://scripts/render/TurretRenderer.gd")
 const TurretHudOverlayScript = preload("res://scripts/render/TurretHudOverlay.gd")
 
+signal shot(turret, origin: Vector2, heading: Vector2, weight: int, wave: int)
+var presentation_bound := false
+var salvo_kick := 0.0
+
 signal destroyed(faction_id)
 signal damaged(faction_id, amount)
 signal burst_lock_changed(faction_id, locked)
@@ -306,6 +310,9 @@ func _process(delta: float) -> void:
 		damage_flash = maxf(0.0, damage_flash - delta * 3.0)
 		queue_redraw()
 
+	if salvo_kick > 0.0:
+		salvo_kick = maxf(0.0, salvo_kick - delta * 6.5)
+		queue_redraw()
 	if muzzle_flash > 0.0:
 		muzzle_flash = maxf(0.0, muzzle_flash - delta * 9.0)
 		queue_redraw()
@@ -314,7 +321,7 @@ func _process(delta: float) -> void:
 		upgrade_flash = maxf(0.0, upgrade_flash - delta * 2.2)
 		queue_redraw()
 
-	if is_destroyed and destroy_anim_time >= 0.0:
+	if is_destroyed and destroy_anim_time >= 0.0 and destroy_anim_time < 0.75:
 		destroy_anim_time += delta
 		queue_redraw()
 
@@ -449,7 +456,7 @@ func restore_from_state(state: Dictionary) -> void:
 	health = clampi(int(state.get("turret_health", GameConfig.TURRET_MAX_HEALTH)), 0, max_health)
 	is_destroyed = bool(state.get("turret_destroyed", false))
 	damage_flash = 0.0
-	destroy_anim_time = 0.0 if is_destroyed else -1.0
+	destroy_anim_time = -1.0 # Restored wreck, no new explosion.
 
 	sweep_phase = float(state.get("turret_sweep_phase", sweep_phase))
 	rotation = float(state.get("turret_rotation", rotation))
@@ -579,6 +586,7 @@ func _spawn_bullet(fire_weight: int = 1) -> bool:
 		if fire_weight > 1:
 			bullet.trail_max_points = maxi(0, int(bullet.trail_max_points) + (fire_weight - 1))
 		bullet_container.add_child(bullet)
+	shot.emit(self, spawn_position, shot_direction, fire_weight, -1)
 	shots_fired_total += 1
 	logical_fire_fired_total += maxi(1, fire_weight)
 	return true
@@ -642,6 +650,8 @@ func _draw() -> void:
 		"damage_flash": damage_flash,
 		"destroy_time": destroy_anim_time,
 		"muzzle_flash": muzzle_flash,
+		"presentation_bound": presentation_bound,
+		"salvo_kick": salvo_kick,
 		"burst_ratio": float(burst_remaining) / float(maxi(1, burst_total)),
 		"locked": burst_locked,
 		"stockpile_enabled": bool(_stockpile_ring_enabled),

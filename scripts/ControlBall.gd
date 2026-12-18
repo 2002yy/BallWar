@@ -31,6 +31,9 @@ func _draw() -> void:
         draw_circle(Vector2.ZERO, radius + 0.9, Color("#18222B"))
         draw_circle(Vector2.ZERO, radius, c)
         draw_circle(Vector2(radius * 0.20, radius * 0.26), radius * 0.56, Color(c.darkened(0.24), 0.52))
+        if not ArtStyle.low_effect():
+            draw_arc(Vector2.ZERO, radius * 0.80, 0.65, 2.35, 9, Color(c.lightened(0.54), 0.92), 1.0)
+            draw_arc(Vector2.ZERO, radius * 0.82, 3.44, 5.68, 9, Color.WHITE, 0.8)
         draw_circle(Vector2(-radius * 0.30, -radius * 0.32), radius * 0.30, Color(1, 1, 1, 0.86))
         return
     draw_circle(Vector2(1.6, 1.8), radius + 1.4, Color(0, 0, 0, 0.25))

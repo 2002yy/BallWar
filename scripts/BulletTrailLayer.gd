@@ -1,6 +1,8 @@
 extends Node2D
 class_name BulletTrailLayer
 
+const Art = preload("res://scripts/render/ArtStyle.gd")
+var _painted := false
 var bullet_pool
 var redraw_timer: float = 0.0
 var force_redraw: bool = true
@@ -49,7 +51,7 @@ func _process(delta: float) -> void:
 	_update_pressure_cache()
 	_flush_dirty_trail_bullets()
 	redraw_timer -= delta
-	if force_redraw or redraw_timer <= 0.0:
+	if (force_redraw or redraw_timer <= 0.0) and (_painted or not drawable_trail_bullets.is_empty()):
 		redraw_timer = _current_redraw_interval()
 		force_redraw = false
 		queue_redraw()
@@ -78,6 +80,7 @@ func _draw() -> void:
 
 	_update_pressure_cache()
 	_flush_dirty_trail_bullets()
+	_painted = not drawable_trail_bullets.is_empty()
 	redraw_calls_this_second += 1
 	var severity: int = _get_pressure_severity()
 	if severity >= 3:
@@ -88,6 +91,7 @@ func _draw() -> void:
 	elif severity >= 1:
 		bullet_step = 2
 
+	var miniature := Art.miniature_enabled()
 	var bullet_index: int = 0
 	var stale_bullets: Array = []
 	for bullet in drawable_trail_bullets:
@@ -104,6 +108,15 @@ func _draw() -> void:
 			radius = float(bullet.get_visual_radius())
 
 		var alpha_mul: float = 0.70 if bullet.reduce_visual_effects else 1.0
+		if miniature:
+			var points: Array = bullet.trail_points
+			var end := mini(points.size() - 1, 2 + int(bullet.remaining_fire))
+			var tail := to_local(points[end])
+			var tip := to_local(bullet.global_position)
+			var mid := to_local(points[end >> 1])
+			draw_line(tail, mid, Color(base, 0.21 * alpha_mul), radius * 0.68)
+			draw_line(mid, tip, Color(base.lightened(0.25), 0.49 * alpha_mul), radius * 1.12)
+			continue
 		_draw_single_trail(bullet.trail_points, base, radius, alpha_mul, severity, bullet.reduce_visual_effects)
 	if not stale_bullets.is_empty():
 		for stale_bullet in stale_bullets:
