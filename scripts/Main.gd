@@ -4581,12 +4581,11 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 		push_warning("[Formal] invalid config: %s" % str(check.get("error", "unknown")))
 		return false
 	var clean: Dictionary = check.get("config", {})
-	# M1-0 review: the definition's formal_available flag is the only gate.
-	# `experimental_map` is kept for caller compatibility but can never let an
-	# unimplemented map (6/8-faction or planned) enter the four-faction runtime.
+	# Lab-only maps need both the lab mode and a playable definition. Apply
+	# this to restarts too, without inferring eligibility from a UI flag.
 	var map_id_clean: String = str(clean.get("map_id", MapRules.DEFAULT_MAP))
 	if not MapRules.is_formal_available(map_id_clean):
-		if not (experimental_map and MapRules.is_experimental_available(map_id_clean)):
+		if str(clean.get("play_mode", "")) != FormalMatchConfigScript.PLAY_LAB or not MapRules.is_experimental_available(map_id_clean):
 			if experimental_map:
 				push_warning("[Formal] experimental map is not implemented: %s" % map_id_clean)
 			else:
@@ -4712,6 +4711,8 @@ func _formal_banner_subtitle(config: Dictionary) -> String:
 	var play_mode: String = str(config.get("play_mode", ""))
 	var subtitle_factions: int = MapRules.faction_count(str(config.get("map_id", MapRules.DEFAULT_MAP)))
 	var subtitle_map: String = str(config.get("map_id", MapRules.DEFAULT_MAP))
+	if subtitle_map == MapRules.RING_MAZE:
+		return "环形迷宫 · 击破铜色闸门，争夺中央 64 格"
 	var subtitle_custom: bool = not MapRules.faction_setup(subtitle_map).is_empty()
 	if play_mode == FormalMatchConfigScript.PLAY_SPECTATE:
 		var observed_name: String = MapRules.faction_display_name(subtitle_map, int(config.get("observed_faction", 0))) \
@@ -4845,6 +4846,8 @@ func _create_formal_panel() -> void:
 		panel.set_process(false)
 		panel.set_meta("v071_legacy_hidden", true)
 		_hide_legacy_formal_panel_visuals(panel)
+	elif runtime.map_id == MapRules.RING_MAZE and not panel.is_panel_collapsed():
+		panel._toggle_panel_visibility()
 	if panel.has_method("refit"):
 		panel.refit(_view_size)
 	if play_mode != FormalMatchConfigScript.PLAY_LAB:

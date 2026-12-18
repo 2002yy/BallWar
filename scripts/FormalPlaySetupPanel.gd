@@ -24,6 +24,7 @@ var _map_rules_label: Label
 var _map_tip: Label
 var _tiles: Array[Button] = []
 var _gallery: GridContainer
+var _maze_button: Button
 # Short names keep the whole roster visible even with the scroll bar.
 const BRIEFINGS := {
 	MapRules.CLASSIC_PLAINS: ["经典平原", "开阔战线", "四方各带 32 点火力开局。观察第一轮边界变化，再决定生产还是储备。"],
@@ -31,6 +32,7 @@ const BRIEFINGS := {
 	MapRules.BORDER_FORTRESS: ["边境堡垒", "反射防线", "永久墙无法击破。留意反弹路线，把副炮部署在能越过防线的位置。"],
 	MapRules.HEXAGON_6: ["六方争霸", "双线防守", "六方从等角扇区出发。两翼同时接敌时，尝试与一侧邻国停战。"],
 	MapRules.OCTAGON_8: ["八角笼", "密集混战", "八方各带 32 点火力。留意两侧邻国的消耗，储备火力再集中释放。"],
+	MapRules.RING_MAZE: ["环形迷宫", "错位突围", "沿对角线穿过缺口，或打通外环闸门。虚线演示墙面反弹路径，实战中炮弹会消耗火力。"],
 	MapRules.STRATEGIC_CROSSROADS: ["十字路口", "破门争中", "暖色闸口可以击破。开路后尽早抢占中央 64 格中立领土。"],
 	MapRules.FOUR_NATIONS: ["四国纷争", "非对称开局", "选工业可更快积累资源，选军事可用开局火力抢攻。"],
 	MapRules.CENTRAL_CITADEL: ["中央孤城", "一城六国", "中央拥有环形射界。外围六国各自为战，可借停战集中攻城。"],
@@ -173,7 +175,7 @@ func _rebuild_lab_rows(faction_count: int, map_id: String = MapRules.CLASSIC_PLA
 		row.add_child(name_label)
 		var controller := OptionButton.new()
 		controller.add_item("AI", int(FactionAIState.Controller.AI))
-		controller.add_item("HUMAN", int(FactionAIState.Controller.HUMAN))
+		controller.add_item("玩家", int(FactionAIState.Controller.HUMAN))
 		controller.select(0)
 		row.add_child(controller)
 		_controller_options.append(controller)
@@ -248,6 +250,13 @@ func _refresh_map_preview() -> void:
 		var brief: Array = BRIEFINGS.get(map_id, [MapRules.display_name(map_id), "战场", ""])
 		_map_tip.text = "%s   ·   %d 方   ·   %d×%d\n%s" % [brief[1], MapRules.faction_count(map_id), grid, grid, brief[2]]
 		_map_tip.add_theme_color_override("font_color", ACCENT)
+	if _maze_button != null:
+		_maze_button.disabled = _map_option.disabled
+		_maze_button.set_pressed_no_signal(map_id == MapRules.RING_MAZE)
+		_maze_button.text = "实验室   ·   环形迷宫已选中" if map_id == MapRules.RING_MAZE else "进入战争实验室   ·   试玩环形迷宫"
+		if map_id == MapRules.RING_MAZE and _win_option.selected == 1:
+			_maze_button.text = "环形迷宫   ·   限时 %d 分钟   ·   高级选项可调" % int(_minutes_spin.value)
+		_maze_button.tooltip_text = "动态战争仅限经典平原" if _maze_button.disabled else "指挥模式保留玩家席位，观战模式全员 AI。可在下方调整。"
 	for i in _tiles.size():
 		var tile := _tiles[i]
 		var selected := i == _map_option.selected
@@ -257,6 +266,36 @@ func _refresh_map_preview() -> void:
 		tile.get_node("Preview").modulate = Color(0.5, 0.5, 0.5) if tile.disabled and not selected else Color.WHITE
 		tile.get_node("Caption").add_theme_color_override("font_color", ACCENT if selected else NeutralThemeScript.TEXT_MUTED)
 		tile.tooltip_text = "动态战争仅限经典平原，请先切回标准战争" if tile.disabled else tile.get_meta("tip")
+
+
+func _sync_lab_map() -> void:
+	var index := _map_ids.find(MapRules.RING_MAZE)
+	if _mode() == FormalMatchConfigScript.PLAY_LAB:
+		if index < 0:
+			_map_option.add_item(MapRules.display_name(MapRules.RING_MAZE), _map_ids.size())
+			_map_ids.append(MapRules.RING_MAZE)
+	elif index >= 0:
+		var reset := _map_option.selected == index
+		if reset:
+			_map_option.select(_map_ids.find(MapRules.CLASSIC_PLAINS))
+		_map_option.remove_item(index)
+		_map_ids.remove_at(index)
+		if reset:
+			_apply_map_selection()
+
+
+func _open_maze() -> void:
+	if _map_option.disabled:
+		return
+	var player := _faction_option.get_selected_id() if _mode() == FormalMatchConfigScript.PLAY_COMMAND else -1
+	if _mode() != FormalMatchConfigScript.PLAY_LAB:
+		_win_option.select(1)
+		_minutes_spin.value = 10
+	_mode_option.select(2)
+	_refresh_visibility()
+	_choose_tile(_map_ids.find(MapRules.RING_MAZE))
+	if player >= 0:
+		_controller_options[player if player < _controller_options.size() else 0].select(1)
 
 
 func _choose_tile(index: int) -> void:
@@ -388,6 +427,10 @@ func _build() -> void:
 	box.add_child(map_row)
 	_gallery = _build_gallery()
 	box.add_child(_gallery)
+	_maze_button = Button.new()
+	_maze_button.toggle_mode = true
+	_maze_button.pressed.connect(_open_maze)
+	box.add_child(_maze_button)
 
 	var preview_row := HBoxContainer.new()
 	preview_row.add_theme_constant_override("separation", 10)
@@ -491,6 +534,7 @@ func _build() -> void:
 	_minutes_spin.min_value = GameConfig.TIMED_MODE_MIN_MINUTES
 	_minutes_spin.max_value = GameConfig.TIMED_MODE_MAX_MINUTES
 	_minutes_spin.value = 15
+	_minutes_spin.value_changed.connect(func(_value): _refresh_map_preview())
 	_minutes_row.add_child(_minutes_spin)
 	_advanced_box.add_child(_minutes_row)
 
@@ -608,6 +652,7 @@ func _mode() -> String:
 
 func _refresh_visibility() -> void:
 	var mode: String = _mode()
+	_sync_lab_map()
 	_faction_row.visible = mode == FormalMatchConfigScript.PLAY_COMMAND
 	_lab_box.visible = mode == FormalMatchConfigScript.PLAY_LAB
 	_seed_edit.editable = true

@@ -12,6 +12,7 @@ const BORDER_FORTRESS: String = "border_fortress"
 # stays formal-unavailable until M1-4 flips its definition gate.
 const HEXAGON_6: String = "hexagon_6"
 const OCTAGON_8: String = "octagon_8"
+const RING_MAZE: String = "ring_maze"
 const FOUR_NATIONS: String = "four_nations"
 const STRATEGIC_CROSSROADS: String = "strategic_crossroads"
 const CENTRAL_CITADEL: String = "central_citadel"
@@ -82,6 +83,21 @@ const DEFINITIONS: Dictionary = {
 		# M1-6C / V07-0 ruling: symmetric silent starting fire for new matches.
 		"initial_fire_inventory": 32,
 		"formal_available": true,
+	},
+	RING_MAZE: {
+		"display": "环形迷宫",
+		"version": 1,
+		"entity_capacity": 8,
+		"allows_neutral": true,
+		"facility_layout": "",
+		"fortress_layout": RING_MAZE,
+		"faction_count": 4,
+		"default_grid_size": 40,
+		"allowed_grid_sizes": [40],
+		"initial_neutral_regions": [{"origin": [16, 16], "size": [8, 8]}],
+		"initial_fire_inventory": 32,
+		"experimental_available": true,
+		"formal_available": false,
 	},
 	STRATEGIC_CROSSROADS: {
 		"display": "战略十字路口",
@@ -779,6 +795,8 @@ static func rules_summary(map_id: String) -> String:
 			return "正六边形 6 方 · 60° 旋转对称 · 扇区初始领土"
 		OCTAGON_8:
 			return "正八边形 8 方 · 45° 旋转对称 · 扇区初始领土"
+		RING_MAZE:
+			return "环形迷宫 · 实验室专属\n三层环墙各有四处缺口，外环另有四道可击破的铜色闸门。中央 64 格开局中立。"
 		STRATEGIC_CROSSROADS:
 			return "战略十字路口 · 4 方 · 永久墙/可破坏闸口 · 中央 8×8 中立领土"
 		FOUR_NATIONS:

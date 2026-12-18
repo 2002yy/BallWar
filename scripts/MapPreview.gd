@@ -148,4 +148,38 @@ func _draw() -> void:
 				HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, Color(0.02, 0.05, 0.07, 0.85))
 			draw_string(ThemeDB.fallback_font, text_pos, label,
 				HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, color.lightened(0.38))
+	if map_id == MapRules.RING_MAZE and side >= 100.0:
+		_draw_maze_route(origin, side)
 	draw_rect(Rect2(origin, Vector2(side, side)), ArtStyle.BOARD_EDGE, false, 1.4)
+
+
+# Geometric example only. Territory loss, gravity and live gate damage are
+# deliberately excluded. Resolve the two banks from the actual initial walls.
+static func maze_route() -> Array:
+	var grid := MapRules.default_grid_size(MapRules.RING_MAZE)
+	var cell := int(LayoutCoordinator.get_cell_size(grid))
+	var terrain := FortressTerrain.new(grid, cell, false, [], MapRules.wall_specs(MapRules.RING_MAZE, grid))
+	var motion := Vector2.RIGHT.rotated(deg_to_rad(35.0)) * 448.0
+	var trace := terrain.reflect_motion(Vector2.ONE * LayoutCoordinator.TURRET_MARGIN, motion)
+	for id in trace.get("contacts", []):
+		if terrain.is_wall_breakable(id):
+			return []
+	return trace.get("segments", [])
+
+
+func _draw_maze_route(origin: Vector2, side: float) -> void:
+	var factor := side / (grid_size * LayoutCoordinator.get_cell_size(grid_size))
+	var trace := maze_route()
+	var ink := Color("#fff1bd")
+	for i in trace.size():
+		var a: Vector2 = origin + trace[i][0] * factor
+		var b: Vector2 = origin + trace[i][1] * factor
+		draw_line(a, b, Color(0.04, 0.08, 0.11, 0.68), 3.4, true)
+		draw_dashed_line(a, b, ink, 1.6, 3.5, true, true)
+		draw_circle(a, 3.0, ArtStyle.BOARD_BASE, true, -1.0, true)
+		draw_circle(a, 1.9, ink, true, -1.0, true)
+		if i == trace.size() - 1:
+			var along := a.direction_to(b)
+			var tip := b + along * 2.0
+			var wing := along.orthogonal() * 3.4
+			draw_colored_polygon(PackedVector2Array([tip, b - along * 6 + wing, b - along * 6 - wing]), ink)

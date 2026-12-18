@@ -13,6 +13,7 @@ const LABELS := {
 	"A": "分散墙体（基线）",
 	"B": "边境工事（实验，贴边）",
 	"B1": "边境工事（内缩一格）",
+	"ring_maze": "环形迷宫（三环错位）",
 	"strategic_crossroads": "战略十字路口（永久墙/可破坏闸口）",
 	"four_nations": "四国纷争（要塞永久墙）",
 	"central_citadel": "中央孤城（六向永久墙块）",
@@ -29,6 +30,8 @@ static func specs(layout_id: String, grid_size: int) -> Array:
 	if not grid_size in [10, 20, 30, 40, 50, 60]:
 		return []
 	match layout_id:
+		"ring_maze":
+			return _ring_maze_layout(grid_size)
 		"strategic_crossroads":
 			return _strategic_crossroads_layout(grid_size)
 		"four_nations":
@@ -45,6 +48,24 @@ static func specs(layout_id: String, grid_size: int) -> Array:
 			return _partition_layout(grid_size)
 		_:
 			return []
+
+
+# Clockwise rotation of the north walls. Keep the corners open: a closed
+# corner reflects a 45-degree shot straight back to its own spawn forever.
+# Wall IDs and order are persisted. Spans are half-open cell intervals.
+static func _ring_maze_layout(grid_size: int) -> Array:
+	if grid_size != 40:
+		return []
+	var walls: Array = []
+	for row in [[5, 9, 18, false], [5, 18, 22, true], [5, 22, 29, false],
+			[10, 15, 28, false], [15, 16, 21, false]]:
+		var origin := Vector2i(row[1], row[0])
+		var size := Vector2i(row[2] - row[1], 1)
+		for turn in 4:
+			walls.append(_spec(origin, size, row[3]))
+			origin = Vector2i(grid_size - origin.y - size.y, origin.x)
+			size = Vector2i(size.y, size.x)
+	return walls
 
 
 # Experimental layouts. A keeps the baseline; B/C/D are data-driven positions

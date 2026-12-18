@@ -337,6 +337,8 @@ static func validate(config) -> Dictionary:
 	var map_definition: Dictionary = MapRules.resolve(map_id, map_version)
 	if map_definition.is_empty():
 		return {"ok": false, "error": "formal map identity", "config": {}}
+	if not MapRules.is_formal_available(map_id) and MapRules.is_experimental_available(map_id) and play_mode != PLAY_LAB:
+		return {"ok": false, "error": "experimental map requires war lab", "config": {}}
 	var faction_count: int = int(map_definition.get("faction_count", 4))
 	if faction_count < 2 or faction_count > 8:
 		return {"ok": false, "error": "formal map faction count", "config": {}}
