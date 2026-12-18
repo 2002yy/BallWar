@@ -4843,6 +4843,9 @@ func _create_formal_panel() -> void:
 	if play_mode != FormalMatchConfigScript.PLAY_LAB:
 		# Keep the compatibility controls and explicit _refresh() for probes.
 		# Relayout of every hidden faction row otherwise stalls every 13th frame.
+		# Populate localized labels once before the first container layout.
+		# Later explicit debug refreshes must not expand a still-empty panel.
+		panel._refresh()
 		panel.set_process(false)
 		panel.set_meta("v071_legacy_hidden", true)
 		_hide_legacy_formal_panel_visuals(panel)
