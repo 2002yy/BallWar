@@ -13,7 +13,7 @@ This file is the single place for project direction and phase status.
 - Stable structural baseline: `v2.1.4`
 ### 2026-12-19 · V07 桌面版
 
-V07-3 已通过 [#135](https://github.com/2002yy/BallWar/pull/135) 合入 main。V07-4 正在做桌面整体验收，本批覆盖选图、实验室事件入口和战斗配乐。上面的 Stable 版本号是历史发布记录。下文第 2、3 节保留早期里程碑。
+V07-3 已通过 [#135](https://github.com/2002yy/BallWar/pull/135) 合入 main。V07-4 正在做桌面整体验收，V07-4 覆盖选图、实验室事件入口和战斗配乐。[V07-5 玩家身份](design/V07_BATTLEFIELD.md) 已加入方位、领土、指令和声音提示。后续美术成长跟随实际解锁和升级，保留同级同类外观一致。上面的 Stable 版本号是历史发布记录。下文第 2、3 节保留早期里程碑。
 
 - [当前可玩内容、操作和验证方法](design/V07_BATTLEFIELD.md) 列出 8 张正式地图，按玩法说明地图差异、事件触发和音量控制。
 - [地图与弹种设计](design/BULLET_AND_MAP_SYSTEMS.md) 的九张图是设计候选。正式列表由 `MapRules.formal_map_ids()` 生成。

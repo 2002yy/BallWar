@@ -50,6 +50,9 @@ const ArtStyleScript = preload("res://scripts/render/ArtStyle.gd")
 const AudioManagerScript = preload("res://scripts/AudioManager.gd")
 const PresentationEventsScript = preload("res://scripts/presentation/PresentationEvents.gd")
 
+const PlayerView = preload("res://scripts/render/PlayerView.gd")
+var player_view: PlayerView
+var chamber_layer: CanvasLayer
 var board_root: CanvasLayer = null
 var board_chassis: Node2D = null
 var audio_manager = null
@@ -103,6 +106,9 @@ func _board_avail_rect(view: Vector2) -> Rect2:
 	var region: Rect2 = LayoutCoordinator.board_display_rect(view, is_mobile_layout)
 	# V07-1: wide-screen command side panel is reserved without scaling the
 	# board down; the field height still drives the fit.
+	# Leave the lower arc clear of the command strip at 720p.
+	if runtime.formal_mode and runtime.faction_count == 4 and PlayerView.controlled_faction(runtime) >= 0:
+		region.size.y -= 10.0
 	var side_rect: Rect2 = _player_side_panel_rect(view)
 	if side_rect.size.x > 0.0:
 		var right_limit: float = side_rect.position.x - 12.0
@@ -219,7 +225,67 @@ func _apply_board_transform() -> void:
 	if board_root == null or not is_instance_valid(board_root):
 		return
 	var xf: Transform2D = _board_transform()
-	board_root.transform = xf
+	if chamber_layer != null:
+		chamber_layer.transform = xf
+	board_root.transform = _arena_transform(xf)
+	if player_view != null:
+		player_view.queue_redraw()
+
+
+func _display_turret_positions(base: Transform2D) -> Dictionary:
+	var xf := _arena_transform(base)
+	var positions := {}
+	if player_view != null:
+		for f in runtime.turrets:
+			positions[f] = xf * runtime.turrets[f].global_position
+	else:
+		for f in _board_layout.get("turret_positions", {}):
+			positions[f] = xf * _board_layout.turret_positions[f]
+	return positions
+
+
+func _arena_transform(base: Transform2D) -> Transform2D:
+	if player_view == null or is_zero_approx(player_view.angle):
+		return base
+	var center: Vector2 = _board_layout.battlefield_rect.get_center()
+	var angle := player_view.angle
+	return base * Transform2D(angle, center - center.rotated(angle))
+
+
+func _sync_player_view() -> void:
+	var f := PlayerView.controlled_faction(runtime)
+	if player_view == null:
+		player_view = PlayerView.new()
+		player_view.name = "PlayerView"
+		board_root.add_child(player_view)
+	var field: Battlefield = runtime.battlefield
+	var angle := 0.0
+	# The active representative may become an auxiliary after a defeat.
+	# Keep the original primary anchor even when loading that later state.
+	var primary = runtime.turret_roster.entity(f + 1) if f >= 0 else null
+	if is_instance_valid(primary):
+		var offset: Vector2 = primary.global_position - _board_layout.battlefield_rect.get_center()
+		angle = PlayerView.camera_angle(offset, field.shape_id == "")
+	player_view.bind(runtime, f, angle, battle_fx_enabled)
+	# Lab controllers may have changed since start, including across a save.
+	if runtime.formal_config.get("play_mode") == FormalMatchConfigScript.PLAY_LAB:
+		_apply_view_size(_view_size)
+		for id in runtime.chambers:
+			runtime.chambers[id].position = _board_layout.chamber_positions[id]
+	runtime.current_layout["turret_positions"] = _display_turret_positions(_board_transform())
+	field.local_player = f
+	field.queue_redraw()
+	if audio_manager != null:
+		audio_manager.local_player = f
+	_apply_board_transform()
+
+
+func _confirm_player_action(f: int, actor: int, label: String) -> void:
+	if player_view == null or player_view.faction != f or actor != int(FactionAIState.Controller.HUMAN):
+		return
+	player_view.confirm(label)
+	if audio_manager != null:
+		audio_manager.play("command")
 
 
 const DevSpeedPanelScript = preload("res://scripts/DevSpeedPanel.gd")
@@ -382,10 +448,7 @@ func _build_runtime_layout(grid_size: int) -> Dictionary:
 		layout["add_ball_positions"] = moved
 		var button_size: Vector2 = _board_layout.get("add_ball_button_size", Vector2.ZERO) * scale_x
 		layout["add_ball_button_size"] = button_size
-		var turrets := {}
-		for fid in _board_layout.get("turret_positions", {}).keys():
-			turrets[fid] = xf * Vector2(_board_layout["turret_positions"][fid])
-		layout["turret_positions"] = turrets
+		layout["turret_positions"] = _display_turret_positions(xf)
 		# Action buttons adapt to the transformed board extent: vertical right
 		# rail when it fits, compact top-band row on narrow 16:10/4:3 views.
 		var content_rect: Rect2 = _board_content_rect(layout)
@@ -417,6 +480,7 @@ func _build_board_layout(grid_size: int) -> Dictionary:
 	# not a second layout system.
 	var layout: Dictionary = LayoutProfiles.get_profile(grid_size).duplicate(true)
 	layout.merge(LayoutCoordinator.calculate_layout(grid_size, BOARD_SPACE, is_mobile_layout, runtime.faction_count, runtime.map_id), true)
+	PlayerView.orient_slots(layout, runtime)
 	layout["hide_add_ball_buttons"] = _hide_chamber_action_buttons()
 	return layout
 
@@ -844,6 +908,11 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 	# transform is applied when drawing, so global_position stays in the design
 	# space and the simulation is untouched - verified with
 	# tools/tests/coord_semantics_probe.gd.
+	if runtime.formal_mode:
+		chamber_layer = CanvasLayer.new()
+		chamber_layer.name = "UprightChambers"
+		chamber_layer.layer = 1
+		game_layer.add_child(chamber_layer)
 	board_root = CanvasLayer.new()
 	board_root.name = "BoardRoot"
 	board_root.layer = 1
@@ -1382,8 +1451,11 @@ func set_development_mode(faction_id: int, target: int, actor: int = 0) -> bool:
 	if target == int(DevelopmentState.Mode.CONSTRUCTION) and runtime.development.is_built(faction_id) \
 		and not runtime.development.materials_after_build:
 		return false
+	var changed: bool = runtime.development.mode(faction_id) != target
 	if not runtime.development.set_mode(faction_id, target):
 		return false
+	if changed:
+		_confirm_player_action(faction_id, actor, ["生产", "储备", "建设"][target])
 	if runtime.telemetry != null and target == int(DevelopmentState.Mode.CONSTRUCTION):
 		# A new direction invalidates the previous site probe.
 		runtime.telemetry.set_buildable(faction_id, int(BattleTelemetry.Buildable.UNKNOWN))
@@ -1506,7 +1578,7 @@ func _refresh_lab_route(faction_id: int) -> void:
 
 
 func _create_control_chambers() -> void:
-	runtime.chambers = GameSceneBuilder.create_control_chambers(self, board_root, runtime.battlefield, runtime.turrets, _board_layout, chamber_scale, BOARD_SPACE, runtime.match_random)
+	runtime.chambers = GameSceneBuilder.create_control_chambers(self, chamber_layer if chamber_layer != null else board_root, runtime.battlefield, runtime.turrets, _board_layout, chamber_scale, BOARD_SPACE, runtime.match_random)
 	for fid in runtime.chambers.keys():
 		var ch = runtime.chambers[fid]
 		if ch == null or not is_instance_valid(ch):
@@ -1896,6 +1968,7 @@ func _request_fire_flood(faction_id: int, actor: int = 0) -> Dictionary:
 	var result: Dictionary = runtime.fire_system.cast_flood(faction_id, float(turret.rotation), entity_id)
 	if bool(result.get("ok", false)):
 		var amount: int = int(result.get("amount", 0))
+		_confirm_player_action(faction_id, actor, "泄洪")
 		# The war-review record for the reserve phase is emitted by FireSystem's
 		# event sink at cast time; fired/cancel phases are recorded the same way.
 		_show_center_banner("火力泄洪", "%s 释放 %d 发" % [GameConfig.faction_nickname(faction_id), amount], GameConfig.faction_color(faction_id), true)
@@ -1918,6 +1991,7 @@ func set_fire_reserve_target(faction_id: int, actor: int, target: int) -> bool:
 		return false
 	if not runtime.fire_system.set_reserve_target(faction_id, target):
 		return false
+	_confirm_player_action(faction_id, actor, "蓄力" if target > 0 else "连发")
 	_refresh_add_ball_button(faction_id)
 	return true
 
@@ -1975,6 +2049,8 @@ func upgrade_turret(entity_id: int, faction_id: int, actor: int = 0) -> Dictiona
 		return {"ok": false, "reason": "spend_failed", "cost": cost, "level": level}
 	turret.upgrade_level = level + 1
 	turret.upgrade_flash = 1.0
+	if turret == runtime.turrets.get(faction_id):
+		_confirm_player_action(faction_id, actor, "升级")
 	presentation_events.structure.emit(&"upgrade", turret)
 	turret.queue_redraw()
 	_war_review_record("turret_upgrade", faction_id, "entity=%d level=%d cost=%d" % [entity_id, int(turret.upgrade_level), cost], entity_id, {"level": int(turret.upgrade_level), "cost": cost})
@@ -2587,6 +2663,7 @@ func _try_build_auxiliary(faction_id: int, cell: Vector2i, actor: int = 0) -> bo
 	if not state.commit_build(faction_id, entity_id):
 		_abort_construction_internal_error("construction: failed to commit build for faction %d" % faction_id)
 		return false
+	_confirm_player_action(faction_id, actor, "建成")
 	if _development_active():
 		# G4-C ruling D2: a successful build closes CONSTRUCTION and returns the
 		# faction to production. This internal transition is part of the already
@@ -2797,6 +2874,8 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 			# it must point to a living representative, not a dead primary.
 			if runtime.turrets.get(faction_id) == source:
 				runtime.turrets[faction_id] = survivor
+				if player_view != null and player_view.faction == faction_id:
+					player_view.bind(runtime, faction_id, player_view.angle, battle_fx_enabled)
 			if chamber.linked_turret == source:
 				# Destroyed turret already emitted zero progress/unlock.
 				# Unfired shots are lost, as in classic; no extra batch/refund.
@@ -3324,6 +3403,8 @@ func _cleanup_game_layer() -> void:
 		game_layer.queue_free()
 		game_layer = null
 	board_root = null
+	chamber_layer = null
+	player_view = null
 	board_chassis = null
 	_player_command_panel = null
 	# A fresh match must not inherit the previous one's sound tail. Connections
@@ -4262,6 +4343,7 @@ func _confirm_local_gravity_targeting(center_local: Vector2) -> bool:
 	var faction_id: int = _local_gravity_target_faction
 	var result: Dictionary = activate_local_gravity(faction_id, center_local, int(FactionAIState.Controller.HUMAN))
 	if bool(result.get("ok", false)):
+		_confirm_player_action(faction_id, int(FactionAIState.Controller.HUMAN), "引力")
 		_cancel_local_gravity_targeting()
 		return true
 	_update_local_gravity_preview(center_local)
@@ -4522,6 +4604,8 @@ func set_faction_controller(faction_id: int, kind: int) -> bool:
 		return false
 	if not runtime.ai_state.set_controller(faction_id, kind, match_tick):
 		return false
+	if player_view != null:
+		_sync_player_view()
 	# A new owner cancels the old owner's unfinished placement preview. No
 	# balance, turret or bullet is touched.
 	if _construction_faction == faction_id:
@@ -4827,6 +4911,7 @@ func _apply_map_initial_setup() -> bool:
 func _create_formal_panel() -> void:
 	if game_layer == null:
 		return
+	_sync_player_view()
 	for node_name in ["DevelopmentLabPanel", "PlayerCommandPanel"]:
 		var existing = game_layer.get_node_or_null(node_name)
 		if existing != null and is_instance_valid(existing):

@@ -397,7 +397,7 @@ func _chamber(e: Dictionary, t: float, col: Color) -> void:
 	var ch = main.runtime.chambers.get(e.f)
 	if not is_instance_valid(ch):
 		return
-	var tr: Transform2D = global_transform.affine_inverse() * ch.global_transform
+	var tr: Transform2D = get_global_transform_with_canvas().affine_inverse() * ch.get_global_transform_with_canvas()
 	draw_set_transform_matrix(tr)
 	var size: Vector2 = ch.chamber_size
 	var p: Vector2 = e.p

@@ -36,6 +36,7 @@ const KIND_BY_EVENT := {
 # Per-kind minimum spacing in milliseconds. Dense bursts collapse into one sound
 # instead of turning into noise, and the CPU cost stays flat.
 const MIN_INTERVAL_MS := {
+	"command": 120,
 	"release": 95,
 	"hit": 130,
 	"destroy": 140,
@@ -48,6 +49,7 @@ const MIN_INTERVAL_MS := {
 # rather than as impacts. Repeat-fire events get pushed down hardest because
 # they are the ones that overlap.
 const KIND_TRIM_DB := {
+	"command": -7.0,
 	"release": -9.0,
 	"hit": -7.0,
 	"destroy": -3.0,
@@ -66,6 +68,7 @@ const PITCH_JITTER := 0.05
 const SFX_LOWPASS_HZ := 5200.0
 
 const SFX_PATHS := {
+	"command": "res://assets/sfx/chamber/chamber_gate_pluck_01.ogg",
 	"release": "res://assets/sfx/bullets/bullet_fire_retro_01.ogg",
 	"hit": "res://assets/sfx/chamber/chamber_gate_bong_01.ogg",
 	"destroy": "res://assets/sfx/turret_destroy/turret_destroy_explosion_01.ogg",
@@ -73,6 +76,7 @@ const SFX_PATHS := {
 	"ball_land": "res://assets/sfx/chamber/chamber_gate_drop_01.ogg",
 }
 
+var local_player := -1
 var master_volume: float = 0.7
 var sfx_volume: float = 0.55
 var music_volume: float = 0.6  # must match PlayerSettingsStore defaults
@@ -175,6 +179,7 @@ func start_battle() -> void:
 
 
 func leave_battle() -> void:
+	local_player = -1
 	_stop_sfx()
 	if music != null and music.cue != MatchMusic.Cue.COUNCIL:
 		music.select(MatchMusic.Cue.SILENCE)
@@ -220,19 +225,19 @@ func _on_shot(_turret, _origin: Vector2, _heading: Vector2, _weight: int, wave: 
 func _on_released(_faction_id = null, _count = null) -> void:
 	if music != null and int(_count) >= 12:
 		music.accent(6.0)
-	_play_event("released")
+	_play_event("released", _faction_id)
 
 
 func _on_damaged(_faction_id = null, _amount = null) -> void:
 	if music != null:
 		music.accent(4.0)
-	_play_event("damaged")
+	_play_event("damaged", _faction_id)
 
 
 func _on_destroyed(_faction_id = null) -> void:
 	if music != null:
 		music.accent(9.0)
-	_play_event("destroyed")
+	_play_event("destroyed", _faction_id)
 
 
 func _on_ball_landed(_faction_id = null, _ball_count = null) -> void:
@@ -243,8 +248,9 @@ func _on_multiplier_applied(_faction_id = null, _multiplier = null, _pending = n
 	_play_event("multiplier_applied")
 
 
-func _play_event(event_name: String) -> void:
-	play(String(KIND_BY_EVENT.get(event_name, event_name)))
+func _play_event(event_name: String, faction = null) -> void:
+	var remote: bool = local_player >= 0 and faction != null and faction != local_player
+	play(String(KIND_BY_EVENT.get(event_name, event_name)), remote)
 
 
 func event_counts() -> Dictionary:
@@ -277,7 +283,7 @@ func _set_bus_linear(bus_name: String, linear: float) -> void:
 	AudioServer.set_bus_volume_db(idx, linear_to_db(maxf(linear, 0.0001)))
 
 
-func play(kind: String) -> bool:
+func play(kind: String, remote: bool = false) -> bool:
 	# Master at zero already silences the whole graph through the bus, so starting
 	# a player would buy nothing and still pay for it. Returning here is what makes
 	# "master down" mean "no SFX work at all" instead of "muted but still paying".
@@ -287,16 +293,17 @@ func play(kind: String) -> bool:
 	if not _streams.has(kind):
 		return false
 	var now: int = Time.get_ticks_msec()
-	var last: int = int(_last_play_ms.get(kind, -100000))
+	var channel := kind + "_remote" if remote else kind
+	var last: int = int(_last_play_ms.get(channel, -100000))
 	var gap: int = int(MIN_INTERVAL_MS.get(kind, 50))
 	if now - last < gap:
 		return false
-	_last_play_ms[kind] = now
+	_last_play_ms[channel] = now
 	var player: AudioStreamPlayer = _pool[_next_player]
 	_next_player = (_next_player + 1) % _pool.size()
 	player.stream = _streams[kind]
-	player.volume_db = float(KIND_TRIM_DB.get(kind, 0.0))
-	player.pitch_scale = 1.0 + _rng.randf_range(-PITCH_JITTER, PITCH_JITTER)
+	player.volume_db = float(KIND_TRIM_DB.get(kind, 0.0)) - (5.0 if remote else 0.0)
+	player.pitch_scale = (0.76 if kind == "command" else 1.0) + _rng.randf_range(-PITCH_JITTER, PITCH_JITTER)
 	player.play()
 	_played_counts[kind] = int(_played_counts.get(kind, 0)) + 1
 	return true

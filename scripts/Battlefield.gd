@@ -50,6 +50,7 @@ var decor_layer: BattlefieldDecorLayer
 # _frontier_h(x, y) is the horizontal edge above cell (x, y); _frontier_v(x, y)
 # is the vertical edge left of cell (x, y). Updated incrementally with each
 # cell paint, never rescanned per frame. Presentation only.
+var local_player := -1
 var _frontier_h: Dictionary = {}
 var _frontier_v: Dictionary = {}
 
@@ -850,6 +851,22 @@ func _draw_frontiers(size: float) -> void:
 	var rim := Color(0.96, 0.94, 0.88, 0.34)
 	var ink_w: float = 2.5 if not low else 1.8
 	var rim_w: float = 1.0
+	# Inset into the owned cell. Reuse the incremental frontier cache, including
+	# neutral areas and corridors; the opposite side keeps its faction color.
+	if local_player >= 0:
+		var trim := Color("#ffe099", 0.92)
+		for key in _frontier_h:
+			var cell: Vector2i = key
+			var side := -1 if _cell_border_state(cell.x, cell.y - 1) == local_player else 1
+			if side < 0 or _cell_border_state(cell.x, cell.y) == local_player:
+				var start := Vector2(cell) * cs + Vector2(0, side * 2.1)
+				draw_line(start, start + Vector2(cs, 0), trim, 1.7)
+		for key in _frontier_v:
+			var cell: Vector2i = key
+			var side := -1 if _cell_border_state(cell.x - 1, cell.y) == local_player else 1
+			if side < 0 or _cell_border_state(cell.x, cell.y) == local_player:
+				var start := Vector2(cell) * cs + Vector2(side * 2.1, 0)
+				draw_line(start, start + Vector2(0, cs), trim, 1.7)
 	for key in _frontier_h.keys():
 		var k: Vector2i = key
 		var y: float = float(k.y) * cs
