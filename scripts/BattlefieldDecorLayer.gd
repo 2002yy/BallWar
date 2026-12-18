@@ -1,6 +1,8 @@
 extends Node2D
 class_name BattlefieldDecorLayer
 
+const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
+
 var grid_size: int = GameConfig.GRID_SIZE
 var cell_size: int = GameConfig.CELL_SIZE
 var shape_id: String = ""
@@ -51,11 +53,17 @@ func configure(new_grid_size: int, new_cell_size: int, new_shape_id: String = ""
 func _draw() -> void:
 	var size: float = grid_size * cell_size
 
-	if emblem_alpha_mul > 0.01:
+	if emblem_alpha_mul > 0.01 and not ArtStyle.miniature_enabled():
 		_draw_emblems(size)
 
-	# 固定十字分割线已移除：领土易主后仍把战场切成四块，且无规则含义。
-	# 后续改为随归属变化的动态边界。
+	if ArtStyle.miniature_enabled():
+		# V07-2: the dense per-cell grid and the fixed square frame are gone.
+		# Real ownership frontiers are drawn by Battlefield from its cached
+		# edge table (updated only when territory changes), so nothing static
+		# competes with the true country borders here.
+		return
+
+	# Legacy A/B path: old polygon outline and dense square grid.
 	if shape_id != "":
 		var center := Vector2(size * 0.5, size * 0.5)
 		var half: float = size * 0.5

@@ -369,7 +369,7 @@ func _apply_layout(view_size: Vector2) -> void:
 
 	# 遮罩永远是整屏：它盖的是真实视口，不是设计画布。
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	shade.color = Color(0.0117647, 0.0215686, 0.0333333, 0.92)
+	shade.color = Color(0.0627451, 0.0901961, 0.121569, 0.95)
 
 	var panel_size := view_size - Vector2(52.0, 52.0)
 	var panel_rect: Rect2 = layout.get("root_panel_rect", Rect2(Vector2(26.0, 26.0), panel_size))

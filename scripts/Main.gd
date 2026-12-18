@@ -676,7 +676,7 @@ func _toggle_settings_panel() -> void:
 func _create_background() -> void:
 	var background = ColorRect.new()
 	background.name = "MainBackground"
-	background.color = Color(0.03, 0.07, 0.14)
+	background.color = Color(0.086, 0.118, 0.153)
 	background.size = _view_size
 	# A full-rect Control stops GUI input by default, which also keeps board
 	# clicks from reaching Main._unhandled_input (construction placement).
@@ -934,6 +934,7 @@ func start_multi_turret_lab(grid_size: int) -> bool:
 			turret.free()
 			return false
 		turret.show_lab_aim = true
+		turret.is_auxiliary = true
 		turret.name = "AuxiliaryTurret_%d" % entity_id
 		turret.sweep_random = runtime.match_random.get_extra_turret_stream(entity_id)
 		turret.projectile_random = runtime.match_random.get_stream(MatchRandom.Stream.PROJECTILE, faction_id)
@@ -2518,6 +2519,7 @@ func _try_build_auxiliary(faction_id: int, cell: Vector2i, actor: int = 0) -> bo
 	turret.max_health = ceili(float(turret.max_health) / 2.0)
 	turret.health = turret.max_health
 	turret.name = "AuxiliaryTurret_%d" % candidate_id
+	turret.is_auxiliary = true
 	turret.show_lab_aim = true
 	turret.set_all_turrets(runtime.combat_turrets)
 	# Last recoverable check before the node enters the tree and consumes its
@@ -6383,6 +6385,7 @@ func _restore_combat_entities(data: Dictionary) -> bool:
 						turret.aim_at_center = true
 					break
 			turret.name = "RestoredTurret_%d" % entity_id
+			turret.is_auxiliary = entity_id > fc and not turret.facility
 			turret.show_lab_aim = true
 			if runtime.match_random != null:
 				if entity_id > fc:

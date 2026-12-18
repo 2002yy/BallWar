@@ -1,49 +1,44 @@
 extends RefCounted
 
-# 主菜单视觉主题：只用 StyleBoxFlat + 颜色/字号覆盖。
-# 不含 Shader，不引用任何贴图。切角、螺栓、能源灯由 MechShell.gd / MechStage.gd
-# 用 draw_* 画出来，因为 StyleBoxFlat 只有圆角，做不出机械外壳的直角切削。
+# V07-2 global UI theme: calm deep-slate surfaces, rounded corners, warm ivory
+# type and one warm sand accent. Replaces the old mechanical console look while
+# keeping every existing theme variation name so the menu/panel node structure
+# and business logic stay untouched.
 #
-# 为什么集中在代码里而不是一个 .tres：
-# 这套描边宽度、圆角、熔边色必须和 MechShell 画的切角轮廓逐像素对齐，
-# 分成两份资源以后必然漂移。集中一处，改轮廓时顺手就能改配套描边。
-#
-# 纯展示层。这里任何数值都不得反馈到伤害、位移、碰撞、倍率、胜负或经济。
+# Pure presentation. Nothing here feeds back into damage, movement, collision,
+# multipliers, win conditions or economy.
 
-# ---------------------------------------------------------------- 调色板
-# 深蓝钢 = 外壳底色；钢边 = 描边；金 = 主操作；青 = 能源灯/监控色。
-const BG_DEEP := Color("#0a1118")
-const PLATE := Color("#101a24")
-const PLATE_HI := Color("#16232f")
-const PLATE_LO := Color("#0b131b")
-const EDGE := Color("#2a3e51")
-const EDGE_HI := Color("#3e5b76")
-const EDGE_LO := Color("#1b2b3a")
+# ---------------------------------------------------------------- palette
+const BG_DEEP := Color("#141C25")
+const PLATE := Color("#1B2632")
+const PLATE_HI := Color("#253443")
+const PLATE_LO := Color("#16202A")
+const EDGE := Color("#34465A")
+const EDGE_HI := Color("#4D6278")
+const EDGE_LO := Color("#22303E")
 
-const GOLD := Color("#e8b63c")
-const GOLD_HI := Color("#f6ce72")
-const GOLD_LO := Color("#a87f22")
-const GOLD_TEXT := Color("#1a1206")
+const GOLD := Color("#D9B374")
+const GOLD_HI := Color("#EFD39D")
+const GOLD_LO := Color("#A8854C")
+const GOLD_TEXT := Color("#1B1409")
 
-const BLUE := Color("#274c6e")
-const BLUE_HI := Color("#356389")
-const BLUE_LO := Color("#1a3348")
+const BLUE := Color("#2C4559")
+const BLUE_HI := Color("#3A586F")
+const BLUE_LO := Color("#203241")
 
-const CYAN := Color("#4fd6e8")
-const TEXT := Color("#e6eff8")
-const TEXT_DIM := Color("#94aabe")
-const TEXT_FAINT := Color("#6b7f92")
-const AMBER := Color("#f4c98a")
+const CYAN := Color("#9EC2CF")
+const TEXT := Color("#F1EEE7")
+const TEXT_DIM := Color("#AFBCC9")
+const TEXT_FAINT := Color("#7E8E9E")
+const AMBER := Color("#E9C183")
 
-# 四阵营色：和 PreviewScene / 战场渲染保持一致，菜单里只做指引不参与判定。
-const FACTION_RED := Color(0.85, 0.18, 0.18)
-const FACTION_YELLOW := Color(0.95, 0.85, 0.16)
-const FACTION_GREEN := Color(0.20, 0.88, 0.26)
-const FACTION_BLUE := Color(0.22, 0.54, 0.96)
+# Faction swatches for menu hints (real identity still comes from GameConfig).
+const FACTION_RED := Color("#C96E65")
+const FACTION_YELLOW := Color("#D3B55D")
+const FACTION_GREEN := Color("#63A47A")
+const FACTION_BLUE := Color("#628FC5")
 
-const RADIUS := 6
-
-# 字号不动，全部走 theme 覆盖，避免每个节点写一遍 theme_override_font_sizes。
+const RADIUS := 10
 
 
 static func _flat(bg: Color, border: Color, border_width: int, radius: int = RADIUS) -> StyleBoxFlat:
@@ -66,7 +61,6 @@ static func _padded(bg: Color, border: Color, border_width: int, pad_h: float, p
 
 
 static func _focus_ring(color: Color) -> StyleBoxFlat:
-	# 透明底 + 1px 描边 = 焦点环。不用自发光/Shader。
 	var sb := _flat(Color(0, 0, 0, 0), color, 1, RADIUS)
 	sb.content_margin_left = 0.0
 	sb.content_margin_right = 0.0
@@ -76,7 +70,6 @@ static func _focus_ring(color: Color) -> StyleBoxFlat:
 
 
 static func _top_rule(bg: Color, line: Color, width: int, pad_h: float, pad_v: float) -> StyleBoxFlat:
-	# 只有上缘一条线的面板：通栏状态条用。四边都描边会读成"又一张卡片"。
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = line
@@ -110,7 +103,6 @@ static func _register_button_variant(theme: Theme, type_name: String,
 
 static func _register_icon_colors(theme: Theme, type_name: String,
 		normal: Color, hover: Color, pressed: Color, disabled: Color, max_width: int) -> void:
-	# 图标颜色要跟着文字状态一起走，否则悬停时"字亮图不亮"。
 	theme.set_color("icon_normal_color", type_name, normal)
 	theme.set_color("icon_hover_color", type_name, hover)
 	theme.set_color("icon_pressed_color", type_name, pressed)
@@ -133,150 +125,141 @@ static func _register_label_variant(theme: Theme, type_name: String, color: Colo
 static func build() -> Theme:
 	var theme := Theme.new()
 
-	# ------------------------------------------------------------ 基础控件
+	# ------------------------------------------------------------ base controls
 	theme.set_color("font_color", "Label", TEXT)
 	theme.set_font_size("font_size", "Label", 15)
 	theme.set_stylebox("panel", "Panel", StyleBoxEmpty.new())
-	theme.set_stylebox("panel", "PanelContainer", _padded(PLATE, EDGE, 1, 12.0, 10.0))
+	theme.set_stylebox("panel", "PanelContainer", _padded(PLATE, EDGE, 1, 12.0, 10.0, 12))
 
-	# 主操作：金色。文字压深色，才有"金属铭牌"的重量感，而不是黄底白字。
+	# Primary action: warm sand accent with dark ink text.
+	var primary_normal := _padded(GOLD_LO, GOLD_HI, 1, 18.0, 12.0, 11)
+	primary_normal.shadow_color = Color(0.0, 0.0, 0.0, 0.22)
+	primary_normal.shadow_size = 4
+	primary_normal.shadow_offset = Vector2(0.0, 2.0)
+	var primary_hover := _padded(GOLD, GOLD_HI, 2, 18.0, 12.0, 11)
+	var primary_pressed := _padded(GOLD_HI, Color("#FFF2D2"), 2, 18.0, 12.0, 11)
+	var primary_disabled := _padded(Color("#2B2A26"), Color("#403C34"), 1, 18.0, 12.0, 11)
 	_register_button_variant(theme, "PrimaryButton",
-		_padded(GOLD_LO, GOLD_HI, 1, 18.0, 12.0),
-		_padded(GOLD, GOLD_HI, 2, 18.0, 12.0),
-		_padded(GOLD_HI, Color("#fff2cd"), 2, 18.0, 12.0),
-		_padded(Color("#2a2418"), Color("#3d3626"), 1, 18.0, 12.0),
+		primary_normal, primary_hover, primary_pressed, primary_disabled,
 		GOLD_HI,
-		GOLD_TEXT, GOLD_TEXT, Color("#0d0a04"), Color("#7a6f57"),
+		GOLD_TEXT, GOLD_TEXT, Color("#0E0A04"), Color("#7C7465"),
 		18)
-	# 金底上的图标压深色，否则白图标在金色上糊成一片。
-	_register_icon_colors(theme, "PrimaryButton", GOLD_TEXT, GOLD_TEXT, Color("#0d0a04"), Color("#7a6f57"), 20)
+	_register_icon_colors(theme, "PrimaryButton", GOLD_TEXT, GOLD_TEXT, Color("#0E0A04"), Color("#7C7465"), 20)
 
-	# 主导航条：全宽深蓝钢条。常态暗、悬停亮、选中（toggle）整圈金边 ——
-	# 靠 ButtonGroup 保证同时只有一项被选中。
-	# 圆角收到 4：比次级按钮的 6 更方，读作"机台按键"而不是网页按钮。
+	# Persistent navigation: rounded slate pills; selected state uses accent edge.
 	_register_button_variant(theme, "NavButton",
-		_padded(PLATE_HI, EDGE, 1, 16.0, 12.0, 4),
-		_padded(BLUE, EDGE_HI, 1, 16.0, 12.0, 4),
-		_padded(BLUE_LO, GOLD, 2, 16.0, 12.0, 4),
-		_padded(PLATE_LO, EDGE_LO, 1, 16.0, 12.0, 4),
+		_padded(PLATE_HI, EDGE, 1, 16.0, 12.0, 11),
+		_padded(BLUE_HI, EDGE_HI, 1, 16.0, 12.0, 11),
+		_padded(BLUE, GOLD, 2, 16.0, 12.0, 11),
+		_padded(PLATE_LO, EDGE_LO, 1, 16.0, 12.0, 11),
 		CYAN,
-		TEXT, Color("#ffffff"), GOLD_HI, TEXT_FAINT,
+		TEXT, Color("#FFFFFF"), GOLD_HI, TEXT_FAINT,
 		17)
-	_register_icon_colors(theme, "NavButton", TEXT_DIM, Color("#ffffff"), GOLD_HI, TEXT_FAINT, 20)
+	_register_icon_colors(theme, "NavButton", TEXT_DIM, Color("#FFFFFF"), GOLD_HI, TEXT_FAINT, 20)
 
-	# 次级操作：深蓝钢。
+	# Secondary action: calm slate.
 	_register_button_variant(theme, "SecondaryButton",
-		_padded(PLATE_HI, EDGE, 1, 16.0, 10.0),
-		_padded(BLUE, EDGE_HI, 1, 16.0, 10.0),
-		_padded(BLUE_LO, GOLD, 1, 16.0, 10.0),
-		_padded(PLATE_LO, EDGE_LO, 1, 16.0, 10.0),
+		_padded(PLATE_HI, EDGE, 1, 16.0, 10.0, 11),
+		_padded(BLUE_HI, EDGE_HI, 1, 16.0, 10.0, 11),
+		_padded(BLUE, GOLD, 1, 16.0, 10.0, 11),
+		_padded(PLATE_LO, EDGE_LO, 1, 16.0, 10.0, 11),
 		CYAN,
-		TEXT, TEXT, GOLD, TEXT_FAINT,
+		TEXT, TEXT, GOLD_HI, TEXT_FAINT,
 		16)
 
-	# 返回/翻页用的小号次级按钮。
 	_register_button_variant(theme, "GhostButton",
-		_padded(Color(0, 0, 0, 0), EDGE, 1, 12.0, 8.0),
-		_padded(PLATE_HI, EDGE_HI, 1, 12.0, 8.0),
-		_padded(BLUE_LO, GOLD, 1, 12.0, 8.0),
-		_padded(Color(0, 0, 0, 0), EDGE_LO, 1, 12.0, 8.0),
+		_padded(Color(0, 0, 0, 0), EDGE, 1, 12.0, 8.0, 9),
+		_padded(PLATE_HI, EDGE_HI, 1, 12.0, 8.0, 9),
+		_padded(BLUE, GOLD, 1, 12.0, 8.0, 9),
+		_padded(Color(0, 0, 0, 0), EDGE_LO, 1, 12.0, 8.0, 9),
 		CYAN,
-		TEXT_DIM, TEXT, GOLD, TEXT_FAINT,
+		TEXT_DIM, TEXT, GOLD_HI, TEXT_FAINT,
 		14)
 
-	# 存档槽：常态暗、选中金框。选中态靠 toggle + ButtonGroup，不靠 modulate。
 	_register_button_variant(theme, "SlotButton",
-		_padded(PLATE_HI, EDGE, 1, 10.0, 9.0),
-		_padded(BLUE, EDGE_HI, 1, 10.0, 9.0),
-		_padded(BLUE_LO, GOLD, 2, 10.0, 9.0),
-		_padded(PLATE_LO, EDGE_LO, 1, 10.0, 9.0),
+		_padded(PLATE_HI, EDGE, 1, 10.0, 9.0, 10),
+		_padded(BLUE_HI, EDGE_HI, 1, 10.0, 9.0, 10),
+		_padded(BLUE, GOLD, 2, 10.0, 9.0, 10),
+		_padded(PLATE_LO, EDGE_LO, 1, 10.0, 9.0, 10),
 		CYAN,
-		TEXT, TEXT, GOLD, TEXT_FAINT,
+		TEXT, TEXT, GOLD_HI, TEXT_FAINT,
 		14)
 
-	# 模式卡片：比槽位大一号，选中态用金边 + 亮底。主菜单右侧改成 2×2 大卡，
-	# 所以内边距给足，文字左对齐（居中会跟下方规则说明错开）。
+	# Mode cards: larger rounded cards, accent edge selected.
 	_register_button_variant(theme, "ModeCard",
-		_padded(PLATE_HI, EDGE, 1, 16.0, 14.0, 4),
-		_padded(BLUE, EDGE_HI, 1, 16.0, 14.0, 4),
-		_padded(BLUE, GOLD, 2, 16.0, 14.0, 4),
-		_padded(PLATE_LO, EDGE_LO, 1, 16.0, 14.0, 4),
+		_padded(PLATE_HI, EDGE, 1, 16.0, 14.0, 12),
+		_padded(BLUE_HI, EDGE_HI, 1, 16.0, 14.0, 12),
+		_padded(BLUE, GOLD, 2, 16.0, 14.0, 12),
+		_padded(PLATE_LO, EDGE_LO, 1, 16.0, 14.0, 12),
 		GOLD_HI,
 		TEXT, TEXT, GOLD_HI, TEXT_FAINT,
 		19)
 
-	# 页面外板：右栏承载"选择玩法 / 对局设置 / 玩法说明 / 继续游戏"。
-	# 内边距比普通 PanelContainer 大，页面才有"一整屏"的呼吸感。
 	theme.set_type_variation("PagePanel", "PanelContainer")
-	theme.set_stylebox("panel", "PagePanel", _padded(Color("#0d151d"), EDGE, 1, 22.0, 18.0, 8))
+	var page := _padded(Color("#192530"), Color("#314456"), 1, 22.0, 18.0, 14)
+	page.shadow_color = Color(0.0, 0.0, 0.0, 0.20)
+	page.shadow_size = 5
+	page.shadow_offset = Vector2(0.0, 2.0)
+	theme.set_stylebox("panel", "PagePanel", page)
 
-	# 摘要小卡：主菜单左下角三格（玩法 / 地图 / 画质）。
 	theme.set_type_variation("CardPanel", "PanelContainer")
-	theme.set_stylebox("panel", "CardPanel", _padded(PLATE_HI, EDGE, 1, 9.0, 8.0, 4))
+	theme.set_stylebox("panel", "CardPanel", _padded(Color("#223140"), Color("#36495C"), 1, 9.0, 8.0, 10))
 
-	# 通栏状态条：只有上缘一条线，不四边描边。
 	theme.set_type_variation("FooterPanel", "PanelContainer")
-	theme.set_stylebox("panel", "FooterPanel", _top_rule(Color("#080f15"), EDGE, 1, 8.0, 3.0))
+	theme.set_stylebox("panel", "FooterPanel", _top_rule(Color("#121A22"), Color("#2E4052"), 1, 8.0, 3.0))
 
-	# 预览台左下的"对战预览"浮标：压在机器下缘上，所以要半透明。
 	theme.set_type_variation("ChipPanel", "PanelContainer")
-	theme.set_stylebox("panel", "ChipPanel", _padded(Color(0.03, 0.06, 0.09, 0.82), Color(CYAN, 0.35), 1, 10.0, 7.0, 4))
+	theme.set_stylebox("panel", "ChipPanel", _padded(Color(0.07, 0.11, 0.15, 0.86), Color(GOLD, 0.35), 1, 10.0, 7.0, 10))
 
 	# ------------------------------------------------------------ OptionButton
-	# OptionButton 是 Button 的子类，但主题里必须单独注册，不会继承变体。
-	theme.set_stylebox("normal", "OptionButton", _padded(PLATE_HI, EDGE, 1, 12.0, 6.0))
-	theme.set_stylebox("hover", "OptionButton", _padded(BLUE, EDGE_HI, 1, 12.0, 6.0))
-	theme.set_stylebox("pressed", "OptionButton", _padded(BLUE_LO, GOLD, 1, 12.0, 6.0))
-	theme.set_stylebox("disabled", "OptionButton", _padded(PLATE_LO, EDGE_LO, 1, 12.0, 6.0))
-	theme.set_stylebox("focus", "OptionButton", _focus_ring(CYAN))
+	theme.set_stylebox("normal", "OptionButton", _padded(PLATE_HI, EDGE, 1, 12.0, 6.0, 9))
+	theme.set_stylebox("hover", "OptionButton", _padded(BLUE_HI, EDGE_HI, 1, 12.0, 6.0, 9))
+	theme.set_stylebox("pressed", "OptionButton", _padded(BLUE, GOLD, 1, 12.0, 6.0, 9))
+	theme.set_stylebox("disabled", "OptionButton", _padded(PLATE_LO, EDGE_LO, 1, 12.0, 6.0, 9))
+	theme.set_stylebox("focus", "OptionButton", _focus_ring(GOLD_HI))
 	theme.set_color("font_color", "OptionButton", TEXT)
 	theme.set_color("font_hover_color", "OptionButton", TEXT)
-	theme.set_color("font_pressed_color", "OptionButton", GOLD)
+	theme.set_color("font_pressed_color", "OptionButton", GOLD_HI)
 	theme.set_color("font_disabled_color", "OptionButton", TEXT_FAINT)
 	theme.set_font_size("font_size", "OptionButton", 15)
 
-	# ------------------------------------------------------------ SpinBox / LineEdit
-	theme.set_stylebox("normal", "LineEdit", _padded(PLATE_LO, EDGE, 1, 8.0, 5.0))
-	theme.set_stylebox("focus", "LineEdit", _padded(PLATE_LO, CYAN, 1, 8.0, 5.0))
+	# ------------------------------------------------------------ LineEdit
+	theme.set_stylebox("normal", "LineEdit", _padded(PLATE_LO, EDGE, 1, 8.0, 5.0, 8))
+	theme.set_stylebox("focus", "LineEdit", _padded(PLATE_LO, GOLD, 1, 8.0, 5.0, 8))
 	theme.set_color("font_color", "LineEdit", TEXT)
-	theme.set_color("caret_color", "LineEdit", CYAN)
-	theme.set_color("selection_color", "LineEdit", BLUE)
+	theme.set_color("caret_color", "LineEdit", GOLD_HI)
+	theme.set_color("selection_color", "LineEdit", BLUE_HI)
 	theme.set_font_size("font_size", "LineEdit", 15)
 
-	# ------------------------------------------------------------ Label 变体
-	_register_label_variant(theme, "TitleLabel", Color("#fdf0c4"), 44, 8, Color("#05080c"))
+	# ------------------------------------------------------------ Label variants
+	_register_label_variant(theme, "TitleLabel", Color("#F8E8C4"), 44, 6, Color("#080B0E"))
 	_register_label_variant(theme, "SubtitleLabel", TEXT_DIM, 17)
 	_register_label_variant(theme, "HintLabel", TEXT_FAINT, 13)
-	_register_label_variant(theme, "StatusLabel", Color("#f4c98a"), 14, 3, Color("#0a0f14"))
-	_register_label_variant(theme, "PageTitleLabel", TEXT, 24, 4, Color("#05080c"))
+	_register_label_variant(theme, "StatusLabel", AMBER, 14, 2, Color("#0C1014"))
+	_register_label_variant(theme, "PageTitleLabel", TEXT, 24, 3, Color("#080B0E"))
 	_register_label_variant(theme, "SectionLabel", TEXT_FAINT, 12)
 	_register_label_variant(theme, "ValueLabel", TEXT, 15)
 	_register_label_variant(theme, "StageCaptionLabel", TEXT_DIM, 13)
 	_register_label_variant(theme, "ModeTipLabel", TEXT_DIM, 13)
 
-	# 品牌锁形：中文主标走金属金字 + 深描边，拉丁副标拉开字距压在绶带下方。
-	_register_label_variant(theme, "LogoWordLabel", Color("#ffe9a8"), 38, 9, Color("#04070b"))
-	_register_label_variant(theme, "LogoLatinLabel", Color("#eef5fb"), 15, 4, Color("#04070b"))
-	_register_label_variant(theme, "LogoKickerLabel", Color("#8fb4cf"), 10, 2, Color("#04070b"))
+	_register_label_variant(theme, "LogoWordLabel", Color("#F7E7C0"), 38, 6, Color("#06090C"))
+	_register_label_variant(theme, "LogoLatinLabel", Color("#E3EBF2"), 15, 3, Color("#06090C"))
+	_register_label_variant(theme, "LogoKickerLabel", Color("#9CC0D2"), 10, 2, Color("#06090C"))
 
-	# 左栏辅助文字
-	_register_label_variant(theme, "TaglineLabel", Color("#d5e4f2"), 13)
+	_register_label_variant(theme, "TaglineLabel", Color("#E6E3DB"), 13)
 	_register_label_variant(theme, "SummaryCaptionLabel", TEXT_FAINT, 10)
 	_register_label_variant(theme, "SummaryValueLabel", TEXT, 13)
 
-	# 右侧页面
-	_register_label_variant(theme, "PageHeadLabel", Color("#e8f2fb"), 22, 4, Color("#05080c"))
+	_register_label_variant(theme, "PageHeadLabel", Color("#F2EFE7"), 22, 3, Color("#080B0E"))
 	_register_label_variant(theme, "FieldCaptionLabel", TEXT_DIM, 14)
-	_register_label_variant(theme, "HelpHeadLabel", GOLD, 15)
+	_register_label_variant(theme, "HelpHeadLabel", GOLD_HI, 15)
 	_register_label_variant(theme, "HelpBodyLabel", TEXT_DIM, 14)
 
-	# 预览台浮标
-	_register_label_variant(theme, "ChipTitleLabel", GOLD, 11)
-	_register_label_variant(theme, "ChipDescLabel", Color("#a9c2d6"), 11)
-	_register_label_variant(theme, "ChipTagLabel", Color("#7fa8c4"), 10)
+	_register_label_variant(theme, "ChipTitleLabel", GOLD_HI, 11)
+	_register_label_variant(theme, "ChipDescLabel", Color("#B8C8D6"), 11)
+	_register_label_variant(theme, "ChipTagLabel", Color("#8BAFC4"), 10)
 
-	# 通栏状态条
-	_register_label_variant(theme, "FooterLabel", Color("#8ea7bc"), 12)
-	_register_label_variant(theme, "FooterStrongLabel", Color("#c8dced"), 12)
+	_register_label_variant(theme, "FooterLabel", Color("#93A6B8"), 12)
+	_register_label_variant(theme, "FooterStrongLabel", Color("#D2E0EB"), 12)
 
 	return theme

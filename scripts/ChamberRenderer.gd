@@ -17,6 +17,7 @@ class_name ChamberRenderer
 #
 # 纯展示层：不读也不写任何玩法状态。
 const GlassSkin = preload("res://scripts/ui/GlassButtonSkin.gd")
+const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
 
 const BEZEL_JAM := Color(0.170, 0.142, 0.114)
 const BEZEL_BROKEN := Color(0.092, 0.080, 0.080)
@@ -72,7 +73,251 @@ static func draw(canvas_item: CanvasItem, snapshot: Dictionary) -> void:
 	if _legacy_forced():
 		draw_legacy(canvas_item, snapshot)
 		return
+	if ArtStyle.miniature_enabled():
+		_draw_miniature(canvas_item, snapshot)
+		return
 	_draw_v033(canvas_item, snapshot)
+
+
+# V07-2 miniature pinball device: warm painted cabinet (faction-tinted), dark
+# glass playing field, light round pegs, and three clear colour-coded gates at
+# the bottom. Every gate rect / seam / peg position still comes from the same
+# snapshot geometry as the physics, so door positions never disagree.
+static func _draw_miniature(c: CanvasItem, s: Dictionary) -> void:
+	var size: Vector2 = s.get("chamber_size", Vector2.ZERO)
+	if size.x <= 0.0 or size.y <= 0.0:
+		return
+	var faction: Color = s.get("faction_color", Color.WHITE)
+	var state: String = str(s.get("display_state", "normal"))
+	var damaged: bool = state == "damaged"
+	var jam: bool = state == "jam"
+	var locked: bool = state == "locked"
+	var blink: float = float(s.get("blink", 0.5))
+	var low: bool = bool(s.get("low_effect", false))
+	var gate_height: float = float(s.get("gate_height", 0.0))
+	var peg_radius: float = float(s.get("peg_radius", 0.0))
+	var pegs: Array = s.get("pegs", [])
+	var peg_radii: Array = s.get("peg_radii", [])
+	var own: bool = bool(s.get("own_highlight", false))
+
+	var casing: Color = ArtStyle.cabinet_color(faction)
+	var glass: Color = Color("#1B2632").lerp(faction, 0.08)
+	var ink := Color("#16202A")
+	if damaged:
+		casing = Color("#8D8079")
+		glass = Color("#2A2322")
+	elif jam:
+		casing = casing.lerp(Color("#C89A66"), 0.45)
+		glass = Color("#2B241D")
+	elif locked:
+		casing = casing.lightened(0.06)
+
+	var outer_rect: Rect2 = Rect2(Vector2(0.0, 0.0), size)
+	if not low:
+		_rrect_fill(c, Rect2(Vector2(2.2, 3.4), size), 16.0, Color(0.0, 0.0, 0.0, 0.26))
+	# Own-chamber highlight: warm ivory halo, quiet enough not to compete.
+	if own and not low:
+		_rrect_stroke(c, outer_rect.grow(1.6), 17.0, Color(0.96, 0.86, 0.66, 0.90), 2.4)
+	_rrect_fill(c, outer_rect.grow(-0.5), 15.0, casing)
+	var outer_pts: PackedVector2Array = _round_rect_points(outer_rect.grow(-0.5), 15.0)
+	_poly_stroke(c, outer_pts, Color("#1A232C"), 1.8)
+	if not low:
+		# Soft top bevel on the painted cabinet.
+		c.draw_arc(Vector2(size.x * 0.5, 15.5), size.x * 0.5 - 10.0, PI * 1.10, PI * 1.90, 16, Color(1.0, 1.0, 1.0, 0.42), 1.4, true)
+
+	# Dark title capsule: keeps the faction nickname, mode badge and pending
+	# counter readable on every faction colour.
+	var header := Rect2(7.0, 7.0, size.x - 14.0, 19.0)
+	_rrect_fill(c, header, 7.0, Color(0.095, 0.130, 0.165, 0.94))
+	_rrect_stroke(c, header, 7.0, Color(0.30, 0.38, 0.46, 0.55), 1.0)
+	# faction tab at the left edge of the header
+	_rrect_fill(c, Rect2(header.position.x + 2.0, header.position.y + 3.0, 3.0, header.size.y - 6.0), 1.5, faction.lightened(0.12))
+
+	# Thin fire-ratio line below the header (same geometry contract as legacy).
+	if not damaged:
+		_draw_ratio(c, size, faction, float(s.get("pending_ratio", 0.0)), low)
+
+	# Dark glass playing field.
+	var gate_frame: Rect2 = s.get("gate_frame", Rect2())
+	var glass_top: float = 37.0
+	var glass_bottom: float = maxf(glass_top + 12.0, gate_frame.position.y - 4.0)
+	var glass_rect := Rect2(9.0, glass_top, size.x - 18.0, glass_bottom - glass_top)
+	_rrect_fill(c, glass_rect, 10.0, glass)
+	_rrect_stroke(c, glass_rect, 10.0, Color(0.07, 0.10, 0.13, 0.92), 1.4)
+	if not low and not damaged:
+		c.draw_line(Vector2(glass_rect.position.x + 6.0, glass_rect.position.y + 1.2), Vector2(glass_rect.end.x - 6.0, glass_rect.position.y + 1.2), Color(1.0, 1.0, 1.0, 0.11), 1.0, true)
+
+	# Pegs: light round-head bumpers at the exact collision positions/radii.
+	for i in range(pegs.size()):
+		var p: Vector2 = pegs[i]
+		var pr: float = float(peg_radii[i]) if i < peg_radii.size() else peg_radius
+		var peg_body: Color = Color("#6D625C") if damaged else Color("#DCD8CE")
+		var peg_face: Color = Color("#4E4642") if damaged else Color("#F1ECE2")
+		c.draw_circle(p + Vector2(0.0, 1.0), pr + 0.8, Color(0.0, 0.0, 0.0, 0.40))
+		c.draw_circle(p, pr, Color("#18212A"))
+		c.draw_circle(p, maxf(1.0, pr - 1.1), peg_body)
+		c.draw_circle(p + Vector2(-pr * 0.10, -pr * 0.12), maxf(0.8, pr * 0.52), peg_face)
+		if not low and not damaged:
+			c.draw_circle(p + Vector2(-pr * 0.26, -pr * 0.30), maxf(0.6, pr * 0.16), Color(1.0, 1.0, 1.0, 0.78))
+
+	# Gate tray and colour-coded gates (geometry read verbatim from snapshot).
+	var band_y: float = size.y - gate_height - 6.0
+	var band_h: float = gate_height - 4.0
+	var cues: Dictionary = s.get("state_cues", {})
+	var seam_width: float = float(cues.get("seam_width", 5.0))
+	var seam_dashed: bool = bool(cues.get("seam_dashed", false))
+	var left_rect: Rect2 = s.get("left_rect", Rect2())
+	var right_rect: Rect2 = s.get("right_rect", Rect2())
+	var reserve_rect: Rect2 = s.get("reserve_rect", Rect2())
+	var left_text: String = str(s.get("left_gate_text", ""))
+	var right_text: String = str(s.get("right_gate_text", ""))
+
+	var col_mult := Color("#D7B66F")
+	var col_mats := Color("#DCA45F")
+	var col_reserve := Color("#63A8A1")
+	var col_launch := Color("#DE8B5F")
+	if left_text == "建材":
+		col_mult = col_mats
+	elif left_text == "储备":
+		col_mult = col_reserve
+	if damaged:
+		col_mult = Color("#6E625C")
+		col_launch = Color("#6E625C")
+		col_reserve = Color("#5E5752")
+	elif jam:
+		col_mult = Color("#8C7B67")
+		col_launch = Color("#8C7B67")
+		col_reserve = Color("#7C7062")
+	elif locked:
+		col_launch = col_launch.lightened(0.10 + 0.08 * blink)
+
+	_rrect_fill(c, gate_frame, 9.0, Color("#121B24"))
+	_rrect_stroke(c, gate_frame, 9.0, Color(0.05, 0.07, 0.09, 0.92), 1.4)
+	if not low:
+		c.draw_line(Vector2(gate_frame.position.x + 5.0, gate_frame.position.y + 1.0), Vector2(gate_frame.end.x - 5.0, gate_frame.position.y + 1.0), Color(1.0, 1.0, 1.0, 0.10), 1.0, true)
+
+	_draw_miniature_plate(c, left_rect, col_mult, true, low)
+	_draw_miniature_plate(c, right_rect, col_launch, false, low)
+	if reserve_rect.size.x > 0.0 and reserve_rect.size.y > 0.0:
+		_draw_miniature_plate(c, reserve_rect, col_reserve, false, low, true)
+
+	_draw_miniature_seam(c, float(s.get("x2_width", 0.0)), band_y, band_h, seam_width, seam_dashed, blink, low)
+
+	if jam:
+		for i in range(7):
+			var x: float = 11.0 + float(i) * 14.0
+			if x > gate_frame.end.x - 14.0:
+				break
+			c.draw_line(Vector2(x, band_y + band_h - 2.0), Vector2(x + 12.0, band_y + 2.0), Color(0.96, 0.72, 0.44, 0.32), 1.5)
+
+	# Fixed gate labels in the same slots/sizes as before, dark ink on the
+	# painted colour plates for crisp reading.
+	var font: Font = ThemeDB.fallback_font
+	var gate_text_color := Color("#17212B")
+	if damaged:
+		gate_text_color = Color("#EDE6DD")
+	# V07-2: compact painted-gate type (still shrinks until it fits its slot).
+	_draw_slot_text(c, font, left_text, s.get("gate_left_slot", Rect2()),
+		mini(int(s.get("gate_left_size", 15)), 13), gate_text_color, HORIZONTAL_ALIGNMENT_LEFT)
+	_draw_slot_text(c, font, right_text, s.get("gate_right_slot", Rect2()),
+		mini(int(s.get("gate_right_size", 21)), 16), gate_text_color, HORIZONTAL_ALIGNMENT_RIGHT)
+	var reserve_slot: Rect2 = s.get("reserve_slot", Rect2())
+	if reserve_slot.size.x > 0.0:
+		_draw_slot_text(c, font, "储备", reserve_slot, 11, gate_text_color, HORIZONTAL_ALIGNMENT_CENTER)
+
+	# Pending fire counter: one clean number right-aligned under the header.
+	var counter_rect: Rect2 = s.get("counter_rect", Rect2())
+	if counter_rect.size.x > 4.0:
+		_rrect_fill(c, counter_rect.grow(1.0), 4.0, Color(0.055, 0.080, 0.105, 0.94))
+		var counter_text: String = "----" if bool(cues.get("counter_dashes", false)) else str(s.get("counter_text", "0"))
+		_draw_slot_text(c, font, counter_text, counter_rect.grow(-2.0), 11,
+			Color("#D8CDB8") if damaged else ArtStyle.TEXT_INK, HORIZONTAL_ALIGNMENT_RIGHT)
+
+	# Own-chamber direction strip sits in the quiet gap between the header and
+	# the top peg row (ends at the peg top) so no physical peg is ever hidden.
+	if bool(s.get("badge_visible", false)):
+		var badge_pill := Rect2(11.0, 26.5, size.x - 22.0, 10.5)
+		_rrect_fill(c, badge_pill, 5.25, Color(0.085, 0.118, 0.150, 0.94))
+		_rrect_stroke(c, badge_pill, 5.25, Color(0.42, 0.52, 0.62, 0.55), 0.9)
+
+
+static func _round_rect_points(r: Rect2, radius: float) -> PackedVector2Array:
+	var rad: float = clampf(radius, 0.0, minf(r.size.x, r.size.y) * 0.5)
+	var pts := PackedVector2Array()
+	if rad <= 0.01:
+		return PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)])
+	var corners: Array = [
+		[Vector2(r.end.x - rad, r.position.y + rad), -PI * 0.5, 0.0],
+		[Vector2(r.end.x - rad, r.end.y - rad), 0.0, PI * 0.5],
+		[Vector2(r.position.x + rad, r.end.y - rad), PI * 0.5, PI],
+		[Vector2(r.position.x + rad, r.position.y + rad), PI, PI * 1.5],
+	]
+	for corner in corners:
+		var center: Vector2 = corner[0]
+		var a0: float = float(corner[1])
+		var a1: float = float(corner[2])
+		for i in range(5):
+			var a: float = a0 + (a1 - a0) * float(i) / 4.0
+			pts.append(center + Vector2(cos(a), sin(a)) * rad)
+	return pts
+
+
+static func _rrect_fill(c: CanvasItem, r: Rect2, radius: float, color: Color) -> void:
+	if r.size.x <= 0.1 or r.size.y <= 0.1:
+		return
+	c.draw_colored_polygon(_round_rect_points(r, radius), color)
+
+
+static func _poly_stroke(c: CanvasItem, pts: PackedVector2Array, color: Color, width: float) -> void:
+	if pts.size() < 2:
+		return
+	var closed: PackedVector2Array = pts.duplicate()
+	closed.append(pts[0])
+	c.draw_polyline(closed, color, width, true)
+
+
+static func _rrect_stroke(c: CanvasItem, r: Rect2, radius: float, color: Color, width: float) -> void:
+	if r.size.x <= 0.1 or r.size.y <= 0.1:
+		return
+	_poly_stroke(c, _round_rect_points(r, radius), color, width)
+
+
+static func _draw_miniature_plate(c: CanvasItem, r: Rect2, fill: Color, is_left: bool, low: bool, center_label: bool = false) -> void:
+	if r.size.x <= 0.1 or r.size.y <= 0.1:
+		return
+	_rrect_fill(c, r, 5.0, fill)
+	if not low:
+		# Top gloss strip clipped to the rounded body.
+		var gloss := Rect2(r.position.x + 2.0, r.position.y + 1.2, maxf(0.0, r.size.x - 4.0), maxf(1.0, r.size.y * 0.28))
+		c.draw_rect(gloss, Color(1.0, 1.0, 1.0, 0.22), true)
+	_rrect_stroke(c, r, 5.0, Color(0.07, 0.10, 0.13, 0.85), 1.2)
+	# Inner bright lip on the side facing the seam: the two gates clearly meet.
+	var lip_w: float = minf(2.2, r.size.x)
+	var lip_x: float = r.position.x if is_left else (r.end.x - lip_w)
+	if not center_label:
+		c.draw_rect(Rect2(lip_x, r.position.y + 1.0, lip_w, maxf(1.0, r.size.y - 2.0)), Color(1.0, 0.96, 0.86, 0.55), true)
+
+
+static func _draw_miniature_seam(c: CanvasItem, split: float, band_y: float, band_h: float,
+		seam_width: float, dashed: bool, blink: float, low: bool) -> void:
+	if split <= 0.0 or seam_width <= 0.0:
+		return
+	var w: float = seam_width
+	var col: Color = Color(1.0, 0.95, 0.84, 0.70 + 0.18 * blink)
+	if dashed:
+		col = Color(0.94, 0.64, 0.38, 0.72)
+	elif w > 6.0:
+		col = Color(1.0, 0.98, 0.90, 0.88 + 0.10 * blink)
+	if not low:
+		c.draw_rect(Rect2(split - w * 1.7, band_y, w * 3.4, band_h), Color(col.r, col.g, col.b, 0.16), true)
+	if dashed:
+		var gap: float = 3.0
+		var seg: float = (band_h - gap * 2.0) / 3.0
+		for i in range(3):
+			var y0: float = band_y + float(i) * (seg + gap)
+			c.draw_rect(Rect2(split - w * 0.5, y0, w, seg), col, true)
+		return
+	c.draw_rect(Rect2(split - w * 0.5, band_y, w, band_h), col, true)
 
 
 # ---------------------------------------------------------------------------

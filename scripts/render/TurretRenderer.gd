@@ -15,7 +15,11 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 		_draw_wreck(c, s, radius)
 		return
 
-	if ArtStyle.slot_style(ArtStyle.SLOT_TURRET) == ArtStyle.MECHANIC:
+	var style: String = ArtStyle.slot_style(ArtStyle.SLOT_TURRET)
+	if style == ArtStyle.MINIATURE_MODERN:
+		_draw_miniature(c, s, radius)
+		return
+	if style == ArtStyle.MECHANIC:
 		_draw_mechanic(c, s, radius)
 	else:
 		_draw_pinball(c, s, radius)
@@ -23,6 +27,164 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 	_draw_stockpile_ring(c, s, radius)
 	_draw_upgrade_markers(c, s, radius)
 	_draw_health_bar(c, s, radius)
+
+
+# -------------------------------------------------------------- miniature ---
+# V07-2 modern miniature tabletop piece: a compact faction-coloured pedestal,
+# warm ivory ring, clear slate barrel with a lit top bevel, bright faction core
+# and explicit level pips. Collision radius, muzzle position and rotation are
+# untouched - only the visual language changes.
+static func _draw_miniature(c: CanvasItem, s: Dictionary, r: float) -> void:
+	var color: Color = s.get("color", Color.WHITE)
+	var low: bool = ArtStyle.low_effect()
+	var neutral: bool = bool(s.get("neutral", false))
+
+	# Soft layered drop shadow gives the piece gentle tabletop height.
+	if not low:
+		c.draw_circle(Vector2(1.8, 2.4), r * 1.14, Color(0.0, 0.0, 0.0, 0.12))
+		c.draw_circle(Vector2(2.2, 2.8), r * 1.06, Color(0.0, 0.0, 0.0, 0.28))
+	else:
+		c.draw_circle(Vector2(1.8, 2.4), r * 1.06, Color(0.0, 0.0, 0.0, 0.22))
+	_draw_hit_flash(c, s, r)
+
+	# Auxiliary turrets get four ivory corner prongs so primary/auxiliary read
+	# differently at normal zoom without changing their physical radius.
+	if bool(s.get("auxiliary", false)):
+		for i in 4:
+			var ang: float = PI * 0.25 + float(i) * PI * 0.5
+			var p: Vector2 = Vector2.RIGHT.rotated(ang) * (r * 1.10)
+			var side: Vector2 = Vector2.RIGHT.rotated(ang + PI * 0.5)
+			var radial: Vector2 = Vector2.RIGHT.rotated(ang)
+			var prong := PackedVector2Array([
+				p + radial * (r * 0.14),
+				p + side * (r * 0.17),
+				p - radial * (r * 0.05),
+				p - side * (r * 0.17),
+			])
+			c.draw_colored_polygon(prong, Color("#15202A"))
+			var inner := PackedVector2Array([
+				p + radial * (r * 0.10),
+				p + side * (r * 0.12),
+				p - radial * (r * 0.03),
+				p - side * (r * 0.12),
+			])
+			c.draw_colored_polygon(inner, ArtStyle.IVORY if not neutral else Color("#C7D0D5"))
+
+	# Pedestal: dark outline, faction-coloured plinth, ivory inner ring.
+	var base_col: Color = Color("#7F8B96") if neutral else ArtStyle.accent_color(color)
+	c.draw_circle(Vector2.ZERO, r * 1.05, Color("#172029"))
+	c.draw_circle(Vector2.ZERO, r * 0.98, base_col)
+	if not low:
+		c.draw_arc(Vector2.ZERO, r * 0.92, PI * 1.04, PI * 1.72, 14, Color(1.0, 1.0, 1.0, 0.36), maxf(1.0, r * 0.075), true)
+		c.draw_arc(Vector2.ZERO, r * 0.92, PI * 0.08, PI * 0.72, 14, Color(0.0, 0.0, 0.0, 0.26), maxf(1.0, r * 0.075), true)
+	c.draw_circle(Vector2.ZERO, r * 0.80, Color("#1E2833"))
+	c.draw_circle(Vector2.ZERO, r * 0.74, Color("#E3DED2") if not neutral else Color("#C8D0D6"))
+	if not low:
+		c.draw_arc(Vector2.ZERO, r * 0.74, PI * 1.06, PI * 1.82, 12, Color(1.0, 1.0, 1.0, 0.72), 1.2, true)
+		c.draw_arc(Vector2.ZERO, r * 0.74, PI * 0.06, PI * 0.62, 10, Color(0.16, 0.20, 0.24, 0.20), 1.4, true)
+
+	var charge: float = clampf(float(s.get("burst_ratio", 0.0)), 0.0, 1.0)
+	_draw_miniature_barrel(c, color, r, low, neutral, charge)
+
+	# Faction core: bright bead on the ivory ring, easy to read at 18 px radius.
+	var core: Color = Color("#8D98A2") if neutral else ArtStyle.accent_color(color)
+	if bool(s.get("locked", false)):
+		core = core.lerp(Color.WHITE, 0.26)
+	c.draw_circle(Vector2.ZERO, r * 0.43, Color("#18222C"))
+	c.draw_circle(Vector2.ZERO, r * 0.36, core)
+	if not low:
+		c.draw_arc(Vector2.ZERO, r * 0.36, 0.0, TAU, 20, Color(core.lightened(0.45), 0.70 + 0.20 * charge), 1.1, true)
+		c.draw_circle(Vector2(-r * 0.11, -r * 0.13), r * 0.15, Color(1.0, 1.0, 1.0, 0.62))
+		c.draw_circle(Vector2(-r * 0.15, -r * 0.18), r * 0.06, Color(1.0, 1.0, 1.0, 0.88))
+
+	if neutral:
+		_draw_neutral_ring(c, r * 1.13)
+
+	_draw_muzzle_flash(c, color, r, low, float(s.get("muzzle_flash", 0.0)))
+	_draw_stockpile_ring(c, s, r)
+	_draw_miniature_level_markers(c, s, r)
+
+
+static func _draw_miniature_barrel(c: CanvasItem, color: Color, r: float, low: bool, neutral: bool, charge: float) -> void:
+	var body := PackedVector2Array([
+		Vector2(r * 0.28, -r * 0.33),
+		Vector2(r * 1.46, -r * 0.26),
+		Vector2(r * 1.46, r * 0.26),
+		Vector2(r * 0.28, r * 0.33),
+	])
+	ArtStyle.outlined_polygon(c, body, Color("#303C4A"), Color("#131B23"), 1.3)
+	if not low:
+		# Lit top bevel and shaded lower edge read as a simple painted model.
+		c.draw_line(Vector2(r * 0.36, -r * 0.22), Vector2(r * 1.40, -r * 0.17), Color(0.62, 0.71, 0.80, 0.72), maxf(1.0, r * 0.07), true)
+		c.draw_line(Vector2(r * 0.38, r * 0.23), Vector2(r * 1.38, r * 0.18), Color(0.05, 0.08, 0.11, 0.55), maxf(1.0, r * 0.06), true)
+	# Faction band around the barrel root.
+	var band_col: Color = Color("#9CA7B1") if neutral else ArtStyle.accent_color(color)
+	c.draw_line(Vector2(r * 0.62, -r * 0.30), Vector2(r * 0.62, r * 0.30), band_col, maxf(2.0, r * 0.14), true)
+	c.draw_line(Vector2(r * 0.62, -r * 0.30), Vector2(r * 0.62, r * 0.30), Color(0.07, 0.10, 0.13, 0.50), 1.0, true)
+
+	# Rounded muzzle collar with a dark bore; barrel length stays r*1.6.
+	c.draw_circle(Vector2(r * 1.46, 0.0), r * 0.31, Color("#131B23"))
+	c.draw_circle(Vector2(r * 1.46, 0.0), r * 0.25, Color("#3D4A59"))
+	c.draw_circle(Vector2(r * 1.50, 0.0), r * 0.15, Color("#0C1218"))
+	if not low:
+		# Warm charge glint deep in the bore while a volley is in flight.
+		c.draw_circle(Vector2(r * 1.50, 0.0), r * (0.055 + 0.035 * charge), Color(color.lightened(0.55), 0.65 + 0.30 * charge))
+
+
+static func _draw_miniature_level_markers(c: CanvasItem, s: Dictionary, r: float) -> void:
+	var level: int = clampi(int(s.get("upgrade_level", 0)), 0, GameConfig.TURRET_UPGRADE_MAX_LEVEL)
+	var flash: float = clampf(float(s.get("upgrade_flash", 0.0)), 0.0, 1.0)
+	var color: Color = s.get("color", Color.WHITE)
+	var low: bool = ArtStyle.low_effect()
+	var pips: int = level + 1
+
+	# Level pips (I / II / III): 1..3 warm beads along the bottom of the rim.
+	for i in pips:
+		var ang: float = PI * 0.5 + (float(i) - float(pips - 1) * 0.5) * 0.30
+		var p: Vector2 = Vector2.RIGHT.rotated(ang) * (r * 0.96)
+		c.draw_circle(p, 2.5, Color("#131C25"))
+		c.draw_circle(p, 1.75, Color("#F4D89E") if not low else Color("#E8D5AA"))
+	if level >= 1:
+		# II: four warm ivory rim clips make the upgraded hull readable.
+		for i in 4:
+			var center: float = PI * 0.25 + float(i) * PI * 0.5
+			c.draw_arc(Vector2.ZERO, r * 1.06, center - 0.30, center + 0.30, 8, Color("#141D26"), 3.2, true)
+			c.draw_arc(Vector2.ZERO, r * 1.06, center - 0.30, center + 0.30, 8, Color(0.96, 0.87, 0.68, 0.95), 1.9, true)
+	if level >= 2:
+		# III: clean full outer ring + bright core collar.
+		c.draw_arc(Vector2.ZERO, r * 1.15, 0.0, TAU, 36, Color("#141D26"), 3.2, true)
+		c.draw_arc(Vector2.ZERO, r * 1.15, 0.0, TAU, 36, Color(0.98, 0.88, 0.66, 0.95), 1.8, true)
+		c.draw_arc(Vector2.ZERO, r * 0.60, 0.0, TAU, 24, Color(1.0, 1.0, 1.0, 0.42), 1.4, true)
+	if flash > 0.0:
+		var grow: float = 1.0 - flash
+		var ring_radius: float = r * (1.26 + 0.92 * grow)
+		c.draw_arc(Vector2.ZERO, ring_radius, 0.0, TAU, 32, Color(color.lightened(0.55), 0.72 * flash), 2.4, true)
+		c.draw_arc(Vector2.ZERO, r * (1.05 + 0.25 * grow), 0.0, TAU, 24, Color(1.0, 1.0, 1.0, 0.42 * flash), 1.6, true)
+
+
+# Drawn by the non-rotating TurretHudOverlay child in the turret's canvas-layer
+# coordinates, so the bar always stays horizontal below the piece.
+static func draw_health_overlay(c: CanvasItem, ratio: float, r: float) -> void:
+	var safe_ratio: float = clampf(ratio, 0.0, 1.0)
+	var w: float = 42.0
+	var h: float = 5.0
+	var origin := Vector2(-w * 0.5, r + 12.0)
+	c.draw_rect(Rect2(origin - Vector2(1.2, 1.2), Vector2(w + 2.4, h + 2.4)), Color(0.02, 0.03, 0.04, 0.78), true)
+	c.draw_rect(Rect2(origin, Vector2(w, h)), Color("#131C25"), true)
+	if safe_ratio <= 0.0:
+		return
+	var fill := Color("#73BE93")
+	if safe_ratio < 0.35:
+		fill = Color("#D9756C")
+	elif safe_ratio < 0.65:
+		fill = Color("#E0B35F")
+	var fill_w: float = maxf(0.0, (w - 2.0) * safe_ratio)
+	if fill_w <= 0.0:
+		return
+	c.draw_rect(Rect2(origin + Vector2(1.0, 1.0), Vector2(fill_w, h - 2.0)), fill, true)
+	if not ArtStyle.low_effect():
+		var top_y: float = origin.y + 1.5
+		c.draw_line(Vector2(origin.x + 1.5, top_y), Vector2(origin.x + 1.5 + maxf(0.0, fill_w - 1.0), top_y), Color(1.0, 1.0, 1.0, 0.34), 1.0, true)
 
 
 # ---------------------------------------------------------------- mechanic ---

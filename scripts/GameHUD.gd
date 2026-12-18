@@ -54,8 +54,8 @@ func _apply_neutral_style() -> void:
 		return
 	_neutral_styled = true
 	# V07-1 clean neutral top status: no thick mechanical frame / dev clutter.
-	NeutralThemeScript.apply_panel(top_panel, false, 10, 0)
-	top_panel_bg.color = Color(0.064, 0.075, 0.094, 0.94)
+	NeutralThemeScript.apply_panel(top_panel, false, 14, 0)
+	top_panel_bg.color = Color(0.094, 0.133, 0.176, 0.95)
 	top_panel_accent.visible = false
 	top_panel_header.color = Color(0, 0, 0, 0)
 	if stage_label != null:
@@ -64,10 +64,10 @@ func _apply_neutral_style() -> void:
 		mode_label.visible = false
 	if leader_label != null:
 		leader_label.add_theme_font_size_override("font_size", 12)
-		leader_label.add_theme_color_override("font_color", Color(0.68, 0.74, 0.82))
+		leader_label.add_theme_color_override("font_color", NeutralThemeScript.TEXT_MUTED)
 	if timer_label != null:
 		timer_label.add_theme_font_size_override("font_size", 19)
-		timer_label.add_theme_color_override("font_color", Color(0.96, 0.98, 1.0))
+		timer_label.add_theme_color_override("font_color", NeutralThemeScript.TEXT)
 	top_bar_shell.self_modulate = Color(0, 0, 0, 0)
 	for btn in [settings_button, pause_button, exit_button, resume_button, save_exit_button]:
 		NeutralThemeScript.apply_button(btn, 13)
@@ -316,12 +316,13 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 		if card_bg != null:
 			card_bg.position = Vector2.ZERO
 			card_bg.size = Vector2(card_w, card_h)
-			card_bg.color = Color(0.09, 0.105, 0.13, 0.90)
+			card_bg.color = Color(0.137, 0.188, 0.243, 0.94)
 
 		var track: ColorRect = segment.get_node_or_null("Track") as ColorRect
 		if track != null:
 			track.position = Vector2(pad_x, track_y)
 			track.size = Vector2(track_w, track_h)
+			track.color = Color(0.075, 0.105, 0.135, 0.94)
 
 		var fill: ColorRect = segment.get_node("Fill") as ColorRect
 		fill.position = track.position if track != null else Vector2(pad_x, track_y)
@@ -345,7 +346,7 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 			name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment
 			name_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP as VerticalAlignment
 			name_label.add_theme_font_size_override("font_size", 10 if dense else (10 if compact else 11))
-			name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.56))
+			name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.42))
 
 		var value_label: Label = top_bar_labels.get(faction_id, null)
 		if value_label != null:
