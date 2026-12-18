@@ -1,6 +1,9 @@
 extends Node2D
 class_name BoardChassis
 
+const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
+const LEGACY_CHASSIS_ENV: String = "BALLWAR_LEGACY_CHASSIS"
+
 # Full-screen mechanical chassis behind the board. Presentation only.
 #
 # Cost model: the whole chassis is a static set of draw commands issued once per
@@ -110,6 +113,143 @@ func _draw() -> void:
 	if _size.x <= 1.0 or _size.y <= 1.0:
 		return
 	redraw_count += 1
+	var legacy_env: String = OS.get_environment(LEGACY_CHASSIS_ENV).strip_edges().to_lower()
+	if ArtStyle.legacy_style_enabled() or legacy_env == "1" or legacy_env == "true":
+		_draw_legacy()
+		return
+	if ArtStyle.miniature_enabled():
+		_draw_miniature()
+		return
+	_draw_legacy()
+
+
+# V07-2 miniature sandbox chassis. One calm background ramp, a soft rounded
+# table mat, one board well and quiet trays behind the chambers. No stanchions,
+# vents, bolts, cable runs or instrument tower: the battlefield is the subject.
+func _draw_miniature() -> void:
+	var bands: int = 16
+	var h: float = _size.y / float(bands)
+	for i in bands:
+		var t: float = float(i) / float(maxi(1, bands - 1))
+		draw_rect(Rect2(0.0, float(i) * h, _size.x, h + 1.0), ArtStyle.BG_TOP.lerp(ArtStyle.BG_BOTTOM, t))
+	if _low:
+		_draw_miniature_flat()
+		return
+
+	var mat: Rect2 = _miniature_mat_rect()
+	if mat.size.x > 40.0 and mat.size.y > 40.0:
+		var mat_style := StyleBoxFlat.new()
+		mat_style.bg_color = ArtStyle.TABLE_MAT
+		mat_style.border_color = Color(ArtStyle.TABLE_EDGE, 0.85)
+		mat_style.set_border_width_all(1)
+		mat_style.set_corner_radius_all(22)
+		mat_style.shadow_color = Color(0.0, 0.0, 0.0, 0.30)
+		mat_style.shadow_size = 18
+		mat_style.shadow_offset = Vector2(0.0, 8.0)
+		draw_style_box(mat_style, mat)
+
+	# Quiet rounded trays under the two chamber columns. These only group the
+	# side devices; they never frame the board like machinery.
+	for side in 2:
+		var tray: Rect2 = _miniature_side_tray_rect(side)
+		if tray.size.x <= 30.0 or tray.size.y <= 40.0:
+			continue
+		var tray_style := StyleBoxFlat.new()
+		tray_style.bg_color = Color(0.105, 0.140, 0.180, 0.72)
+		tray_style.border_color = Color(0.20, 0.26, 0.33, 0.85)
+		tray_style.set_border_width_all(1)
+		tray_style.set_corner_radius_all(16)
+		draw_style_box(tray_style, tray)
+
+	# Board well: soft recessed plate. Its rounded rim stays visible around a
+	# square board and reads as the dark base outside polygon map masks.
+	var well: Rect2 = _board.grow(7.0)
+	if well.size.x > 20.0 and well.size.y > 20.0:
+		var well_style := StyleBoxFlat.new()
+		well_style.bg_color = ArtStyle.BOARD_BASE
+		well_style.border_color = ArtStyle.BOARD_EDGE
+		well_style.set_border_width_all(2)
+		well_style.set_corner_radius_all(13)
+		well_style.shadow_color = Color(0.0, 0.0, 0.0, 0.42)
+		well_style.shadow_size = 14
+		well_style.shadow_offset = Vector2(0.0, 6.0)
+		draw_style_box(well_style, well)
+		# A subtle top-lit inner rim: one soft highlight stroke, no hardware.
+		draw_arc(well.position + Vector2(18.0, 1.0), 16.0, PI * 0.75, PI * 1.25, 8, Color(0.80, 0.86, 0.92, 0.18), 1.0, true)
+
+	# Bottom scrim keeps the war-event line readable without a metal dock.
+	draw_rect(Rect2(0.0, _size.y - 46.0, _size.x, 46.0), Color(0.03, 0.05, 0.07, 0.22))
+
+
+func _draw_miniature_flat() -> void:
+	var mat: Rect2 = _miniature_mat_rect()
+	if mat.size.x > 40.0 and mat.size.y > 40.0:
+		draw_style_box(_flat_style(ArtStyle.TABLE_MAT, ArtStyle.TABLE_EDGE, 22), mat)
+	var well: Rect2 = _board.grow(6.0)
+	if well.size.x > 20.0 and well.size.y > 20.0:
+		draw_style_box(_flat_style(ArtStyle.BOARD_BASE, ArtStyle.BOARD_EDGE, 12), well)
+	for side in 2:
+		var tray: Rect2 = _miniature_side_tray_rect(side)
+		if tray.size.x > 30.0 and tray.size.y > 40.0:
+			draw_rect(tray, Color(0.11, 0.15, 0.19, 0.72), true)
+
+
+func _flat_style(bg: Color, border: Color, radius: int) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = bg
+	style.border_color = border
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(radius)
+	return style
+
+
+func _miniature_mat_rect() -> Rect2:
+	var union := Rect2(_board.position, _board.size)
+	var positions: Dictionary = _layout.get("chamber_positions", {})
+	for fid in positions.keys():
+		var ch: Rect2 = _chamber_screen(int(fid))
+		if ch.size.x > 0.0:
+			union = union.merge(ch)
+	var btn_positions: Dictionary = _layout.get("add_ball_button_positions", {})
+	var btn_size: Vector2 = _layout.get("add_ball_button_size", Vector2.ZERO)
+	for fid in btn_positions.keys():
+		var pos: Vector2 = btn_positions[fid]
+		if btn_size.x > 0.0 and pos != Vector2.ZERO:
+			union = union.merge(Rect2(_origin + pos * _scale, btn_size * _scale))
+	if union.size.x <= 0.0 or union.size.y <= 0.0:
+		union = Rect2(Vector2(_size.x * 0.1, 96.0), Vector2(_size.x * 0.8, _size.y - 150.0))
+	var mat: Rect2 = union.grow(20.0)
+	mat.position.x = maxf(8.0, mat.position.x)
+	mat.position.y = maxf(8.0, mat.position.y)
+	mat.end.x = minf(_size.x - 8.0, mat.end.x)
+	mat.end.y = minf(_size.y - 8.0, mat.end.y)
+	return mat
+
+
+func _miniature_side_tray_rect(side: int) -> Rect2:
+	var fids: Array = _side_factions(side)
+	var out := Rect2()
+	var first: bool = true
+	for fid in fids:
+		var ch: Rect2 = _chamber_screen(fid)
+		if ch.size.x > 0.0:
+			out = ch if first else out.merge(ch)
+			first = false
+		var btn: Rect2 = _button_screen(fid)
+		if btn.size.x > 0.0:
+			out = btn if first else out.merge(btn)
+			first = false
+	if first:
+		return Rect2()
+	out = out.grow(12.0)
+	out.position.x = maxf(6.0, out.position.x)
+	out.position.y = maxf(6.0, out.position.y)
+	out.end.x = minf(_size.x - 6.0, out.end.x)
+	out.end.y = minf(_size.y - 6.0, out.end.y)
+	return out
+
+
+func _draw_legacy() -> void:
 	_draw_base()
 	# Dock strips first, structure second. The strips are a translucent wash over
 	# the whole width; drawing them on top hazed the top 80 px of both

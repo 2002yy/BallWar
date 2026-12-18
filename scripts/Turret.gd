@@ -5,6 +5,7 @@ class_name Turret
 # timing; it only hands a snapshot to the renderer, so art changes never touch
 # damage, cadence, rotation or win conditions.
 const TurretRendererScript = preload("res://scripts/render/TurretRenderer.gd")
+const TurretHudOverlayScript = preload("res://scripts/render/TurretHudOverlay.gd")
 
 signal destroyed(faction_id)
 signal damaged(faction_id, amount)
@@ -22,6 +23,9 @@ var faction_id: int = GameConfig.Faction.BLUE
 # A facility is a neutral/claimable combat entity. It uses the normal turret
 # model and HP; the flag only drives aim, presentation and save-mode checks.
 var facility: bool = false
+# Presentation-only: true for built/lab auxiliary turrets (secondary piece).
+# Never read by simulation, collision, save or telemetry classification.
+var is_auxiliary: bool = false
 # Tick-local claim protection. A facility claimed at tick T ignores damage at T
 # and takes damage normally from T+1. Transient: never saved.
 var claim_guard_tick: int = -1
@@ -107,6 +111,12 @@ func _ready() -> void:
 		sweep_phase = sweep_random.randf_range(0.0, TAU)
 		rotation = center_angle
 	z_index = 15
+	# V07-2: axis-aligned health bar overlay. top_level ignores this node's
+	# barrel rotation; presentation-only, never part of simulation/save state.
+	var overlay := TurretHudOverlayScript.new()
+	overlay.name = "HealthOverlay"
+	overlay.setup(self)
+	add_child(overlay)
 	queue_redraw()
 
 func _physics_process(_delta: float) -> void:
@@ -640,6 +650,7 @@ func _draw() -> void:
 		"stockpile_ready_flash": float(stockpile_ready_flash),
 		"upgrade_level": int(upgrade_level),
 		"upgrade_flash": float(upgrade_flash),
+		"auxiliary": is_auxiliary,
 	})
 	if show_lab_aim and not is_destroyed:
 		var r := float(GameConfig.TURRET_RADIUS)

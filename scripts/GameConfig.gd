@@ -145,11 +145,14 @@ static var _chamber_submit_cooldown: float = CHAMBER_SUBMIT_COOLDOWN_DEFAULT
 static var _lab_time_limit_seconds: float = -1.0
 static var _quality_name: String = QUALITY_MEDIUM
 static var _palette_name: String = "经典"
+# V07-2 default palette: medium-saturation miniature tabletop colours. The
+# 8-faction hues stay distinct (red/orange/pink and blue/cyan/violet included)
+# without glowing at full saturation across large territory areas.
 static var _palette_colors: Array = [
-	Color(0.20, 0.49, 1.00),
-	Color(1.00, 0.30, 0.22),
-	Color(0.20, 0.82, 0.34),
-	Color(1.00, 0.82, 0.16),
+	Color("#628FC5"), # blue
+	Color("#C96E65"), # red
+	Color("#63A47A"), # green
+	Color("#D3B55D"), # yellow
 ]
 static var _palette_names: Array = ["蓝方", "红方", "绿方", "黄方"]
 static var _palette_nicknames: Array = ["小蓝", "小红", "小绿", "小黄"]
@@ -448,10 +451,10 @@ static func set_palette_by_name(name: String) -> void:
 		_:
 			_palette_name = "经典"
 			_palette_colors = [
-				Color(0.20, 0.49, 1.00),
-				Color(1.00, 0.30, 0.22),
-				Color(0.20, 0.82, 0.34),
-				Color(1.00, 0.82, 0.16),
+				Color("#628FC5"),
+				Color("#C96E65"),
+				Color("#63A47A"),
+				Color("#D3B55D"),
 			]
 			_palette_names = ["蓝方", "红方", "绿方", "黄方"]
 			_palette_nicknames = ["小蓝", "小红", "小绿", "小黄"]
@@ -463,10 +466,10 @@ static func get_palette_name() -> String:
 # active palette; extras use fixed distinguishable colors/names independent of
 # palette selection.
 const EXTRA_FACTION_COLORS: Array = [
-	Color(0.66, 0.42, 0.95),
-	Color(0.20, 0.85, 0.90),
-	Color(1.00, 0.55, 0.15),
-	Color(1.00, 0.45, 0.78),
+	Color("#A184C6"), # violet
+	Color("#62B3B7"), # cyan
+	Color("#D28D55"), # orange
+	Color("#C583A9"), # pink
 ]
 const EXTRA_FACTION_NAMES: Array = ["\u7d2b\u65b9", "\u9752\u65b9", "\u6a59\u65b9", "\u7c89\u65b9"]
 const EXTRA_FACTION_NICKNAMES: Array = ["\u5c0f\u7d2b", "\u5c0f\u9752", "\u5c0f\u6a59", "\u5c0f\u7c89"]

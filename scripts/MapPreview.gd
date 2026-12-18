@@ -4,6 +4,7 @@ class_name MapPreview
 # C5 setup preview. It is a schematic, not the in-match renderer: four faction
 # quadrants, the chosen facility layout or wall layout, and a light grid. It
 # never mutates the map or the rules.
+const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
 
 var map_id: String = MapRules.CLASSIC_PLAINS
 var grid_size: int = 40
@@ -21,7 +22,7 @@ func _draw() -> void:
 		return
 	var origin: Vector2 = (size - Vector2(side, side)) * 0.5
 	var cell: float = side / float(grid_size)
-	draw_rect(Rect2(origin, Vector2(side, side)), Color(0.02, 0.05, 0.07), true)
+	draw_rect(Rect2(origin, Vector2(side, side)), ArtStyle.BOARD_BASE, true)
 	var preview_shape: String = MapRules.shape_id(map_id)
 	var p_owners: Array = []
 	var p_mask: Array = []
@@ -55,7 +56,7 @@ func _draw() -> void:
 				if owner < 0:
 					continue
 				draw_rect(Rect2(origin + Vector2(float(px), float(py)) * cell, Vector2(cell + 0.5, cell + 0.5)),
-					GameConfig.faction_color(owner).darkened(0.35), true)
+					ArtStyle.territory_color(GameConfig.faction_color(owner)), true)
 	elif preview_shape == "":
 		var half: int = grid_size / 2
 		for qx in range(2):
@@ -65,7 +66,7 @@ func _draw() -> void:
 					origin + Vector2(float(qx * half) * cell, float(qy * half) * cell),
 					Vector2(float(half) * cell, float(half) * cell)
 				)
-				draw_rect(rect, GameConfig.faction_color(faction).darkened(0.35), true)
+				draw_rect(rect, ArtStyle.territory_color(GameConfig.faction_color(faction)), true)
 	if preview_shape != "":
 		var center: Vector2 = origin + Vector2(side * 0.5, side * 0.5)
 		var half_side: float = side * 0.5
@@ -74,19 +75,19 @@ func _draw() -> void:
 			poly.append(center + (v as Vector2) * half_side)
 		if poly.size() >= 3:
 			poly.append(poly[0])
-			draw_polyline(poly, Color(0.46, 0.78, 0.96, 0.85), 2.0, true)
+			draw_polyline(poly, Color(0.07, 0.10, 0.13, 0.70), 3.0, true)
 		if MapRules.turret_spawns(map_id).is_empty():
 			var spawn_points: Array = MapDefinition.edge_midpoints_local(preview_shape, side, 0.08)
 			for sp_idx in range(spawn_points.size()):
 				var sp: Vector2 = origin + (spawn_points[sp_idx] as Vector2)
-				draw_circle(sp, 3.0, GameConfig.faction_color(sp_idx).lightened(0.35))
+				draw_circle(sp, 3.0, GameConfig.faction_color(sp_idx).lightened(0.30))
 	for index in range(1, grid_size):
 		if index % 5 != 0:
 			continue
 		var x: float = origin.x + float(index) * cell
 		var y: float = origin.y + float(index) * cell
-		draw_line(Vector2(x, origin.y), Vector2(x, origin.y + side), Color(1, 1, 1, 0.08), 1.0)
-		draw_line(Vector2(origin.x, y), Vector2(origin.x + side, y), Color(1, 1, 1, 0.08), 1.0)
+		draw_line(Vector2(x, origin.y), Vector2(x, origin.y + side), Color(1, 1, 1, 0.035), 1.0)
+		draw_line(Vector2(origin.x, y), Vector2(origin.x + side, y), Color(1, 1, 1, 0.035), 1.0)
 	# M1-3 initial neutral regions and typed walls (permanent vs breakable).
 	for raw in MapRules.initial_neutral_regions(map_id):
 		if not raw is Dictionary:
@@ -107,19 +108,19 @@ func _draw() -> void:
 				if nx < 0 or ny < 0 or nx >= grid_size or ny >= grid_size:
 					continue
 				draw_rect(Rect2(origin + Vector2(float(nx), float(ny)) * cell, Vector2(cell + 0.5, cell + 0.5)),
-					Color(0.56, 0.60, 0.67, 0.95), true)
+					ArtStyle.NEUTRAL_TERRITORY, true)
 	var layout: String = MapRules.facility_layout(map_id)
 	if not layout.is_empty():
 		for point in MapRules.facility_points_for_layout(grid_size, layout.to_lower()):
 			var center: Vector2 = origin + point * cell
-			draw_circle(center, maxf(3.0, cell * 0.9), Color(0.62, 0.70, 0.78))
+			draw_circle(center, maxf(3.0, cell * 0.9), Color("#AAB5BE"))
 	var fortress_layout: String = MapRules.fortress_layout(map_id)
 	if not fortress_layout.is_empty():
 		for spec in MapRules.wall_specs(map_id, grid_size):
 			var spec_origin: Vector2i = spec["origin"]
 			var spec_size: Vector2i = spec["size"]
 			var breakable: bool = bool(spec.get("breakable", false))
-			var wall_color: Color = Color(1.0, 0.54, 0.16, 0.96) if breakable else Color(0.52, 0.74, 0.84, 0.96)
+			var wall_color: Color = ArtStyle.WARM_WALL if breakable else ArtStyle.NEUTRAL_WALL
 			draw_rect(
 				Rect2(origin + Vector2(spec_origin) * cell, Vector2(spec_size) * cell),
 				wall_color,
@@ -146,5 +147,5 @@ func _draw() -> void:
 			draw_string(ThemeDB.fallback_font, text_pos + Vector2(0.5, 0.5), label,
 				HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, Color(0.02, 0.05, 0.07, 0.85))
 			draw_string(ThemeDB.fallback_font, text_pos, label,
-				HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, color.lightened(0.62))
-	draw_rect(Rect2(origin, Vector2(side, side)), Color(0.46, 0.78, 0.96, 0.55), false, 1.0)
+				HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, color.lightened(0.38))
+	draw_rect(Rect2(origin, Vector2(side, side)), ArtStyle.BOARD_EDGE, false, 1.4)

@@ -27,6 +27,13 @@ const VOLUME_SAVE_DELAY := 0.35
 
 func _ready() -> void:
 	_apply_neutral_style(self)
+	var bg: ColorRect = get_node_or_null("Bg") as ColorRect
+	if bg != null:
+		# Opaque slate surface so the panel behind never ghosts through.
+		bg.color = Color(0.086, 0.122, 0.162, 0.99)
+	var close_btn: Button = get_node_or_null("PanelMargin/MainVBox/CloseButton") as Button
+	if close_btn != null:
+		close_btn.self_modulate = Color.WHITE
 	current_settings = PlayerSettingsStoreClass.load_settings()
 	_populate_fps_options()
 	_populate_display_mode_options()
@@ -58,6 +65,12 @@ func _apply_neutral_style(node: Node) -> void:
 		var opt: OptionButton = node as OptionButton
 		opt.add_theme_font_size_override("font_size", 12)
 		opt.add_theme_color_override("font_color", NeutralThemeScript.TEXT)
+	elif node is CheckButton:
+		var chk: CheckButton = node as CheckButton
+		chk.add_theme_color_override("font_color", NeutralThemeScript.TEXT)
+		chk.add_theme_color_override("font_pressed_color", NeutralThemeScript.TEXT)
+		chk.add_theme_color_override("font_hover_color", NeutralThemeScript.TEXT)
+		chk.add_theme_color_override("font_hover_pressed_color", NeutralThemeScript.TEXT)
 	elif node is Label:
 		var lbl: Label = node as Label
 		if lbl.name == "TitleLabel":

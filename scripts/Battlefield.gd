@@ -5,6 +5,7 @@ signal scores_changed(counts)
 
 const BattlefieldDecorLayerScript = preload("res://scripts/BattlefieldDecorLayer.gd")
 const FortressRendererScript = preload("res://scripts/render/FortressRenderer.gd")
+const ArtStyleScript = preload("res://scripts/render/ArtStyle.gd")
 
 var grid_size: int = GameConfig.GRID_SIZE
 var cell_size: int = GameConfig.CELL_SIZE
@@ -44,6 +45,12 @@ var redraw_calls_per_second: int = 0
 var cell_changes_this_second: int = 0
 var cell_changes_per_second: int = 0
 var decor_layer: BattlefieldDecorLayer
+# V07-2: true ownership frontier cache. Keys are Vector2i edge coordinates:
+# _frontier_h(x, y) is the horizontal edge above cell (x, y); _frontier_v(x, y)
+# is the vertical edge left of cell (x, y). Updated incrementally with each
+# cell paint, never rescanned per frame. Presentation only.
+var _frontier_h: Dictionary = {}
+var _frontier_v: Dictionary = {}
 
 const LOW_CHANGE_REDRAW_INTERVAL: float = 0.016
 const MID_CHANGE_REDRAW_INTERVAL: float = 0.033
@@ -566,12 +573,86 @@ func _owner_draw_color(owner_id: int) -> Color:
 	if owner_id < 0:
 		return Color(0, 0, 0, 0)
 	if owner_id == neutral_owner_id():
+		if ArtStyleScript.miniature_enabled():
+			return ArtStyleScript.NEUTRAL_TERRITORY
 		var neutral := Color(0.30, 0.32, 0.36)
 		neutral.a = 0.94
 		return neutral
+	if ArtStyleScript.miniature_enabled():
+		return ArtStyleScript.territory_color(GameConfig.faction_color(owner_id))
 	var c: Color = GameConfig.faction_color(owner_id).darkened(0.08)
 	c.a = 0.94
 	return c
+
+# Cached cell colour. The tiny deterministic value variation gives large flat
+# territory fields a hand-made miniature grain without a dense grid overlay;
+# ownership remains exactly one cell per pixel of the cached texture.
+func _territory_pixel_color(owner_id: int, x: int, y: int) -> Color:
+	var c: Color = _owner_draw_color(owner_id)
+	if owner_id < 0 or not ArtStyleScript.miniature_enabled():
+		return c
+	# Gentle top-lit tabletop gradient + tiny deterministic per-cell grain.
+	# Both are baked into the cached 1-px-per-cell texture, so runtime cost is
+	# unchanged; ownership is still exactly one pixel per cell (no smoothing).
+	var row_t: float = (float(y) + 0.5) / float(maxi(1, grid_size))
+	var lift: float = (0.5 - row_t) * 0.040
+	var h: int = absi((x * 73856093) ^ (y * 19349663) ^ (x * 83492791 + y * 297121507))
+	var shade: int = (h % 5) - 2
+	var delta: float = lift + float(shade) * 0.0045
+	if delta > 0.0:
+		c = c.lightened(delta)
+	elif delta < 0.0:
+		c = c.darkened(-delta)
+	c.a = 1.0
+	return c
+
+func _cell_border_state(x: int, y: int) -> int:
+	if x < 0 or y < 0 or x >= grid_size or y >= grid_size:
+		return CELL_EXCLUDED
+	if effective_mask.size() == grid_size and not bool(effective_mask[x][y]):
+		return CELL_EXCLUDED
+	if owners.size() != grid_size or not (owners[x] is Array) or y >= owners[x].size():
+		return CELL_EXCLUDED
+	return int(owners[x][y])
+
+func _refresh_frontier_h(x: int, y: int) -> void:
+	var key := Vector2i(x, y)
+	var above: int = _cell_border_state(x, y - 1)
+	var below: int = _cell_border_state(x, y)
+	var edge: bool = above != below and not (above == CELL_EXCLUDED and below == CELL_EXCLUDED)
+	if edge:
+		_frontier_h[key] = true
+	else:
+		_frontier_h.erase(key)
+
+func _refresh_frontier_v(x: int, y: int) -> void:
+	var key := Vector2i(x, y)
+	var left: int = _cell_border_state(x - 1, y)
+	var right: int = _cell_border_state(x, y)
+	var edge: bool = left != right and not (left == CELL_EXCLUDED and right == CELL_EXCLUDED)
+	if edge:
+		_frontier_v[key] = true
+	else:
+		_frontier_v.erase(key)
+
+func _refresh_frontiers_for_cell(x: int, y: int) -> void:
+	# Changing one cell can only affect its four surrounding edges.
+	_refresh_frontier_h(x, y)
+	_refresh_frontier_h(x, y + 1)
+	_refresh_frontier_v(x, y)
+	_refresh_frontier_v(x + 1, y)
+
+func _rebuild_frontier_edges() -> void:
+	_frontier_h.clear()
+	_frontier_v.clear()
+	if owners.size() != grid_size:
+		return
+	for x in range(grid_size):
+		for y in range(grid_size + 1):
+			_refresh_frontier_h(x, y)
+	for y in range(grid_size):
+		for x in range(grid_size + 1):
+			_refresh_frontier_v(x, y)
 
 func _rebuild_cell_texture() -> void:
 	if owners.size() != grid_size:
@@ -584,17 +665,21 @@ func _rebuild_cell_texture() -> void:
 			var owner_id: int = int(owners[x][y])
 			if effective_mask.size() == grid_size and not bool(effective_mask[x][y]):
 				owner_id = CELL_EXCLUDED
-			cell_image.set_pixel(x, y, _owner_draw_color(owner_id))
+			cell_image.set_pixel(x, y, _territory_pixel_color(owner_id, x, y))
 	cell_texture = ImageTexture.create_from_image(cell_image)
 	cell_texture_dirty = false
+	if ArtStyleScript.miniature_enabled():
+		_rebuild_frontier_edges()
 
 func _paint_cached_cell(cell: Vector2i, faction_id: int) -> void:
 	if cell_image == null:
 		return
 	if not is_inside(cell):
 		return
-	cell_image.set_pixel(cell.x, cell.y, _owner_draw_color(faction_id))
+	cell_image.set_pixel(cell.x, cell.y, _territory_pixel_color(faction_id, cell.x, cell.y))
 	cell_texture_dirty = true
+	if ArtStyleScript.miniature_enabled():
+		_refresh_frontiers_for_cell(cell.x, cell.y)
 
 func _upload_cell_texture() -> void:
 	if not cell_texture_dirty:
@@ -732,3 +817,37 @@ func _draw() -> void:
 					continue
 				var c: Color = _owner_draw_color(owners[x][y])
 				draw_rect(Rect2(x * cell_size, y * cell_size, cell_size, cell_size), c, true)
+	if ArtStyleScript.miniature_enabled():
+		_draw_frontiers(size)
+
+
+# True faction / neutral / map-mask frontier lines from the cached edge table.
+# Drawn in two static passes (ink + soft rim light) so the real border reads
+# strongly while internal cell boundaries stay quiet.
+func _draw_frontiers(size: float) -> void:
+	if _frontier_h.is_empty() and _frontier_v.is_empty():
+		return
+	var cs: float = float(cell_size)
+	var low: bool = ArtStyleScript.low_effect()
+	var ink := Color(0.065, 0.090, 0.115, 0.66 if not low else 0.55)
+	var rim := Color(0.96, 0.94, 0.88, 0.34)
+	var ink_w: float = 2.5 if not low else 1.8
+	var rim_w: float = 1.0
+	for key in _frontier_h.keys():
+		var k: Vector2i = key
+		var y: float = float(k.y) * cs
+		draw_line(Vector2(float(k.x) * cs, y), Vector2(float(k.x + 1) * cs, y), ink, ink_w, true)
+	for key in _frontier_v.keys():
+		var k2: Vector2i = key
+		var x: float = float(k2.x) * cs
+		draw_line(Vector2(x, float(k2.y) * cs), Vector2(x, float(k2.y + 1) * cs), ink, ink_w, true)
+	if low:
+		return
+	for key in _frontier_h.keys():
+		var k3: Vector2i = key
+		var y3: float = float(k3.y) * cs
+		draw_line(Vector2(float(k3.x) * cs, y3), Vector2(float(k3.x + 1) * cs, y3), rim, rim_w, true)
+	for key in _frontier_v.keys():
+		var k4: Vector2i = key
+		var x4: float = float(k4.x) * cs
+		draw_line(Vector2(x4, float(k4.y) * cs), Vector2(x4, float(k4.y + 1) * cs), rim, rim_w, true)

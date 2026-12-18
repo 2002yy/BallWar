@@ -108,6 +108,9 @@ var damage_anim_t: float = 0.0
 var gate_height: float = GATE_HEIGHT
 var game_elapsed_time: float = 0.0
 var mode_badge: Label = null
+# Presentation-only: true when this chamber belongs to the local player. Used
+# only to draw a quiet highlight; never read by simulation/save code.
+var own_highlight: bool = false
 var status_anim_t: float = 0.0
 var visual_redraw_timer: float = 0.0
 
@@ -145,7 +148,7 @@ func _process(delta: float) -> void:
 			var a: float = 0.78 + 0.22 * sin(status_anim_t * 6.0)
 			ball_label.modulate = Color(1.0, 0.86, 0.52, a)
 		else:
-			ball_label.modulate = Color(0.92, 0.96, 1.0, 0.98)
+			ball_label.modulate = Color(0.953, 0.937, 0.906, 0.98)
 
 	_update_visual_redraw(delta)
 
@@ -402,14 +405,14 @@ func _apply_queued_round_modifiers() -> void:
 func _create_labels() -> void:
 	# 名字左对齐，把铭牌右半让给计数器。字号与配色不变。
 	name_label = Label.new()
-	name_label.position = Vector2(12, 9)
-	name_label.size = Vector2(34, 22)
+	name_label.position = Vector2(12, 7)
+	name_label.size = Vector2(36, 20)
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment
 	name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER as VerticalAlignment
-	name_label.add_theme_font_size_override("font_size", 16)
-	name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.72))
-	name_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	name_label.add_theme_constant_override("outline_size", 3)
+	name_label.add_theme_font_size_override("font_size", 14)
+	name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.62))
+	name_label.add_theme_color_override("font_outline_color", Color(0.04, 0.06, 0.08, 0.92))
+	name_label.add_theme_constant_override("outline_size", 2)
 	add_child(name_label)
 
 	ball_label = Label.new()
@@ -417,24 +420,25 @@ func _create_labels() -> void:
 	ball_label.size = Vector2(chamber_size.x, 22)
 	ball_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER as HorizontalAlignment
 	ball_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER as VerticalAlignment
-	# 15px：球数量是辅助信息（裁定 3），不该比铭牌上的待发数字更响。
-	# 卡阻倒计时也走这一行，15px 在实际尺寸下仍然读得出。
-	ball_label.add_theme_font_size_override("font_size", 15)
-	ball_label.add_theme_color_override("font_color", Color.WHITE)
-	ball_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	ball_label.add_theme_constant_override("outline_size", 3)
+	# V07-2: ball count / cooldown is secondary information; keep it compact.
+	ball_label.add_theme_font_size_override("font_size", 13)
+	ball_label.add_theme_color_override("font_color", Color(0.953, 0.937, 0.906))
+	ball_label.add_theme_color_override("font_outline_color", Color(0.04, 0.06, 0.08, 0.92))
+	ball_label.add_theme_constant_override("outline_size", 2)
 	add_child(ball_label)
 
 	# V07-1: compact own-faction development badge (direction + income for the
 	# player). Enemy/spectate chambers keep the uniform chamber structure.
 	mode_badge = Label.new()
-	mode_badge.position = Vector2(8, 31)
-	mode_badge.size = Vector2(chamber_size.x - 16.0, 14)
+	# Glyph metrics sit slightly lower than the rect center; offset the label
+	# upward so the text lands inside the dark direction pill below the header.
+	mode_badge.position = Vector2(12, 22)
+	mode_badge.size = Vector2(chamber_size.x - 24.0, 11)
 	mode_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	mode_badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	mode_badge.add_theme_font_size_override("font_size", 10)
-	mode_badge.add_theme_color_override("font_color", Color(0.76, 0.92, 1.0, 0.95))
-	mode_badge.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	mode_badge.add_theme_font_size_override("font_size", 9)
+	mode_badge.add_theme_color_override("font_color", Color(0.92, 0.88, 0.78, 0.96))
+	mode_badge.add_theme_color_override("font_outline_color", Color(0.04, 0.06, 0.08, 0.88))
 	mode_badge.add_theme_constant_override("outline_size", 2)
 	mode_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mode_badge.visible = false
@@ -443,13 +447,16 @@ func _create_labels() -> void:
 	_update_label()
 
 
-func set_development_badge(text: String, own_highlight: bool = false) -> void:
+func set_development_badge(text: String, highlight_own: bool = false) -> void:
+	if self.own_highlight != highlight_own:
+		self.own_highlight = highlight_own
+		_force_visual_redraw()
 	if mode_badge == null or not is_instance_valid(mode_badge):
 		return
 	mode_badge.visible = text != ""
 	mode_badge.text = text
 	mode_badge.add_theme_color_override("font_color",
-		GameConfig.faction_color(faction_id).lightened(0.65) if own_highlight else Color(0.78, 0.86, 0.94, 0.92))
+		GameConfig.faction_color(faction_id).lightened(0.65) if highlight_own else Color(0.78, 0.86, 0.94, 0.92))
 
 func _relaunch_control_ball(ball) -> void:
 	if ball == null:
@@ -829,7 +836,7 @@ func _update_label() -> void:
 		return
 
 	name_label.text = GameConfig.faction_nickname(faction_id)
-	name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.80))
+	name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.62))
 
 	if is_damaged:
 		pending_display = "X"
@@ -994,6 +1001,8 @@ func _build_draw_snapshot() -> Dictionary:
 		"display_value": pending_value,
 		"display_max": GameConfig.get_max_pending_count(),
 		"low_effect": ArtStyleScript.low_effect(),
+		"own_highlight": own_highlight,
+		"badge_visible": mode_badge != null and is_instance_valid(mode_badge) and mode_badge.visible and mode_badge.text != "",
 	})
 
 func _draw() -> void:

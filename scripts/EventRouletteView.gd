@@ -106,7 +106,7 @@ func _rebuild_stage() -> void:
 
 	var bg: ColorRect = ColorRect.new()
 	bg.name = "Bg"
-	bg.color = Color(0.05, 0.08, 0.14, 0.98)
+	bg.color = Color(0.094, 0.133, 0.176, 0.98)
 	stage_panel.add_child(bg)
 
 	header_label = _make_label("事件转盘", 22 if mobile_mode else 24, Color(1.0, 0.95, 0.72))

@@ -11,17 +11,20 @@ extends Node2D
 
 const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
 
-const COLD_FRAME := Color(0.52, 0.74, 0.84)
-const COLD_EDGE := Color(0.76, 0.95, 1.0)
-const COLD_DARK := Color(0.07, 0.11, 0.15)
-const COLD_MID := Color(0.16, 0.24, 0.30)
-const COLD_GLOW := Color(0.42, 0.88, 1.0)
+# V07-2 calm tabletop masonry: permanent walls are cool slate blocks, breakable
+# walls are warm terracotta blocks. No neon glow; separation is silhouette,
+# colour and cracks/HP pips.
+const COLD_FRAME := Color("#5D6B7A")
+const COLD_EDGE := Color("#B8C6D3")
+const COLD_DARK := Color("#27323D")
+const COLD_MID := Color("#566473")
+const COLD_GLOW := Color("#A9C0D1")
 
-const WARM_FRAME := Color(1.0, 0.54, 0.16)
-const WARM_EDGE := Color(1.0, 0.80, 0.42)
-const WARM_DARK := Color(0.15, 0.08, 0.035)
-const WARM_MID := Color(0.36, 0.19, 0.07)
-const WARM_GLOW := Color(1.0, 0.66, 0.20)
+const WARM_FRAME := Color("#B78257")
+const WARM_EDGE := Color("#F1D1A2")
+const WARM_DARK := Color("#3E2B20")
+const WARM_MID := Color("#986947")
+const WARM_GLOW := Color("#E2B37A")
 
 const FLASH_SECONDS: float = 0.16
 const OPEN_SECONDS: float = 0.65
@@ -225,6 +228,9 @@ func _rect_for(wall_id: int) -> Rect2:
 
 func _draw_wall(wall_id: int, rect: Rect2) -> void:
 	var breakable: bool = bool(terrain.is_wall_breakable(wall_id))
+	if ArtStyle.miniature_enabled():
+		_draw_wall_miniature(wall_id, rect, breakable)
+		return
 	var side: float = minf(rect.size.x, rect.size.y)
 	var detail: bool = not _low and side >= 24.0
 	var frame: Color = WARM_FRAME if breakable else COLD_FRAME
@@ -334,6 +340,140 @@ func _draw_hp_pips(rect: Rect2, hp: int) -> void:
 	for index in range(3):
 		var x: float = start_x + 1.0 + index * (pip_w + 1.5)
 		var color: Color = WARM_EDGE if index < hp else Color(0.20, 0.14, 0.09, 0.9)
+		draw_rect(Rect2(x, y, pip_w, pip_h), color, true)
+
+
+# ------------------------------------------------------------- miniature ----
+func _draw_wall_miniature(wall_id: int, rect: Rect2, breakable: bool) -> void:
+	var side: float = minf(rect.size.x, rect.size.y)
+	var detail: bool = not _low and side >= 20.0
+	if not _low:
+		draw_rect(Rect2(rect.position + Vector2(1.8, 2.6), rect.size), Color(0.02, 0.03, 0.04, 0.28), true)
+	if breakable:
+		_draw_breakable_miniature(rect, wall_id, int(terrain.wall_hp(wall_id)), detail)
+	else:
+		_draw_permanent_miniature(rect, detail)
+
+
+func _chamfered_rect(r: Rect2, cut: float) -> PackedVector2Array:
+	var c: float = clampf(cut, 0.0, minf(r.size.x, r.size.y) * 0.45)
+	return PackedVector2Array([
+		Vector2(r.position.x + c, r.position.y),
+		Vector2(r.end.x - c, r.position.y),
+		Vector2(r.end.x, r.position.y + c),
+		Vector2(r.end.x, r.end.y - c),
+		Vector2(r.end.x - c, r.end.y),
+		Vector2(r.position.x + c, r.end.y),
+		Vector2(r.position.x, r.end.y - c),
+		Vector2(r.position.x, r.position.y + c),
+	])
+
+
+func _draw_permanent_miniature(rect: Rect2, detail: bool) -> void:
+	var body: Color = Color("#536170")
+	var inner: Color = Color("#5F6E7E")
+	var hi: Color = Color("#93A3B2")
+	var lo: Color = Color("#333F4B")
+	var cut: float = minf(3.0, minf(rect.size.x, rect.size.y) * 0.18)
+	var pts: PackedVector2Array = _chamfered_rect(rect, cut)
+	draw_colored_polygon(pts, body)
+	var closed: PackedVector2Array = pts.duplicate()
+	closed.append(pts[0])
+	draw_polyline(closed, COLD_DARK, 1.4, true)
+	if not detail:
+		draw_rect(rect.grow(-2.0), COLD_EDGE, false, 1.0)
+		return
+	var inset: Rect2 = rect.grow(-3.0)
+	if inset.size.x > 4.0 and inset.size.y > 4.0:
+		draw_rect(inset, inner, true)
+		draw_line(inset.position, Vector2(inset.end.x, inset.position.y), hi, 1.2, true)
+		draw_line(inset.position, Vector2(inset.position.x, inset.end.y), Color(hi, 0.72), 1.2, true)
+		draw_line(Vector2(inset.position.x, inset.end.y), inset.end, lo, 1.4, true)
+		draw_line(Vector2(inset.end.x, inset.position.y), inset.end, Color(lo, 0.85), 1.2, true)
+	# Stone slab seam + small cool stud: reads as sturdy permanent masonry.
+	var center: Vector2 = rect.get_center()
+	var vertical: bool = rect.size.y > rect.size.x * 1.25
+	if vertical:
+		draw_line(center + Vector2(-rect.size.x * 0.22, 0.0), center + Vector2(rect.size.x * 0.22, 0.0), Color(COLD_DARK, 0.70), 1.4, true)
+		draw_line(center + Vector2(-rect.size.x * 0.22, 1.3), center + Vector2(rect.size.x * 0.22, 1.3), Color(hi, 0.35), 1.0, true)
+	else:
+		draw_line(center + Vector2(0.0, -rect.size.y * 0.22), center + Vector2(0.0, rect.size.y * 0.22), Color(COLD_DARK, 0.70), 1.4, true)
+		draw_line(center + Vector2(1.3, -rect.size.y * 0.22), center + Vector2(1.3, rect.size.y * 0.22), Color(hi, 0.35), 1.0, true)
+	var half: float = 2.2
+	draw_colored_polygon(PackedVector2Array([
+		center + Vector2(0.0, -half), center + Vector2(half, 0.0),
+		center + Vector2(0.0, half), center + Vector2(-half, 0.0),
+	]), Color(COLD_EDGE, 0.86))
+
+
+func _draw_breakable_miniature(rect: Rect2, wall_id: int, hp: int, detail: bool) -> void:
+	var cut: float = clampf(4.0, 0.0, minf(rect.size.x, rect.size.y) * 0.24)
+	var pts: PackedVector2Array = _chamfered_rect(rect.grow(-0.5), cut)
+	draw_colored_polygon(pts, WARM_DARK)
+	var closed: PackedVector2Array = pts.duplicate()
+	closed.append(pts[0])
+	draw_polyline(closed, Color("#2D1F18"), 1.5, true)
+	var inner: Rect2 = rect.grow(-2.5)
+	if inner.size.x <= 4.0 or inner.size.y <= 4.0:
+		return
+	var vertical: bool = box_vertical(rect)
+	var count: int = 3
+	var gap: float = 1.5
+	if vertical:
+		var seg_h: float = (inner.size.y - gap * 2.0) / float(count)
+		for i in range(count):
+			var lit: bool = i < hp
+			var seg := Rect2(inner.position.x, inner.position.y + float(i) * (seg_h + gap), inner.size.x, maxf(1.0, seg_h))
+			_draw_brick_segment(seg, lit, detail)
+	else:
+		var seg_w: float = (inner.size.x - gap * 2.0) / float(count)
+		for i in range(count):
+			var lit2: bool = i < hp
+			var seg2 := Rect2(inner.position.x + float(i) * (seg_w + gap), inner.position.y, maxf(1.0, seg_w), inner.size.y)
+			_draw_brick_segment(seg2, lit2, detail)
+	if detail and hp < 3:
+		var cracks: Array = _cracks.get(wall_id, [])
+		var visible: int = mini(cracks.size(), (3 - hp) * 2)
+		for index in range(visible):
+			var line: PackedVector2Array = cracks[index]
+			var mapped := PackedVector2Array()
+			for point in line:
+				mapped.append(rect.position + point * rect.size)
+			draw_polyline(mapped, Color("#2A1B14"), 1.5, true)
+			draw_polyline(mapped, Color(WARM_EDGE, 0.42), 0.8, true)
+	_draw_hp_pips_miniature(rect, hp)
+
+
+func box_vertical(rect: Rect2) -> bool:
+	# Treat near-square blocks as horizontal for brick segmentation.
+	return rect.size.y > rect.size.x * 1.25
+
+
+func _draw_brick_segment(seg: Rect2, lit: bool, detail: bool) -> void:
+	if lit:
+		draw_rect(seg, WARM_FRAME, true)
+		if detail:
+			draw_line(seg.position, Vector2(seg.end.x, seg.position.y), WARM_EDGE, 1.2, true)
+			draw_line(seg.position, Vector2(seg.position.x, seg.end.y), Color(WARM_EDGE, 0.55), 1.0, true)
+			draw_line(Vector2(seg.position.x, seg.end.y), seg.end, Color("#6B4732", 0.85), 1.2, true)
+			draw_circle(seg.get_center(), 1.5, Color(WARM_EDGE, 0.80))
+	else:
+		draw_rect(seg, Color("#6B5144"), true)
+		if detail:
+			draw_line(Vector2(seg.position.x + 2.0, seg.position.y + seg.size.y * 0.5), Vector2(seg.end.x - 2.0, seg.position.y + seg.size.y * 0.5), Color("#33241D", 0.75), 1.2, true)
+
+
+func _draw_hp_pips_miniature(rect: Rect2, hp: int) -> void:
+	var base_w: float = minf(maxf(rect.size.x - 4.0, 14.0), 28.0)
+	var pip_w: float = maxf(3.2, base_w / 3.0 - 1.2)
+	var pip_h: float = 3.0
+	var total_w: float = pip_w * 3.0 + 3.6
+	var start_x: float = rect.get_center().x - total_w * 0.5
+	var y: float = rect.position.y - 7.5
+	draw_rect(Rect2(start_x - 1.0, y - 1.8, total_w + 2.0, pip_h + 3.6), Color(0.06, 0.08, 0.10, 0.80), true)
+	for index in range(3):
+		var x: float = start_x + 1.0 + index * (pip_w + 1.6)
+		var color: Color = WARM_EDGE if index < hp else Color(0.30, 0.23, 0.19, 0.92)
 		draw_rect(Rect2(x, y, pip_w, pip_h), color, true)
 
 

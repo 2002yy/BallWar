@@ -138,7 +138,7 @@ func setup(summary: Dictionary, meta: Dictionary, on_close: Callable) -> void:
 
 func _build() -> void:
 	_dim = ColorRect.new()
-	_dim.color = Color(0.01, 0.02, 0.035, 1.0)
+	_dim.color = Color(0.055, 0.078, 0.105, 0.88)
 	_dim.position = Vector2.ZERO
 	_dim.size = DESIGN_SIZE
 	_dim.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -534,29 +534,29 @@ func _label(text: String, font_size: int, color: Color) -> Label:
 
 func _plate_style() -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.045, 0.065, 0.09, 0.985)
-	style.border_color = Color(0.22, 0.34, 0.45, 0.95)
+	style.bg_color = Color(0.094, 0.133, 0.176, 0.985)
+	style.border_color = Color(0.30, 0.39, 0.48, 0.95)
 	style.set_border_width_all(1)
-	style.set_corner_radius_all(10)
-	style.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
-	style.shadow_size = 18
+	style.set_corner_radius_all(16)
+	style.shadow_color = Color(0.0, 0.0, 0.0, 0.38)
+	style.shadow_size = 20
 	return style
 
 
 func _card_style(color: Color) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.06, 0.09, 0.12, 0.96)
-	style.border_color = color.darkened(0.35)
+	style.bg_color = Color(0.14, 0.19, 0.24, 0.96)
+	style.border_color = color.darkened(0.25)
 	style.set_border_width_all(1)
 	style.border_width_left = 3
-	style.set_corner_radius_all(6)
+	style.set_corner_radius_all(9)
 	return style
 
 
 func _button_style(color: Color) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = color
-	style.border_color = Color(0.32, 0.46, 0.58, 0.9)
+	style.border_color = Color(0.827, 0.698, 0.478, 0.85)
 	style.set_border_width_all(1)
-	style.set_corner_radius_all(5)
+	style.set_corner_radius_all(9)
 	return style

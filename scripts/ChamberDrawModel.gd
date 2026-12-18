@@ -134,7 +134,7 @@ static func build_snapshot(input: Dictionary) -> Dictionary:
 	var counter_cells: int = 4
 	# 右端留 22px 空档：grid40 时左上炮台的血条会从舱体右缘探进来约 17px，
 	# 数字窗贴边就会被压住（实机截图可见）。空档是给那条血条让位的。
-	var counter_rect: Rect2 = Rect2(chamber_size.x - 63.0, 12.0, 41.0, 17.0)
+	var counter_rect: Rect2 = Rect2(chamber_size.x - 63.0, 9.0, 41.0, 15.0)
 	var counter_text: String = str(input.get("counter_text", "0"))
 
 	# 火力比例线：分母恒定 = 本局待发上限，发射期间分子换成"本轮实际剩余"
@@ -213,6 +213,8 @@ static func build_snapshot(input: Dictionary) -> Dictionary:
 		"gate_left_size": gate_left_size,
 		"gate_right_size": gate_right_size,
 		"state_cues": state_cues,
+		"own_highlight": bool(input.get("own_highlight", false)),
+		"badge_visible": bool(input.get("badge_visible", false)),
 	}
 
 

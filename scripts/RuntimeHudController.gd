@@ -241,50 +241,50 @@ static func update_top_bar(
 		if value_label != null:
 			value_label.text = format_share(pct)
 			value_label.add_theme_color_override("font_color",
-				Color(0.62, 0.66, 0.72) if eliminated else Color(1.0, 1.0, 1.0))
+				Color(0.52, 0.56, 0.61) if eliminated else Color(0.973, 0.953, 0.918))
 
 		var name_label: Label = top_bar_name_labels.get(faction_id, null) as Label
 		if name_label != null:
 			name_label.text = _faction_label(faction_names, faction_id)
 			name_label.add_theme_color_override("font_color",
-				Color(0.44, 0.47, 0.53) if eliminated
-				else GameConfig.faction_color(faction_id).lightened(0.45))
+				Color(0.42, 0.46, 0.51) if eliminated
+				else GameConfig.faction_color(faction_id).lightened(0.38))
 
 		var state_label: Label = top_bar_state_labels.get(faction_id, null) as Label
 		if state_label != null:
 			if eliminated:
 				state_label.text = "已淘汰"
-				state_label.add_theme_color_override("font_color", Color(0.92, 0.42, 0.40))
+				state_label.add_theme_color_override("font_color", Color(0.80, 0.46, 0.42))
 			else:
 				if status_texts.has(faction_id):
 					state_label.text = str(status_texts[faction_id])
 					if faction_id == highlight_faction:
-						state_label.add_theme_color_override("font_color", Color(0.62, 0.90, 1.0))
+						state_label.add_theme_color_override("font_color", Color(0.95, 0.80, 0.56))
 					elif faction_id == observed_faction:
-						state_label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.46))
+						state_label.add_theme_color_override("font_color", Color(0.95, 0.80, 0.56))
 					elif state_label.text == "盟友":
-						state_label.add_theme_color_override("font_color", Color(0.62, 0.9, 0.7))
+						state_label.add_theme_color_override("font_color", Color(0.62, 0.82, 0.72))
 					elif state_label.text == "待复" or state_label.text == "已提":
-						state_label.add_theme_color_override("font_color", Color(1.0, 0.75, 0.4))
+						state_label.add_theme_color_override("font_color", Color(0.94, 0.77, 0.50))
 					else:
-						state_label.add_theme_color_override("font_color", Color(0.62, 0.68, 0.76))
+						state_label.add_theme_color_override("font_color", Color(0.66, 0.72, 0.79))
 				else:
 					if not show_lab_route:
 						state_label.text = "炮台存活"
-					state_label.add_theme_color_override("font_color", Color(0.66, 0.74, 0.84))
+					state_label.add_theme_color_override("font_color", Color(0.68, 0.74, 0.81))
 
 		# Highlight own / observed cards in formal player views without changing
 		# any control permission or state.
 		var card_bg: ColorRect = segment.get_node_or_null("CardBg") as ColorRect
 		if card_bg != null:
 			if eliminated:
-				card_bg.color = Color(0.08, 0.09, 0.11, 0.88)
+				card_bg.color = Color(0.10, 0.12, 0.15, 0.88)
 			elif faction_id == highlight_faction:
-				card_bg.color = Color(0.12, 0.24, 0.34, 0.95)
+				card_bg.color = Color(0.17, 0.27, 0.36, 0.96)
 			elif faction_id == observed_faction:
-				card_bg.color = Color(0.22, 0.18, 0.10, 0.92)
+				card_bg.color = Color(0.30, 0.255, 0.17, 0.94)
 			else:
-				card_bg.color = Color(0.09, 0.105, 0.13, 0.90)
+				card_bg.color = Color(0.137, 0.188, 0.243, 0.94)
 		# An eliminated faction's card is dimmed as a whole, so "0% but alive"
 		# and "0% and eliminated" never read the same at a glance.
 		segment.modulate = Color(0.58, 0.58, 0.62, 1.0) if eliminated else Color(1, 1, 1, 1)

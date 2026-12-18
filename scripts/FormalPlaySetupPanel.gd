@@ -5,7 +5,7 @@ class_name FormalPlaySetupPanel
 # not a second start menu. It only builds an initial config; live control stays
 # with FactionAIState after the match starts.
 
-const ACCENT := Color(0.46, 0.78, 0.96)
+const ACCENT := Color(0.827, 0.698, 0.478)
 const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 const MapPreviewScript = preload("res://scripts/MapPreview.gd")
 
@@ -72,7 +72,9 @@ func refit(view_size: Vector2) -> void:
 	_panel.size = Vector2(panel_w, panel_h)
 	if _scroll != null and is_instance_valid(_scroll):
 		_scroll.custom_minimum_size = Vector2(panel_w - 36.0, maxf(120.0, panel_h - 78.0))
-	var pos := Vector2(20.0, 20.0)
+	# V07-2: present the setup sheet as a centered dialog on the new slate
+	# backdrop instead of pinning it to the top-left corner. Geometry only.
+	var pos := Vector2((view_size.x - panel_w) * 0.5, (view_size.y - panel_h) * 0.5)
 	pos.x = maxf(12.0, minf(pos.x, view_size.x - panel_w - 12.0))
 	pos.y = maxf(12.0, minf(pos.y, view_size.y - panel_h - 12.0))
 	_panel.position = pos
@@ -225,7 +227,7 @@ func _refresh_map_preview() -> void:
 
 func _build() -> void:
 	var shade := ColorRect.new()
-	shade.color = Color(0.01, 0.02, 0.03, 0.72)
+	shade.color = Color(0.05, 0.07, 0.095, 0.76)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(shade)
@@ -237,11 +239,9 @@ func _build() -> void:
 	_base_panel_size = Vector2(panel_w, panel_h)
 	_panel = panel
 	panel.custom_minimum_size = Vector2(panel_w, panel_h)
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.04, 0.07, 0.09, 0.98)
-	style.border_color = Color(0.46, 0.78, 0.96, 0.9)
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(8)
+	var style := NeutralThemeScript.panel_style(true, 16, 16)
+	style.shadow_size = 14
+	style.shadow_offset = Vector2(0.0, 5.0)
 	style.content_margin_left = 18
 	style.content_margin_right = 18
 	style.content_margin_top = 14
@@ -267,13 +267,13 @@ func _build() -> void:
 	var title := Label.new()
 	title.text = "领土战争 · 创建对局"
 	title.add_theme_font_size_override("font_size", 22)
-	title.add_theme_color_override("font_color", Color(0.84, 0.94, 1.0))
+	title.add_theme_color_override("font_color", NeutralThemeScript.TEXT)
 	box.add_child(title)
 
 	var hint := Label.new()
 	hint.text = "选择玩法与初始条件。正式对局共用同一模拟、经济与 AI 规则。"
 	hint.add_theme_font_size_override("font_size", 12)
-	hint.add_theme_color_override("font_color", Color(0.62, 0.80, 0.90))
+	hint.add_theme_color_override("font_color", NeutralThemeScript.TEXT_MUTED)
 	box.add_child(hint)
 
 	box.add_child(_label("玩法"))
@@ -317,7 +317,7 @@ func _build() -> void:
 	_map_rules_label = Label.new()
 	_map_rules_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_map_rules_label.add_theme_font_size_override("font_size", 12)
-	_map_rules_label.add_theme_color_override("font_color", Color(0.72, 0.86, 0.94))
+	_map_rules_label.add_theme_color_override("font_color", NeutralThemeScript.TEXT_MUTED)
 	rules_box.add_child(_map_rules_label)
 	preview_row.add_child(rules_box)
 	box.add_child(preview_row)
@@ -347,7 +347,7 @@ func _build() -> void:
 	_rule_hint = Label.new()
 	_rule_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_rule_hint.add_theme_font_size_override("font_size", 11)
-	_rule_hint.add_theme_color_override("font_color", Color(0.62, 0.80, 0.90))
+	_rule_hint.add_theme_color_override("font_color", NeutralThemeScript.TEXT_MUTED)
 	_advanced_box.add_child(_rule_hint)
 
 	var grid_row := HBoxContainer.new()
@@ -422,7 +422,7 @@ func _build() -> void:
 
 	_status = Label.new()
 	_status.add_theme_font_size_override("font_size", 12)
-	_status.add_theme_color_override("font_color", Color(1.0, 0.55, 0.45))
+	_status.add_theme_color_override("font_color", NeutralThemeScript.DANGER)
 	box.add_child(_status)
 
 	var actions := HBoxContainer.new()
@@ -458,7 +458,10 @@ func _apply_neutral_style(node: Node) -> void:
 		NeutralThemeScript.apply_button(node as Button, 13)
 	elif node is Label:
 		var lbl: Label = node as Label
-		lbl.add_theme_color_override("font_color", NeutralThemeScript.TEXT if lbl.get_theme_font_size("font_size") >= 14 else NeutralThemeScript.TEXT_MUTED)
+		if lbl == _status:
+			lbl.add_theme_color_override("font_color", NeutralThemeScript.DANGER)
+		else:
+			lbl.add_theme_color_override("font_color", NeutralThemeScript.TEXT if lbl.get_theme_font_size("font_size") >= 14 else NeutralThemeScript.TEXT_MUTED)
 	elif node is OptionButton:
 		var opt: OptionButton = node as OptionButton
 		opt.add_theme_font_size_override("font_size", 13)

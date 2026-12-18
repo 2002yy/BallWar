@@ -21,15 +21,38 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 		var ratio: float = float(remaining) / float(weight)
 		color = color.lightened(0.08 + 0.20 * ratio)
 
+	var style: String = ArtStyle.slot_style(ArtStyle.SLOT_BULLET)
+	if style == ArtStyle.MINIATURE_MODERN:
+		color = ArtStyle.bullet_color(color)
+
 	if bool(s.get("simple", false)):
 		c.draw_circle(Vector2.ZERO, radius, color)
 		return
 
 	var reduce: bool = bool(s.get("reduce", false)) or ArtStyle.low_effect()
-	if ArtStyle.slot_style(ArtStyle.SLOT_BULLET) == ArtStyle.MECHANIC:
+	if style == ArtStyle.MINIATURE_MODERN:
+		_miniature(c, color, radius, reduce, weight, remaining)
+	elif style == ArtStyle.MECHANIC:
 		_mechanic(c, color, radius, reduce, weight, remaining)
 	else:
 		_pinball(c, color, radius, reduce, weight, remaining)
+
+
+# V07-2 miniature shell: dark clean rim + bright faction bead + crisp white
+# specular over a muted territory field. Still <= 5 primitives at W=1.
+static func _miniature(c: CanvasItem, color: Color, r: float, reduce: bool, weight: int = 1, remaining: int = 1) -> void:
+	if reduce:
+		c.draw_circle(Vector2.ZERO, r + 0.8, Color(0.085, 0.115, 0.145, 0.90))
+		c.draw_circle(Vector2.ZERO, r, color)
+		if remaining >= 2:
+			c.draw_circle(Vector2.ZERO, r * 0.34, Color(1.0, 1.0, 1.0, 0.55 + 0.20 * float(remaining) / float(maxi(1, weight))))
+		return
+	c.draw_circle(Vector2(0.9, 1.2), r + 1.1, Color(0.0, 0.0, 0.0, 0.20))
+	c.draw_circle(Vector2.ZERO, r + 1.0, Color("#19232C"))
+	c.draw_circle(Vector2.ZERO, r, color)
+	c.draw_circle(Vector2(-r * 0.30, -r * 0.32), r * 0.27, Color(1.0, 1.0, 1.0, 0.78))
+	c.draw_arc(Vector2.ZERO, r * 0.72, 0.45, 2.55, 10, Color(color.darkened(0.32), 0.50), maxf(1.0, r * 0.16), true)
+	_heavy_core(c, r, weight, remaining, reduce)
 
 
 # F3 lightweight remaining-fire read: W=1 keeps the original two shapes exactly;
