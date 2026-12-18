@@ -139,7 +139,7 @@ func _draw() -> void:
 		draw_circle(marker_pos, maxf(2.6, cell * 0.95), color.lightened(0.30))
 		draw_circle(marker_pos, maxf(1.2, cell * 0.42), Color(0.02, 0.05, 0.07, 0.95))
 		var label: String = MapRules.faction_display_name(map_id, spawn_faction) if not MapRules.faction_setup(map_id).is_empty() else ""
-		if label != "":
+		if label != "" and side >= 100.0:
 			var font_size: int = 9 if side < 150.0 else 10
 			var text_pos: Vector2 = marker_pos + Vector2(cell * 1.1, -font_size * 0.5)
 			text_pos.x = clampf(text_pos.x, origin.x + 2.0, origin.x + side - float(font_size * label.length() + 4))

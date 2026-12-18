@@ -112,9 +112,22 @@ static func resolve_dynamic(config) -> Dictionary:
 	var seed_raw = result.get("seed", DEFAULT_SEED)
 	if not seed_raw is int:
 		return result
-	var event_id: String = draw_dynamic_event(int(seed_raw))
-	result["event_id"] = event_id
 	result["event_pool_version"] = EVENT_POOL_VERSION
+	return _set_event_window(result, draw_dynamic_event(int(seed_raw)))
+
+
+# Only the laboratory may explicitly choose a scenario from the setup UI.
+# A resolved save or a non-lab config must never be rewritten by this helper.
+static func choose_lab_event(config: Dictionary, event_id: String) -> Dictionary:
+	if config.get("play_mode") != PLAY_LAB or config.get("rule_preset") != RULE_DYNAMIC \
+			or config.get("map_id") != MapRules.CLASSIC_PLAINS or event_id not in EVENT_POOL \
+			or config.get("event_id") != EVENT_POOL_UNRESOLVED or config.get("event_pool_version") != 0:
+		return config
+	return _set_event_window(config.duplicate(true), event_id)
+
+
+static func _set_event_window(result: Dictionary, event_id: String) -> Dictionary:
+	result["event_id"] = event_id
 	match event_id:
 		EVENT_CENTRAL_COLLAPSE:
 			result["event_version"] = EVENT_VERSION_CENTRAL

@@ -11,11 +11,13 @@ This file is the single place for project direction and phase status.
 - Latest Stable release: `v2.1.11.1`
 - Previous stable milestone: `v2.1.11`
 - Stable structural baseline: `v2.1.4`
-- Current theme:
-  - UI hotfix release (complete)
-  - visual and audio polish (next)
-  - mobile layout verification
-  - performance baseline archiving
+### 2026-12-19 · V07 桌面版
+
+V07-3 已通过 [#135](https://github.com/2002yy/BallWar/pull/135) 合入 main。V07-4 正在做桌面整体验收，本批覆盖选图、实验室事件入口和战斗配乐。上面的 Stable 版本号是历史发布记录。下文第 2、3 节保留早期里程碑。
+
+- [当前可玩内容、操作和验证方法](design/V07_BATTLEFIELD.md) 列出 8 张正式地图，按玩法说明地图差异、事件触发和音量控制。
+- [地图与弹种设计](design/BULLET_AND_MAP_SYSTEMS.md) 的九张图是设计候选。正式列表由 `MapRules.formal_map_ids()` 生成。
+- [动态战争事件池](design/G5E4C_DYNAMIC_EVENT_POOL.md) 规定抽取和公开时点。指挥、观战保持原有规则。
 
 ## 2. Completed / 已完成
 
@@ -96,8 +98,8 @@ This file is the single place for project direction and phase status.
 
 ## 4. Next / 下一步
 
-1. **素材实际接入**：菜单背景、按钮皮肤、顶部占领条视觉增强（参考 `docs/design/ASSET_GAP_PLAN.md`）
-2. **音效系统第一版**：按钮点击、子弹发射、格子占领、事件触发、胜负判定全链路音效
+1. **V07-4 桌面验收**。优先查八角笼、中央孤城的慢帧。记录模拟 tick、绘制完成和实际屏幕呈现之间的差别，检查长局、暂停恢复、继续对局、音乐与高密度特效。单次采样无法排除历史周期性卡顿。
+2. **扩图候选**。桌面验收后先在实验室做环形迷宫，复用现有墙体反射。先看缺口是否形成可读的攻防路线、弹体是否困在环间、对局能否收束。传送门另需处理出口重入、冷却读档和轨迹断点。两者均未列为正式地图。
 3. **移动端真机布局验证**：确保所有 UI 在真实 Android 设备上可用
 4. **性能基线归档**：覆盖常规模式、高压弹幕（满配四阵营同时发射）、较大网格场景
 5. **ControlChamber 第二阶段拆分**：继续拆出 `ChamberBallPhysics.gd` 的几何和绘制边界

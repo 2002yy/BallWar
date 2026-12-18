@@ -725,6 +725,8 @@ func _create_background() -> void:
 	_background_rect = background
 
 func _create_start_menu() -> void:
+	if audio_manager != null:
+		audio_manager.show_menu()
 	if menu_layer != null:
 		menu_layer.queue_free()
 
@@ -802,6 +804,8 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 	GameConfig.set_lab_time_limit_seconds(lab_time_limit_seconds)
 	runtime.match_random = match_random
 	get_tree().paused = false
+	if audio_manager != null:
+		audio_manager.start_battle()
 	_sync_runtime_context(grid_size)
 	# 对局配置只在开局时快照一次：窗口缩放、UI 重建都不应该重新解释地图与武器规则。
 	runtime.set_match_config(MatchConfig.capture_current(grid_size, effective_seed))
@@ -2617,6 +2621,8 @@ func _abort_construction_internal_error(message: String) -> void:
 	if is_game_over:
 		return
 	is_game_over = true
+	if audio_manager != null:
+		audio_manager.leave_battle()
 	_stop_all_actions_for_game_over()
 
 
@@ -3323,7 +3329,7 @@ func _cleanup_game_layer() -> void:
 	# A fresh match must not inherit the previous one's sound tail. Connections
 	# themselves die with the turrets and chambers, which are recreated per match.
 	if audio_manager != null:
-		audio_manager.stop_all()
+		audio_manager.leave_battle()
 	if presentation_events != null:
 		presentation_events.reset_counts()
 	if runtime.phase_event != null and is_instance_valid(runtime.phase_event):
@@ -6600,6 +6606,8 @@ func _apply_saved_state(restore_input) -> bool:
 
 	is_game_over = SaveStateApplier.apply_game_over_state(restore_plan.game_over_state, _hud_ref("winner_label"))
 	if is_game_over:
+		if audio_manager != null:
+			audio_manager.leave_battle()
 		_stop_all_actions_for_game_over()
 	return true
 
