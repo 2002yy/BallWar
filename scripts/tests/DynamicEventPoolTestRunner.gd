@@ -36,6 +36,7 @@ func _run() -> void:
 	await _test_negative_seed(t)
 	_test_stream_isolation(t)
 	await _test_panel_entry(t)
+	await _test_lab_entry(t)
 	await _test_restart(t)
 	await _test_save_restore(t)
 	await _test_random_isolation(t)
@@ -324,6 +325,42 @@ func _test_panel_entry(t: TestAssert) -> void:
 			"E4C mode %d does not leak the event before its preview" % mode_id)
 		t.that(subtitle.contains("预告时揭晓"),
 			"E4C mode %d says the event is revealed later" % mode_id)
+
+
+func _test_lab_entry(t: TestAssert) -> void:
+	for i in 3:
+		_main._show_formal_setup()
+		await process_frame
+		var panel = _main._formal_setup_panel
+		panel._mode_option.select(2)
+		panel._rule_option.select(1)
+		panel._refresh_visibility()
+		t.that(panel._event_row.visible, "lab can choose a dynamic event")
+		panel._event_option.select(i + 1)
+		panel._mode_option.select(1)
+		panel._refresh_visibility()
+		t.that(not panel._event_row.visible and panel._event_option.selected == 0, "leaving lab clears explicit selection")
+		panel._mode_option.select(2)
+		panel._refresh_visibility()
+		panel._event_option.select(i + 1)
+		panel._seed_edit.text = str(SEED_CENTRAL if i == 2 else SEED_GRAVITY)
+		panel._slot_option.select(2)
+		panel._on_start()
+		await process_frame
+		await process_frame
+		var config: Dictionary = _main.runtime.formal_config
+		t.eq(config.get("play_mode"), FormalMatchConfigScript.PLAY_LAB, "started via lab UI")
+		t.eq(config.get("event_id"), FormalMatchConfigScript.EVENT_POOL[i], "explicit event overrides seed")
+		t.eq(config.get("event_pool_version"), 0, "explicit event is public")
+		t.that(not _main._formal_banner_subtitle(config).contains("预告时揭晓"), "explicit banner reveals event")
+	# Seed 1 would normally draw central collapse. The explicit lens must survive.
+	var saved: Dictionary = _main._save_game_progress()
+	t.that(bool(saved.get("ok", false)), "save explicit scenario")
+	_main._continue_saved_game()
+	await _wait_restore()
+	t.eq(_main.runtime.formal_config.get("event_id"), FormalMatchConfigScript.EVENT_GRAVITY_LENS, "lab restore does not redraw")
+	t.eq(_main.runtime.formal_config.get("event_pool_version"), 0, "restored lab event remains public")
+	t.that(_main.runtime.gravity_field != null and _main.runtime.central_collapse == null, "restore only arms selected lens")
 
 
 func _test_restart(t: TestAssert) -> void:

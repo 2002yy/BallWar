@@ -86,6 +86,19 @@ func _test_setup_panel(t: TestAssert) -> void:
 		var expected_w: int = FormalPlaySetupPanel.default_aggregation_weight_for_faction_count(MapRules.faction_count(map_id))
 		t.eq(panel._aggregation_option.get_selected_id(), expected_w,
 			"M1-6B setup recommends W=%d for %s" % [expected_w, map_id])
+	for i in option.item_count:
+		panel._tiles[i].pressed.emit()
+		t.eq(option.selected, i, "gallery changes the real map option")
+		t.eq(panel._map_preview.map_id, panel._map_ids[i], "gallery changes preview")
+		t.that(panel._tiles[i].button_pressed and not panel._map_tip.text.is_empty(), "selected tile has a briefing")
+	panel._rule_option.select(1)
+	panel._refresh_rule_visibility()
+	panel._choose_tile(3)
+	t.eq(panel._selected_map_id(), MapRules.CLASSIC_PLAINS, "dynamic wars stay on plains")
+	t.that(panel._tiles[3].disabled, "gallery reflects dynamic map restriction")
+	panel._rule_option.select(0)
+	panel._refresh_rule_visibility()
+	t.that(not panel._tiles[3].disabled, "gallery unlocks in standard wars")
 	# Explicit manual choice survives later map changes.
 	var oct_index: int = panel._map_ids.find(MapRules.OCTAGON_8)
 	var classic_index: int = panel._map_ids.find(MapRules.CLASSIC_PLAINS)

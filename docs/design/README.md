@@ -3,6 +3,8 @@
 Design, asset, UI, and audio planning materials that should not clutter the repository root.  
 设计、素材、UI 和音效规划文档，不堆在仓库根目录。
 
+当前实装情况见 [V07 战场指南](V07_BATTLEFIELD.md) 和 [路线图](../ROADMAP.md)。下列早期文档的阶段标注对应各自成文时的进度。
+
 - `G5A0_FACTION_AI.md` — G5-A0 阵营 AI 设计调查：行动权限、只读战况观测层、目标驱动效用 AI、四种性格、确定性与存档、验收方案（设计，未实现）
 - `G5E_DYNAMIC_WAR_PLAN.md` — G5-E 动态战争环境：三层事件、集体加球、中央十字崩塌、确定性引力、设施苏醒、事件—战略矩阵与验证协议（设计提案，未实现；不抢跑 G5-B/C）
 - `G5B0_FORMAL_PLAY_MODES.md` — G5-B0 正式玩法入口：观战/指挥/实验室三入口、控制权与观察权分离、配置身份、生命周期、UI 信息结构、存档契约与最小实现切分（设计提案，未实现）

@@ -109,6 +109,12 @@ Decision:
 The project now includes a first-pass curated audio subset under `assets/sfx/`.
 当前项目已经导入第一轮筛选后的音频子集，位于 `assets/sfx/`。
 
+### Original score · Contour Lines / 等高线
+
+The four V07-4 Ogg files in `assets/sfx/music/` are original project music under the repository license. They use synthesized oscillators, filtered noise, envelopes and generated reverb, with no third-party samples. `council.ogg` is the menu theme, `front.ogg` and `march.ogg` are synchronized 96 BPM battle stems and `coda.ogg` plays once at match end. The older Space Echo and Space Dungeon files remain unused alternatives.
+
+### Imported sound library
+
 Imported categories:
 
 - `bullets/`

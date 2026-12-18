@@ -19,6 +19,8 @@ const SFX_BUS := "SFX"
 const MUSIC_BUS := "Music"
 
 const POOL_SIZE := 8
+const MatchMusic = preload("res://scripts/presentation/MatchMusic.gd")
+var music: MatchMusic
 
 # Event name (PresentationEvents) -> sound kind. This table is the extension
 # point: a new mechanic adds its event and one line here, and nothing else in
@@ -89,6 +91,9 @@ var _events = null
 
 func _ready() -> void:
 	_ensure_buses()
+	if OS.get_environment("BALLWAR_HEADLESS_FAST") != "1":
+		music = MatchMusic.new()
+		add_child(music)
 	_rng.seed = 0x5EA0D10
 	for kind in SFX_PATHS.keys():
 		var path: String = String(SFX_PATHS[kind])
@@ -136,21 +141,46 @@ func _apply_sfx_lowpass() -> void:
 
 func set_enabled(value: bool) -> void:
 	_enabled = value
+	_sync_music_enabled()
 	if not value:
 		# Muting has to be immediate: sounds already in flight would otherwise
 		# keep playing for up to a second after the switch.
-		stop_all()
+		_stop_sfx()
 
 
 # Pausing the match must not leave a tail of battle sounds ringing, and it must
 # not queue anything up either - events are played immediately, so there is
 # nothing to drain on resume.
 func on_pause_changed(paused: bool) -> void:
+	if music != null:
+		music.hold(paused)
 	if paused:
-		stop_all()
+		_stop_sfx()
 
 
 func stop_all() -> void:
+	_stop_sfx()
+	if music != null:
+		music.select(MatchMusic.Cue.SILENCE)
+
+
+func show_menu() -> void:
+	if music != null:
+		music.select(MatchMusic.Cue.COUNCIL)
+
+
+func start_battle() -> void:
+	if music != null:
+		music.select(MatchMusic.Cue.BATTLE)
+
+
+func leave_battle() -> void:
+	_stop_sfx()
+	if music != null and music.cue != MatchMusic.Cue.COUNCIL:
+		music.select(MatchMusic.Cue.SILENCE)
+
+
+func _stop_sfx() -> void:
 	for player in _pool:
 		if player != null and player.playing:
 			player.stop()
@@ -167,6 +197,9 @@ func bind_presentation(events) -> void:
 	if events == null or _events == events:
 		return
 	_events = events
+	if music != null:
+		_connect_once(events.finished, func(_winner): music.select(MatchMusic.Cue.CODA))
+		_connect_once(events.shot, _on_shot)
 	_connect_once(events.released, Callable(self, "_on_released"))
 	_connect_once(events.damaged, Callable(self, "_on_damaged"))
 	_connect_once(events.destroyed, Callable(self, "_on_destroyed"))
@@ -179,15 +212,26 @@ func _connect_once(sig: Signal, cb: Callable) -> void:
 		sig.connect(cb)
 
 
+func _on_shot(_turret, _origin: Vector2, _heading: Vector2, _weight: int, wave: int) -> void:
+	if wave >= 0:
+		music.accent(7.0)
+
+
 func _on_released(_faction_id = null, _count = null) -> void:
+	if music != null and int(_count) >= 12:
+		music.accent(6.0)
 	_play_event("released")
 
 
 func _on_damaged(_faction_id = null, _amount = null) -> void:
+	if music != null:
+		music.accent(4.0)
 	_play_event("damaged")
 
 
 func _on_destroyed(_faction_id = null) -> void:
+	if music != null:
+		music.accent(9.0)
 	_play_event("destroyed")
 
 
@@ -209,8 +253,7 @@ func event_counts() -> Dictionary:
 	return {}
 
 
-# Volumes are linear 0..1. Master scales everything through the bus graph; the
-# music bus exists even though this batch only ships SFX.
+# Volumes are linear 0..1. Master scales both buses.
 func apply_volumes(master: float, sfx: float, music: float) -> void:
 	master_volume = clampf(master, 0.0, 1.0)
 	sfx_volume = clampf(sfx, 0.0, 1.0)
@@ -218,6 +261,12 @@ func apply_volumes(master: float, sfx: float, music: float) -> void:
 	_set_bus_linear(MASTER_BUS, master_volume)
 	_set_bus_linear(SFX_BUS, sfx_volume)
 	_set_bus_linear(MUSIC_BUS, music_volume)
+	_sync_music_enabled()
+
+
+func _sync_music_enabled() -> void:
+	if music != null:
+		music.set_enabled(_enabled and master_volume > 0.001 and music_volume > 0.001)
 
 
 func _set_bus_linear(bus_name: String, linear: float) -> void:
