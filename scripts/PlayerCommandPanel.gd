@@ -47,6 +47,7 @@ var _direction_buttons: Array = []
 var _direction_hint: Label
 var _battery_view: Control
 var _battery_state := []
+var _battery_heading := Vector2.ZERO
 var _tab_buttons: Dictionary = {}
 var _tab_boxes: Dictionary = {}
 var _action_buttons: Dictionary = {}
@@ -555,12 +556,13 @@ func _draw_battery() -> void:
 		c.draw_line(p + v * 23, p + v * 28, brass if i % 3 == 0 else Color("#415666"))
 	c.draw_circle(p, 19, Color("#263d4b"))
 	c.draw_arc(p, 18, 0, TAU, 32, tint, 2.3, true)
-	var d := Vector2.from_angle(-0.57)
-	c.draw_line(p, p + d * 38, tint, 10, true)
-	c.draw_line(p, p + d * 36, Color("#182733"), 7, true)
+	# Follow the same live gun as the board marker, including view rotation.
+	if _battery_heading != Vector2.ZERO:
+		c.draw_line(p, p + _battery_heading * 32, tint, 10, true)
+		c.draw_line(p, p + _battery_heading * 30, Color("#182733"), 7, true)
 	c.draw_circle(p, 9, Color("#0d171f"))
 	c.draw_circle(p, 6, brass if s[6] else tint)
-	c.draw_string(font, Vector2(24, 99), "W%d" % s[8], HORIZONTAL_ALIGNMENT_CENTER, 28, 11, brass)
+	c.draw_string(font, Vector2(24, 99), "×%d" % s[8], HORIZONTAL_ALIGNMENT_CENTER, 28, 11, brass)
 	var span := w - 102
 	c.draw_string(font, Vector2(91, 25), "在役炮台  %d" % s[1], HORIZONTAL_ALIGNMENT_LEFT, span, 12, tint)
 	var txt := "耐久  %d / %d" % [s[2], s[3]]
@@ -996,14 +998,14 @@ func _refresh_command_controls() -> void:
 	var frozen: bool = _main.is_game_over or _main._restore_barrier_active
 	var chamber = rt.chambers.get(f)
 	var balls: int = chamber.balls.size() if chamber != null and is_instance_valid(chamber) else 0
-	_identity_label.text = "%s · 我的阵营" % _faction_name(f)
+	_identity_label.text = "◇ %s · 我的阵营" % _faction_name(f)
 	_identity_label.add_theme_color_override("font_color", GameConfig.faction_color(f).lightened(0.55))
 	_update_battery(f)
 	_resource_labels["fire"].text = str(_main.get_faction_fire_inventory(f))
 	_resource_labels["reserve"].text = str(dev.reserve_balance(f))
 	_resource_labels["materials"].text = str(dev.material_balance(f))
 	_resource_labels["balls"].text = "%d/%d" % [balls, GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER]
-	_quick_identity.text = "%s · 我方" % _faction_name(f)
+	_quick_identity.text = "◇ %s · 我方" % _faction_name(f)
 	_quick_identity.add_theme_color_override("font_color", GameConfig.faction_color(f).lightened(0.55))
 	_quick_resources.text = "火力 %d  储备 %d  建材 %d  球 %d/%d" % [
 		_main.get_faction_fire_inventory(f), dev.reserve_balance(f), dev.material_balance(f), balls, GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER,
@@ -1311,6 +1313,14 @@ func _refit_dynamic_mode() -> void:
 
 
 func _process(delta: float) -> void:
+	if _battery_view != null and _battery_view.is_visible_in_tree() and _command_live():
+		var gun = _main.runtime.turrets.get(_ff())
+		var heading := Vector2.ZERO
+		if is_instance_valid(gun) and not gun.is_destroyed:
+			heading = gun.get_global_transform_with_canvas().x.normalized()
+		if heading.distance_squared_to(_battery_heading) > 0.001:
+			_battery_heading = heading
+			_battery_view.queue_redraw()
 	_refresh_timer -= delta
 	if _refresh_timer > 0.0:
 		return

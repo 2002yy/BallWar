@@ -38,6 +38,7 @@ func _process(_delta: float) -> void:
 		return
 	if turret is Node2D:
 		position = (turret as Node2D).position
+	rotation = -get_canvas_transform().get_rotation()
 	var ratio: float = float(turret.health) / float(maxi(1, int(turret.max_health)))
 	var level: int = int(turret.upgrade_level)
 	var dead: bool = bool(turret.is_destroyed)
@@ -56,4 +57,10 @@ func _draw() -> void:
 	if not ArtStyle.miniature_enabled() or bool(turret.is_destroyed):
 		return
 	var ratio: float = float(turret.health) / float(maxi(1, int(turret.max_health)))
+	# Put bottom-edge health bars on the inward side, clear of the HUD.
+	var field = turret.battlefield
+	if field is Battlefield:
+		var screen_offset := get_canvas_transform().basis_xform(position - field.position - Vector2.ONE * field.map_pixel_size() * 0.5)
+		if screen_offset.y > get_canvas_transform().get_scale().x * (field.map_pixel_size() * 0.5 - 38.0):
+			draw_set_transform(Vector2(0, -65))
 	TurretRenderer.draw_health_overlay(self, ratio, float(GameConfig.TURRET_RADIUS))

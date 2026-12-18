@@ -1,0 +1,154 @@
+extends Node2D
+
+# Local identification only. Combatants, input, save coordinates and AI stay
+# in board space. No player-specific turret art or numeric upgrade is applied.
+const Art = preload("res://scripts/render/ArtStyle.gd")
+const GOLD := Color("#ffda83")
+const IVORY := Color("#fff4ce")
+const INK := Color("#101922")
+const ALERT := Color("#ff755e")
+
+var faction := -1
+var angle := 0.0
+var gun
+var chamber
+var pulse := 0.0
+var warning := 0.0
+var _clock := 0.0
+var _last_hp := 0
+var _active := false
+var _label := "我方"
+var _motion := true
+
+
+static func controlled_faction(rt) -> int:
+	var mode: String = rt.formal_config.get("play_mode", "")
+	if mode == "command":
+		return rt.human_faction
+	if mode == "lab":
+		var kinds: Array = rt.ai_state.controller_kind if rt.ai_state != null else rt.formal_config.get("initial_controllers", [])
+		var human := int(FactionAIState.Controller.HUMAN)
+		if kinds.count(human) == 1:
+			return kinds.find(human)
+	return -1
+
+
+static func camera_angle(offset: Vector2, square: bool) -> float:
+	if offset.length_squared() < 0.01:
+		return 0.0
+	if square:
+		# Asymmetric four-nation spawns still need an axis-aligned square.
+		return snappedf(offset.angle_to(Vector2(-1, 1)), PI / 2.0)
+	return offset.angle_to(Vector2.DOWN)
+
+
+# Reassign presentation slots without reordering creation or RNG streams.
+static func orient_slots(layout: Dictionary, rt) -> void:
+	var f := controlled_faction(rt)
+	if f < 0:
+		return
+	var count: int = rt.faction_count
+	var slots := {}
+	if count == 4:
+		var corners := [0, 1, 3, 2]
+		var order := [0, 1, 2, 3] if rt.map_id == MapRules.FOUR_NATIONS else corners
+		for i in 4:
+			slots[order[i]] = corners[posmod(i - order.find(f) + 3, 4)]
+	else:
+		# Walk the perimeter clockwise from the player's lower-left rail
+		# slot. The central citadel occupies the remaining seventh slot.
+		var inner := 1 if rt.map_id == MapRules.CENTRAL_CITADEL else 0
+		var sides := count - inner
+		var bottom_left := count + inner - 2
+		if inner == 1:
+			slots[0] = bottom_left if f == 0 else 0
+		for i in sides:
+			var id := inner + posmod(maxi(f, inner) - inner + i, sides)
+			var slot := bottom_left - 2 * i if 2 * i < sides else 1 + 2 * i - sides
+			slots[id] = 0 if f == 0 and inner == 1 and i == 0 else slot
+	for key in ["chamber_positions", "add_ball_button_positions"]:
+		var original: Dictionary = layout[key].duplicate()
+		for id in slots:
+			layout[key][id] = original[slots[id]]
+
+
+func bind(rt, player: int, rotation_angle: float, motion: bool) -> void:
+	faction = player
+	angle = rotation_angle
+	gun = rt.turrets.get(faction)
+	chamber = rt.chambers.get(faction)
+	_motion = motion
+	_active = is_instance_valid(gun) and not gun.is_destroyed
+	_last_hp = gun.health if _active else 0
+	_clock = 0.0
+	warning = 0.0
+	z_index = 14
+	visible = _active
+	set_process(_active)
+	confirm("我方")
+
+
+func confirm(label: String) -> void:
+	if not _active:
+		return
+	_label = label
+	pulse = 1.0
+	queue_redraw()
+
+
+func _process(delta: float) -> void:
+	if not is_instance_valid(gun) or gun.is_destroyed:
+		_active = false
+		visible = false
+		set_process(false)
+		return
+	if _last_hp > gun.health:
+		warning = 1.0
+	_last_hp = gun.health
+	if pulse <= 0.0 and warning <= 0.0:
+		return
+	_clock += delta
+	if _clock < 1.0 / 30.0:
+		return
+	pulse = maxf(0.0, pulse - _clock / 1.1)
+	warning = maxf(0.0, warning - _clock / 0.5)
+	_clock = 0.0
+	queue_redraw()
+
+
+func _draw() -> void:
+	if not _active or not is_instance_valid(gun) or gun.is_destroyed:
+		return
+	var animated := _motion and not Art.low_effect()
+	var tint := GOLD.lerp(ALERT, warning)
+	var center: Vector2 = gun.global_position
+	draw_set_transform(center, -angle)
+	# Interrupted arcs and a hollow diamond express selection, not rank.
+	var radius := float(GameConfig.TURRET_RADIUS) + 6.0
+	for i in 4:
+		var a := i * PI / 2.0 + 0.18
+		var b := a + PI / 2.0 - 0.36
+		draw_arc(Vector2.ZERO, radius, a, b, 16, INK, 4.5, true)
+		draw_arc(Vector2.ZERO, radius, a, b, 16, tint, 2.1, true)
+		if animated and pulse > 0.0:
+			draw_arc(Vector2.ZERO, radius + 3.0 + (1.0 - pulse) * 17.0, a, b, 16, Color(IVORY, pulse), 2.0, true)
+	var field: Battlefield = gun.battlefield
+	var relative := (center - field.position - Vector2.ONE * field.map_pixel_size() * 0.5).rotated(angle)
+	var tag := Vector2(-56 if relative.x > 80.0 else 56, 0)
+	var rect := Rect2(tag - Vector2(24, 9), Vector2(48, 18))
+	draw_rect(rect, Color(INK, 0.94))
+	draw_rect(rect, tint, false, 1.2)
+	var diamond := tag - Vector2(15, 0)
+	draw_polyline(PackedVector2Array([diamond + Vector2.UP * 4, diamond + Vector2.RIGHT * 4,
+		diamond + Vector2.DOWN * 4, diamond + Vector2.LEFT * 4, diamond + Vector2.UP * 4]), tint, 1.7, true)
+	draw_string(ThemeDB.fallback_font, tag + Vector2(-7, 4), _label if pulse > 0.1 else "我方",
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 12, IVORY)
+	if is_instance_valid(chamber):
+		var xf: Transform2D = get_global_transform_with_canvas().affine_inverse() * chamber.get_global_transform_with_canvas()
+		draw_set_transform_matrix(xf)
+		var s: Vector2 = chamber.chamber_size
+		for p in [Vector2.ZERO, Vector2(s.x, 0), s, Vector2(0, s.y)]:
+			var sign_x := 1 if p.x == 0 else -1
+			var sign_y := 1 if p.y == 0 else -1
+			draw_polyline(PackedVector2Array([p + Vector2(20 * sign_x, 0), p, p + Vector2(0, 20 * sign_y)]), tint, 4.0, true)
+	draw_set_transform_matrix(Transform2D.IDENTITY)
