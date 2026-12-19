@@ -1348,6 +1348,16 @@ static func validate_diplomacy_block(clean: Dictionary) -> Dictionary:
 	var temp = DiplomacyState.new(expected_count)
 	if not temp.import_state(block, expected_count):
 		return {"ok": false, "error": "diplomacy import failed"}
+	if not temp.sector.is_empty():
+		var formal = clean.get("formal_state")
+		var order: Dictionary = temp.sector
+		var grid := int(clean.get("grid_size", 0))
+		if not formal is Dictionary or formal.get("play_mode") != FormalMatchConfigScript.PLAY_COMMAND \
+				or order.side != formal.get("human_faction") or order.x >= grid or order.y >= grid:
+			return {"ok": false, "error": "sector commander or cell"}
+		var shape := MapRules.shape_id(_save_map_id(clean))
+		if not shape.is_empty() and not MapDefinition.effective_mask(shape, grid)[order.x][order.y]:
+			return {"ok": false, "error": "sector outside map"}
 	var match_check: Dictionary = temp.validate_against_match(int(match_tick_raw), alive)
 	if not bool(match_check.get("ok", false)):
 		return {"ok": false, "error": "diplomacy match mismatch: %s" % str(match_check.get("error", "unknown"))}

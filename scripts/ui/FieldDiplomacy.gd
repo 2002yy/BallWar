@@ -1,13 +1,14 @@
 extends Control
 
 # Screen-space interaction only. Main owns the quote, transfer and AI response.
+const Orders = preload("res://scripts/FieldOrders.gd")
 const UI = preload("res://scripts/ui/NeutralTheme.gd")
 const Campaign = preload("res://scripts/AllianceCampaign.gd")
 const GOLD := Color("#ffda8c")
 const FOE := Color("#ff967d")
 const FRIEND := Color("#89ecd0")
 const INK := Color("#091522")
-enum Mode { CLOSED, INTEL, PICK_ALLY, PICK_FOE, QUOTE, RECEIPT }
+enum Mode { CLOSED, INTEL, PICK_ALLY, PICK_FOE, QUOTE, RECEIPT, OWN, FRONT }
 
 var panel
 var main
@@ -30,6 +31,13 @@ var stats := Label.new()
 var warning := Label.new()
 var note := Label.new()
 var actions := HBoxContainer.new()
+var controls := HBoxContainer.new()
+var upgrade := Button.new()
+var gather := Button.new()
+var request := Button.new()
+var attack := Button.new()
+var target_cell := Vector2i(-1, -1)
+var showing_sector := false
 var truce := Button.new()
 var enlist := Button.new()
 var surround := Button.new()
@@ -67,6 +75,11 @@ func setup(command_panel) -> void:
 	_button(actions, truce, "谈停火", _quote_truce)
 	_button(actions, enlist, "邀其合围", _pick.bind(false))
 	_button(actions, surround, "合围此方", _pick.bind(true))
+	box.add_child(controls)
+	_button(controls, upgrade, "", _upgrade)
+	_button(controls, gather, "收集建材", _gather)
+	_button(controls, request, "请求盟友支援  ·  +8 火力", _request)
+	_button(controls, attack, "下令进攻", _attack)
 	box.add_child(prices)
 	for i in 3:
 		var btn := Button.new()
@@ -75,12 +88,14 @@ func setup(command_panel) -> void:
 	_button(box, send, "", _send)
 	send.button_down.connect(func(): pressed_cells = cells.duplicate())
 	send.custom_minimum_size.y = 36
-	UI.apply_button(send, 14, true)
+	for action in [send, upgrade, request, attack]:
+		UI.apply_button(action, 14, true)
 	for state in ["normal", "hover", "pressed"]:
 		var box_style := UI.card_style(GOLD)
 		box_style.bg_color = {"normal": Color("#ddb872"), "hover": GOLD, "pressed": Color("#c39250")}[state]
-		send.add_theme_stylebox_override(state, box_style)
-		send.add_theme_color_override("font_color" if state == "normal" else "font_" + state + "_color", INK)
+		for action in [send, upgrade, request, attack]:
+			action.add_theme_stylebox_override(state, box_style)
+			action.add_theme_color_override("font_color" if state == "normal" else "font_" + state + "_color", INK)
 	UI.apply_panel(hint, true, 9, 7)
 	add_child(hint)
 	var row := HBoxContainer.new()
@@ -156,7 +171,7 @@ func _hit(pos: Vector2) -> int:
 			nearest = distance
 			id = gun.faction_id
 			hover_gun = gun
-	return id if id != panel._ff() and id < main.runtime.faction_count else -1
+	return id if id < main.runtime.faction_count else -1
 
 
 func _anchors() -> Dictionary:
@@ -194,9 +209,23 @@ func handle(event: InputEvent) -> bool:
 		return false
 	var id := _hit(event.position)
 	if id < 0:
-		var active := mode != Mode.CLOSED
+		if mode in [Mode.CLOSED, Mode.FRONT]:
+			var field = main.runtime.battlefield
+			var cell := Orders.border_at(main, panel._ff(), main._construction_cell_at(event.position))
+			if cell.x >= 0 and _alive(field.owner_at(cell)):
+				panel.close_faction_popup()
+				if panel._compact and panel._expanded:
+					panel._on_expand_pressed()
+				close()
+				focus_id = field.owner_at(cell)
+				target_cell = cell
+				mode = Mode.FRONT
+				refresh()
+				return true
+			if mode == Mode.CLOSED:
+				return false
 		close()
-		return active
+		return true
 	var clicked = hover_gun
 	if mode in [Mode.PICK_ALLY, Mode.PICK_FOE]:
 		refresh()
@@ -215,11 +244,112 @@ func handle(event: InputEvent) -> bool:
 	panel.close_faction_popup()
 	if panel._compact and panel._expanded:
 		panel._on_expand_pressed()
-	mode = Mode.INTEL
+	mode = Mode.OWN if id == panel._ff() else Mode.INTEL
 	focus_id = id
 	selected_gun = clicked
 	refresh()
 	return true
+
+
+func _own_card(me: int) -> void:
+	var gun = selected_gun
+	if not is_instance_valid(gun) or gun.is_destroyed or gun.faction_id != me:
+		close()
+		return
+	var dev: DevelopmentState = main.runtime.development
+	var level: int = gun.upgrade_level
+	var materials := dev.material_balance(me)
+	var cost := GameConfig.get_turret_upgrade_cost(level)
+	var kind := "主炮" if gun == main.runtime.turrets.get(me) else ("设施炮" if gun.facility else "副炮")
+	title.text = "我方%s   Lv.%d" % [kind, level + 1]
+	title.add_theme_color_override("font_color", GOLD)
+	stats.text = "耐久 %d/%d    建材 %d    火力 %d" % [gun.health, gun.max_health, materials, main.get_faction_fire_inventory(me)]
+	var speed := 1.0 / GameConfig.get_turret_upgrade_interval_factor(level)
+	warning.add_theme_color_override("font_color", UI.TEXT)
+	warning.text = "射速倍率  ×%.1f" % speed
+	if cost > 0:
+		warning.text += "   →   ×%.1f" % (1.0 / GameConfig.get_turret_upgrade_interval_factor(level + 1))
+	var shortage := cost > materials
+	note.text = message
+	if message.is_empty():
+		note.text = "建材还差 %d" % (cost - materials) if shortage else "升级会缩短开火间隔"
+	if cost <= 0 and message.is_empty():
+		note.text = "炮塔已升至最高等级"
+	var build := int(DevelopmentState.Mode.CONSTRUCTION)
+	gather.visible = shortage and dev.can_enter(me, build)
+	gather.disabled = dev.mode(me) == build
+	gather.text = "收集中" if gather.disabled else "收集建材"
+	upgrade.disabled = cost <= 0 or shortage or not message.is_empty()
+	upgrade.text = "已满级" if cost <= 0 else "升至 Lv.%d  ·  %d 建材" % [level + 2, cost]
+
+
+func _upgrade() -> void:
+	var me: int = panel._ff()
+	if mode != Mode.OWN or not _available() or not Orders.allowed(main, me) or not message.is_empty() \
+			or not is_instance_valid(selected_gun) or selected_gun.is_destroyed or selected_gun.faction_id != me:
+		return
+	var id: int = main.runtime.turret_roster.id_of(selected_gun)
+	var result: Dictionary = main.upgrade_turret(id, me, Orders.HUMAN)
+	if result.ok:
+		message = "升级完成  ·  消耗 %d 建材" % result.cost
+	panel._refresh()
+
+
+func _gather() -> void:
+	if mode == Mode.OWN and _available() and is_instance_valid(selected_gun) and not selected_gun.is_destroyed:
+		panel._on_direction_pressed(int(DevelopmentState.Mode.CONSTRUCTION))
+
+
+func _request() -> void:
+	if mode == Mode.INTEL and _available() and Orders.request_aid(main, panel._ff(), focus_id):
+		message = "支援抵达  ·  我方火力 +%d" % Campaign.AID
+	panel._refresh()
+
+
+func _front_card(me: int) -> void:
+	title.text = "进攻%s边境" % panel._faction_name(focus_id)
+	title.add_theme_color_override("font_color", GOLD)
+	stats.text = "锁定此方向 4 秒    每 12 秒可下令"
+	warning.text = "可用火力 %d  ·  合围集火优先" % main.runtime.fire_system.available(me)
+	warning.add_theme_color_override("font_color", UI.TEXT)
+	var reason := Orders.reason(main, me, focus_id, target_cell)
+	note.text = reason if not reason.is_empty() else "按原射速消耗火力，不保证命中"
+	attack.disabled = not reason.is_empty()
+
+
+func _attack() -> void:
+	if mode == Mode.FRONT and _available() and Orders.direct(main, panel._ff(), focus_id, target_cell):
+		close()
+	panel._refresh()
+
+
+func _screen_cell(cell: Vector2i) -> Vector2:
+	var field = main.runtime.battlefield
+	return field.get_global_transform_with_canvas() * ((Vector2(cell) + Vector2.ONE * 0.5) * field.cell_size)
+
+
+func _draw_sector(cell: Vector2i, seconds: float) -> void:
+	var gun = main.runtime.turrets.get(panel._ff())
+	if not is_instance_valid(gun) or gun.is_destroyed:
+		return
+	var a: Vector2 = gun.get_global_transform_with_canvas().origin
+	var b := _screen_cell(cell)
+	var axis := a.direction_to(b)
+	var tip := b - axis * 13
+	var waiting: bool = seconds >= 0 and not main.runtime.diplomacy.orders.get(panel._ff(), {}).get("sector", false)
+	var color := GOLD if seconds < 0.0 else (UI.TEXT_MUTED if waiting else FOE)
+	if a.distance_to(b) > 56:
+		draw_dashed_line(a + axis * 28, tip, INK, 4, 8)
+		draw_dashed_line(a + axis * 28, tip, color, 2, 8)
+		draw_colored_polygon(PackedVector2Array([tip, tip - axis.rotated(0.52) * 14, tip - axis.rotated(-0.52) * 14]), color)
+	for i in 4:
+		var angle := i * PI * 0.5
+		draw_arc(b, 12, angle + 0.2, angle + 1.37, 10, INK, 5, true)
+		draw_arc(b, 12, angle + 0.2, angle + 1.37, 10, color, 2.5, true)
+	if seconds >= 0:
+		var pos := b + Vector2(-41, 18 if b.y < 140 else -42)
+		draw_rect(Rect2(pos, Vector2(82, 22)), INK)
+		draw_string(ThemeDB.fallback_font, pos + Vector2(7, 16), ("合围优先" if waiting else "进攻 %.1f 秒" % seconds), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
 
 
 func _quote_truce() -> void:
@@ -314,6 +444,10 @@ func _threat(me: int, id: int) -> void:
 
 
 func refresh() -> void:
+	var sector := _sector_left()
+	if sector > 0 or showing_sector:
+		queue_redraw()
+	showing_sector = sector > 0
 	if mode == Mode.CLOSED:
 		return
 	if not _available() or not _alive(focus_id) or (ally >= 0 and not _alive(ally)) or (foe >= 0 and not _alive(foe)):
@@ -341,12 +475,27 @@ func refresh() -> void:
 		return
 	title.text = panel._faction_name(focus_id) + "   /   战场情报"
 	title.add_theme_color_override("font_color", GameConfig.faction_color(focus_id).lightened(0.56))
-	if mode != Mode.QUOTE:
+	if mode in [Mode.INTEL, Mode.RECEIPT]:
 		_threat(me, focus_id)
-	actions.visible = mode == Mode.INTEL
+	var friend := mode == Mode.INTEL and d.are_allies(me, focus_id)
+	controls.visible = mode in [Mode.OWN, Mode.FRONT] or (friend and campaign)
+	# Hiding a pressed Button cancels the pending release, even if it is
+	# shown again during the same refresh. Only change visibility on transitions.
+	request.visible = friend and campaign
+	attack.visible = mode == Mode.FRONT
+	upgrade.visible = mode == Mode.OWN
+	if mode != Mode.OWN:
+		gather.hide()
+	actions.visible = mode == Mode.INTEL and not friend
 	prices.visible = mode == Mode.QUOTE and campaign
 	send.visible = mode == Mode.QUOTE
-	if mode == Mode.INTEL:
+	if mode == Mode.OWN:
+		_own_card(me)
+		if mode == Mode.CLOSED:
+			return
+	elif mode == Mode.FRONT:
+		_front_card(me)
+	elif mode == Mode.INTEL:
 		var terms: Dictionary = main.get_diplomacy_proposal_terms(me, focus_id)
 		truce.disabled = not terms.ok
 		enlist.visible = campaign
@@ -356,6 +505,12 @@ func refresh() -> void:
 		note.text = "可谈判 · 可让边境 %d 格" % terms.eligible.size() if terms.ok else panel._diplomacy_reason(terms.reason, focus_id, me)
 		if d.are_allies(me, focus_id):
 			note.text = "我方盟友"
+			if campaign:
+				var reason := Orders.aid_reason(main, me, focus_id)
+				request.disabled = not reason.is_empty()
+				note.text = reason if not reason.is_empty() else "盟友消耗 8 储备 · 本次盟约限一次"
+				if not message.is_empty():
+					note.text = message
 		elif d.goal(focus_id) == me:
 			note.text = "合围还剩 %d 秒" % ceili(d.remaining(focus_id, main.match_tick) / 60.0)
 			if not surround.disabled:
@@ -392,7 +547,7 @@ func _place() -> void:
 	if not points.has(focus_id):
 		close()
 		return
-	var p: Vector2 = points[focus_id]
+	var p: Vector2 = _screen_cell(target_cell) if mode == Mode.FRONT else points[focus_id]
 	var end := size - card.size - Vector2(10, 54)
 	if not panel._compact:
 		end.x = minf(end.x, panel._command_panel.position.x - card.size.x - 10)
@@ -412,6 +567,8 @@ func _place() -> void:
 		var pos: Vector2 = (p + offset).clamp(start, end)
 		var area := Rect2(pos, card.size).grow(30)
 		var score := pos.distance_to(p + offset) + p.distance_to(pos + card.size / 2) * 0.2
+		if mode == Mode.FRONT and area.has_point(p):
+			score += 2000
 		for chamber in chambers:
 			if Rect2(pos, card.size).intersects(chamber):
 				score += 130
@@ -426,8 +583,24 @@ func _place() -> void:
 			card.position = pos.floor()
 
 
+func _sector_left() -> int:
+	if main.runtime.diplomacy == null:
+		return 0
+	var order: Dictionary = main.runtime.diplomacy.sector
+	if order.is_empty() or order.get("ended", false):
+		return 0
+	return maxi(0, order.start + Orders.DURATION - main.match_tick)
+
+
 func _draw() -> void:
-	if (mode == Mode.CLOSED and hover < 0) or not _available():
+	if not _available():
+		return
+	if mode == Mode.FRONT:
+		_draw_sector(target_cell, -1)
+	elif _sector_left() > 0:
+		var order: Dictionary = main.runtime.diplomacy.sector
+		_draw_sector(Vector2i(order.x, order.y), _sector_left() / 60.0)
+	if mode == Mode.CLOSED and hover < 0:
 		return
 	var points := _anchors()
 	tags.clear()
@@ -436,7 +609,7 @@ func _draw() -> void:
 		var p: Vector2 = points[id]
 		var selectable := mode in [Mode.PICK_ALLY, Mode.PICK_FOE] and candidates.has(id)
 		var hovered: bool = id == hover and (mode == Mode.CLOSED or selectable)
-		if id not in [focus_id, ally, foe] and not selectable and not hovered:
+		if mode == Mode.FRONT or (id not in [focus_id, ally, foe] and not selectable and not hovered):
 			continue
 		var color := FOE if id == foe else (FRIEND if id == ally else GOLD)
 		if selectable:
@@ -453,7 +626,7 @@ func _draw() -> void:
 		if selectable:
 			tag = panel._faction_name(id)
 		elif mode == Mode.CLOSED and id == hover:
-			tag = panel._faction_name(id) + " · 点击外交"
+			tag = "我方 · 点击升级" if id == panel._ff() else panel._faction_name(id) + " · 点击外交"
 		elif mode == Mode.RECEIPT and not main.runtime.diplomacy.are_allies(panel._ff(), ally):
 			continue
 		elif id == foe:
