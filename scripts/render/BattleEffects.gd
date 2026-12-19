@@ -18,6 +18,7 @@ var _partners := []
 var _border_time := 0.0
 var _dirty_edges := true
 var _had_ink := false
+var _offer_cells: Array = []
 var _last_shot := {}
 var _last_hit := {}
 var particles := 0
@@ -254,14 +255,56 @@ func _process(delta: float) -> void:
 	for gun in smoke.keys():
 		if not is_instance_valid(gun) or gun.is_destroyed or gun.health * 3 > gun.max_health:
 			smoke.erase(gun)
-	var active := not effects.is_empty() or not smoke.is_empty() or not truce_edges.is_empty()
+	var panel = main._player_command_panel
+	_offer_cells = panel.visible_offer_cells() if is_instance_valid(panel) else []
+	var active := not _offer_cells.is_empty() or not effects.is_empty() or not smoke.is_empty() or not truce_edges.is_empty() or _campaign_goal() >= 0
 	if active or _had_ink:
 		queue_redraw()
 	_had_ink = active
 
 
+func _campaign_goal() -> int:
+	var f := int(main.runtime.human_faction)
+	var d: DiplomacyState = main.runtime.diplomacy
+	return d.objective[f] if d != null and f >= 0 and f < d.faction_count else -1
+
+
+func _draw_campaign(goal: int) -> void:
+	var rt = main.runtime
+	var gun = rt.turrets.get(goal)
+	if not is_instance_valid(gun) or gun.is_destroyed:
+		return
+	var p := to_local(gun.global_position)
+	var d: DiplomacyState = rt.diplomacy
+	var f := int(rt.human_faction)
+	var firing := d.orders.has(f)
+	var radius := 25.0 + (sin(clock * 7.0) * 2.0 if firing else 0.0)
+	for i in 4:
+		var a := i * PI / 2.0
+		draw_arc(p, radius, a - 0.38, a + 0.38, 8, INK, 4.0, true)
+		draw_arc(p, radius, a - 0.38, a + 0.38, 8, HOT if firing else GOLD, 2.0, true)
+	if firing:
+		for side in [f, d.ally_of(f)]:
+			var source = rt.turrets.get(side)
+			if not is_instance_valid(source):
+				continue
+			var start := to_local(source.global_position)
+			var offset := start.direction_to(p) * radius
+			draw_dashed_line(start + offset, p - offset, Color(HOT, 0.58), 1.3, 6.0)
+
+
 func _draw() -> void:
 	particles = 0
+	if not _offer_cells.is_empty():
+		var size := float(board.cell_size)
+		for cell in _offer_cells:
+			var p := Vector2(cell) * size
+			draw_rect(Rect2(p, Vector2.ONE * size), Color(INK, 0.78))
+			draw_line(p + Vector2(0, size), p + Vector2(size, 0), GOLD, 2.5)
+			draw_rect(Rect2(p, Vector2.ONE * size), HOT, false, 0.85)
+	var goal := _campaign_goal()
+	if goal >= 0:
+		_draw_campaign(goal)
 	if not truce_edges.is_empty():
 		draw_multiline(truce_edges, Color(0.08, 0.25, 0.28, 0.8), 4.5)
 		draw_multiline(truce_edges, Color(0.72, 1.0, 0.88, 0.85 + sin(clock * 3.0) * 0.12), 2.5)

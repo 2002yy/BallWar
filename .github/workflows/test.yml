@@ -69,6 +69,7 @@ jobs:
               TurretUpgradeTestRunner.gd
               FireAggregationTestRunner.gd
               DiplomacyTestRunner.gd
+              AllianceCampaignTestRunner.gd
               LocalGravityTestRunner.gd
               ChamberV033TestRunner.gd
               MapDefinitionTestRunner.gd
