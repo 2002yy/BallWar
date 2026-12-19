@@ -2859,10 +2859,18 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 			var treaties: DiplomacyState = runtime.diplomacy
 			for side in treaties.faction_count:
 				if treaties.objective[side] == faction_id and side < treaties.ally_of(side):
+					var result := DiplomacyState.Joint.report(treaties, side, faction_id, match_tick)
 					AllianceCampaign.settle_relief(self, side, faction_id)
-					_war_review_record("diplomacy", side, "campaign_won", treaties.ally_of(side), {
-						"phase": "campaign_won", "partner": treaties.ally_of(side), "objective": faction_id,
-					})
+					_war_review_record("diplomacy", side, "campaign_won", treaties.ally_of(side), result)
+					if runtime.human_faction in result.members:
+						if is_instance_valid(_player_command_panel):
+							_player_command_panel.joint_banner.victory(result)
+						if result.joint_kill:
+							_show_center_banner("联军大捷", "%s完成最后一击 · %s出局" % [
+								GameConfig.faction_name(result.killer), GameConfig.faction_name(faction_id)
+							], Color("#ffda8b"), true)
+						if result.joint_kill and is_instance_valid(battle_fx) and is_instance_valid(source):
+							battle_fx.joint_win(source, result.attackers)
 			var former_ally: int = runtime.diplomacy.on_faction_eliminated(faction_id)
 			if former_ally >= 0:
 				_war_review_record("diplomacy", faction_id, "dissolve ally=%d eliminated" % former_ally, 0, {
@@ -3231,7 +3239,8 @@ func _format_war_feed_record(entry: Dictionary) -> String:
 			if detail == "counter":
 				return "%s 要求 %s 加价至 %d 格" % [fname, _v07_short_faction_name(partner), payload.cells]
 			if detail in ["campaign_end", "campaign_won"]:
-				return "%s 与 %s %s" % [fname, _v07_short_faction_name(partner), "合围期满" if detail == "campaign_end" else "合围告捷"]
+				var outcome := "合围告捷" if payload.get("joint_kill", false) else "目标出局"
+				return "%s 与 %s %s" % [fname, _v07_short_faction_name(partner), "合围期满" if detail == "campaign_end" else outcome]
 			if foe >= 0 and detail.contains("accept"):
 				return "%s 与 %s 合围 %s" % [fname, _v07_short_faction_name(partner), _v07_short_faction_name(foe)]
 			if detail.contains("accept"):
@@ -4103,6 +4112,7 @@ func _tick_diplomacy() -> void:
 	var state = runtime.diplomacy
 	if _restore_barrier_active:
 		return
+	state.combat_tick = match_tick
 	var expired_proposals: Array = state.expire_pending(match_tick)
 	for entry in expired_proposals:
 		var proposer: int = int(entry.get("proposer", -1))
@@ -4201,7 +4211,10 @@ func _maybe_ai_diplomacy(faction_id: int, snapshot) -> void:
 	var own_safe: bool = health_ratio > 0.60 and (not delta_ok or delta >= -10)
 	var runaway := foe >= 0 and int(ally_data.territory_cells) > int(data.territory_cells) * 1.55 \
 		and int(ally_data.territory_cells) > int(snapshot.faction(foe).territory_cells) * 1.25
-	if own_safe and (ally_health < 0.35 or runaway):
+	var betrayal := own_safe and (ally_health < 0.35 or runaway)
+	if foe >= 0:
+		betrayal = DiplomacyState.Joint.weighs_betrayal(self, faction_id, ally_id, ally_health < 0.35, runaway, own_safe)
+	if betrayal:
 		betray_alliance(faction_id, int(FactionAIState.Controller.AI))
 
 

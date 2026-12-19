@@ -85,6 +85,7 @@ var _quick_incoming_btn: Button
 var _quick_expand_btn: Button
 var _quick_event_label: Label
 
+var joint_banner = preload("res://scripts/ui/JointBanner.gd").new()
 var field_orders = preload("res://scripts/ui/FieldDiplomacy.gd").new()
 var _faction_popup: PanelContainer
 var _popup_title: Label
@@ -100,6 +101,8 @@ func setup(main) -> void:
 	_ui_mode = "spectate" if _play_mode == FormalMatchConfigScript.PLAY_SPECTATE else "command"
 	_human_faction = int(_main.runtime.human_faction)
 	_build()
+	_root.add_child(joint_banner)
+	joint_banner.setup(self)
 	_root.add_child(field_orders)
 	field_orders.setup(self)
 	refit(_main._view_size)
@@ -1680,6 +1683,7 @@ func _refresh() -> void:
 		if _quick_bar != null:
 			_quick_bar.visible = false
 	_refresh_popup()
+	joint_banner.queue_redraw()
 	field_orders.refresh()
 
 

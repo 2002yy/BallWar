@@ -175,6 +175,9 @@ func _physics_process(_delta: float) -> void:
 # spawns one physical shell per W points (tail remainder flushes when no drawable
 # fire is left, so no fire is lost or stuck).
 func _tick_inventory_fire(delta: float) -> void:
+	if bullet_container is BulletPool and bullet_container.diplomacy is DiplomacyState \
+			and bullet_container.diplomacy.preparing_gun == get_instance_id():
+		return
 	var fs = _fire_system()
 	if fs == null:
 		if burst_timer < 0.0:

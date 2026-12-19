@@ -21,6 +21,8 @@ static func aid_reason(main, me: int, donor: int) -> String:
 	if not allowed(main, me) or not Campaign.enabled(rt) or not rt.diplomacy.are_allies(me, donor) \
 			or not main._diplomacy_faction_alive(donor) or not rt.ai_state.is_ai(donor):
 		return "需要存活的 AI 盟友"
+	if rt.diplomacy.joint[donor].risk >= 0:
+		return "盟友正在动摇，拒绝支援"
 	if rt.diplomacy.supplied[donor]:
 		return "盟友本次盟约已提供过援助"
 	if rt.development.reserve_balance(donor) < Campaign.AID * 2:
@@ -35,7 +37,31 @@ static func request_aid(main, me: int, donor: int) -> bool:
 		return false
 	if not Campaign.send_aid(main, donor, me, AI):
 		return false
-	main._confirm_player_action(me, HUMAN, "援助抵达")
+	main._confirm_player_action(me, HUMAN, "援护")
+	return true
+
+
+static func strike(main, f: int, partner: int, actor: int) -> bool:
+	var rt = main.runtime
+	var d = rt.diplomacy
+	if actor != HUMAN or not allowed(main, f):
+		return false
+	if partner < 0 or d.ally[f] != partner or d.goal(f) < 0 or not d.can_betray(f, main.match_tick) \
+			or not rt.fire_system.has_inventory(f) or not d.sector.is_empty():
+		return false
+	var gun = rt.turrets.get(f)
+	var target = rt.turrets.get(partner)
+	if not is_instance_valid(gun) or gun.is_destroyed or not is_instance_valid(target) or target.is_destroyed:
+		return false
+	var field = rt.battlefield
+	var cell := Vector2i((field.to_local(target.global_position) / float(field.cell_size)).floor())
+	if not field.is_effective_cell(cell):
+		return false
+	if not main.betray_alliance(f, actor).ok:
+		return false
+	# Use the existing manual firing window. AI never borrows the human slot.
+	d.sector = {"side": f, "enemy": partner, "x": cell.x, "y": cell.y, "start": main.match_tick}
+	main._confirm_player_action(f, actor, "突袭")
 	return true
 
 
