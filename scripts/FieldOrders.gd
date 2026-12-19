@@ -72,6 +72,19 @@ static func border_at(main, side: int, cell: Vector2i) -> Vector2i:
 	return Vector2i(-1, -1)
 
 
+# After picking, retain the exact heading through minor border movement.
+# Never redirect a confirmed order to another opponent or a distant frontier.
+static func contested(field, cell: Vector2i, side: int, enemy: int) -> bool:
+	if field.owner_at(cell) not in [side, enemy]:
+		return false
+	for dx in range(-3, 4):
+		var span := 3 - absi(dx)
+		for dy in range(-span, span + 1):
+			if on_border(field, cell + Vector2i(dx, dy), side, enemy):
+				return true
+	return false
+
+
 static func reason(main, side: int, enemy: int, cell: Vector2i) -> String:
 	var rt = main.runtime
 	if not allowed(main, side) or enemy == side or enemy < 0 or enemy >= rt.faction_count \
@@ -79,7 +92,7 @@ static func reason(main, side: int, enemy: int, cell: Vector2i) -> String:
 		return "无法向该阵营进攻"
 	if not is_instance_valid(rt.turrets.get(side)) or rt.turrets[side].is_destroyed:
 		return "主炮已毁"
-	if not on_border(rt.battlefield, cell, side, enemy):
+	if not contested(rt.battlefield, cell, side, enemy):
 		return "战线已变，请重选边境"
 	var order: Dictionary = rt.diplomacy.sector
 	if not order.is_empty():

@@ -44,6 +44,10 @@ func _upgrade() -> void:
 	dev.construction.set_initial_balance(0, 100)
 	w.refresh()
 	_t.that(not w.upgrade.disabled and not w.gather.visible, "upgrade enabled")
+	var hidden := []
+	w.upgrade.visibility_changed.connect(func(): hidden.append(not w.upgrade.visible))
+	w.refresh()
+	_t.that(hidden.is_empty(), "refresh cannot hide a pressed upgrade button")
 	w.upgrade.pressed.emit()
 	w.upgrade.pressed.emit()
 	_t.eq(dev.material_balance(0), 70, "one 30 material debit despite double click")
@@ -186,8 +190,19 @@ func _classic() -> void:
 	rt.fire_system.add(0, 10)
 	_click_at(_panel().field_orders._screen_cell(cell))
 	_t.eq(rt.battlefield.transfer_cells([cell], 1, 0), 1, "front moves")
+	_t.that(Orders.contested(rt.battlefield, cell, 0, 1), "one cell of movement preserves the intended direction")
+	_t.eq(rt.battlefield.transfer_cells([cell], 0, 3), 1, "unrelated third party takes the area")
 	_panel().field_orders.attack.pressed.emit()
-	_t.that(rt.diplomacy.sector.is_empty(), "stale front rejected")
+	_t.that(rt.diplomacy.sector.is_empty(), "never retarget a third party")
+	var old := _border(0, 1)
+	var strip := []
+	for dx in range(-3, 4):
+		for dy in range(-3, 4):
+			var at := old + Vector2i(dx, dy)
+			if rt.battlefield.owner_at(at) == 1:
+				strip.append(at)
+	rt.battlefield.transfer_cells(strip, 1, 0)
+	_t.that(not Orders.contested(rt.battlefield, old, 0, 1), "front no longer nearby")
 	cell = _border(0, 1)
 	_click_at(_panel().field_orders._screen_cell(cell))
 	_t.eq(_panel().field_orders.target_cell, cell, "reselect moved front in one click")

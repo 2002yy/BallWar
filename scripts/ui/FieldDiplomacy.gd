@@ -279,7 +279,6 @@ func _own_card(me: int) -> void:
 	gather.visible = shortage and dev.can_enter(me, build)
 	gather.disabled = dev.mode(me) == build
 	gather.text = "收集中" if gather.disabled else "收集建材"
-	upgrade.visible = true
 	upgrade.disabled = cost <= 0 or shortage or not message.is_empty()
 	upgrade.text = "已满级" if cost <= 0 else "升至 Lv.%d  ·  %d 建材" % [level + 2, cost]
 
@@ -310,12 +309,11 @@ func _request() -> void:
 func _front_card(me: int) -> void:
 	title.text = "进攻%s边境" % panel._faction_name(focus_id)
 	title.add_theme_color_override("font_color", GOLD)
-	stats.text = "主炮定向扫射 4 秒    每 12 秒可下令"
+	stats.text = "锁定此方向 4 秒    每 12 秒可下令"
 	warning.text = "可用火力 %d  ·  合围集火优先" % main.runtime.fire_system.available(me)
 	warning.add_theme_color_override("font_color", UI.TEXT)
 	var reason := Orders.reason(main, me, focus_id, target_cell)
 	note.text = reason if not reason.is_empty() else "按原射速消耗火力，不保证命中"
-	attack.visible = true
 	attack.disabled = not reason.is_empty()
 
 
@@ -481,8 +479,13 @@ func refresh() -> void:
 		_threat(me, focus_id)
 	var friend := mode == Mode.INTEL and d.are_allies(me, focus_id)
 	controls.visible = mode in [Mode.OWN, Mode.FRONT] or (friend and campaign)
-	for button in [request, gather, attack, upgrade]:
-		button.visible = false
+	# Hiding a pressed Button cancels the pending release, even if it is
+	# shown again during the same refresh. Only change visibility on transitions.
+	request.visible = friend and campaign
+	attack.visible = mode == Mode.FRONT
+	upgrade.visible = mode == Mode.OWN
+	if mode != Mode.OWN:
+		gather.hide()
 	actions.visible = mode == Mode.INTEL and not friend
 	prices.visible = mode == Mode.QUOTE and campaign
 	send.visible = mode == Mode.QUOTE
@@ -504,7 +507,6 @@ func refresh() -> void:
 			note.text = "我方盟友"
 			if campaign:
 				var reason := Orders.aid_reason(main, me, focus_id)
-				request.visible = true
 				request.disabled = not reason.is_empty()
 				note.text = reason if not reason.is_empty() else "盟友消耗 8 储备 · 本次盟约限一次"
 				if not message.is_empty():
