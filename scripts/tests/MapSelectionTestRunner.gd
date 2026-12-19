@@ -71,6 +71,7 @@ func _test_setup_panel(t: TestAssert) -> void:
 	t.that(panel != null and is_instance_valid(panel), "C5 setup panel opens")
 	if panel == null:
 		return
+	panel.refit(Vector2(1280, 720))
 	var option = panel._map_option
 	t.that(option != null, "C5 setup panel has a map selector")
 	t.eq(option.item_count, 9, "C5 setup panel lists nine maps")
@@ -83,9 +84,53 @@ func _test_setup_panel(t: TestAssert) -> void:
 		t.eq(str(panel._map_preview.map_id), map_id, "C5 preview follows selection %s" % map_id)
 		t.that(str(panel._map_rules_label.text).contains(MapRules.display_name(map_id)),
 			"C5 rules label names %s" % map_id)
+		for frame in 3:
+			await process_frame
+		var guns: Array = panel._map_preview.positions()
+		t.eq(guns.size(), MapRules.faction_count(map_id), "one clickable position per seat")
+		t.that(not panel._scroll.get_v_scroll_bar().visible, "720p standard fits %s" % map_id)
+		t.that(panel._scroll.get_global_rect().encloses(panel._options_box.get_global_rect()), "right controls fit %s" % map_id)
+		t.that(not panel._options_scroll.get_v_scroll_bar().visible, "standard options fit %s" % map_id)
+		for seat in guns.size():
+			var ev := InputEventMouseButton.new()
+			ev.button_index = MOUSE_BUTTON_LEFT
+			ev.position = guns[seat]
+			ev.pressed = true
+			panel._map_preview._gui_input(ev)
+			t.eq(panel._faction_option.selected, seat, "map picks seat %d on %s" % [seat, map_id])
+			t.eq(panel._map_preview.seat, seat, "map marks chosen faction")
+		panel._seats[0].pressed.emit()
+		t.eq(panel._map_preview.seat, 0, "faction button picks same seat")
+		if map_id == MapRules.BRIDGEHEADS:
+			var land := InputEventMouseButton.new()
+			land.button_index = MOUSE_BUTTON_LEFT
+			land.pressed = true
+			var center: Vector2 = panel._map_preview.size * 0.5
+			land.position = center + Vector2(0, 46)
+			panel._seats[1].pressed.emit()
+			panel._map_preview._gui_input(land)
+			t.eq(panel._map_preview.seat, 0, "blue enclave selects its owner")
+			land.position = center + Vector2(0, -118)
+			panel._map_preview._gui_input(land)
+			t.eq(panel._map_preview.seat, 6, "outer territory selects its owner")
+			land.position = Vector2(8, 8)
+			panel._map_preview._gui_input(land)
+			t.eq(panel._map_preview.seat, 6, "outside the octagon leaves seat unchanged")
 		var expected_w: int = FormalPlaySetupPanel.default_aggregation_weight_for_faction_count(MapRules.faction_count(map_id))
 		t.eq(panel._aggregation_option.get_selected_id(), expected_w,
 			"M1-6B setup recommends W=%d for %s" % [expected_w, map_id])
+	panel._mode_tabs[0].pressed.emit()
+	t.that(not panel._faction_row.visible and not panel._map_preview.selectable, "spectator seat selection hidden")
+	panel._mode_tabs[1].pressed.emit()
+	t.that(panel._faction_row.visible and panel._map_preview.selectable, "command seats return")
+	panel._advanced_toggle.pressed.emit()
+	await process_frame
+	for frame in 4:
+		await process_frame
+	t.that(panel._advanced_box.visible and panel._start.visible, "advanced controls reachable")
+	t.that(panel._scroll.get_global_rect().encloses(panel._map_preview.get_global_rect()), "full preview stays visible with advanced settings")
+	t.that(panel._options_scroll.scroll_vertical > 0 and panel._scroll.scroll_vertical == 0, "only settings scroll on desktop")
+	panel._advanced_toggle.pressed.emit()
 	for i in option.item_count:
 		panel._tiles[i].pressed.emit()
 		t.eq(option.selected, i, "gallery changes the real map option")

@@ -61,6 +61,8 @@ var _aid_row: HBoxContainer
 var _aid_buttons: Array[Button] = []
 var _counter_btn: Button
 var _campaign_row: HBoxContainer
+var _pact_controls: VBoxContainer
+var _pact_buttons := {}
 var _foe_choice: OptionButton
 var _price_choice: OptionButton
 var _reply := ""
@@ -499,6 +501,13 @@ func _build_command_panel() -> void:
 			_campaign_row.add_child(menu)
 			menu.item_selected.connect(_on_terms_changed)
 		_diplomacy_target.item_selected.connect(_on_terms_changed)
+		target_row.hide()
+		_campaign_row.hide()
+		_pact_controls = VBoxContainer.new()
+		diplo_box.add_child(_pact_controls)
+		_build_pact_choices("盟友", _diplomacy_target)
+		_build_pact_choices("合围", _foe_choice)
+		_build_pact_choices("让地", _price_choice)
 	_diplomacy_propose_btn = Button.new()
 	_diplomacy_propose_btn.name = "DiplomacyProposeButton"
 	_diplomacy_propose_btn.text = "提议结盟"
@@ -878,6 +887,90 @@ func _diplomacy_reason(reason: String, target_id: int, proposer: int) -> String:
 	return "当前不可提议（%s）" % reason
 
 
+func _build_pact_choices(title: String, menu: OptionButton) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 3)
+	_pact_controls.add_child(row)
+	var label := Label.new()
+	label.text = title
+	NeutralThemeScript.apply_label(label, 11, NeutralThemeScript.TEXT_MUTED)
+	row.add_child(label)
+	var items := {}
+	for idx in menu.item_count:
+		var side := idx - 1 if menu == _foe_choice else idx
+		var bid := menu == _price_choice
+		if not bid and side == _ff():
+			continue
+		var chip := Button.new()
+		chip.custom_minimum_size.y = 27
+		chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		chip.toggle_mode = true
+		var col := NeutralThemeScript.WARN if bid or side < 0 else GameConfig.faction_color(side)
+		chip.text = ["少量", "标准", "高价"][idx] if bid else ("停火" if side < 0 else _faction_name(side).left(1))
+		_console_button(chip, 11)
+		for state in ["normal", "hover", "pressed", "disabled"]:
+			var frame := chip.get_theme_stylebox(state) as StyleBoxFlat
+			frame.content_margin_left = 2
+			frame.content_margin_right = 2
+			frame.border_width_bottom = 3
+			if state == "pressed":
+				frame.bg_color = col.lightened(0.38)
+				frame.border_color = Color("#ffe1a0")
+			elif state != "disabled":
+				frame.border_color = col
+				frame.bg_color = col.darkened(0.66 if state == "normal" else 0.36)
+		chip.add_theme_color_override("font_hover_pressed_color", Color("#14222d"))
+		chip.pressed.connect(_choose_pact.bind(menu, idx))
+		row.add_child(chip)
+		items[idx] = chip
+	_pact_buttons[menu] = items
+
+
+func _choose_pact(menu: OptionButton, idx: int) -> void:
+	menu.select(idx)
+	_on_terms_changed(idx)
+
+
+func _sync_pact_choices(f: int, target: int, d: DiplomacyState, terms: Dictionary) -> void:
+	var field = _main.runtime.battlefield
+	var contacts := {}
+	# Use the live border index, including contacts through a bridgehead.
+	for normal in [Vector2i.DOWN, Vector2i.RIGHT]:
+		var edges: Dictionary = field._frontier_h if normal == Vector2i.DOWN else field._frontier_v
+		for cell in edges:
+			var a: int = field.owner_at(cell)
+			var b: int = field.owner_at(cell - normal)
+			if a == f:
+				contacts[b] = true
+			if b == f:
+				contacts[a] = true
+	var own := int(field.owner_counts.get(f, 0))
+	var other := int(field.owner_counts.get(target, 0))
+	var base := DiplomacyState.compensation_cell_count(own, other, terms.eligible.size())
+	for menu in _pact_buttons:
+		for i in _pact_buttons[menu]:
+			var btn: Button = _pact_buttons[menu][i]
+			var why := ""
+			if menu == _price_choice:
+				var amount := Campaign.price(base, i, mini(terms.eligible.size(), own - 1))
+				btn.text = ["少量", "标准", "高价"][i] + (" %d" % amount if amount > 0 else "")
+				btn.disabled = not terms.ok
+			elif menu == _diplomacy_target:
+				if not _main._diplomacy_faction_alive(i):
+					why = "已淘汰"
+				elif d.has_ally(i):
+					why = "已有盟友"
+				elif not contacts.has(i):
+					why = "未接壤"
+				elif d.has_pending_for(i) or d.proposal_blocked(f, i, _main.match_tick):
+					why = "暂不可谈判"
+				btn.disabled = not why.is_empty()
+			else:
+				btn.disabled = _foe_choice.is_item_disabled(i)
+			btn.tooltip_text = menu.get_item_text(i) + (" · " + why if not why.is_empty() else "")
+			btn.set_pressed_no_signal(i == menu.selected and not btn.disabled)
+
+
 func _objective() -> int:
 	return _foe_choice.selected - 1 if _foe_choice != null else -1
 
@@ -956,8 +1049,7 @@ func _refresh_campaign(f: int, target: int, summary: Dictionary, terms: Dictiona
 	if incoming >= 0:
 		_offer_cells = d.get_pending(incoming, f).cells
 	var free: bool = ally < 0 and incoming < 0 and summary.pending_out < 0
-	_campaign_row.visible = free
-	_diplomacy_target.get_parent().visible = free
+	_pact_controls.visible = free
 	_diplomacy_propose_btn.visible = free
 	_diplomacy_accept_btn.get_parent().visible = incoming >= 0
 	_diplomacy_betray_btn.visible = ally >= 0 and d.support[f] < 0
@@ -967,6 +1059,8 @@ func _refresh_campaign(f: int, target: int, summary: Dictionary, terms: Dictiona
 		return
 	for id in d.faction_count:
 		_foe_choice.set_item_disabled(id + 1, id in [f, target] or not _main._diplomacy_faction_alive(id))
+	if free:
+		_sync_pact_choices(f, target, d, terms)
 	if incoming < 0:
 		_counter_btn.hide()
 	var lines := PackedStringArray()
@@ -1009,7 +1103,7 @@ func _refresh_campaign(f: int, target: int, summary: Dictionary, terms: Dictiona
 		else:
 			lines.append("停火无固定期限 · 对方 15 秒内不能背盟")
 		_diplomacy_terms_label.text = "%s · %s" % [_faction_name(target), hint]
-		_diplomacy_propose_btn.text = "提议%s · 让出 %d 格" % ["合围" if foe >= 0 else "停火", terms["count"]]
+		_diplomacy_propose_btn.text = "与%s%s · 让出 %d 格" % [_faction_name(target), "合围" + _faction_name(foe) if foe >= 0 else "停火", terms["count"]]
 	if free:
 		var attacked := PackedStringArray()
 		for rival in d.faction_count:

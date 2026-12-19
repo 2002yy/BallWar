@@ -9,23 +9,122 @@ const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
 var map_id: String = MapRules.CLASSIC_PLAINS
 var grid_size: int = 40
 
+signal seat_selected(id: int)
+var selectable := false
+var seat := -1
+var hover := -1
+var p_owners: Array = []
+var p_mask: Array = []
 
-func set_map(new_map_id: String, new_grid_size: int) -> void:
-	map_id = new_map_id
-	grid_size = maxi(10, new_grid_size)
+
+func mark_seat(id: int) -> void:
+	selectable = id >= 0
+	seat = id
+	hover = -1
+	mouse_default_cursor_shape = Control.CURSOR_ARROW
+	mouse_filter = Control.MOUSE_FILTER_STOP if selectable else Control.MOUSE_FILTER_IGNORE
+	if selectable and not mouse_exited.is_connected(_leave):
+		mouse_exited.connect(_leave)
 	queue_redraw()
 
 
-func _draw() -> void:
-	var side: float = minf(size.x, size.y) - 8.0
-	if side <= 0.0:
+func _leave() -> void:
+	hover = -1
+	mouse_default_cursor_shape = Control.CURSOR_ARROW
+	queue_redraw()
+
+
+func positions() -> Array[Vector2]:
+	var side := minf(size.x, size.y) - 8.0
+	var offset := (size - Vector2.ONE * side) * 0.5
+	var out: Array[Vector2] = []
+	var custom := MapRules.turret_spawns(map_id)
+	var shape := MapRules.shape_id(map_id)
+	if not custom.is_empty():
+		out.resize(MapRules.faction_count(map_id))
+		for entry in custom:
+			out[entry.faction] = offset + Vector2(entry.cell) * (side / grid_size)
+	elif not shape.is_empty():
+		for point in MapDefinition.edge_midpoints_local(shape, side, 0.08):
+			out.append(offset + point)
+	else:
+		for id in 4:
+			out.append(offset + side * Vector2(0.93 if id % 2 else 0.07, 0.93 if id >= 2 else 0.07))
+	return out
+
+
+func _gui_input(event: InputEvent) -> void:
+	if not selectable or not (event is InputEventMouseMotion or event is InputEventMouseButton):
 		return
-	var origin: Vector2 = (size - Vector2(side, side)) * 0.5
-	var cell: float = side / float(grid_size)
-	draw_rect(Rect2(origin, Vector2(side, side)), ArtStyle.BOARD_BASE, true)
-	var preview_shape: String = MapRules.shape_id(map_id)
-	var p_owners: Array = []
-	var p_mask: Array = []
+	var found := -1
+	var points := positions()
+	for i in points.size():
+		if points[i].distance_to(event.position) <= 23:
+			found = i
+			break
+	if found < 0:
+		var side := minf(size.x, size.y) - 8.0
+		var origin := (size - Vector2.ONE * side) * 0.5
+		if side > 0 and Rect2(origin, Vector2.ONE * side).has_point(event.position):
+			var c := Vector2i((event.position - origin) * (float(grid_size) / side)).clampi(0, grid_size - 1)
+			if not p_owners.is_empty():
+				found = int(p_owners[c.x][c.y])
+			else:
+				found = int(c.x >= grid_size / 2) + 2 * int(c.y >= grid_size / 2)
+				for region in MapRules.initial_neutral_regions(map_id):
+					var bounds := Rect2i(region.origin[0], region.origin[1], region.size[0], region.size[1])
+					if bounds.has_point(c):
+						found = -1
+			if found < 0 or found >= MapRules.faction_count(map_id):
+				found = -1
+	if hover != found:
+		hover = found
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if hover >= 0 else Control.CURSOR_ARROW
+		queue_redraw()
+	if found >= 0 and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		seat_selected.emit(found)
+		accept_event()
+
+
+func _draw_seats() -> void:
+	var points := positions()
+	var ink := Color("#091822")
+	var gold := Color("#ffe19b")
+	for i in points.size():
+		var p := points[i]
+		var col := GameConfig.faction_color(i).lightened(0.15)
+		var barrel := p.direction_to(size * 0.5)
+		if barrel.length_squared() < 0.1:
+			barrel = Vector2.UP
+		var r := 13.0 if i == seat or i == hover else 10.0
+		draw_circle(p + Vector2(0, 2), r + 2.0, Color(0.02, 0.04, 0.07, 0.64))
+		draw_circle(p, r + 1.5, ink, true, -1, true)
+		draw_circle(p, r, col, true, -1, true)
+		draw_circle(p, r - 3, ink, true, -1, true)
+		draw_line(p, p + barrel * 17, ink, 7, true)
+		draw_line(p, p + barrel * 16, col.lightened(0.35), 3, true)
+		draw_circle(p, r - 5, Color("#dce6ec"), true, -1, true)
+		if i == seat or i == hover:
+			draw_arc(p, 16, 0, TAU, 44, ink, 4, true)
+			draw_arc(p, 16, 0, TAU, 44, gold if i == seat else Color.WHITE, 2, true)
+		if i == seat:
+			var pos := p + barrel * 40
+			var caption := "我方"
+			draw_rect(Rect2(pos - Vector2(21, 11), Vector2(42, 22)), ink)
+			draw_rect(Rect2(pos - Vector2(21, 11), Vector2(42, 22)), gold, false, 1.5)
+			draw_string(ThemeDB.fallback_font, pos + Vector2(-21, 5), caption, HORIZONTAL_ALIGNMENT_CENTER, 42, 13, gold)
+
+
+func set_map(new_map_id: String, new_grid_size: int) -> void:
+	if new_map_id == map_id and new_grid_size == grid_size and not p_owners.is_empty():
+		return
+	map_id = new_map_id
+	grid_size = maxi(10, new_grid_size)
+	# Build only when map or resolution changes. Hover and seat changes redraw
+	# the same topology and use it for hit testing, including detached land.
+	var preview_shape := MapRules.shape_id(map_id)
+	p_owners = []
+	p_mask = []
 	if preview_shape != "":
 		var fc: int = MapRules.faction_count(map_id)
 		var polygon_spec: Dictionary = MapRules.initial_polygon_partition(map_id)
@@ -49,6 +148,18 @@ func _draw() -> void:
 		)
 		if bool(filled.get("ok", false)):
 			p_owners = filled.get("owners", [])
+	queue_redraw()
+
+
+func _draw() -> void:
+	var side: float = minf(size.x, size.y) - 8.0
+	if side <= 0.0:
+		return
+	var origin: Vector2 = (size - Vector2(side, side)) * 0.5
+	var cell: float = side / float(grid_size)
+	draw_rect(Rect2(origin, Vector2(side, side)), ArtStyle.BOARD_BASE, true)
+	var preview_shape: String = MapRules.shape_id(map_id)
+	var outline := PackedVector2Array()
 	if not p_owners.is_empty():
 		for px in range(grid_size):
 			for py in range(grid_size):
@@ -58,7 +169,17 @@ func _draw() -> void:
 				if owner < 0:
 					continue
 				draw_rect(Rect2(origin + Vector2(float(px), float(py)) * cell, Vector2(cell + 0.5, cell + 0.5)),
-					ArtStyle.territory_color(GameConfig.faction_color(owner)), true)
+					_seat_color(owner), true)
+				if owner == seat:
+					var pos := origin + Vector2(px, py) * cell
+					for delta in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.UP]:
+						var adjacent := Vector2i(px, py) + Vector2i(delta)
+						if adjacent.x >= 0 and adjacent.x < grid_size and adjacent.y >= 0 and adjacent.y < grid_size and p_owners[adjacent.x][adjacent.y] == seat:
+							continue
+						var center := pos + (Vector2.ONE + Vector2(delta)) * cell * 0.5
+						var tangent := Vector2(delta).orthogonal() * cell * 0.5
+						outline.append(center - tangent)
+						outline.append(center + tangent)
 	elif preview_shape == "":
 		var half: int = grid_size / 2
 		for qx in range(2):
@@ -68,7 +189,9 @@ func _draw() -> void:
 					origin + Vector2(float(qx * half) * cell, float(qy * half) * cell),
 					Vector2(float(half) * cell, float(half) * cell)
 				)
-				draw_rect(rect, ArtStyle.territory_color(GameConfig.faction_color(faction)), true)
+				draw_rect(rect, _seat_color(faction), true)
+				if faction == seat:
+					draw_rect(rect.grow(-1), Color("#ffe09a"), false, 2)
 	if preview_shape != "":
 		var center: Vector2 = origin + Vector2(side * 0.5, side * 0.5)
 		var half_side: float = side * 0.5
@@ -141,7 +264,7 @@ func _draw() -> void:
 		draw_circle(marker_pos, maxf(2.6, cell * 0.95), color.lightened(0.30))
 		draw_circle(marker_pos, maxf(1.2, cell * 0.42), Color(0.02, 0.05, 0.07, 0.95))
 		var label: String = MapRules.faction_display_name(map_id, spawn_faction) if not MapRules.faction_setup(map_id).is_empty() else ""
-		if label != "" and side >= 100.0:
+		if label != "" and side >= 100.0 and not selectable:
 			var font_size: int = 9 if side < 150.0 else 10
 			var text_pos: Vector2 = marker_pos + Vector2(cell * 1.1, -font_size * 0.5)
 			text_pos.x = clampf(text_pos.x, origin.x + 2.0, origin.x + side - float(font_size * label.length() + 4))
@@ -153,6 +276,18 @@ func _draw() -> void:
 	if map_id == MapRules.RING_MAZE and side >= 100.0:
 		_draw_maze_route(origin, side)
 	draw_rect(Rect2(origin, Vector2(side, side)), ArtStyle.BOARD_EDGE, false, 1.4)
+	if selectable:
+		if not outline.is_empty():
+			draw_multiline(outline, Color("#352917"), 3.5)
+			draw_multiline(outline, Color("#ffe099"), 1.6)
+		_draw_seats()
+
+
+func _seat_color(f: int) -> Color:
+	var base := ArtStyle.territory_color(GameConfig.faction_color(f))
+	if not selectable:
+		return base
+	return base.lightened(0.16) if f == seat else base.darkened(0.15)
 
 
 # Geometric example only. Territory loss, gravity and live gate damage are

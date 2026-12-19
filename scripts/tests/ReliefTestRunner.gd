@@ -43,8 +43,15 @@ func _reinforce() -> void:
 	var d: DiplomacyState = rt.diplomacy
 	var panel = _panel()
 	_t.that(_main.propose_alliance(7, 6, 2, 2, 0).accepted, "attack incoming")
-	_t.that(_main.propose_alliance(0, 2, 1, 2, 7).accepted, "reach across hostile flank")
 	panel._on_tab_pressed("diplomacy")
+	var partners: Dictionary = panel._pact_buttons[panel._diplomacy_target]
+	_t.that(partners[3].disabled and not partners[2].disabled and partners[7].disabled, "unavailable partners dimmed")
+	partners[2].pressed.emit()
+	panel._pact_buttons[panel._foe_choice][8].pressed.emit()
+	panel._pact_buttons[panel._price_choice][2].pressed.emit()
+	_t.that(panel._objective() == 7 and panel._bid() == 2, "direct target and price controls")
+	panel._diplomacy_propose_btn.pressed.emit()
+	_t.that(d.are_allies(0, 2) and d.goal(0) == 7, "reach across hostile flank")
 	_t.that(panel._relief_options.size() > 1, "player has a choice")
 	var initial := int(panel._relief_pick.get("helper", -1))
 	panel._cycle_relief.emit_signal("pressed")
