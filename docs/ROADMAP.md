@@ -23,6 +23,8 @@ V07-3 已通过 [#135](https://github.com/2002yy/BallWar/pull/135) 合入 main�
 
 [V07-7 八方飞地与三方联军](design/V07_BATTLEFIELD.md) 加入飞地接壤、反围攻、援助、战后让地和本局恩怨。保留单方胜利。
 
+[V07-8 战场外交](design/V07_BATTLEFIELD.md) 在策略指挥中直接点炮塔查看威胁，点选结盟对象和合围目标，核对补偿地块后发出提案。
+
 ## 2. Completed / 已完成
 
 ### Gameplay loop / 玩法闭环
