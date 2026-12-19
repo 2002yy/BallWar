@@ -71,6 +71,7 @@ jobs:
               DiplomacyTestRunner.gd
               AllianceCampaignTestRunner.gd
               ReliefTestRunner.gd
+              FieldDiplomacyTestRunner.gd
               LocalGravityTestRunner.gd
               ChamberV033TestRunner.gd
               MapDefinitionTestRunner.gd

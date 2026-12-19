@@ -85,6 +85,7 @@ var _quick_incoming_btn: Button
 var _quick_expand_btn: Button
 var _quick_event_label: Label
 
+var field_orders = preload("res://scripts/ui/FieldDiplomacy.gd").new()
 var _faction_popup: PanelContainer
 var _popup_title: Label
 var _popup_body: Label
@@ -99,6 +100,8 @@ func setup(main) -> void:
 	_ui_mode = "spectate" if _play_mode == FormalMatchConfigScript.PLAY_SPECTATE else "command"
 	_human_faction = int(_main.runtime.human_faction)
 	_build()
+	_root.add_child(field_orders)
+	field_orders.setup(self)
 	refit(_main._view_size)
 	_refresh()
 	set_process(true)
@@ -684,6 +687,15 @@ func _build_quick_bar() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row1.add_child(spacer)
+	var field_hint := Label.new()
+	field_hint.text = "点击其他炮塔  ·  查看威胁与外交"
+	field_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	field_hint.clip_text = true
+	field_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	NeutralThemeScript.apply_label(field_hint, 12, NeutralThemeScript.WARN)
+	spacer.add_child(field_hint)
+	field_hint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	spacer.resized.connect(func(): field_hint.visible = spacer.size.x > 215)
 	for mode_value in range(3):
 		var btn := Button.new()
 		btn.text = DIRECTION_LABELS[mode_value]
@@ -783,11 +795,13 @@ func _select_tab(tab: String) -> void:
 
 
 func _on_tab_pressed(tab: String) -> void:
+	field_orders.close()
 	_select_tab(tab)
 	_refresh()
 
 
 func _on_expand_pressed() -> void:
+	field_orders.close()
 	_expanded = not _expanded
 	_quick_expand_btn.text = "收起 ▼" if _expanded else "详情 ▲"
 	# Keep development tab as the landing view when opening the compact sheet.
@@ -795,6 +809,7 @@ func _on_expand_pressed() -> void:
 
 
 func _on_incoming_pressed() -> void:
+	field_orders.close()
 	_select_tab("diplomacy")
 	if _compact and not _expanded:
 		_expanded = true
@@ -815,6 +830,7 @@ func _on_direction_pressed(mode_value: int) -> void:
 
 
 func _on_action_pressed(key: String) -> void:
+	field_orders.close()
 	var f: int = _ff()
 	if f < 0 or _main == null or not is_instance_valid(_main):
 		return
@@ -980,6 +996,7 @@ func _bid() -> int:
 
 
 func _on_terms_changed(_index: int) -> void:
+	field_orders.close()
 	_reply = ""
 	if _objective() == _diplomacy_target.selected:
 		_foe_choice.select(0)
@@ -1146,12 +1163,20 @@ func _refresh_campaign(f: int, target: int, summary: Dictionary, terms: Dictiona
 
 
 func visible_offer_cells() -> Array:
+	if field_orders.mode != field_orders.Mode.CLOSED:
+		return field_orders.cells
 	if _campaign_row != null and _active_tab == "diplomacy" and _command_panel.is_visible_in_tree() and _command_live():
 		return _offer_cells
 	return []
 
 
 func _on_diplomacy_propose() -> void:
+	if field_orders.mode != field_orders.Mode.CLOSED:
+		field_orders.close()
+		_pressed_quote = []
+		_reply = "请核对面板报价"
+		_refresh()
+		return
 	var actor: int = _diplomacy_actor()
 	if actor < 0 or _diplomacy_target == null or _main == null:
 		return
@@ -1201,6 +1226,7 @@ func _on_event_log_pressed() -> void:
 
 
 func _on_war_review_pressed() -> void:
+	field_orders.close()
 	if _main != null and _main.has_method("open_war_review"):
 		_main.open_war_review()
 
@@ -1216,6 +1242,7 @@ func select_faction(faction_id: int) -> void:
 		return
 	if faction_id < 0 or faction_id >= int(_main.runtime.faction_count):
 		return
+	field_orders.close()
 	_info_faction = faction_id
 	_faction_popup.visible = true
 	_refresh_popup()
@@ -1653,6 +1680,7 @@ func _refresh() -> void:
 		if _quick_bar != null:
 			_quick_bar.visible = false
 	_refresh_popup()
+	field_orders.refresh()
 
 
 func _refit_dynamic_mode() -> void:

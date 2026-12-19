@@ -737,6 +737,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_update_construction_preview(cell)
 			get_viewport().set_input_as_handled()
 			return
+	if is_instance_valid(_player_command_panel) and _player_command_panel.field_orders.handle(event):
+		get_viewport().set_input_as_handled()
+		return
 	if not event is InputEventKey:
 		return
 	if not OS.is_debug_build():
@@ -3115,6 +3118,8 @@ func _toggle_pause() -> void:
 		return
 	_cancel_construction_placement()
 	_cancel_local_gravity_targeting()
+	if is_instance_valid(_player_command_panel):
+		_player_command_panel.field_orders.close()
 	GameStateCoordinator.apply_pause_toggle(
 		get_tree(),
 		_hud_ref("pause_overlay"),
