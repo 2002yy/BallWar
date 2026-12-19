@@ -1,5 +1,7 @@
 extends Node2D
 
+const AllianceCampaign = preload("res://scripts/AllianceCampaign.gd")
+
 # Main orchestration boundary:
 # Allowed here:
 # - create runtime systems
@@ -2850,6 +2852,12 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 		# is immediate for any later bullet/collision in the same tick; the
 		# final-two rule is enforced right here too (no next-tick window).
 		if runtime.diplomacy != null:
+			var treaties: DiplomacyState = runtime.diplomacy
+			for side in treaties.faction_count:
+				if treaties.objective[side] == faction_id and side < treaties.ally_of(side):
+					_war_review_record("diplomacy", side, "campaign_won", treaties.ally_of(side), {
+						"phase": "campaign_won", "partner": treaties.ally_of(side), "objective": faction_id,
+					})
 			var former_ally: int = runtime.diplomacy.on_faction_eliminated(faction_id)
 			if former_ally >= 0:
 				_war_review_record("diplomacy", faction_id, "dissolve ally=%d eliminated" % former_ally, 0, {
@@ -3033,8 +3041,17 @@ func _on_scores_changed(counts: Dictionary) -> void:
 					label_text = "观察"
 				if runtime.diplomacy != null:
 					var dsum: Dictionary = get_diplomacy_summary(faction_id)
-					if int(dsum.get("ally", -1)) >= 0 and label_text != "我方":
-						label_text = "盟友"
+					var partner := int(dsum.get("ally", -1))
+					var human := int(runtime.human_faction)
+					if human >= 0 and runtime.diplomacy.objective[human] == faction_id:
+						label_text = "合围目标"
+					elif human >= 0 and runtime.diplomacy.objective[faction_id] == human:
+						label_text = "围攻我方"
+					elif partner >= 0:
+						if partner == human:
+							label_text = "盟友"
+						else:
+							label_text = "我方" if faction_id == human else "盟·" + _v07_short_faction_name(partner)
 					elif int(dsum.get("pending_in", -1)) >= 0:
 						label_text += "·待复"
 					elif int(dsum.get("pending_out", -1)) >= 0:
@@ -3197,6 +3214,13 @@ func _format_war_feed_record(entry: Dictionary) -> String:
 			var partner: int = int(entry.get("entity_id", -1))
 			if payload.has("partner"):
 				partner = int(payload.get("partner", partner))
+			var foe := int(payload.get("objective", -1))
+			if detail == "counter":
+				return "%s 要求 %s 加价至 %d 格" % [fname, _v07_short_faction_name(partner), payload.cells]
+			if detail in ["campaign_end", "campaign_won"]:
+				return "%s 与 %s %s" % [fname, _v07_short_faction_name(partner), "合围期满" if detail == "campaign_end" else "合围告捷"]
+			if foe >= 0 and detail.contains("accept"):
+				return "%s 与 %s 合围 %s" % [fname, _v07_short_faction_name(partner), _v07_short_faction_name(foe)]
 			if detail.contains("accept"):
 				return "%s 与 %s 结盟" % [fname, _v07_short_faction_name(partner)]
 			if detail.contains("betray"):
@@ -3714,7 +3738,7 @@ func _diplomacy_validate_compensation_cells(proposer: int, target: int, cells: A
 	return ""
 
 
-func get_diplomacy_proposal_terms(proposer: int, target: int) -> Dictionary:
+func get_diplomacy_proposal_terms(proposer: int, target: int, tier: int = 1, foe: int = -1) -> Dictionary:
 	if runtime.diplomacy == null:
 		return {"ok": false, "reason": "no_diplomacy", "cells": [], "eligible": [], "count": 0}
 	var state = runtime.diplomacy
@@ -3734,6 +3758,10 @@ func get_diplomacy_proposal_terms(proposer: int, target: int) -> Dictionary:
 		return {"ok": false, "reason": "blocked", "cells": [], "eligible": [], "count": 0}
 	if state.has_pending_for(proposer) or state.has_pending_for(target):
 		return {"ok": false, "reason": "pending", "cells": [], "eligible": [], "count": 0}
+	if tier < 0 or tier > 2 or ((tier != 1 or foe != -1) and not AllianceCampaign.enabled(runtime)) \
+			or not DiplomacyState.valid_objective(runtime.faction_count, proposer, target, foe) \
+			or (foe >= 0 and not _diplomacy_faction_alive(foe)):
+		return {"ok": false, "reason": "objective", "cells": [], "eligible": [], "count": 0}
 	var eligible: Array[Vector2i] = _diplomacy_border_cells(proposer, target)
 	if eligible.is_empty():
 		# A border that is entirely covered by turrets has no deal to offer.
@@ -3744,6 +3772,10 @@ func get_diplomacy_proposal_terms(proposer: int, target: int) -> Dictionary:
 	var desired: int = DiplomacyState.compensation_cell_count(proposer_cells, target_cells, eligible.size())
 	if desired <= 0:
 		return {"ok": false, "reason": "no_compensation", "cells": [], "eligible": eligible, "count": 0}
+	if AllianceCampaign.enabled(runtime):
+		desired = AllianceCampaign.price(desired, tier, mini(eligible.size(), proposer_cells - 1))
+		if desired <= 0:
+			return {"ok": false, "reason": "no_compensation", "cells": [], "eligible": eligible, "count": 0}
 	var chosen: Array[Vector2i] = []
 	for i in range(desired):
 		chosen.append(eligible[i])
@@ -3765,6 +3797,7 @@ func get_diplomacy_pending_terms(proposer: int, target: int) -> Dictionary:
 		"cells": (cells as Array).size() if cells is Array else 0,
 		"expiry_tick": expiry,
 		"remaining_ticks": maxi(0, expiry - match_tick),
+		"objective": int(entry.get("objective", -1)),
 		"protection_ticks": GameConfig.DIPLOMACY_PROTECTION_TICKS,
 	}
 
@@ -3783,12 +3816,12 @@ func _diplomacy_third_party_dominant_cells(snapshot: BattleSnapshot, proposer: i
 	return best
 
 
-func _diplomacy_ai_evaluation(proposer: int, target: int, land_count: int) -> Dictionary:
+func _diplomacy_ai_evaluation(proposer: int, target: int, land_count: int, foe: int = -1) -> Dictionary:
 	var snapshot: BattleSnapshot = battle_snapshot()
 	var pdata: Dictionary = snapshot.faction(proposer)
 	var tdata: Dictionary = snapshot.faction(target)
 	var personality: int = int(runtime.ai_state.personality[target]) if runtime.ai_state != null else -1
-	return DiplomacyAI.evaluate_proposal(
+	var verdict := DiplomacyAI.evaluate_proposal(
 		int(pdata.get("territory_cells", 0)),
 		int(tdata.get("territory_cells", 0)),
 		float(tdata.get("health_total", 0)) / float(maxi(1, int(tdata.get("health_max_total", 1)))),
@@ -3799,6 +3832,7 @@ func _diplomacy_ai_evaluation(proposer: int, target: int, land_count: int) -> Di
 		personality,
 		_diplomacy_third_party_dominant_cells(snapshot, proposer, target)
 	)
+	return AllianceCampaign.evaluate(verdict, snapshot, runtime.diplomacy, proposer, target, foe) if foe >= 0 else verdict
 
 
 func _note_diplomacy_proposal_failed(proposer: int) -> void:
@@ -3812,7 +3846,7 @@ func _note_diplomacy_proposal_failed(proposer: int) -> void:
 # Bilateral proposal. Target AI decides immediately; a human/script target
 # stores a pending proposal (expires after DIPLOMACY_PROPOSAL_EXPIRY_TICKS)
 # and answers through respond_alliance(). No land moves before acceptance.
-func propose_alliance(proposer: int, target: int, actor: int = 0) -> Dictionary:
+func propose_alliance(proposer: int, target: int, actor: int = 0, tier: int = 1, foe: int = -1) -> Dictionary:
 	if runtime.diplomacy == null or not runtime.formal_mode or is_game_over or _restore_barrier_active or is_simulation_frozen():
 		return {"ok": false, "reason": "inactive", "accepted": false, "pending": false, "cells": 0}
 	var state = runtime.diplomacy
@@ -3820,19 +3854,19 @@ func propose_alliance(proposer: int, target: int, actor: int = 0) -> Dictionary:
 		return {"ok": false, "reason": "faction", "accepted": false, "pending": false, "cells": 0}
 	if not _actor_allowed(proposer, actor):
 		return {"ok": false, "reason": "actor", "accepted": false, "pending": false, "cells": 0}
-	var terms: Dictionary = get_diplomacy_proposal_terms(proposer, target)
+	var terms: Dictionary = get_diplomacy_proposal_terms(proposer, target, tier, foe)
 	if not bool(terms.get("ok", false)):
 		return {"ok": false, "reason": str(terms.get("reason", "terms")), "accepted": false, "pending": false, "cells": 0}
 	var cells: Array = terms.get("cells", [])
 	var expiry_tick: int = match_tick + GameConfig.DIPLOMACY_PROPOSAL_EXPIRY_TICKS
-	if not state.add_pending(proposer, target, expiry_tick, cells.duplicate()):
+	if not state.add_pending(proposer, target, expiry_tick, cells.duplicate(), foe):
 		return {"ok": false, "reason": "pending", "accepted": false, "pending": false, "cells": 0}
 	presentation_events.proposal.emit(proposer, target)
 	_war_review_record("diplomacy", proposer, "propose target=%d cells=%d" % [target, cells.size()], target, {
-		"phase": "propose", "proposer": proposer, "target": target, "cells": cells.size(),
+		"phase": "propose", "objective": foe, "proposer": proposer, "target": target, "cells": cells.size(),
 	})
 	if runtime.ai_state != null and runtime.ai_state.is_ai(target):
-		var evaluation: Dictionary = _diplomacy_ai_evaluation(proposer, target, cells.size())
+		var evaluation: Dictionary = _diplomacy_ai_evaluation(proposer, target, cells.size(), foe)
 		var resolved: Dictionary = _resolve_diplomacy_proposal(
 			proposer, target, bool(evaluation.get("accept", false)),
 			int(FactionAIState.Controller.AI), str(evaluation.get("reason", ""))
@@ -3848,7 +3882,7 @@ func propose_alliance(proposer: int, target: int, actor: int = 0) -> Dictionary:
 	}
 
 
-func respond_alliance(proposer: int, target: int, accept: bool, actor: int = 0) -> Dictionary:
+func respond_alliance(proposer: int, target: int, accept: bool, actor: int = 0, counter: bool = false) -> Dictionary:
 	if runtime.diplomacy == null or not runtime.formal_mode or is_game_over or _restore_barrier_active or is_simulation_frozen():
 		return {"ok": false, "reason": "inactive", "accepted": false, "pending": false, "cells": 0}
 	var state = runtime.diplomacy
@@ -3866,15 +3900,27 @@ func respond_alliance(proposer: int, target: int, accept: bool, actor: int = 0) 
 		})
 		_note_diplomacy_proposal_failed(proposer)
 		return {"ok": false, "reason": "expired", "accepted": false, "pending": false, "cells": 0}
+	if counter:
+		if not accept or int(entry.get("objective", -1)) < 0 or not runtime.ai_state.is_ai(proposer) or target != runtime.human_faction:
+			return {"ok": false, "reason": "invalid_counter", "accepted": false}
+		var revised := AllianceCampaign.counter(self, proposer, target, entry)
+		_war_review_record("diplomacy", target, "counter", proposer,
+			{"phase": "counter", "partner": proposer, "cells": ceili(entry.cells.size() * 1.5)})
+		if revised.is_empty():
+			return _resolve_diplomacy_proposal(proposer, target, false, actor, "counter_refused")
+		return _resolve_diplomacy_proposal(proposer, target, true, actor, "", revised)
 	return _resolve_diplomacy_proposal(proposer, target, accept, actor, "")
 
 
-func _resolve_diplomacy_proposal(proposer: int, target: int, accept: bool, responder_actor: int, reason: String) -> Dictionary:
+func _resolve_diplomacy_proposal(proposer: int, target: int, accept: bool, responder_actor: int, reason: String, revised: Array = []) -> Dictionary:
 	var state = runtime.diplomacy
 	var entry: Dictionary = state.remove_pending(proposer, target)
+	var foe := int(entry.get("objective", -1))
 	if entry.is_empty():
 		return {"ok": false, "reason": "no_proposal", "accepted": false, "pending": false, "cells": 0}
 	if not accept:
+		if foe >= 0 and runtime.ai_state.is_ai(proposer):
+			state.set_proposal_block(proposer, target, match_tick + AllianceCampaign.REPEAT_BLOCK)
 		_war_review_record("diplomacy", proposer, "reject target=%d %s" % [target, reason], target, {
 			"phase": "reject", "proposer": proposer, "target": target, "reason": reason,
 		})
@@ -3884,7 +3930,7 @@ func _resolve_diplomacy_proposal(proposer: int, target: int, accept: bool, respo
 	if state.has_ally(proposer) or state.has_ally(target):
 		_note_diplomacy_proposal_failed(proposer)
 		return {"ok": false, "reason": "has_ally", "accepted": false, "pending": false, "cells": 0}
-	if not _diplomacy_faction_alive(proposer) or not _diplomacy_faction_alive(target):
+	if not _diplomacy_faction_alive(proposer) or not _diplomacy_faction_alive(target) or (foe >= 0 and not _diplomacy_faction_alive(foe)):
 		_note_diplomacy_proposal_failed(proposer)
 		return {"ok": false, "reason": "dead", "accepted": false, "pending": false, "cells": 0}
 	if _diplomacy_live_count() <= 2:
@@ -3893,7 +3939,7 @@ func _resolve_diplomacy_proposal(proposer: int, target: int, accept: bool, respo
 		})
 		_note_diplomacy_proposal_failed(proposer)
 		return {"ok": false, "reason": "two_left", "accepted": false, "pending": false, "cells": 0}
-	var cells: Array = entry.get("cells", [])
+	var cells: Array = entry.get("cells", []) if revised.is_empty() else revised
 	# The original proposed cells must still satisfy every condition; if the map
 	# changed we reject the original deal instead of substituting new cells.
 	var cell_issue: String = _diplomacy_validate_compensation_cells(proposer, target, cells)
@@ -3912,17 +3958,18 @@ func _resolve_diplomacy_proposal(proposer: int, target: int, accept: bool, respo
 			runtime.battlefield.transfer_cells(cells, target, proposer)
 		_note_diplomacy_proposal_failed(proposer)
 		return {"ok": false, "reason": "transfer_failed", "accepted": false, "pending": false, "cells": 0}
-	if not state.activate_alliance(proposer, target, match_tick, GameConfig.DIPLOMACY_PROTECTION_TICKS):
+	if not state.activate_alliance(proposer, target, match_tick, GameConfig.DIPLOMACY_PROTECTION_TICKS, foe):
 		runtime.battlefield.transfer_cells(cells, target, proposer)
 		_note_diplomacy_proposal_failed(proposer)
 		return {"ok": false, "reason": "activate_failed", "accepted": false, "pending": false, "cells": 0}
 	_war_review_record("diplomacy", proposer, "accept target=%d cells=%d" % [target, transferred], target, {
-		"phase": "accept", "proposer": proposer, "target": target, "cells": transferred,
+		"phase": "accept", "objective": foe, "proposer": proposer, "target": target, "cells": transferred,
 		"protection_end_tick": int(state.protection_end_tick[target]),
 	})
+	_on_scores_changed(current_score_counts)
 	_show_center_banner(
-		"外交结盟",
-		"%s 与 %s 结盟；%s 获得 %d 格土地补偿" % [
+		"合围盟约" if foe >= 0 else "外交结盟",
+		("%s 与 %s 合围 %s · 60 秒" % [_v07_short_faction_name(proposer), _v07_short_faction_name(target), _v07_short_faction_name(foe)]) if foe >= 0 else "%s 与 %s 结盟；%s 获得 %d 格土地补偿" % [
 			GameConfig.faction_nickname(proposer), GameConfig.faction_nickname(target),
 			GameConfig.faction_nickname(target), transferred,
 		],
@@ -3961,6 +4008,7 @@ func betray_alliance(faction_id: int, actor: int = 0) -> Dictionary:
 		"phase": "betray", "faction": faction_id, "partner": partner,
 		"betrayal_count": int(state.betrayal_count[faction_id]),
 	})
+	_on_scores_changed(current_score_counts)
 	_show_center_banner(
 		"外交背叛",
 		"%s 背叛了 %s！盟约解除，土地不退" % [
@@ -4058,6 +4106,8 @@ func _tick_diplomacy() -> void:
 	# allied, the alliance ends (no shared victory, no land return) and normal
 	# war resumes; new alliances are permanently forbidden from this point on.
 	_diplomacy_enforce_final_two()
+	if AllianceCampaign.enabled(runtime):
+		AllianceCampaign.update(self)
 
 
 func _maybe_ai_diplomacy(faction_id: int, snapshot) -> void:
@@ -4075,6 +4125,9 @@ func _maybe_ai_diplomacy(faction_id: int, snapshot) -> void:
 	var delta: int = int(data.get("territory_delta", 0))
 	var delta_ok: bool = bool(data.get("territory_delta_ok", false))
 	if not state.has_ally(faction_id):
+		if AllianceCampaign.enabled(runtime):
+			AllianceCampaign.try_offer(self, faction_id, snapshot)
+			return
 		if state.has_pending_for(faction_id) or match_tick < GameConfig.DIPLOMACY_AI_MIN_PROPOSAL_TICK:
 			return
 		if state.ai_proposal_cooling(faction_id, match_tick):
@@ -4116,9 +4169,9 @@ func _maybe_ai_diplomacy(faction_id: int, snapshot) -> void:
 		if best_target >= 0:
 			propose_alliance(faction_id, best_target, int(FactionAIState.Controller.AI))
 		return
-	# Initiated-alliance AI betrayal: only after a long alliance, only from the
-	# initiator side, only when safe and the ally is clearly faltering.
-	if not state.is_initiator(faction_id):
+	# Campaigns also allow the receiver to turn against a runaway ally.
+	var foe := int(state.objective[faction_id])
+	if not state.is_initiator(faction_id) and foe < 0:
 		return
 	if match_tick - int(state.alliance_started_tick[faction_id]) < GameConfig.DIPLOMACY_AI_BETRAY_MIN_TICKS:
 		return
@@ -4128,7 +4181,9 @@ func _maybe_ai_diplomacy(faction_id: int, snapshot) -> void:
 	var ally_data: Dictionary = snapshot.faction(ally_id)
 	var ally_health: float = float(ally_data.get("health_total", 0)) / float(maxi(1, int(ally_data.get("health_max_total", 1))))
 	var own_safe: bool = health_ratio > 0.60 and (not delta_ok or delta >= -10)
-	if own_safe and ally_health < 0.35:
+	var runaway := foe >= 0 and int(ally_data.territory_cells) > int(data.territory_cells) * 1.55 \
+		and int(ally_data.territory_cells) > int(snapshot.faction(foe).territory_cells) * 1.25
+	if own_safe and (ally_health < 0.35 or runaway):
 		betray_alliance(faction_id, int(FactionAIState.Controller.AI))
 
 

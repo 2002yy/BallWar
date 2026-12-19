@@ -1,20 +1,25 @@
 extends RefCounted
 class_name DiplomacyState
 
-# D1 diplomacy state. Deliberately dynamic in faction_count (2..8) so future
-# M1 6/8-player maps do not require rewriting the diplomacy data layer. Current
-# matches instantiate it with faction_count = runtime.faction_count (4 today).
+# Diplomacy state for 2..8 factions. Legacy saves without objectives are truces.
 #
 # Rules (first version, parameters in GameConfig are candidates):
 # - At most one ally per faction; alliance is symmetric.
 # - One side is the initiator (gave border land); the receiver gets a protection
-#   window in which it may not betray first. The initiator may betray at any time.
+#   window. For joint campaigns this also protects the receiver against betrayal.
 # - Betrayal returns no land and records credit loss + a per-target re-proposal
 #   block.
 # - Pending proposals are bilateral: target must accept; they expire by tick.
 # - No shared victory, no land inheritance.
 
 const VERSION: int = 1
+# Optional campaign terms on six/eight-seat boards. No extra ammunition.
+const CAMPAIGN_TICKS := 3600
+const SALVO_PERIOD := 360
+const SALVO_TICKS := 120
+var objective: Array[int] = []
+# Transient aim, reconstructed at tick start from live representatives.
+var orders := {}
 const MIN_FACTIONS: int = 2
 const MAX_FACTIONS: int = 8
 const DEFAULT_FACTION_COUNT: int = 4
@@ -44,6 +49,8 @@ func _init(count: int = DEFAULT_FACTION_COUNT) -> void:
 
 
 func reset() -> void:
+	objective.clear()
+	orders.clear()
 	ally.clear()
 	initiator.clear()
 	alliance_started_tick.clear()
@@ -53,6 +60,7 @@ func reset() -> void:
 	ai_proposal_cooldown_until.clear()
 	pending.clear()
 	for i in range(faction_count):
+		objective.append(-1)
 		ally.append(-1)
 		initiator.append(-1)
 		alliance_started_tick.append(0)
@@ -92,6 +100,8 @@ func is_receiver(faction: int) -> bool:
 
 
 func protection_remaining(faction: int, tick: int) -> int:
+	if has_ally(faction) and objective[faction] >= 0:
+		return maxi(0, alliance_started_tick[faction] + GameConfig.DIPLOMACY_PROTECTION_TICKS - tick)
 	if not _valid_faction(faction) or not is_receiver(faction):
 		return 0
 	return maxi(0, int(protection_end_tick[faction]) - tick)
@@ -100,6 +110,8 @@ func protection_remaining(faction: int, tick: int) -> int:
 func can_betray(faction: int, tick: int) -> bool:
 	if not has_ally(faction):
 		return false
+	if objective[faction] >= 0:
+		return protection_remaining(faction, tick) == 0
 	if is_initiator(faction):
 		return true
 	var until: int = int(protection_end_tick[faction])
@@ -145,7 +157,13 @@ func pending_index(proposer: int, target: int) -> int:
 	return -1
 
 
-func add_pending(proposer: int, target: int, expiry_tick: int, cells: Array) -> bool:
+static func valid_objective(count: int, a: int, b: int, foe: int) -> bool:
+	return foe == -1 or (count in [6, 8] and foe >= 0 and foe < count and foe != a and foe != b)
+
+
+func add_pending(proposer: int, target: int, expiry_tick: int, cells: Array, foe: int = -1) -> bool:
+	if not valid_objective(faction_count, proposer, target, foe):
+		return false
 	if not _valid_faction(proposer) or not _valid_faction(target) or proposer == target:
 		return false
 	if has_ally(proposer) or has_ally(target):
@@ -167,6 +185,7 @@ func add_pending(proposer: int, target: int, expiry_tick: int, cells: Array) -> 
 		"target": target,
 		"expiry_tick": maxi(0, expiry_tick),
 		"cells": stored_cells,
+		"objective": foe,
 	})
 	return true
 
@@ -209,11 +228,15 @@ func clear_pending() -> Array:
 	return dropped
 
 
-func activate_alliance(proposer: int, target: int, tick: int, protection_ticks: int) -> bool:
+func activate_alliance(proposer: int, target: int, tick: int, protection_ticks: int, foe: int = -1) -> bool:
+	if not valid_objective(faction_count, proposer, target, foe):
+		return false
 	if not _valid_faction(proposer) or not _valid_faction(target) or proposer == target:
 		return false
 	if has_ally(proposer) or has_ally(target):
 		return false
+	objective[proposer] = foe
+	objective[target] = foe
 	ally[proposer] = target
 	ally[target] = proposer
 	initiator[proposer] = proposer
@@ -237,6 +260,8 @@ func break_alliance(faction: int, tick: int, record_betrayal: bool, block_ticks:
 	var partner: int = ally[faction]
 	ally[faction] = -1
 	ally[partner] = -1
+	_clear_order(faction)
+	_clear_order(partner)
 	initiator[faction] = -1
 	initiator[partner] = -1
 	alliance_started_tick[faction] = 0
@@ -260,15 +285,33 @@ func expire_protections(tick: int) -> Array:
 	return expired
 
 
+func _clear_order(f: int) -> void:
+	objective[f] = -1
+	orders.erase(f)
+
+
+func remaining(f: int, tick: int) -> int:
+	if not has_ally(f) or objective[f] < 0:
+		return 0
+	return maxi(0, alliance_started_tick[f] + CAMPAIGN_TICKS - tick)
+
+
 # Elimination: clears alliance (no blame, no land inheritance) and pending
 # proposals involving the faction. Returns former ally id or -1.
 func on_faction_eliminated(faction: int) -> int:
 	if not _valid_faction(faction):
 		return -1
+	# A defeated objective leaves neither a stale target nor a permanent
+	# ceasefire purchased for only one campaign.
+	for i in faction_count:
+		if objective[i] == faction:
+			break_alliance(i, 0, false, 0)
 	var former_ally: int = ally[faction] if has_ally(faction) else -1
 	if former_ally >= 0:
 		ally[faction] = -1
 		ally[former_ally] = -1
+		_clear_order(faction)
+		_clear_order(former_ally)
 		initiator[faction] = -1
 		initiator[former_ally] = -1
 		alliance_started_tick[faction] = 0
@@ -279,7 +322,7 @@ func on_faction_eliminated(faction: int) -> int:
 	for entry in pending:
 		var proposer: int = int(entry.get("proposer", -1))
 		var target: int = int(entry.get("target", -1))
-		if proposer == faction or target == faction:
+		if proposer == faction or target == faction or int(entry.get("objective", -1)) == faction:
 			continue
 		kept.append(entry)
 	pending = kept
@@ -320,6 +363,7 @@ func export_state() -> Dictionary:
 			"target": int(entry.get("target", -1)),
 			"expiry_tick": int(entry.get("expiry_tick", 0)),
 			"cells": cells_out,
+			"objective": int(entry.get("objective", -1)),
 		})
 	var block_out: Array = []
 	for i in range(faction_count):
@@ -328,6 +372,7 @@ func export_state() -> Dictionary:
 		"version": VERSION,
 		"faction_count": faction_count,
 		"ally": ally.duplicate(),
+		"objective": objective.duplicate(),
 		"initiator": initiator.duplicate(),
 		"alliance_started_tick": alliance_started_tick.duplicate(),
 		"protection_end_tick": protection_end_tick.duplicate(),
@@ -393,6 +438,17 @@ static func validate_state(data, expected_count: int = -1) -> Dictionary:
 			return {"ok": false, "error": "diplomacy protection tick"}
 		if not _is_int(betrayal_arr[i]) or int(betrayal_arr[i]) < 0 or int(betrayal_arr[i]) > MAX_TICK:
 			return {"ok": false, "error": "diplomacy betrayal count"}
+	# Older saves without objectives retain their original truce terms.
+	if block.has("objective"):
+		var goals = block.objective
+		if not (goals is Array) or goals.size() != count:
+			return {"ok": false, "error": "diplomacy objective shape"}
+		for i in count:
+			var partner := int(ally_arr[i])
+			if not _is_int(goals[i]) or not valid_objective(count, i, partner, int(goals[i])):
+				return {"ok": false, "error": "diplomacy objective"}
+			if int(goals[i]) >= 0 and (partner < 0 or goals[partner] != goals[i]):
+				return {"ok": false, "error": "diplomacy objective symmetry"}
 	# Symmetric, at-most-one alliances with one initiator and consistent ticks.
 	for i in range(count):
 		var partner: int = int(ally_arr[i])
@@ -459,6 +515,9 @@ static func validate_state(data, expected_count: int = -1) -> Dictionary:
 		var t: int = int(target)
 		if p < 0 or p >= count or t < 0 or t >= count or p == t:
 			return {"ok": false, "error": "diplomacy pending factions"}
+		var foe = entry.get("objective", -1)
+		if not _is_int(foe) or not valid_objective(count, p, t, int(foe)):
+			return {"ok": false, "error": "diplomacy pending objective"}
 		if int(expiry) < 0 or int(expiry) > MAX_TICK:
 			return {"ok": false, "error": "diplomacy pending expiry"}
 		if int(ally_arr[p]) >= 0 or int(ally_arr[t]) >= 0:
@@ -507,6 +566,8 @@ func validate_against_match(tick: int, alive_flags: Array) -> Dictionary:
 			for entry in pending:
 				if int(entry.get("proposer", -1)) == i or int(entry.get("target", -1)) == i:
 					return {"ok": false, "error": "diplomacy dead faction pending"}
+		if objective[i] >= 0 and (not alive_flags[objective[i]] or remaining(i, tick) == 0):
+			return {"ok": false, "error": "diplomacy inactive objective"}
 		if has_ally(i) and int(alliance_started_tick[i]) > tick:
 			return {"ok": false, "error": "diplomacy alliance starts in future"}
 		var protect: int = int(protection_end_tick[i])
@@ -523,6 +584,9 @@ func validate_against_match(tick: int, alive_flags: Array) -> Dictionary:
 			return {"ok": false, "error": "diplomacy final two pending"}
 	for entry in pending:
 		var expiry: int = int(entry.get("expiry_tick", 0))
+		var foe := int(entry.get("objective", -1))
+		if foe >= 0 and not alive[foe]:
+			return {"ok": false, "error": "diplomacy dead pending objective"}
 		if expiry <= tick or expiry > tick + GameConfig.DIPLOMACY_PROPOSAL_EXPIRY_TICKS:
 			return {"ok": false, "error": "diplomacy pending expiry out of range"}
 	var max_block: int = maxi(GameConfig.DIPLOMACY_BETRAYAL_BLOCK_TICKS, GameConfig.DIPLOMACY_FORCED_DISSOLVE_BLOCK_TICKS)
@@ -542,6 +606,8 @@ func import_state(data, expected_count: int = -1) -> bool:
 	if not bool(validate_state(data, expected_count).get("ok", false)):
 		return false
 	faction_count = int(data.get("faction_count", DEFAULT_FACTION_COUNT))
+	objective.clear()
+	orders.clear()
 	ally.clear()
 	initiator.clear()
 	alliance_started_tick.clear()
@@ -551,6 +617,7 @@ func import_state(data, expected_count: int = -1) -> bool:
 	ai_proposal_cooldown_until.clear()
 	pending.clear()
 	for i in range(faction_count):
+		objective.append(int(data.objective[i]) if data.has("objective") else -1)
 		ally.append(int(data["ally"][i]))
 		initiator.append(int(data["initiator"][i]))
 		alliance_started_tick.append(int(data["alliance_started_tick"][i]))
@@ -571,5 +638,6 @@ func import_state(data, expected_count: int = -1) -> bool:
 			"target": int(entry.get("target", -1)),
 			"expiry_tick": int(entry.get("expiry_tick", 0)),
 			"cells": cells,
+			"objective": int(entry.get("objective", -1)),
 		})
 	return true

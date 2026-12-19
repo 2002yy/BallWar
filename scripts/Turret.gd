@@ -131,6 +131,12 @@ func _physics_process(_delta: float) -> void:
 			rotation = center_angle + sweep_phase
 		else:
 			rotation = center_angle + sin(sweep_phase) * sweep_amplitude
+		if bullet_container is BulletPool and bullet_container.diplomacy != null:
+			var orders: Dictionary = bullet_container.diplomacy.orders
+			if orders.has(faction_id):
+				var order: Dictionary = orders[faction_id]
+				if order.gun == get_instance_id():
+					rotation = lerp_angle(rotation, order.angle, order.weight)
 
 	if burst_remaining > 0 and not is_destroyed:
 		burst_timer -= delta

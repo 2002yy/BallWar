@@ -52,6 +52,13 @@ var _tab_buttons: Dictionary = {}
 var _tab_boxes: Dictionary = {}
 var _action_buttons: Dictionary = {}
 var _action_reasons: Dictionary = {}
+var _counter_btn: Button
+var _campaign_row: HBoxContainer
+var _foe_choice: OptionButton
+var _price_choice: OptionButton
+var _reply := ""
+var _offer_cells: Array = []
+var _pressed_quote: Array = []
 var _diplomacy_target: OptionButton
 var _diplomacy_propose_btn: Button
 var _diplomacy_accept_btn: Button
@@ -464,9 +471,31 @@ func _build_command_panel() -> void:
 		_diplomacy_target.add_item(_faction_name(f), f)
 	_diplomacy_target.select(mini(1, maxi(0, fc - 1)))
 	target_row.add_child(_diplomacy_target)
+	if _main.runtime.map_id in [MapRules.HEXAGON_6, MapRules.OCTAGON_8]:
+		_diplomacy_target.select((_ff() + 1) % fc)
+		_diplomacy_target.set_item_disabled(_ff(), true)
+		_campaign_row = HBoxContainer.new()
+		diplo_box.add_child(_campaign_row)
+		_foe_choice = OptionButton.new()
+		_foe_choice.add_item("仅停火")
+		for f in fc:
+			_foe_choice.add_item("合围 " + _faction_name(f))
+		var opposite := (_ff() + fc / 2) % fc
+		_foe_choice.select(opposite + 1)
+		_price_choice = OptionButton.new()
+		for title in ["少量让地", "标准让地", "加倍让地"]:
+			_price_choice.add_item(title)
+		_price_choice.select(1)
+		for menu: OptionButton in [_foe_choice, _price_choice]:
+			menu.add_theme_font_size_override("font_size", 12)
+			menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_campaign_row.add_child(menu)
+			menu.item_selected.connect(_on_terms_changed)
+		_diplomacy_target.item_selected.connect(_on_terms_changed)
 	_diplomacy_propose_btn = Button.new()
 	_diplomacy_propose_btn.name = "DiplomacyProposeButton"
 	_diplomacy_propose_btn.text = "提议结盟"
+	_diplomacy_propose_btn.button_down.connect(func(): _pressed_quote = _offer_cells.duplicate())
 	_diplomacy_propose_btn.pressed.connect(_on_diplomacy_propose)
 	_console_button(_diplomacy_propose_btn, 12)
 	diplo_box.add_child(_diplomacy_propose_btn)
@@ -486,6 +515,12 @@ func _build_command_panel() -> void:
 	_diplomacy_accept_btn.pressed.connect(_on_diplomacy_respond.bind(true))
 	_console_button(_diplomacy_accept_btn, 12)
 	response_row.add_child(_diplomacy_accept_btn)
+	if _campaign_row != null:
+		_counter_btn = Button.new()
+		_counter_btn.pressed.connect(_on_diplomacy_respond.bind(true, true))
+		_counter_btn.tooltip_text = "要求多给一半土地，谈崩将失去原报价"
+		_console_button(_counter_btn, 12)
+		response_row.add_child(_counter_btn)
 	_diplomacy_reject_btn = Button.new()
 	_diplomacy_reject_btn.name = "DiplomacyRejectButton"
 	_diplomacy_reject_btn.text = "拒绝"
@@ -695,6 +730,8 @@ func _select_tab(tab: String) -> void:
 	if not TAB_IDS.has(tab):
 		tab = "develop"
 	_active_tab = tab
+	if _battery_view != null:
+		_battery_view.visible = tab != "diplomacy" or _campaign_row == null
 	for tid in _tab_buttons.keys():
 		var btn: Button = _tab_buttons[tid]
 		if btn != null and is_instance_valid(btn):
@@ -783,6 +820,8 @@ func _diplomacy_actor() -> int:
 func _diplomacy_reason(reason: String, target_id: int, proposer: int) -> String:
 	var target_label: String = _faction_name(target_id)
 	match reason:
+		"objective":
+			return "请选择仍在场的第三方"
 		"two_left":
 			return "仅剩两方，终局禁止结盟"
 		"has_ally":
@@ -808,22 +847,146 @@ func _diplomacy_reason(reason: String, target_id: int, proposer: int) -> String:
 	return "当前不可提议（%s）" % reason
 
 
+func _objective() -> int:
+	return _foe_choice.selected - 1 if _foe_choice != null else -1
+
+
+func _bid() -> int:
+	return _price_choice.selected if _price_choice != null else 1
+
+
+func _on_terms_changed(_index: int) -> void:
+	_reply = ""
+	if _objective() == _diplomacy_target.selected:
+		_foe_choice.select(0)
+	_refresh()
+
+
+func _refresh_campaign(f: int, target: int, summary: Dictionary, terms: Dictionary) -> void:
+	var d: DiplomacyState = _main.runtime.diplomacy
+	var tick: int = _main.match_tick
+	var incoming := int(summary.pending_in)
+	var ally := int(summary.ally)
+	_offer_cells = terms.cells
+	if incoming >= 0:
+		_offer_cells = d.get_pending(incoming, f).cells
+	var free: bool = ally < 0 and incoming < 0 and summary.pending_out < 0
+	_campaign_row.visible = free
+	_diplomacy_target.get_parent().visible = free
+	_diplomacy_propose_btn.visible = free
+	_diplomacy_accept_btn.get_parent().visible = incoming >= 0
+	_diplomacy_betray_btn.visible = ally >= 0
+	if not free:
+		_reply = ""
+	if _active_tab != "diplomacy":
+		return
+	for id in d.faction_count:
+		_foe_choice.set_item_disabled(id + 1, id in [f, target] or not _main._diplomacy_faction_alive(id))
+	if incoming < 0:
+		_counter_btn.hide()
+	var lines := PackedStringArray()
+	if ally >= 0:
+		var goal := d.objective[f]
+		var status := "与 %s 停火中" % _faction_name(ally)
+		if goal >= 0:
+			var phase := (tick - d.alliance_started_tick[f]) % DiplomacyState.SALVO_PERIOD
+			var firing := phase < DiplomacyState.SALVO_TICKS
+			var until := (DiplomacyState.SALVO_TICKS if firing else DiplomacyState.SALVO_PERIOD) - phase
+			status = "与 %s 合围 %s · 还剩 %d 秒\n%s %.1f 秒" % [
+				_faction_name(ally), _faction_name(goal), ceili(d.remaining(f, tick) / 60.0),
+				"集中火力中 · 剩余" if firing else "距下次集火", until / 60.0]
+		_diplomacy_terms_label.text = status
+		lines.append("背盟会失信，已让出的土地不退")
+		_diplomacy_betray_btn.text = "保护期 · %d 秒" % ceili(summary.protection_remaining / 60.0) if summary.protection_remaining > 0 else "背叛盟友"
+	elif incoming >= 0:
+		var offer: Dictionary = _main.get_diplomacy_pending_terms(incoming, f)
+		_counter_btn.visible = offer.objective >= 0 and _main.runtime.ai_state.is_ai(incoming)
+		if offer.objective >= 0:
+			_diplomacy_terms_label.text = "%s 愿给你 %d 格，合围 %s 60 秒\n请在 %.1f 秒内答复" % [
+				_faction_name(incoming), offer.cells, _faction_name(offer.objective), offer.remaining_ticks / 60.0]
+			lines.append("双方锁定 15 秒，每 6 秒集火 2 秒")
+			if _counter_btn.visible:
+				_counter_btn.disabled = _diplomacy_accept_btn.disabled
+				_counter_btn.text = "要 %d 格" % ceili(offer.cells * 1.5)
+				lines.append("要求加价若遭拒，原报价失效")
+	elif free and terms.ok:
+		var foe := _objective()
+		var verdict: Dictionary = _main._diplomacy_ai_evaluation(f, target, terms["count"], foe)
+		var hint := "有意停火" if verdict.accept else "不愿停火，可尝试加价"
+		if foe >= 0:
+			hint = verdict.reason
+			lines.append("合围 60 秒 · 双方前 15 秒不能背盟")
+			lines.append("每 6 秒集火 2 秒，消耗各自弹药")
+		else:
+			lines.append("停火无固定期限 · 对方 15 秒内不能背盟")
+		_diplomacy_terms_label.text = "%s · %s" % [_faction_name(target), hint]
+		_diplomacy_propose_btn.text = "提议%s · 让出 %d 格" % ["合围" if foe >= 0 else "停火", terms["count"]]
+	if free and not _reply.is_empty():
+		_diplomacy_terms_label.text = _reply
+	var counts: Dictionary = _main.runtime.battlefield.owner_counts
+	var ranking := counts.keys()
+	ranking.sort_custom(func(a, b): return counts[a] > counts[b])
+	var lead := PackedStringArray()
+	for id in ranking:
+		if id >= 0 and id < d.faction_count and _main._diplomacy_faction_alive(id):
+			lead.append("%s %d" % [_faction_name(id), counts[id]])
+			if lead.size() == 3:
+				break
+	if not _offer_cells.is_empty():
+		lines.append("金色斜纹 · " + ("对方让出的土地" if incoming >= 0 else "我方将让出的土地"))
+	lines.append("领土前三  " + "   ".join(lead))
+	for a in d.faction_count:
+		var b := d.ally_of(a)
+		if b <= a or f in [a, b]:
+			continue
+		var pair := "%s + %s" % [_faction_name(a), _faction_name(b)]
+		var foe := d.objective[a]
+		if foe < 0:
+			lines.append(pair + " · 停火")
+		else:
+			lines.append("%s → %s · %d 秒" % [pair, "我方" if foe == f else _faction_name(foe), ceili(d.remaining(a, tick) / 60.0)])
+	_diplomacy_summary_label.text = "\n".join(lines)
+
+
+func visible_offer_cells() -> Array:
+	if _campaign_row != null and _active_tab == "diplomacy" and _command_panel.is_visible_in_tree() and _command_live():
+		return _offer_cells
+	return []
+
+
 func _on_diplomacy_propose() -> void:
 	var actor: int = _diplomacy_actor()
 	if actor < 0 or _diplomacy_target == null or _main == null:
 		return
-	_main.propose_alliance(actor, _diplomacy_target.get_selected_id(), int(FactionAIState.Controller.HUMAN))
+	if _campaign_row != null:
+		var fresh: Dictionary = _main.get_diplomacy_proposal_terms(actor, _diplomacy_target.get_selected_id(), _bid(), _objective())
+		var changed: bool = not _pressed_quote.is_empty() and _pressed_quote != fresh.cells
+		_pressed_quote = []
+		if changed or fresh.cells != _offer_cells:
+			_reply = "边境有变，请确认新报价"
+			_refresh()
+			return
+	var result: Dictionary = _main.propose_alliance(actor, _diplomacy_target.get_selected_id(), int(FactionAIState.Controller.HUMAN), _bid(), _objective())
+	_reply = ""
+	if result.get("accepted", false) and _campaign_row != null:
+		_main._confirm_player_action(actor, int(FactionAIState.Controller.HUMAN), "合围" if _objective() >= 0 else "停火")
+	if result.has("evaluation") and not result.accepted:
+		_reply = "遭到拒绝 · " + (str(result.evaluation.reason) if _objective() >= 0 else "对方不愿停火")
 	_refresh()
 
 
-func _on_diplomacy_respond(accept: bool) -> void:
+func _on_diplomacy_respond(accept: bool, counter: bool = false) -> void:
 	var actor: int = _diplomacy_actor()
 	if actor < 0 or _main == null:
 		return
 	var summary: Dictionary = _main.get_diplomacy_summary(actor)
 	var proposer: int = int(summary.get("pending_in", -1))
 	if proposer >= 0:
-		_main.respond_alliance(proposer, actor, accept, int(FactionAIState.Controller.HUMAN))
+		var outcome: Dictionary = _main.respond_alliance(proposer, actor, accept, int(FactionAIState.Controller.HUMAN), counter)
+		if outcome.get("accepted", false) and _campaign_row != null:
+			_main._confirm_player_action(actor, int(FactionAIState.Controller.HUMAN), "缔约")
+		if accept and not outcome.get("accepted", false):
+			_reply = "对方拒绝加价，谈判结束" if outcome.reason == "counter_refused" else "战况已变，提案失效"
 	_refresh()
 
 
@@ -1198,18 +1361,8 @@ func _refresh_command_controls() -> void:
 	# Diplomacy controls.
 	if rt.diplomacy != null and _diplomacy_propose_btn != null:
 		var target_id: int = _diplomacy_target.get_selected_id() if _diplomacy_target != null else -1
-		if _diplomacy_target != null:
-			var selected_id: int = _diplomacy_target.get_selected_id()
-			_diplomacy_target.clear()
-			for ff in range(int(rt.faction_count)):
-				_diplomacy_target.add_item(_faction_name(ff), ff)
-			var sel_idx: int = _diplomacy_target.get_item_index(selected_id)
-			if sel_idx < 0:
-				sel_idx = _diplomacy_target.get_item_index(mini(1, int(rt.faction_count) - 1))
-			_diplomacy_target.select(sel_idx)
-			target_id = _diplomacy_target.get_selected_id()
 		var dsum: Dictionary = _main.get_diplomacy_summary(f)
-		var terms: Dictionary = _main.get_diplomacy_proposal_terms(f, target_id)
+		var terms: Dictionary = _main.get_diplomacy_proposal_terms(f, target_id, _bid(), _objective())
 		var terms_ok: bool = bool(terms.get("ok", false))
 		var reason_text: String = "" if terms_ok else _diplomacy_reason(str(terms.get("reason", "")), target_id, f)
 		_diplomacy_propose_btn.disabled = frozen or not terms_ok
@@ -1250,10 +1403,12 @@ func _refresh_command_controls() -> void:
 		var can_betray: bool = ally >= 0 and int(dsum.get("protection_remaining", 0)) <= 0
 		_diplomacy_betray_btn.disabled = frozen or not can_betray
 		_diplomacy_betray_btn.tooltip_text = "背叛盟友：盟约解除，已割让土地不退" if can_betray else ("保护期内无法背叛" if ally >= 0 else "当前没有盟友")
-	# Proactive incoming proposal entry (always visible, independent of the tab).
+		if _campaign_row != null:
+			_refresh_campaign(f, target_id, dsum, terms)
+	# Keep an entry point when the terms themselves are off screen.
 	var pending_in: int = int(_main.get_diplomacy_summary(f).get("pending_in", -1)) if rt.diplomacy != null else -1
 	if _incoming_btn != null:
-		_incoming_btn.visible = pending_in >= 0
+		_incoming_btn.visible = pending_in >= 0 and (_campaign_row == null or _active_tab != "diplomacy")
 		if pending_in >= 0:
 			_incoming_btn.text = "收到 %s 的结盟提案 · 立即查看 →" % _faction_name(pending_in)
 	if _quick_incoming_btn != null:

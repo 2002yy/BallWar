@@ -19,6 +19,8 @@ V07-3 已通过 [#135](https://github.com/2002yy/BallWar/pull/135) 合入 main�
 - [地图与弹种设计](design/BULLET_AND_MAP_SYSTEMS.md) 的九张图是设计候选。正式列表由 `MapRules.formal_map_ids()` 生成。
 - [动态战争事件池](design/G5E4C_DYNAMIC_EVENT_POOL.md) 规定抽取和公开时点。指挥、观战保持原有规则。
 
+[V07-6 六方与八方外交](design/V07_BATTLEFIELD.md) 已实现两方议价、让地预览、限时合围和背盟。试玩时重点观察被围攻的一方能否找到援手、玩家是否愿意冒险还价，以及一方领先时盟友何时换边。下一步用同种子对局比较两翼接壤和多处通道对结盟选择的影响。多人同盟与共同胜利尚未启用。
+
 ## 2. Completed / 已完成
 
 ### Gameplay loop / 玩法闭环
