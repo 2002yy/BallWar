@@ -269,6 +269,17 @@ func _campaign_goal() -> int:
 	return d.goal(f) if d != null and f >= 0 and f < d.faction_count else -1
 
 
+func aid_transfer(donor: int, receiver: int) -> void:
+	var a = main.runtime.turrets.get(donor)
+	var b = main.runtime.turrets.get(receiver)
+	if is_instance_valid(a) and is_instance_valid(b) and not a.is_destroyed and not b.is_destroyed:
+		_add(&"relief", to_local(a.global_position), donor, 0.9, to_local(b.global_position))
+
+
+func joint_win(source, members: Array) -> void:
+	_add(&"joint_win", to_local(source.global_position), members[0], 0.94, members)
+
+
 func _draw_campaign(goal: int) -> void:
 	var rt = main.runtime
 	var gun = rt.turrets.get(goal)
@@ -277,6 +288,17 @@ func _draw_campaign(goal: int) -> void:
 	var p := to_local(gun.global_position)
 	var d: DiplomacyState = rt.diplomacy
 	var f := int(rt.human_faction)
+	for member in d.group(f):
+		var row: Dictionary = d.joint[member]
+		if row.until <= main.match_tick:
+			continue
+		var hit_gun = rt.combat_turrets.get(row.breached)
+		if not is_instance_valid(hit_gun) or hit_gun.is_destroyed:
+			continue
+		var center := to_local(hit_gun.global_position)
+		var left: float = float(row.until - main.match_tick) / DiplomacyState.Joint.BREACH_TICKS
+		draw_arc(center, 31.0, -PI / 2, TAU * left - PI / 2, 48, INK, 5, true)
+		draw_arc(center, 31.0, -PI / 2, TAU * left - PI / 2, 48, GOLD, 3, true)
 	var firing: bool = d.orders.has(f) and not d.orders[f].get("sector", false)
 	var radius := 25.0 + (sin(clock * 7.0) * 2.0 if firing else 0.0)
 	for i in 4:
@@ -315,6 +337,25 @@ func _draw() -> void:
 		var p: Vector2 = e.p
 		var col := Art.bullet_color(GameConfig.faction_color(e.f)) if e.f >= 0 else HOT
 		match e.kind:
+			&"relief":
+				var dst: Vector2 = e.data
+				draw_dashed_line(p, dst, Color(GOLD, 0.55 * (1 - t)), 2.0, 7.0)
+				for i in 3:
+					var u := clampf(1.4 * t - 0.19 * i, 0.0, 1.0)
+					var pos := p.lerp(dst, u)
+					draw_circle(pos, 6.0, INK)
+					draw_circle(pos, 4.5, GOLD)
+					draw_line(pos - Vector2(3, 0), pos + Vector2(3, 0), INK, 2.0)
+					draw_line(pos - Vector2(0, 3), pos + Vector2(0, 3), INK, 2.0)
+			&"joint_win":
+				var radius := 20.0 + 76.0 * (1.0 - pow(1.0 - t, 3))
+				for i in 12:
+					var a := TAU * i / 12.0 + t * 0.4
+					var tint := GameConfig.faction_color(e.data[i % e.data.size()]).lightened(0.3)
+					draw_arc(p, radius, a, a + 0.4, 7, Color(tint, 1.0 - t), 6.0, true)
+					var v := Vector2.from_angle(a)
+					var pos := p + v * radius * (1.1 + 0.18 * sin(7.0 * i))
+					draw_line(pos, pos + v * 16, Color(HOT, 1.0 - t), 3.0, true)
 			&"tile":
 				if board.owner_at(e.data) == e.f:
 					var s := float(board.cell_size) * (0.35 + 0.65 * sqrt(t))

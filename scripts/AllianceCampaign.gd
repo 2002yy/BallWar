@@ -1,7 +1,7 @@
 extends RefCounted
 
 # Six/eight-seat diplomacy. One partner, one explicit common adversary.
-# A campaign redirects existing gun time. It grants neither shots nor damage.
+# A campaign redirects existing gun time. Actual crossfire is resolved by JointOffensive on impact.
 const FIRST_TICK := 1500
 const REVIEW_INTERVAL := GameConfig.DIPLOMACY_AI_PROPOSAL_FAIL_COOLDOWN_TICKS
 const REPEAT_BLOCK := 1200
@@ -217,6 +217,9 @@ static func send_aid(main, f: int, target: int, actor: int) -> bool:
 	fs.add(target, AID)
 	d.supplied[f] = true
 	d.remember(target, f, 1)
+	d.joint_changed.emit()
+	if is_instance_valid(main.battle_fx):
+		main.battle_fx.aid_transfer(f, target)
 	main._war_review_record("diplomacy", f, "aid", target, {"phase": "aid", "partner": target, "fire": AID})
 	main._confirm_player_action(f, actor, "驰援")
 	return true
@@ -233,9 +236,10 @@ static func coordinate(main, f: int) -> void:
 		if not options.is_empty():
 			var pick := options[0]
 			join(main, f, f, pick.helper, pick.foe, actor)
-	if not d.supplied[f] and rt.development.reserve.balance(f) >= AID * 2:
+	if not d.supplied[f] and d.joint[f].risk < 0 and rt.development.reserve.balance(f) >= AID * 2:
 		for other in d.group(f):
-			if other != f and d.objective.has(other) and rt.fire_system.inventory[other] < AID:
+			var dry: bool = d.goal(f) >= 0 and rt.fire_system.inventory[other] == 0 and d.goodwill[f][other] >= 0
+			if other != f and (dry or d.objective.has(other)) and rt.fire_system.inventory[other] < AID:
 				send_aid(main, f, other, actor)
 				break
 

@@ -12,12 +12,22 @@ class_name DiplomacyState
 # - Pending proposals are bilateral: target must accept; they expire by tick.
 # - No shared victory, no land inheritance.
 
+signal joint_changed
+
 const VERSION: int = 1
 # Optional campaign terms on six/eight-seat boards. No extra ammunition.
 const CAMPAIGN_TICKS := 3600
 const SALVO_PERIOD := 360
 const SALVO_TICKS := 120
 var objective: Array[int] = []
+const Joint = preload("res://scripts/JointOffensive.gd")
+var joint: Array = []
+var combat_tick := 0
+# Only populated during the synchronous lethal hit callback, never serialized.
+var lethal_attacker := -1
+# Local preview only, like a held input. Never persists across a reload.
+var preparing_gun := 0
+var preparing_side := -1
 # Transient aim, reconstructed at tick start from live representatives.
 var orders := {}
 var sector: Dictionary = {}
@@ -55,6 +65,10 @@ func _init(count: int = DEFAULT_FACTION_COUNT) -> void:
 
 
 func reset() -> void:
+	joint.clear()
+	combat_tick = 0
+	lethal_attacker = -1
+	clear_preparation()
 	objective.clear()
 	orders.clear()
 	sector = {}
@@ -70,6 +84,7 @@ func reset() -> void:
 	ai_proposal_cooldown_until.clear()
 	pending.clear()
 	for i in range(faction_count):
+		joint.append(Joint.fresh())
 		support.append(-1)
 		supplied.append(false)
 		var history := []
@@ -133,6 +148,7 @@ func remember(receiver: int, actor: int, delta: int) -> void:
 func _dismiss(f: int) -> void:
 	var h := helper(f)
 	if h >= 0:
+		joint[h] = Joint.fresh()
 		support[h] = -1
 		supplied[h] = false
 		orders.erase(h)
@@ -348,7 +364,15 @@ func expire_protections(tick: int) -> Array:
 	return expired
 
 
+func clear_preparation() -> void:
+	preparing_side = -1
+	preparing_gun = 0
+
+
 func _clear_order(f: int) -> void:
+	if preparing_side == f:
+		clear_preparation()
+	joint[f] = Joint.fresh()
 	objective[f] = -1
 	supplied[f] = false
 	orders.erase(f)
@@ -445,6 +469,7 @@ func export_state() -> Dictionary:
 		"goodwill": goodwill.duplicate(true),
 		"supplied": supplied.duplicate(),
 		"sector": sector.duplicate(),
+		"joint": joint.duplicate(true),
 		"initiator": initiator.duplicate(),
 		"alliance_started_tick": alliance_started_tick.duplicate(),
 		"protection_end_tick": protection_end_tick.duplicate(),
@@ -483,6 +508,8 @@ static func validate_state(data, expected_count: int = -1) -> Dictionary:
 		return {"ok": false, "error": "diplomacy faction_count range"}
 	if expected_count > 0 and count != expected_count:
 		return {"ok": false, "error": "diplomacy faction_count mismatch"}
+	if block.has("joint") and not Joint.valid(block.joint, count, MAX_TICK):
+		return {"ok": false, "error": "joint history"}
 	var command = block.get("sector", {})
 	if not command is Dictionary:
 		return {"ok": false, "error": "sector type"}
@@ -658,6 +685,15 @@ static func validate_state(data, expected_count: int = -1) -> Dictionary:
 func validate_against_match(tick: int, alive_flags: Array) -> Dictionary:
 	if tick < 0 or tick > MAX_TICK:
 		return {"ok": false, "error": "diplomacy match tick"}
+	if not Joint.valid(joint, faction_count, tick):
+		return {"ok": false, "error": "joint timing"}
+	for f in faction_count:
+		var start := alliance_started_tick[host(f)]
+		if (joint[f].hit >= 0 and joint[f].hit < start) or (joint[f].risk >= 0 \
+				and (support[f] >= 0 or joint[f].risk < start + GameConfig.DIPLOMACY_AI_BETRAY_MIN_TICKS)):
+			return {"ok": false, "error": "joint history before treaty"}
+		if goal(f) < 0 and joint[f] != Joint.fresh():
+			return {"ok": false, "error": "joint member"}
 	if not sector.is_empty() and sector.start > tick:
 		return {"ok": false, "error": "sector starts in future"}
 	if alive_flags.size() != faction_count:
@@ -720,6 +756,11 @@ func import_state(data, expected_count: int = -1) -> bool:
 	objective.clear()
 	orders.clear()
 	sector = data.get("sector", {}).duplicate()
+	clear_preparation()
+	joint = data.get("joint", []).duplicate(true)
+	if joint.is_empty():
+		for i in faction_count:
+			joint.append(Joint.fresh())
 	support.clear()
 	goodwill.clear()
 	supplied.clear()

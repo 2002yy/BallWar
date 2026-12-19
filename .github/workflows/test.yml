@@ -73,6 +73,7 @@ jobs:
               ReliefTestRunner.gd
               FieldDiplomacyTestRunner.gd
               FieldOrdersTestRunner.gd
+              JointOffensiveTestRunner.gd
               LocalGravityTestRunner.gd
               ChamberV033TestRunner.gd
               MapDefinitionTestRunner.gd

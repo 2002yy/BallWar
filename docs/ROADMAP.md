@@ -27,6 +27,8 @@ V07-3 已通过 [#135](https://github.com/2002yy/BallWar/pull/135) 合入 main�
 
 [V07-9 战场指挥](design/V07_BATTLEFIELD.md) 点己方炮塔升级或收集建材，向盟友求援，在敌方边境选择主炮短时进攻方向。
 
+[V08-1 交叉火力与背盟](design/V07_BATTLEFIELD.md) 选择夹击角度，观察盟友的援助与动摇，准备突袭或继续合围，在战报中核对各自贡献。
+
 ## 2. Completed / 已完成
 
 ### Gameplay loop / 玩法闭环

@@ -40,7 +40,7 @@ var gravity_field = null
 # D2 active local gravity system reference (set by BulletPool). Each bullet
 # asks only for its own faction's field; flood/gravity_immune shots ignore it.
 var local_gravity = null
-# D1 diplomacy read-only reference (set by BulletPool). Ally cells/turrets are
+# Diplomacy reference (set by BulletPool). Ally cells/turrets are
 # checked at hit time using the current relation (option B in pre-research).
 var diplomacy = null
 # G5-E3-C diagnostics. Off by default; enabling it only writes these counters
@@ -516,7 +516,14 @@ func _try_hit_enemy_turret() -> bool:
 			var damage: int = GameConfig.BULLET_DAMAGE * maxi(1, remaining_fire)
 			var consumed: bool = false
 			if turret.has_method("receive_projectile_hit"):
+				var joint: bool = diplomacy is DiplomacyState and turret is Turret and turret.faction_id >= 0 \
+						and diplomacy.goal(faction_id) == turret.faction_id and (tick < 0 or tick != turret.claim_guard_tick)
+				if joint:
+					damage = DiplomacyState.Joint.hit(diplomacy, faction_id, turret.faction_id, int(target_id),
+						diplomacy.combat_tick, direction, damage, turret.health)
 				consumed = bool(turret.receive_projectile_hit(faction_id, damage, tick))
+				if joint:
+					diplomacy.lethal_attacker = -1
 			else:
 				turret.take_damage(damage)
 				consumed = true

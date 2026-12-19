@@ -35,6 +35,10 @@ var controls := HBoxContainer.new()
 var upgrade := Button.new()
 var gather := Button.new()
 var request := Button.new()
+var raid := Button.new()
+var armed := false
+var hold_start := -1
+const HOLD_MS := 650
 var attack := Button.new()
 var target_cell := Vector2i(-1, -1)
 var showing_sector := false
@@ -79,6 +83,9 @@ func setup(command_panel) -> void:
 	_button(controls, upgrade, "", _upgrade)
 	_button(controls, gather, "收集建材", _gather)
 	_button(controls, request, "请求盟友支援  ·  +8 火力", _request)
+	_button(box, raid, "准备突袭", _raid)
+	raid.add_theme_color_override("font_color", FOE)
+	raid.button_down.connect(func(): hold_start = Time.get_ticks_msec() if armed else -1)
 	_button(controls, attack, "下令进攻", _attack)
 	box.add_child(prices)
 	for i in 3:
@@ -116,7 +123,19 @@ func _button(parent: Control, b: Button, text: String, action: Callable) -> void
 	parent.add_child(b)
 
 
+func _disarm() -> void:
+	if armed and is_instance_valid(main) and main.runtime != null and main.runtime.diplomacy != null:
+		main.runtime.diplomacy.clear_preparation()
+	armed = false
+	hold_start = -1
+
+
+func _exit_tree() -> void:
+	_disarm()
+
+
 func close() -> void:
+	_disarm()
 	mode = Mode.CLOSED
 	selected_gun = null
 	hover_gun = null
@@ -300,6 +319,62 @@ func _gather() -> void:
 		panel._on_direction_pressed(int(DevelopmentState.Mode.CONSTRUCTION))
 
 
+func _raid() -> void:
+	if not _available() or mode != Mode.INTEL or not raid.visible or raid.disabled:
+		return
+	if not armed:
+		var me: int = panel._ff()
+		var d: DiplomacyState = main.runtime.diplomacy
+		var gun = main.runtime.turrets.get(me)
+		if not is_instance_valid(gun) or gun.is_destroyed or d.ally[me] != focus_id or not d.can_betray(me, main.match_tick):
+			return
+		d.preparing_side = me
+		d.preparing_gun = gun.get_instance_id()
+		armed = true
+		hold_start = -1
+		refresh()
+		return
+	var held := hold_start >= 0 and Time.get_ticks_msec() - hold_start >= HOLD_MS
+	hold_start = -1
+	if held and Orders.strike(main, panel._ff(), focus_id, Orders.HUMAN):
+		close()
+	else:
+		refresh()
+
+
+func _raid_card(d: DiplomacyState, me: int) -> void:
+	var ticks := d.protection_remaining(me, main.match_tick)
+	var blocked := ""
+	if ticks > 0:
+		blocked = "保护期还剩 %d 秒" % ceili(ticks / 60.0)
+	elif not d.sector.is_empty():
+		blocked = "进攻指令冷却中"
+	elif main.runtime.turrets[me].is_destroyed or main.runtime.turrets[focus_id].is_destroyed:
+		blocked = "主炮已毁"
+	raid.disabled = not blocked.is_empty()
+	if raid.disabled:
+		_disarm()
+	var trait_name := DiplomacyState.Joint.personality(main, focus_id)
+	warning.text += "  ·  " + trait_name
+	if d.joint[focus_id].risk >= 0:
+		var reason := "忌惮我方扩张" if d.joint[focus_id].runaway == 1 else "看我方虚弱"
+		warning.text = "%s · %s，考虑背盟" % [trait_name, reason]
+		warning.add_theme_color_override("font_color", FOE)
+	raid.text = "准备突袭  ·  暂停主炮连发" if blocked.is_empty() else "突袭  ·  " + blocked
+	if armed:
+		var ammo: int = main.runtime.fire_system.available(me)
+		note.text = "主炮待命  ·  可用 %d 发  ·  转攻 4 秒\n背盟会失信于盟友和援军。关闭取消。" % ammo
+		raid.disabled = ammo <= 0
+		if raid.disabled:
+			hold_start = -1
+			raid.text = "请先解除蓄能保留" if main.is_faction_stockpiling(me) else "等待补充火力"
+			return
+		raid.text = "长按 0.65 秒后松开背盟"
+		if raid.button_pressed and hold_start >= 0:
+			var elapsed := Time.get_ticks_msec() - hold_start
+			raid.text = "松开发起突袭" if elapsed >= HOLD_MS else "准备中  %d%%" % floori(elapsed * 100.0 / HOLD_MS)
+
+
 func _request() -> void:
 	if mode == Mode.INTEL and _available() and Orders.request_aid(main, panel._ff(), focus_id):
 		message = "支援抵达  ·  我方火力 +%d" % Campaign.AID
@@ -416,6 +491,20 @@ func _choices(me: int, against: bool, first_only := false) -> Array[int]:
 	return options
 
 
+# Only estimate the direct approach. The actual decision uses impact vectors.
+func _flank_angle(partner: int, target: int) -> int:
+	var guns = main.runtime.turrets
+	var origin = guns.get(panel._ff())
+	var wing = guns.get(partner)
+	var enemy = guns.get(target)
+	for gun in [origin, wing, enemy]:
+		if not is_instance_valid(gun) or gun.is_destroyed:
+			return -1
+	var a: Vector2 = enemy.global_position - origin.global_position
+	var b: Vector2 = enemy.global_position - wing.global_position
+	return roundi(absf(rad_to_deg(a.angle_to(b))))
+
+
 func _threat(me: int, id: int) -> void:
 	var rt = main.runtime
 	var d: DiplomacyState = rt.diplomacy
@@ -481,7 +570,10 @@ func refresh() -> void:
 	controls.visible = mode in [Mode.OWN, Mode.FRONT] or (friend and campaign)
 	# Hiding a pressed Button cancels the pending release, even if it is
 	# shown again during the same refresh. Only change visibility on transitions.
-	request.visible = friend and campaign
+	raid.visible = friend and campaign and d.ally[me] == focus_id and d.goal(me) >= 0
+	if not raid.visible:
+		_disarm()
+		request.visible = friend and campaign
 	attack.visible = mode == Mode.FRONT
 	upgrade.visible = mode == Mode.OWN
 	if mode != Mode.OWN:
@@ -526,6 +618,10 @@ func refresh() -> void:
 		stats.text = "合围 60 秒    前 15 秒不可背盟" if foe >= 0 else "对方接受后让地，解除盟约时不退"
 		warning.text = "每 6 秒集火 2 秒，消耗各自弹药" if foe >= 0 else "停火期间双方无法互相攻击"
 		warning.add_theme_color_override("font_color", UI.TEXT)
+		if foe >= 0:
+			var angle := _flank_angle(ally, foe)
+			if angle >= 0:
+				warning.text += "\n预计夹角 %d° · %s" % [angle, "适合交叉破防" if angle >= DiplomacyState.Joint.MIN_ANGLE else "直射不足 60°"]
 		send.disabled = not terms.ok
 		send.text = "确认提议  ·  让出 %d 格" % cells.size() if terms.ok else "暂不可提议"
 		note.text = (message if not message.is_empty() else "金色斜纹是将让出的土地") if terms.ok else panel._diplomacy_reason(terms.reason, ally, me)
@@ -538,6 +634,9 @@ func refresh() -> void:
 				btn.disabled = not offer.ok
 	else:
 		note.text = message
+	if raid.visible:
+		_raid_card(d, me)
+		request.visible = not armed
 	_place()
 
 
@@ -603,6 +702,11 @@ func _draw() -> void:
 	if mode == Mode.CLOSED and hover < 0:
 		return
 	var points := _anchors()
+	if armed and points.has(panel._ff()) and points.has(focus_id):
+		var a: Vector2 = points[panel._ff()]
+		var b: Vector2 = points[focus_id]
+		draw_dashed_line(a, b, FOE, 2.5, 8.0)
+		draw_arc(b, 30, 0, TAU, 40, FOE, 2.0, true)
 	tags.clear()
 	var font := ThemeDB.fallback_font
 	for id in points:
@@ -625,6 +729,9 @@ func _draw() -> void:
 		var tag := ""
 		if selectable:
 			tag = panel._faction_name(id)
+			var angle := _flank_angle(id, foe) if mode == Mode.PICK_ALLY else _flank_angle(ally, id)
+			if angle >= DiplomacyState.Joint.MIN_ANGLE:
+				tag += " · 夹击"
 		elif mode == Mode.CLOSED and id == hover:
 			tag = "我方 · 点击升级" if id == panel._ff() else panel._faction_name(id) + " · 点击外交"
 		elif mode == Mode.RECEIPT and not main.runtime.diplomacy.are_allies(panel._ff(), ally):
