@@ -415,7 +415,11 @@ func _test_menu_and_formal_refit() -> void:
 	main._apply_view_size(Vector2(1280, 720))
 	await process_frame
 	await process_frame
-	_t.that(setup_rect.size.x <= 480.0 and setup._panel.position.x >= 0.0, "formal setup panel geometry clamped on re-expand")
+	var expanded: Rect2 = setup._panel.get_global_rect()
+	_t.that(_inside(expanded, Vector2(1280, 720), 2.0), "formal setup stays inside re-expanded viewport")
+	_t.that(expanded.size.x > setup_rect.size.x and expanded.size.x <= 1200.0, "three columns use the extra width up to the desktop cap")
+	_t.that(expanded.encloses(setup._start.get_global_rect()) and expanded.encloses(setup._map_preview.get_global_rect()),
+		"start action and preview remain visible after re-expand")
 	main._close_formal_setup()
 	await process_frame
 	_t.that(main.menu_layer.visible, "closing formal setup restores refit menu")
