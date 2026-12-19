@@ -72,6 +72,25 @@ func _test_setup_panel(t: TestAssert) -> void:
 	if panel == null:
 		return
 	panel.refit(Vector2(1280, 720))
+	var current := GameConfig.get_palette_name()
+	_main.selected_palette_name = "默认随机"
+	panel._seed_edit.text = "20505"
+	panel._seed_edit.text_changed.emit("20505")
+	t.eq(GameConfig.get_palette_name(), current, "preview keeps live palette untouched")
+	GameConfig.set_random_palette(MatchRandom.new(20505).get_stream(MatchRandom.Stream.PALETTE))
+	for side in 4:
+		t.eq(panel._map_preview.preview_color(side), GameConfig.faction_color(side), "preview matches live color")
+		t.that(panel._seats[side].text.contains(GameConfig.faction_name(side)), "seat matches live name")
+		t.eq(panel._lab_box.get_child(side).get_child(0).text, GameConfig.faction_nickname(side), "lab matches live nickname")
+	for preset in GameConfig.get_palette_names():
+		GameConfig.set_palette_by_name(preset)
+		var names := {}
+		for side in 8:
+			names[GameConfig.faction_name(side)] = true
+		t.eq(names.size(), 8, "distinct diplomacy names " + preset)
+	GameConfig.set_palette_by_name(current)
+	_main.selected_palette_name = "经典"
+	panel._refresh_palette("20505")
 	var option = panel._map_option
 	t.that(option != null, "C5 setup panel has a map selector")
 	t.eq(option.item_count, 9, "C5 setup panel lists nine maps")

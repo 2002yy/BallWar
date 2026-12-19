@@ -15,6 +15,13 @@ var seat := -1
 var hover := -1
 var p_owners: Array = []
 var p_mask: Array = []
+var palette: Dictionary = {}
+
+
+func preview_color(id: int) -> Color:
+	if not palette.is_empty() and id >= 0 and id < palette.colors.size():
+		return palette.colors[id]
+	return GameConfig.faction_color(id)
 
 
 func mark_seat(id: int) -> void:
@@ -92,7 +99,7 @@ func _draw_seats() -> void:
 	var gold := Color("#ffe19b")
 	for i in points.size():
 		var p := points[i]
-		var col := GameConfig.faction_color(i).lightened(0.15)
+		var col := preview_color(i).lightened(0.15)
 		var barrel := p.direction_to(size * 0.5)
 		if barrel.length_squared() < 0.1:
 			barrel = Vector2.UP
@@ -205,7 +212,7 @@ func _draw() -> void:
 			var spawn_points: Array = MapDefinition.edge_midpoints_local(preview_shape, side, 0.08)
 			for sp_idx in range(spawn_points.size()):
 				var sp: Vector2 = origin + (spawn_points[sp_idx] as Vector2)
-				draw_circle(sp, 3.0, GameConfig.faction_color(sp_idx).lightened(0.30))
+				draw_circle(sp, 3.0, preview_color(sp_idx).lightened(0.30))
 	for index in range(1, grid_size):
 		if index % 5 != 0:
 			continue
@@ -260,7 +267,7 @@ func _draw() -> void:
 		var spawn_faction: int = int(spawn.get("faction", -1))
 		var spawn_cell: Vector2 = spawn.get("cell", Vector2.ZERO)
 		var marker_pos: Vector2 = origin + spawn_cell * cell
-		var color: Color = GameConfig.faction_color(clampi(spawn_faction, 0, 7))
+		var color: Color = preview_color(clampi(spawn_faction, 0, 7))
 		draw_circle(marker_pos, maxf(2.6, cell * 0.95), color.lightened(0.30))
 		draw_circle(marker_pos, maxf(1.2, cell * 0.42), Color(0.02, 0.05, 0.07, 0.95))
 		var label: String = MapRules.faction_display_name(map_id, spawn_faction) if not MapRules.faction_setup(map_id).is_empty() else ""
@@ -284,7 +291,7 @@ func _draw() -> void:
 
 
 func _seat_color(f: int) -> Color:
-	var base := ArtStyle.territory_color(GameConfig.faction_color(f))
+	var base := ArtStyle.territory_color(preview_color(f))
 	if not selectable:
 		return base
 	return base.lightened(0.16) if f == seat else base.darkened(0.15)

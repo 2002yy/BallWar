@@ -10,6 +10,7 @@ const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 const MapPreviewScript = preload("res://scripts/MapPreview.gd")
 
 var _main = null
+var _palette: Dictionary = {}
 var _mode_option: OptionButton
 var _faction_option: OptionButton
 var _grid_option: OptionButton
@@ -78,6 +79,8 @@ func setup(main) -> void:
 	_main = main
 	layer = 120
 	_build()
+	_seed_edit.text_changed.connect(_refresh_palette)
+	_refresh_palette(_seed_edit.text)
 	_apply_map_selection()
 	_refresh_visibility()
 
@@ -138,17 +141,48 @@ func _selected_map_id() -> String:
 	return _map_ids[index]
 
 
+func _seat_name(id: int, nickname := false) -> String:
+	if not _palette.is_empty() and id >= 0 and id < _palette.names.size():
+		return _palette.nicknames[id] if nickname else _palette.names[id]
+	return GameConfig.faction_nickname(id) if nickname else GameConfig.faction_name(id)
+
+
+func _refresh_palette(raw_seed: String) -> void:
+	var seed_text := raw_seed.strip_edges()
+	if not seed_text.is_valid_int():
+		return
+	var chosen := str(_main.get("selected_palette_name"))
+	if chosen == "默认随机":
+		# Negative seeds request fresh entropy at launch. Use a stable sample here.
+		var preview_rng := MatchRandom.new(maxi(0, int(seed_text)))
+		chosen = GameConfig.roll_palette(preview_rng.get_stream(MatchRandom.Stream.PALETTE))
+	_palette = GameConfig.palette_data(chosen)
+	_map_preview.palette = _palette
+	for tile in _tiles:
+		var preview = tile.get_node("Preview")
+		preview.palette = _palette
+		preview.queue_redraw()
+	var map_id := _selected_map_id()
+	for id in _faction_option.item_count:
+		_faction_option.set_item_text(id, _faction_option_label(map_id, id))
+	for id in _lab_box.get_child_count():
+		var label: Label = _lab_box.get_child(id).get_child(0)
+		label.text = _faction_row_label(map_id, id)
+		label.add_theme_color_override("font_color", _map_preview.preview_color(id).lightened(0.35))
+	_sync_seats()
+
+
 func _faction_option_label(map_id: String, faction: int) -> String:
 	var custom: bool = not MapRules.faction_setup(map_id).is_empty()
 	if custom:
-		return "%s（%s）" % [MapRules.faction_display_name(map_id, faction), FormalMatchConfigScript.faction_name(faction)]
-	return FormalMatchConfigScript.faction_name(faction)
+		return "%s（%s）" % [MapRules.faction_display_name(map_id, faction), _seat_name(faction, true)]
+	return _seat_name(faction, true)
 
 
 func _faction_row_label(map_id: String, faction: int) -> String:
 	if not MapRules.faction_setup(map_id).is_empty():
 		return MapRules.faction_display_name(map_id, faction)
-	return FormalMatchConfigScript.faction_name(faction)
+	return _seat_name(faction, true)
 
 
 func _rebuild_faction_options(faction_count: int, map_id: String = MapRules.CLASSIC_PLAINS) -> void:
@@ -193,7 +227,7 @@ func _rebuild_lab_rows(faction_count: int, map_id: String = MapRules.CLASSIC_PLA
 		var name_label := Label.new()
 		name_label.text = _faction_row_label(map_id, faction)
 		name_label.custom_minimum_size = Vector2(42, 0)
-		name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction).lightened(0.35))
+		name_label.add_theme_color_override("font_color", _map_preview.preview_color(faction).lightened(0.35))
 		row.add_child(name_label)
 		var controller := OptionButton.new()
 		controller.add_item("AI", int(FactionAIState.Controller.AI))
@@ -411,7 +445,7 @@ func _sync_seats() -> void:
 		btn.visible = i < count
 		if i >= count:
 			continue
-		var color := GameConfig.faction_color(i)
+		var color: Color = _map_preview.preview_color(i)
 		var active := i == me
 		var frame := NeutralThemeScript.card_style(ACCENT if active else color.darkened(0.2))
 		frame.bg_color = color.darkened(0.44 if active else 0.77)
@@ -421,11 +455,13 @@ func _sync_seats() -> void:
 		var lit := frame.duplicate() as StyleBoxFlat
 		lit.bg_color = color.darkened(0.38)
 		btn.add_theme_stylebox_override("hover", lit)
-		btn.text = ("◆  " if active else "") + (_faction_row_label(map_id, i) if not MapRules.faction_setup(map_id).is_empty() else GameConfig.faction_name(i))
+		btn.text = ("◆  " if active else "") + (_faction_row_label(map_id, i) if not MapRules.faction_setup(map_id).is_empty() else _seat_name(i))
 		btn.tooltip_text = _faction_option_label(map_id, i)
 	var role := _seats[me].text if command else _mode_option.get_item_text(_mode_option.selected)
-	_summary.add_theme_color_override("font_color", GameConfig.faction_color(me).lightened(0.5) if command else ACCENT)
+	_summary.add_theme_color_override("font_color", _map_preview.preview_color(me).lightened(0.5) if command else ACCENT)
 	_summary.text = "%s    /    %s    /    %d 方    ·    %s" % [role, MapRules.display_name(map_id), count, "动态战争" if _map_option.disabled else "标准战争"]
+	if _seed_edit != null and int(_seed_edit.text) < 0 and _main.get("selected_palette_name") == "默认随机":
+		_summary.text += "    ·    负种子开局随机配色"
 
 
 func _paint_action(button: Button) -> void:
@@ -513,7 +549,7 @@ func _build() -> void:
 	_faction_row.add_child(_label("你的阵营"))
 	_faction_option = OptionButton.new()
 	for faction in range(4):
-		_faction_option.add_item(FormalMatchConfigScript.faction_name(faction), faction)
+		_faction_option.add_item(_seat_name(faction, true), faction)
 	_faction_option.select(0)
 	_faction_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_faction_row.add_child(_faction_option)
@@ -666,7 +702,10 @@ func _build() -> void:
 	seed_row.add_child(_seed_edit)
 	var random_seed := Button.new()
 	random_seed.text = "随机"
-	random_seed.pressed.connect(func(): _seed_edit.text = str(_random_seed()))
+	random_seed.pressed.connect(func():
+		_seed_edit.text = str(_random_seed())
+		_refresh_palette(_seed_edit.text)
+	)
 	seed_row.add_child(random_seed)
 	_advanced_box.add_child(seed_row)
 
