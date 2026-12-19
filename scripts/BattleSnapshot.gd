@@ -250,12 +250,16 @@ static func _faction_state(
 
 	# D1 diplomacy summary (dynamic faction ids; -1 when no ally/diplomacy).
 	var ally_id: int = -1
+	var allies: Array[int] = []
 	var alliance_initiator: bool = false
 	var protection_remaining: int = 0
 	if diplomacy != null and diplomacy.has_method("are_allies"):
 		if diplomacy.has_method("ally_of"):
 			ally_id = int(diplomacy.ally_of(faction))
 		if ally_id >= 0:
+			for id in range(counts.size()):
+				if diplomacy.are_allies(faction, id):
+					allies.append(id)
 			alliance_initiator = diplomacy.is_initiator(faction) if diplomacy.has_method("is_initiator") else false
 			if diplomacy.has_method("protection_remaining"):
 				protection_remaining = int(diplomacy.protection_remaining(faction, _state_tick))
@@ -299,6 +303,7 @@ static func _faction_state(
 		"production_entities_delta_ok": bool(entities_delta.get("ok", false)),
 		"production_entities_delta_full": bool(entities_delta.get("full", false)),
 		"ally_id": ally_id,
+		"allies": allies,
 		"alliance_initiator": alliance_initiator,
 		"protection_remaining": protection_remaining,
 		"buildable": buildable,

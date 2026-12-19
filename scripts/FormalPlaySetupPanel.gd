@@ -10,6 +10,7 @@ const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 const MapPreviewScript = preload("res://scripts/MapPreview.gd")
 
 var _main = null
+var _palette: Dictionary = {}
 var _mode_option: OptionButton
 var _faction_option: OptionButton
 var _grid_option: OptionButton
@@ -32,6 +33,7 @@ const BRIEFINGS := {
 	MapRules.BORDER_FORTRESS: ["边境堡垒", "反射防线", "永久墙无法击破。留意反弹路线，把副炮部署在能越过防线的位置。"],
 	MapRules.HEXAGON_6: ["六方争霸", "双线防守", "六方从等角扇区出发。两翼同时接敌时，尝试与一侧邻国停战。"],
 	MapRules.OCTAGON_8: ["八角笼", "密集混战", "八方各带 32 点火力。留意两侧邻国的消耗，储备火力再集中释放。"],
+	MapRules.BRIDGEHEADS: ["八方飞地", "远交近攻", "被夹击时，向隔两席的远邻求援，组成三方联军。"],
 	MapRules.RING_MAZE: ["环形迷宫", "错位突围", "沿对角线穿过缺口，或打通外环闸门。虚线演示墙面反弹路径，实战中炮弹会消耗火力。"],
 	MapRules.STRATEGIC_CROSSROADS: ["十字路口", "破门争中", "暖色闸口可以击破。开路后尽早抢占中央 64 格中立领土。"],
 	MapRules.FOUR_NATIONS: ["四国纷争", "非对称开局", "选工业可更快积累资源，选军事可用开局火力抢攻。"],
@@ -55,7 +57,18 @@ var _aggregation_user_selected: bool = false
 # V07-0: live resize support for the formal setup sheet.
 var _panel: PanelContainer = null
 var _scroll: ScrollContainer = null
-var _base_panel_size: Vector2 = Vector2(480.0, 650.0)
+var _columns: GridContainer
+var _header: BoxContainer
+var _modes: HBoxContainer
+var _mode_tabs := {}
+var _gallery_box: VBoxContainer
+var _options_box: VBoxContainer
+var _options_scroll: ScrollContainer
+var _preview_title: Label
+var _seat_grid: GridContainer
+var _seats: Array[Button] = []
+var _summary: Label
+var _start: Button
 var _advanced_box: VBoxContainer = null
 var _advanced_toggle: Button = null
 var _advanced_expanded: bool = false
@@ -66,6 +79,8 @@ func setup(main) -> void:
 	_main = main
 	layer = 120
 	_build()
+	_seed_edit.text_changed.connect(_refresh_palette)
+	_refresh_palette(_seed_edit.text)
 	_apply_map_selection()
 	_refresh_visibility()
 
@@ -84,21 +99,31 @@ func _logical_view_size() -> Vector2:
 func refit(view_size: Vector2) -> void:
 	if _panel == null or not is_instance_valid(_panel):
 		return
-	var panel_w: float = minf(_base_panel_size.x, maxf(320.0, view_size.x - 40.0))
-	var panel_h: float = minf(_base_panel_size.y, maxf(280.0, view_size.y - 40.0))
-	if _gallery != null:
-		_gallery.columns = 4 if panel_w >= 452 else (3 if panel_w >= 358 else 2)
-		_map_preview.custom_minimum_size = Vector2(164, 164) if panel_w >= 440 else Vector2(116, 116)
+	var wide := view_size.x >= 1070
+	var panel_w := minf(1200, view_size.x - 36) if wide else minf(620, view_size.x - 20)
+	var panel_h := minf(684, maxf(290, view_size.y - 32))
+	_columns.columns = 3 if wide else 1
+	_gallery.columns = 3 if panel_w >= 385 else 2
+	_gallery_box.custom_minimum_size.x = 352 if wide else 0
+	_options_scroll.custom_minimum_size.x = 312 if wide else 0
+	_options_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if wide else ScrollContainer.SCROLL_MODE_DISABLED
+	if not wide:
+		_options_scroll.scroll_vertical = 0
+	_map_preview.custom_minimum_size = Vector2(284 if wide else 0, clampf(panel_h - 310, 270, 370) if wide else 262)
+	for tile in _tiles:
+		tile.custom_minimum_size.y = clampf((panel_h - 298) / 3, 80, 126) if wide else 82
+	_header.vertical = panel_w < 690
+	for tab in _mode_tabs.values():
+		tab.custom_minimum_size.x = 94 if wide else 74
+		tab.add_theme_font_size_override("font_size", 13 if wide else 11)
+	_modes.add_theme_constant_override("separation", 6)
+	_summary.visible = wide
+	_start.custom_minimum_size.x = 214 if wide else 132
+	_start.text = "开始对局    ▶" if wide else "开始对局"
+	_scroll.custom_minimum_size = Vector2.ZERO
 	_panel.custom_minimum_size = Vector2(panel_w, panel_h)
-	_panel.size = Vector2(panel_w, panel_h)
-	if _scroll != null and is_instance_valid(_scroll):
-		_scroll.custom_minimum_size = Vector2(panel_w - 36.0, maxf(120.0, panel_h - 78.0))
-	# V07-2: present the setup sheet as a centered dialog on the new slate
-	# backdrop instead of pinning it to the top-left corner. Geometry only.
-	var pos := Vector2((view_size.x - panel_w) * 0.5, (view_size.y - panel_h) * 0.5)
-	pos.x = maxf(12.0, minf(pos.x, view_size.x - panel_w - 12.0))
-	pos.y = maxf(12.0, minf(pos.y, view_size.y - panel_h - 12.0))
-	_panel.position = pos
+	_panel.size = _panel.custom_minimum_size
+	_panel.position = ((view_size - _panel.size) * 0.5).floor()
 
 
 func _on_map_selected(index: int) -> void:
@@ -116,17 +141,48 @@ func _selected_map_id() -> String:
 	return _map_ids[index]
 
 
+func _seat_name(id: int, nickname := false) -> String:
+	if not _palette.is_empty() and id >= 0 and id < _palette.names.size():
+		return _palette.nicknames[id] if nickname else _palette.names[id]
+	return GameConfig.faction_nickname(id) if nickname else GameConfig.faction_name(id)
+
+
+func _refresh_palette(raw_seed: String) -> void:
+	var seed_text := raw_seed.strip_edges()
+	if not seed_text.is_valid_int():
+		return
+	var chosen := str(_main.get("selected_palette_name"))
+	if chosen == "默认随机":
+		# Negative seeds request fresh entropy at launch. Use a stable sample here.
+		var preview_rng := MatchRandom.new(maxi(0, int(seed_text)))
+		chosen = GameConfig.roll_palette(preview_rng.get_stream(MatchRandom.Stream.PALETTE))
+	_palette = GameConfig.palette_data(chosen)
+	_map_preview.palette = _palette
+	for tile in _tiles:
+		var preview = tile.get_node("Preview")
+		preview.palette = _palette
+		preview.queue_redraw()
+	var map_id := _selected_map_id()
+	for id in _faction_option.item_count:
+		_faction_option.set_item_text(id, _faction_option_label(map_id, id))
+	for id in _lab_box.get_child_count():
+		var label: Label = _lab_box.get_child(id).get_child(0)
+		label.text = _faction_row_label(map_id, id)
+		label.add_theme_color_override("font_color", _map_preview.preview_color(id).lightened(0.35))
+	_sync_seats()
+
+
 func _faction_option_label(map_id: String, faction: int) -> String:
 	var custom: bool = not MapRules.faction_setup(map_id).is_empty()
 	if custom:
-		return "%s（%s）" % [MapRules.faction_display_name(map_id, faction), FormalMatchConfigScript.faction_name(faction)]
-	return FormalMatchConfigScript.faction_name(faction)
+		return "%s（%s）" % [MapRules.faction_display_name(map_id, faction), _seat_name(faction, true)]
+	return _seat_name(faction, true)
 
 
 func _faction_row_label(map_id: String, faction: int) -> String:
 	if not MapRules.faction_setup(map_id).is_empty():
 		return MapRules.faction_display_name(map_id, faction)
-	return FormalMatchConfigScript.faction_name(faction)
+	return _seat_name(faction, true)
 
 
 func _rebuild_faction_options(faction_count: int, map_id: String = MapRules.CLASSIC_PLAINS) -> void:
@@ -171,7 +227,7 @@ func _rebuild_lab_rows(faction_count: int, map_id: String = MapRules.CLASSIC_PLA
 		var name_label := Label.new()
 		name_label.text = _faction_row_label(map_id, faction)
 		name_label.custom_minimum_size = Vector2(42, 0)
-		name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction).lightened(0.35))
+		name_label.add_theme_color_override("font_color", _map_preview.preview_color(faction).lightened(0.35))
 		row.add_child(name_label)
 		var controller := OptionButton.new()
 		controller.add_item("AI", int(FactionAIState.Controller.AI))
@@ -257,6 +313,7 @@ func _refresh_map_preview() -> void:
 		if map_id == MapRules.RING_MAZE and _win_option.selected == 1:
 			_maze_button.text = "环形迷宫   ·   限时 %d 分钟   ·   高级选项可调" % int(_minutes_spin.value)
 		_maze_button.tooltip_text = "动态战争仅限经典平原" if _maze_button.disabled else "指挥模式保留玩家席位，观战模式全员 AI。可在下方调整。"
+	_sync_seats()
 	for i in _tiles.size():
 		var tile := _tiles[i]
 		var selected := i == _map_option.selected
@@ -329,8 +386,8 @@ func _build_gallery() -> GridContainer:
 		preview.set_map(id, MapRules.default_grid_size(id))
 		tile.add_child(preview)
 		preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		preview.offset_top = 1
-		preview.offset_bottom = -20
+		preview.offset_top = 6
+		preview.offset_bottom = -27
 		var caption := Label.new()
 		caption.name = "Caption"
 		caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -339,10 +396,82 @@ func _build_gallery() -> GridContainer:
 		caption.add_theme_font_size_override("font_size", 12)
 		tile.add_child(caption)
 		caption.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-		caption.offset_top = -22
+		caption.offset_top = -27
 		gallery.add_child(tile)
 		_tiles.append(tile)
 	return gallery
+
+
+func _column(title: String, parent: Container = _columns) -> VBoxContainer:
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 11)
+	parent.add_child(column)
+	var label := Label.new()
+	label.text = title
+	label.add_theme_font_size_override("font_size", 18)
+	column.add_child(label)
+	return column
+
+
+func _set_mode(id: int) -> void:
+	_mode_option.select(id)
+	_refresh_visibility()
+	_scroll.scroll_vertical = 0
+	_options_scroll.scroll_vertical = 0
+
+
+func _select_seat(id: int) -> void:
+	if _mode() != FormalMatchConfigScript.PLAY_COMMAND or id < 0 or id >= _faction_option.item_count:
+		return
+	_faction_option.select(id)
+	_sync_seats()
+
+
+func _sync_seats() -> void:
+	if _seats.is_empty() or _summary == null:
+		return
+	var map_id := _selected_map_id()
+	var count := MapRules.faction_count(map_id)
+	var command := _mode() == FormalMatchConfigScript.PLAY_COMMAND
+	var me := _faction_option.selected if command else -1
+	_map_preview.mark_seat(me)
+	_grid_option.disabled = _grid_option.item_count == 1
+	_preview_title.text = MapRules.display_name(map_id)
+	_options_box.get_child(0).text = "点选阵营或图中炮位" if command else ("实验室配置" if _mode_option.selected == 2 else "全员 AI 观战")
+	for id in _mode_tabs:
+		_mode_tabs[id].set_pressed_no_signal(id == _mode_option.selected)
+	for i in _seats.size():
+		var btn := _seats[i]
+		btn.visible = i < count
+		if i >= count:
+			continue
+		var color: Color = _map_preview.preview_color(i)
+		var active := i == me
+		var frame := NeutralThemeScript.card_style(ACCENT if active else color.darkened(0.2))
+		frame.bg_color = color.darkened(0.44 if active else 0.77)
+		frame.border_width_left = 6
+		frame.set_corner_radius_all(4)
+		btn.add_theme_stylebox_override("normal", frame)
+		var lit := frame.duplicate() as StyleBoxFlat
+		lit.bg_color = color.darkened(0.38)
+		btn.add_theme_stylebox_override("hover", lit)
+		btn.text = ("◆  " if active else "") + (_faction_row_label(map_id, i) if not MapRules.faction_setup(map_id).is_empty() else _seat_name(i))
+		btn.tooltip_text = _faction_option_label(map_id, i)
+	var role := _seats[me].text if command else _mode_option.get_item_text(_mode_option.selected)
+	_summary.add_theme_color_override("font_color", _map_preview.preview_color(me).lightened(0.5) if command else ACCENT)
+	_summary.text = "%s    /    %s    /    %d 方    ·    %s" % [role, MapRules.display_name(map_id), count, "动态战争" if _map_option.disabled else "标准战争"]
+	if _seed_edit != null and int(_seed_edit.text) < 0 and _main.get("selected_palette_name") == "默认随机":
+		_summary.text += "    ·    负种子开局随机配色"
+
+
+func _paint_action(button: Button) -> void:
+	NeutralThemeScript.apply_button(button, 17, true)
+	for state in ["normal", "hover", "pressed"]:
+		var frame := NeutralThemeScript.card_style(Color("#ffe0a1"))
+		frame.set_corner_radius_all(5)
+		frame.bg_color = {"normal": Color("#ddb872"), "hover": Color("#f6d58e"), "pressed": Color("#bc9050")}[state]
+		button.add_theme_stylebox_override(state, frame)
+		button.add_theme_color_override("font_color" if state == "normal" else "font_" + state + "_color", Color("#101c29"))
 
 
 func _build() -> void:
@@ -353,46 +482,59 @@ func _build() -> void:
 	add_child(shade)
 
 	var panel := PanelContainer.new()
-	var view: Vector2 = _logical_view_size()
-	var panel_w: float = minf(480.0, maxf(320.0, view.x - 40.0))
-	var panel_h: float = minf(650.0, maxf(280.0, view.y - 40.0))
-	_base_panel_size = Vector2(panel_w, panel_h)
 	_panel = panel
-	panel.custom_minimum_size = Vector2(panel_w, panel_h)
-	var style := NeutralThemeScript.panel_style(true, 16, 16)
-	style.shadow_size = 14
-	style.shadow_offset = Vector2(0.0, 5.0)
-	style.content_margin_left = 18
-	style.content_margin_right = 18
-	style.content_margin_top = 14
-	style.content_margin_bottom = 14
+	var style := NeutralThemeScript.panel_style(true, 9, 20)
+	style.bg_color = Color("#101c29")
+	style.border_color = Color("#75644b")
+	style.shadow_size = 18
 	panel.add_theme_stylebox_override("panel", style)
 	add_child(panel)
-	panel.position = Vector2(20, 20)
 
 	var outer := VBoxContainer.new()
-	outer.add_theme_constant_override("separation", 6)
+	outer.add_theme_constant_override("separation", 14)
 	panel.add_child(outer)
-
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(panel_w - 36.0, panel_h - 78.0)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_scroll = scroll
-	outer.add_child(scroll)
-
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 8)
-	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(box)
-
+	_header = BoxContainer.new()
+	outer.add_child(_header)
 	var title := Label.new()
 	title.text = "战场部署"
-	title.add_theme_font_size_override("font_size", 22)
-	title.add_theme_color_override("font_color", NeutralThemeScript.TEXT)
-	box.add_child(title)
-
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 26)
+	_header.add_child(title)
+	_modes = HBoxContainer.new()
+	_header.add_child(_modes)
+	for i in [1, 0, 2]:
+		var tab := Button.new()
+		tab.text = ["战争观战", "策略指挥", "战争实验室"][i]
+		tab.custom_minimum_size = Vector2(94, 38)
+		tab.toggle_mode = true
+		tab.pressed.connect(_set_mode.bind(i))
+		_modes.add_child(tab)
+		_mode_tabs[i] = tab
+	outer.add_child(HSeparator.new())
+	_scroll = ScrollContainer.new()
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	outer.add_child(_scroll)
+	_columns = GridContainer.new()
+	_columns.add_theme_constant_override("h_separation", 24)
+	_columns.add_theme_constant_override("v_separation", 18)
+	_columns.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll.add_child(_columns)
+	_gallery_box = _column("选择战场")
+	var preview_box := _column("")
+	_preview_title = preview_box.get_child(0)
+	_preview_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	preview_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_options_scroll = ScrollContainer.new()
+	_options_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_options_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_columns.add_child(_options_scroll)
+	_options_box = _column("选择阵营", _options_scroll)
+	_options_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var box := _options_box
 	var mode_row := HBoxContainer.new()
-	mode_row.add_child(_label("玩法"))
+	mode_row.hide()
 	box.add_child(mode_row)
 	_mode_option = OptionButton.new()
 	_mode_option.add_item("战争观战", 0)
@@ -407,11 +549,26 @@ func _build() -> void:
 	_faction_row.add_child(_label("你的阵营"))
 	_faction_option = OptionButton.new()
 	for faction in range(4):
-		_faction_option.add_item(FormalMatchConfigScript.faction_name(faction), faction)
+		_faction_option.add_item(_seat_name(faction, true), faction)
 	_faction_option.select(0)
 	_faction_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_faction_row.add_child(_faction_option)
 	_rebuild_faction_options(MapRules.faction_count(MapRules.CLASSIC_PLAINS), MapRules.CLASSIC_PLAINS)
+	_faction_option.hide()
+	_faction_row.get_child(0).hide()
+	_seat_grid = GridContainer.new()
+	_seat_grid.columns = 2
+	_seat_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_seat_grid.add_theme_constant_override("h_separation", 7)
+	_seat_grid.add_theme_constant_override("v_separation", 7)
+	_faction_row.add_child(_seat_grid)
+	for id in 8:
+		var seat_button := Button.new()
+		seat_button.custom_minimum_size.y = 38
+		seat_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		seat_button.pressed.connect(_select_seat.bind(id))
+		_seat_grid.add_child(seat_button)
+		_seats.append(seat_button)
 	box.add_child(_faction_row)
 
 	var map_row := HBoxContainer.new()
@@ -424,38 +581,33 @@ func _build() -> void:
 	_map_option.item_selected.connect(_on_map_selected)
 	_map_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	map_row.add_child(_map_option)
+	map_row.hide()
 	box.add_child(map_row)
 	_gallery = _build_gallery()
-	box.add_child(_gallery)
+	_gallery_box.add_child(_gallery)
 	_maze_button = Button.new()
 	_maze_button.toggle_mode = true
 	_maze_button.pressed.connect(_open_maze)
-	box.add_child(_maze_button)
+	_gallery_box.add_child(_maze_button)
 
-	var preview_row := HBoxContainer.new()
-	preview_row.add_theme_constant_override("separation", 10)
 	_map_preview = MapPreviewScript.new()
-	_map_preview.custom_minimum_size = Vector2(164, 164)
-	preview_row.add_child(_map_preview)
-	var rules_box := VBoxContainer.new()
-	rules_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_map_preview.seat_selected.connect(_select_seat)
+	preview_box.add_child(_map_preview)
 	_map_tip = Label.new()
 	_map_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_map_tip.add_theme_font_size_override("font_size", 13)
-	rules_box.add_child(_map_tip)
-	rules_box.add_theme_constant_override("separation", 4)
+	_map_tip.add_theme_font_size_override("font_size", 14)
+	_map_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	preview_box.add_child(_map_tip)
 	_map_rules_label = Label.new()
 	_map_rules_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_map_rules_label.add_theme_font_size_override("font_size", 12)
-	_map_rules_label.add_theme_color_override("font_color", NeutralThemeScript.TEXT_MUTED)
-	rules_box.add_child(_map_rules_label)
-	preview_row.add_child(rules_box)
-	box.add_child(preview_row)
+	_map_rules_label.add_theme_font_size_override("font_size", 13)
+	box.add_child(_map_rules_label)
+	box.add_child(HSeparator.new())
 
 	_advanced_toggle = Button.new()
 	_advanced_toggle.name = "AdvancedOptionsToggle"
 	_advanced_toggle.text = "高级选项 ▸"
-	_advanced_toggle.tooltip_text = "战争规则、地图尺寸、火力聚合、胜利条件、种子、存档槽"
+	_advanced_toggle.tooltip_text = "战争规则、胜利条件、种子、存档槽"
 	_advanced_toggle.pressed.connect(_toggle_advanced_options)
 	NeutralThemeScript.apply_button(_advanced_toggle, 13)
 	box.add_child(_advanced_toggle)
@@ -501,7 +653,9 @@ func _build() -> void:
 	_rebuild_grid_options(MapRules.CLASSIC_PLAINS)
 	_grid_option.item_selected.connect(func(_index): _refresh_map_preview())
 	grid_row.add_child(_grid_option)
-	_advanced_box.add_child(grid_row)
+	_grid_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_child(grid_row)
+	box.move_child(grid_row, _advanced_toggle.get_index())
 
 	# F3 fire aggregation gear is a match-start rule: chosen here, locked once
 	# the match begins; old saves keep their recorded gear.
@@ -509,14 +663,16 @@ func _build() -> void:
 	aggregation_row.add_child(_label("火力聚合"))
 	_aggregation_option = OptionButton.new()
 	for weight in GameConfig.FIRE_AGGREGATION_WEIGHTS:
-		var label: String = "×%d（不聚合）" % weight if weight == 1 else "×%d（每弹%d点逻辑火力）" % [weight, weight]
+		var label: String = "×%d（不聚合）" % weight if weight == 1 else "×%d  每弹 %d 点" % [weight, weight]
 		_aggregation_option.add_item(label, int(weight))
 	_aggregation_option.select(0)
 	_aggregation_option.tooltip_text = "每枚炮弹携带的逻辑火力；逻辑火力总量不变，开局后锁定"
 	_aggregation_option.item_selected.connect(_on_aggregation_selected)
 	_apply_recommended_aggregation(MapRules.faction_count(MapRules.CLASSIC_PLAINS))
 	aggregation_row.add_child(_aggregation_option)
-	_advanced_box.add_child(aggregation_row)
+	_aggregation_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_child(aggregation_row)
+	box.move_child(aggregation_row, _advanced_toggle.get_index())
 
 	var win_row := HBoxContainer.new()
 	win_row.add_child(_label("胜利条件"))
@@ -546,7 +702,10 @@ func _build() -> void:
 	seed_row.add_child(_seed_edit)
 	var random_seed := Button.new()
 	random_seed.text = "随机"
-	random_seed.pressed.connect(func(): _seed_edit.text = str(_random_seed()))
+	random_seed.pressed.connect(func():
+		_seed_edit.text = str(_random_seed())
+		_refresh_palette(_seed_edit.text)
+	)
 	seed_row.add_child(random_seed)
 	_advanced_box.add_child(seed_row)
 
@@ -567,21 +726,29 @@ func _build() -> void:
 	_rebuild_lab_rows(MapRules.faction_count(MapRules.CLASSIC_PLAINS), MapRules.CLASSIC_PLAINS)
 
 	_status = Label.new()
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.add_theme_font_size_override("font_size", 12)
 	_status.add_theme_color_override("font_color", NeutralThemeScript.DANGER)
 	box.add_child(_status)
 
+	outer.add_child(HSeparator.new())
 	var actions := HBoxContainer.new()
-	actions.alignment = BoxContainer.ALIGNMENT_END
+	actions.add_theme_constant_override("separation", 14)
 	var back := Button.new()
 	back.text = "返回"
+	back.custom_minimum_size = Vector2(86, 42)
 	back.pressed.connect(func(): _main._close_formal_setup())
 	actions.add_child(back)
-	var start := Button.new()
-	start.text = "开始对局"
-	start.custom_minimum_size.x = 128.0
-	start.pressed.connect(_on_start)
-	actions.add_child(start)
+	_summary = Label.new()
+	_summary.add_theme_font_size_override("font_size", 15)
+	_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions.add_child(_summary)
+	_start = Button.new()
+	_start.name = "StartBattle"
+	_start.custom_minimum_size.y = 44
+	_start.pressed.connect(_on_start)
+	actions.add_child(_start)
+	actions.alignment = BoxContainer.ALIGNMENT_END
 	outer.add_child(actions)
 
 	_overwrite_dialog = ConfirmationDialog.new()
@@ -590,7 +757,8 @@ func _build() -> void:
 	_overwrite_dialog.confirmed.connect(_on_overwrite_confirmed)
 	add_child(_overwrite_dialog)
 	_apply_neutral_style(panel)
-	NeutralThemeScript.apply_button(start, 14, true)
+	_paint_action(_start)
+	refit(_logical_view_size())
 
 
 func _toggle_advanced_options() -> void:
@@ -601,6 +769,7 @@ func _toggle_advanced_options() -> void:
 			_reveal_advanced()
 		else:
 			_scroll.scroll_vertical = 0
+			_options_scroll.scroll_vertical = 0
 	if _advanced_toggle != null and is_instance_valid(_advanced_toggle):
 		_advanced_toggle.text = "高级选项 ▾" if _advanced_expanded else "高级选项 ▸"
 
@@ -609,7 +778,8 @@ func _reveal_advanced() -> void:
 	# Scroll only after the container has measured the newly visible rows.
 	await get_tree().process_frame
 	if is_inside_tree() and _advanced_expanded:
-		_scroll.ensure_control_visible(_advanced_box)
+		var scroller := _options_scroll if _columns.columns == 3 else _scroll
+		scroller.ensure_control_visible(_advanced_box)
 
 
 func _apply_neutral_style(node: Node) -> void:
