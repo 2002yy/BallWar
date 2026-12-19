@@ -70,6 +70,7 @@ jobs:
               FireAggregationTestRunner.gd
               DiplomacyTestRunner.gd
               AllianceCampaignTestRunner.gd
+              ReliefTestRunner.gd
               LocalGravityTestRunner.gd
               ChamberV033TestRunner.gd
               MapDefinitionTestRunner.gd

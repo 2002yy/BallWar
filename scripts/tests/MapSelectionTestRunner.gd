@@ -33,7 +33,7 @@ func _run() -> void:
 
 func _test_map_rules(t: TestAssert) -> void:
 	var ids: Array[String] = MapRules.formal_map_ids()
-	t.eq(ids.size(), 8, "C5 exactly eight formal maps")
+	t.eq(ids.size(), 9, "C5 exactly nine formal maps")
 	t.that(ids.has(MapRules.CLASSIC_PLAINS), "C5 classic plains is formal")
 	t.that(ids.has(MapRules.BORDER_FACILITY), "C5 border facility is formal")
 	t.that(ids.has(MapRules.BORDER_FORTRESS), "C5 border fortress is formal")
@@ -71,9 +71,29 @@ func _test_setup_panel(t: TestAssert) -> void:
 	t.that(panel != null and is_instance_valid(panel), "C5 setup panel opens")
 	if panel == null:
 		return
+	panel.refit(Vector2(1280, 720))
+	var current := GameConfig.get_palette_name()
+	_main.selected_palette_name = "默认随机"
+	panel._seed_edit.text = "20505"
+	panel._seed_edit.text_changed.emit("20505")
+	t.eq(GameConfig.get_palette_name(), current, "preview keeps live palette untouched")
+	GameConfig.set_random_palette(MatchRandom.new(20505).get_stream(MatchRandom.Stream.PALETTE))
+	for side in 4:
+		t.eq(panel._map_preview.preview_color(side), GameConfig.faction_color(side), "preview matches live color")
+		t.that(panel._seats[side].text.contains(GameConfig.faction_name(side)), "seat matches live name")
+		t.eq(panel._lab_box.get_child(side).get_child(0).text, GameConfig.faction_nickname(side), "lab matches live nickname")
+	for preset in GameConfig.get_palette_names():
+		GameConfig.set_palette_by_name(preset)
+		var names := {}
+		for side in 8:
+			names[GameConfig.faction_name(side)] = true
+		t.eq(names.size(), 8, "distinct diplomacy names " + preset)
+	GameConfig.set_palette_by_name(current)
+	_main.selected_palette_name = "经典"
+	panel._refresh_palette("20505")
 	var option = panel._map_option
 	t.that(option != null, "C5 setup panel has a map selector")
-	t.eq(option.item_count, 8, "C5 setup panel lists eight maps")
+	t.eq(option.item_count, 9, "C5 setup panel lists nine maps")
 	t.eq(panel._aggregation_option.get_selected_id(), 1, "M1-6B setup defaults classic 4-faction to W=1")
 	for index in range(option.item_count):
 		option.select(index)
@@ -83,9 +103,53 @@ func _test_setup_panel(t: TestAssert) -> void:
 		t.eq(str(panel._map_preview.map_id), map_id, "C5 preview follows selection %s" % map_id)
 		t.that(str(panel._map_rules_label.text).contains(MapRules.display_name(map_id)),
 			"C5 rules label names %s" % map_id)
+		for frame in 3:
+			await process_frame
+		var guns: Array = panel._map_preview.positions()
+		t.eq(guns.size(), MapRules.faction_count(map_id), "one clickable position per seat")
+		t.that(not panel._scroll.get_v_scroll_bar().visible, "720p standard fits %s" % map_id)
+		t.that(panel._scroll.get_global_rect().encloses(panel._options_box.get_global_rect()), "right controls fit %s" % map_id)
+		t.that(not panel._options_scroll.get_v_scroll_bar().visible, "standard options fit %s" % map_id)
+		for seat in guns.size():
+			var ev := InputEventMouseButton.new()
+			ev.button_index = MOUSE_BUTTON_LEFT
+			ev.position = guns[seat]
+			ev.pressed = true
+			panel._map_preview._gui_input(ev)
+			t.eq(panel._faction_option.selected, seat, "map picks seat %d on %s" % [seat, map_id])
+			t.eq(panel._map_preview.seat, seat, "map marks chosen faction")
+		panel._seats[0].pressed.emit()
+		t.eq(panel._map_preview.seat, 0, "faction button picks same seat")
+		if map_id == MapRules.BRIDGEHEADS:
+			var land := InputEventMouseButton.new()
+			land.button_index = MOUSE_BUTTON_LEFT
+			land.pressed = true
+			var center: Vector2 = panel._map_preview.size * 0.5
+			land.position = center + Vector2(0, 46)
+			panel._seats[1].pressed.emit()
+			panel._map_preview._gui_input(land)
+			t.eq(panel._map_preview.seat, 0, "blue enclave selects its owner")
+			land.position = center + Vector2(0, -118)
+			panel._map_preview._gui_input(land)
+			t.eq(panel._map_preview.seat, 6, "outer territory selects its owner")
+			land.position = Vector2(8, 8)
+			panel._map_preview._gui_input(land)
+			t.eq(panel._map_preview.seat, 6, "outside the octagon leaves seat unchanged")
 		var expected_w: int = FormalPlaySetupPanel.default_aggregation_weight_for_faction_count(MapRules.faction_count(map_id))
 		t.eq(panel._aggregation_option.get_selected_id(), expected_w,
 			"M1-6B setup recommends W=%d for %s" % [expected_w, map_id])
+	panel._mode_tabs[0].pressed.emit()
+	t.that(not panel._faction_row.visible and not panel._map_preview.selectable, "spectator seat selection hidden")
+	panel._mode_tabs[1].pressed.emit()
+	t.that(panel._faction_row.visible and panel._map_preview.selectable, "command seats return")
+	panel._advanced_toggle.pressed.emit()
+	await process_frame
+	for frame in 4:
+		await process_frame
+	t.that(panel._advanced_box.visible and panel._start.visible, "advanced controls reachable")
+	t.that(panel._scroll.get_global_rect().encloses(panel._map_preview.get_global_rect()), "full preview stays visible with advanced settings")
+	t.that(panel._options_scroll.scroll_vertical > 0 and panel._scroll.scroll_vertical == 0, "only settings scroll on desktop")
+	panel._advanced_toggle.pressed.emit()
 	for i in option.item_count:
 		panel._tiles[i].pressed.emit()
 		t.eq(option.selected, i, "gallery changes the real map option")

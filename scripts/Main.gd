@@ -2151,7 +2151,7 @@ func _fire_flood_direction_value(faction_id: int, turret) -> float:
 	var local_origin: Vector2 = field.to_local(turret.global_position)
 	var base_angle: float = float(turret.rotation)
 	var half: float = GameConfig.FIRE_FLOOD_HALF_ANGLE_RAD
-	var ally_id: int = runtime.diplomacy.ally_of(faction_id) if runtime.diplomacy != null else -1
+	var relations: DiplomacyState = runtime.diplomacy
 	var enemy_samples: int = 0
 	var neutral_samples: int = 0
 	var relevant_samples: int = 0
@@ -2165,7 +2165,7 @@ func _fire_flood_direction_value(faction_id: int, turret) -> float:
 			if not field.is_inside(cell):
 				continue
 			var owner: int = int(field.owners[cell.x][cell.y])
-			if owner == faction_id or owner == ally_id:
+			if owner == faction_id or (relations != null and relations.are_allies(faction_id, owner)):
 				continue
 			if owner < 0 or owner == field.neutral_owner_id():
 				neutral_samples += 1
@@ -2508,13 +2508,13 @@ func _find_default_construction_cell(faction_id: int, personality_preference: bo
 	if personality_preference and runtime.ai_state != null:
 		personality = int(runtime.ai_state.personality[faction_id])
 		var cell_size: float = float(field.cell_size)
-		var ally_id: int = runtime.diplomacy.ally_of(faction_id) if runtime.diplomacy != null else -1
+		var relations: DiplomacyState = runtime.diplomacy
 		var live_turrets: Array = runtime.combat_turrets.values()
 		for t in live_turrets:
 			if t == null or not is_instance_valid(t) or bool(t.is_destroyed):
 				continue
 			var tf: int = int(t.faction_id)
-			if tf < 0 or tf == faction_id or tf == ally_id or tf >= runtime.faction_count:
+			if tf < 0 or tf == faction_id or (relations != null and relations.are_allies(faction_id, tf)) or tf >= runtime.faction_count:
 				continue
 			enemy_points.append(field.to_local(t.global_position) / cell_size)
 		if enemy_points.is_empty():
@@ -2855,6 +2855,7 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 			var treaties: DiplomacyState = runtime.diplomacy
 			for side in treaties.faction_count:
 				if treaties.objective[side] == faction_id and side < treaties.ally_of(side):
+					AllianceCampaign.settle_relief(self, side, faction_id)
 					_war_review_record("diplomacy", side, "campaign_won", treaties.ally_of(side), {
 						"phase": "campaign_won", "partner": treaties.ally_of(side), "objective": faction_id,
 					})
@@ -3043,13 +3044,13 @@ func _on_scores_changed(counts: Dictionary) -> void:
 					var dsum: Dictionary = get_diplomacy_summary(faction_id)
 					var partner := int(dsum.get("ally", -1))
 					var human := int(runtime.human_faction)
-					if human >= 0 and runtime.diplomacy.objective[human] == faction_id:
+					if human >= 0 and runtime.diplomacy.goal(human) == faction_id:
 						label_text = "合围目标"
-					elif human >= 0 and runtime.diplomacy.objective[faction_id] == human:
+					elif human >= 0 and runtime.diplomacy.goal(faction_id) == human:
 						label_text = "围攻我方"
 					elif partner >= 0:
-						if partner == human:
-							label_text = "盟友"
+						if runtime.diplomacy.are_allies(faction_id, human):
+							label_text = "援军" if runtime.diplomacy.support[faction_id] >= 0 else "盟友"
 						else:
 							label_text = "我方" if faction_id == human else "盟·" + _v07_short_faction_name(partner)
 					elif int(dsum.get("pending_in", -1)) >= 0:
@@ -3215,6 +3216,12 @@ func _format_war_feed_record(entry: Dictionary) -> String:
 			if payload.has("partner"):
 				partner = int(payload.get("partner", partner))
 			var foe := int(payload.get("objective", -1))
+			if detail == "reward":
+				return "%s 履约，给援军 %s %d 格" % [fname, _v07_short_faction_name(partner), payload.cells]
+			if detail == "relief":
+				return "%s 支援 %s，三方合围 %s" % [fname, _v07_short_faction_name(partner), _v07_short_faction_name(foe)]
+			if detail == "aid":
+				return "%s 向 %s 增援 %d 火力" % [fname, _v07_short_faction_name(partner), payload.fire]
 			if detail == "counter":
 				return "%s 要求 %s 加价至 %d 格" % [fname, _v07_short_faction_name(partner), payload.cells]
 			if detail in ["campaign_end", "campaign_won"]:
@@ -4169,6 +4176,10 @@ func _maybe_ai_diplomacy(faction_id: int, snapshot) -> void:
 		if best_target >= 0:
 			propose_alliance(faction_id, best_target, int(FactionAIState.Controller.AI))
 		return
+	if AllianceCampaign.enabled(runtime):
+		AllianceCampaign.coordinate(self, faction_id)
+		if state.support[faction_id] >= 0:
+			return
 	# Campaigns also allow the receiver to turn against a runaway ally.
 	var foe := int(state.objective[faction_id])
 	if not state.is_initiator(faction_id) and foe < 0:
@@ -4485,11 +4496,11 @@ func _maybe_ai_local_gravity(faction_id: int, snapshot) -> void:
 	var field = runtime.battlefield
 	if field == null or not is_instance_valid(field):
 		return
-	var ally_id: int = runtime.diplomacy.ally_of(faction_id) if runtime.diplomacy != null else -1
+	var relations: DiplomacyState = runtime.diplomacy
 	var best_enemy: int = -1
 	var best_cells: int = -1
 	for other in range(snapshot.faction_count()):
-		if other == faction_id or other == ally_id:
+		if other == faction_id or (relations != null and relations.are_allies(faction_id, other)):
 			continue
 		var odata: Dictionary = snapshot.faction(other)
 		if not bool(odata.get("alive", false)):

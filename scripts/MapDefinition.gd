@@ -562,6 +562,24 @@ static func partition_cells(shape_id: String, grid_size: int, faction_count: int
 	}
 
 
+# Rotate the inner disc as a permutation of cells, preserving the exact
+# starting area per seat and all perimeter spawns. Two components by design.
+static func bridgeheads(grid: int) -> Dictionary:
+	var part := partition_cells(SHAPE_OCTAGON_8, grid, 8)
+	if not part.ok:
+		return part
+	var src: Array = part.owners
+	var out := src.duplicate(true)
+	for x in grid:
+		for y in grid:
+			var offset := Vector2(x + 0.5, y + 0.5) - Vector2.ONE * (grid * 0.5)
+			if offset.length_squared() <= 196:
+				out[grid - 1 - y][x] = src[x][y]
+	part.owners = out
+	part.connected = false
+	return part
+
+
 static func _count_range(counts: Array) -> int:
 	if counts.is_empty():
 		return 0
