@@ -32,7 +32,8 @@ func _campaign_from_board() -> void:
 	var rt = _main.runtime
 	var d: DiplomacyState = rt.diplomacy
 	var original := p.current_tab() as String
-	_t.that(not w.handle(_press(0)), "own turret ignored")
+	_t.that(w.handle(_press(0)) and w.mode == Field.Mode.OWN and not w.actions.visible, "own turret opens upgrade only")
+	w.close()
 	var event := _press(2)
 	event.device = InputEvent.DEVICE_ID_EMULATION
 	_t.that(not w.handle(event), "ignore duplicate emulated touch")

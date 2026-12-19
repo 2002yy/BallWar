@@ -1,5 +1,6 @@
 extends Node2D
 
+const FieldOrders = preload("res://scripts/FieldOrders.gd")
 const AllianceCampaign = preload("res://scripts/AllianceCampaign.gd")
 
 # Main orchestration boundary:
@@ -4120,6 +4121,7 @@ func _tick_diplomacy() -> void:
 	_diplomacy_enforce_final_two()
 	if AllianceCampaign.enabled(runtime):
 		AllianceCampaign.update(self)
+	FieldOrders.update(self)
 
 
 func _maybe_ai_diplomacy(faction_id: int, snapshot) -> void:
@@ -6047,6 +6049,10 @@ func _validate_restored_diplomacy() -> bool:
 	var alive: Array = []
 	for faction_id in range(runtime.faction_count):
 		alive.append(_diplomacy_faction_alive(faction_id))
+	var order: Dictionary = runtime.diplomacy.sector
+	if not order.is_empty() and (order.side != runtime.human_faction or runtime.formal_config.get("play_mode") != "command" \
+			or not runtime.battlefield.is_effective_cell(Vector2i(order.x, order.y))):
+		return false
 	var check: Dictionary = runtime.diplomacy.validate_against_match(match_tick, alive)
 	if not bool(check.get("ok", false)):
 		push_warning("[Diplomacy] restored state rejected: %s" % str(check.get("error", "unknown")))

@@ -688,7 +688,7 @@ func _build_quick_bar() -> void:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row1.add_child(spacer)
 	var field_hint := Label.new()
-	field_hint.text = "点击其他炮塔  ·  查看威胁与外交"
+	field_hint.text = "点炮塔升级或外交  ·  点敌方边境进攻"
 	field_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	field_hint.clip_text = true
 	field_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE

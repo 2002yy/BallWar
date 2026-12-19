@@ -277,7 +277,7 @@ func _draw_campaign(goal: int) -> void:
 	var p := to_local(gun.global_position)
 	var d: DiplomacyState = rt.diplomacy
 	var f := int(rt.human_faction)
-	var firing := d.orders.has(f)
+	var firing: bool = d.orders.has(f) and not d.orders[f].get("sector", false)
 	var radius := 25.0 + (sin(clock * 7.0) * 2.0 if firing else 0.0)
 	for i in 4:
 		var a := i * PI / 2.0

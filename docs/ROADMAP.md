@@ -25,6 +25,8 @@ V07-3 已通过 [#135](https://github.com/2002yy/BallWar/pull/135) 合入 main�
 
 [V07-8 战场外交](design/V07_BATTLEFIELD.md) 在策略指挥中直接点炮塔查看威胁，点选结盟对象和合围目标，核对补偿地块后发出提案。
 
+[V07-9 战场指挥](design/V07_BATTLEFIELD.md) 点己方炮塔升级或收集建材，向盟友求援，在敌方边境选择主炮短时进攻方向。
+
 ## 2. Completed / 已完成
 
 ### Gameplay loop / 玩法闭环

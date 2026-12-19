@@ -20,6 +20,7 @@ const SALVO_TICKS := 120
 var objective: Array[int] = []
 # Transient aim, reconstructed at tick start from live representatives.
 var orders := {}
+var sector: Dictionary = {}
 # Only the third party points to a signatory. Its target and clock are
 # inherited, so a save cannot give it a different expiry or enemy.
 var support: Array[int] = []
@@ -56,6 +57,7 @@ func _init(count: int = DEFAULT_FACTION_COUNT) -> void:
 func reset() -> void:
 	objective.clear()
 	orders.clear()
+	sector = {}
 	support.clear()
 	goodwill.clear()
 	supplied.clear()
@@ -442,6 +444,7 @@ func export_state() -> Dictionary:
 		"support": support.duplicate(),
 		"goodwill": goodwill.duplicate(true),
 		"supplied": supplied.duplicate(),
+		"sector": sector.duplicate(),
 		"initiator": initiator.duplicate(),
 		"alliance_started_tick": alliance_started_tick.duplicate(),
 		"protection_end_tick": protection_end_tick.duplicate(),
@@ -480,6 +483,17 @@ static func validate_state(data, expected_count: int = -1) -> Dictionary:
 		return {"ok": false, "error": "diplomacy faction_count range"}
 	if expected_count > 0 and count != expected_count:
 		return {"ok": false, "error": "diplomacy faction_count mismatch"}
+	var command = block.get("sector", {})
+	if not command is Dictionary:
+		return {"ok": false, "error": "sector type"}
+	if not command.is_empty():
+		for key in ["side", "enemy", "start", "x", "y"]:
+			if not _is_int(command.get(key)) or command[key] < 0:
+				return {"ok": false, "error": "sector field"}
+		if command.side >= count or command.enemy >= count or command.side == command.enemy \
+				or command.start > MAX_TICK or command.x > 1024 or command.y > 1024 \
+				or not command.get("ended", false) is bool or command.size() != (6 if command.has("ended") else 5):
+			return {"ok": false, "error": "sector range"}
 	var arrays: Dictionary = {
 		"ally": block.get("ally"),
 		"initiator": block.get("initiator"),
@@ -644,6 +658,8 @@ static func validate_state(data, expected_count: int = -1) -> Dictionary:
 func validate_against_match(tick: int, alive_flags: Array) -> Dictionary:
 	if tick < 0 or tick > MAX_TICK:
 		return {"ok": false, "error": "diplomacy match tick"}
+	if not sector.is_empty() and sector.start > tick:
+		return {"ok": false, "error": "sector starts in future"}
 	if alive_flags.size() != faction_count:
 		return {"ok": false, "error": "diplomacy alive shape"}
 	var alive_count: int = 0
@@ -703,6 +719,7 @@ func import_state(data, expected_count: int = -1) -> bool:
 	faction_count = int(data.get("faction_count", DEFAULT_FACTION_COUNT))
 	objective.clear()
 	orders.clear()
+	sector = data.get("sector", {}).duplicate()
 	support.clear()
 	goodwill.clear()
 	supplied.clear()
