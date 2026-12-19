@@ -33,7 +33,7 @@ func _run() -> void:
 
 func _test_map_rules(t: TestAssert) -> void:
 	var ids: Array[String] = MapRules.formal_map_ids()
-	t.eq(ids.size(), 8, "C5 exactly eight formal maps")
+	t.eq(ids.size(), 9, "C5 exactly nine formal maps")
 	t.that(ids.has(MapRules.CLASSIC_PLAINS), "C5 classic plains is formal")
 	t.that(ids.has(MapRules.BORDER_FACILITY), "C5 border facility is formal")
 	t.that(ids.has(MapRules.BORDER_FORTRESS), "C5 border fortress is formal")
@@ -73,7 +73,7 @@ func _test_setup_panel(t: TestAssert) -> void:
 		return
 	var option = panel._map_option
 	t.that(option != null, "C5 setup panel has a map selector")
-	t.eq(option.item_count, 8, "C5 setup panel lists eight maps")
+	t.eq(option.item_count, 9, "C5 setup panel lists nine maps")
 	t.eq(panel._aggregation_option.get_selected_id(), 1, "M1-6B setup defaults classic 4-faction to W=1")
 	for index in range(option.item_count):
 		option.select(index)

@@ -32,6 +32,7 @@ const BRIEFINGS := {
 	MapRules.BORDER_FORTRESS: ["边境堡垒", "反射防线", "永久墙无法击破。留意反弹路线，把副炮部署在能越过防线的位置。"],
 	MapRules.HEXAGON_6: ["六方争霸", "双线防守", "六方从等角扇区出发。两翼同时接敌时，尝试与一侧邻国停战。"],
 	MapRules.OCTAGON_8: ["八角笼", "密集混战", "八方各带 32 点火力。留意两侧邻国的消耗，储备火力再集中释放。"],
+	MapRules.BRIDGEHEADS: ["八方飞地", "远交近攻", "中央飞地连接远邻。两翼夹击时，试着向隔两席的国家求援，组成三方联军。"],
 	MapRules.RING_MAZE: ["环形迷宫", "错位突围", "沿对角线穿过缺口，或打通外环闸门。虚线演示墙面反弹路径，实战中炮弹会消耗火力。"],
 	MapRules.STRATEGIC_CROSSROADS: ["十字路口", "破门争中", "暖色闸口可以击破。开路后尽早抢占中央 64 格中立领土。"],
 	MapRules.FOUR_NATIONS: ["四国纷争", "非对称开局", "选工业可更快积累资源，选军事可用开局火力抢攻。"],
@@ -87,8 +88,8 @@ func refit(view_size: Vector2) -> void:
 	var panel_w: float = minf(_base_panel_size.x, maxf(320.0, view_size.x - 40.0))
 	var panel_h: float = minf(_base_panel_size.y, maxf(280.0, view_size.y - 40.0))
 	if _gallery != null:
-		_gallery.columns = 4 if panel_w >= 452 else (3 if panel_w >= 358 else 2)
-		_map_preview.custom_minimum_size = Vector2(164, 164) if panel_w >= 440 else Vector2(116, 116)
+		_gallery.columns = 3 if panel_w >= 358 else 2
+		_map_preview.custom_minimum_size = Vector2(164, 164) if panel_w >= 440 and panel_h >= 700 else Vector2(116, 116)
 	_panel.custom_minimum_size = Vector2(panel_w, panel_h)
 	_panel.size = Vector2(panel_w, panel_h)
 	if _scroll != null and is_instance_valid(_scroll):

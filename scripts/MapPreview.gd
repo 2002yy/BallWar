@@ -30,7 +30,9 @@ func _draw() -> void:
 		var fc: int = MapRules.faction_count(map_id)
 		var polygon_spec: Dictionary = MapRules.initial_polygon_partition(map_id)
 		var partition: Dictionary = {}
-		if not polygon_spec.is_empty():
+		if map_id == MapRules.BRIDGEHEADS:
+			partition = MapDefinition.bridgeheads(grid_size)
+		elif not polygon_spec.is_empty():
 			partition = MapDefinition.partition_cells_inner_region(
 				preview_shape, grid_size, int(polygon_spec.get("inner_faction", -1)),
 				float(polygon_spec.get("inner_scale", 0.0)),

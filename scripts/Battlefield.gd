@@ -292,7 +292,9 @@ func reset_polygon_territory() -> bool:
 		return false
 	var polygon_spec: Dictionary = MapRules.initial_polygon_partition(map_id)
 	var partition: Dictionary = {}
-	if not polygon_spec.is_empty():
+	if map_id == MapRules.BRIDGEHEADS:
+		partition = MapDefinition.bridgeheads(grid_size)
+	elif not polygon_spec.is_empty():
 		# M1-5: polygon shape with map-defined inner region + outer sectors
 		# (faction count is independent from polygon side count).
 		partition = MapDefinition.partition_cells_inner_region(

@@ -5,6 +5,7 @@ extends CanvasLayer
 # every action goes through the existing Main entry points and actor checks, no
 # combat state or business rule lives here.
 
+const Campaign = preload("res://scripts/AllianceCampaign.gd")
 const NeutralThemeScript = preload("res://scripts/ui/NeutralTheme.gd")
 const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 
@@ -52,6 +53,12 @@ var _tab_buttons: Dictionary = {}
 var _tab_boxes: Dictionary = {}
 var _action_buttons: Dictionary = {}
 var _action_reasons: Dictionary = {}
+var _relief_btn: Button
+var _relief_pick := {}
+var _cycle_relief: Button
+var _relief_options: Array[Dictionary] = []
+var _aid_row: HBoxContainer
+var _aid_buttons: Array[Button] = []
 var _counter_btn: Button
 var _campaign_row: HBoxContainer
 var _foe_choice: OptionButton
@@ -471,7 +478,7 @@ func _build_command_panel() -> void:
 		_diplomacy_target.add_item(_faction_name(f), f)
 	_diplomacy_target.select(mini(1, maxi(0, fc - 1)))
 	target_row.add_child(_diplomacy_target)
-	if _main.runtime.map_id in [MapRules.HEXAGON_6, MapRules.OCTAGON_8]:
+	if _main.runtime.map_id in [MapRules.HEXAGON_6, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]:
 		_diplomacy_target.select((_ff() + 1) % fc)
 		_diplomacy_target.set_item_disabled(_ff(), true)
 		_campaign_row = HBoxContainer.new()
@@ -528,6 +535,30 @@ func _build_command_panel() -> void:
 	_diplomacy_reject_btn.pressed.connect(_on_diplomacy_respond.bind(false))
 	_console_button(_diplomacy_reject_btn, 12)
 	response_row.add_child(_diplomacy_reject_btn)
+	if _campaign_row != null:
+		_relief_btn = Button.new()
+		_console_button(_relief_btn, 12, true)
+		_relief_btn.pressed.connect(_on_relief)
+		var relief_row := HBoxContainer.new()
+		diplo_box.add_child(relief_row)
+		_relief_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		relief_row.add_child(_relief_btn)
+		_cycle_relief = Button.new()
+		_cycle_relief.text = "换一家"
+		_console_button(_cycle_relief, 11)
+		_cycle_relief.pressed.connect(_next_relief)
+		relief_row.add_child(_cycle_relief)
+		_aid_row = HBoxContainer.new()
+		diplo_box.add_child(_aid_row)
+		for side in fc:
+			var aid_btn := Button.new()
+			aid_btn.text = "援助 %s · 8 储备" % _faction_name(side)
+			aid_btn.tooltip_text = "花费 8 储备为该盟友补充 8 火力，每份盟约限一次"
+			aid_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_console_button(aid_btn, 11)
+			aid_btn.pressed.connect(_on_aid.bind(side))
+			_aid_buttons.append(aid_btn)
+			_aid_row.add_child(aid_btn)
 	_diplomacy_betray_btn = Button.new()
 	_diplomacy_betray_btn.name = "DiplomacyBetrayButton"
 	_diplomacy_betray_btn.text = "背叛盟友"
@@ -862,6 +893,60 @@ func _on_terms_changed(_index: int) -> void:
 	_refresh()
 
 
+func _next_relief() -> void:
+	if _relief_options.size() > 1:
+		var i := _relief_options.find(_relief_pick)
+		_relief_pick = _relief_options[(i + 1) % _relief_options.size()]
+		_refresh()
+
+
+func _on_relief() -> void:
+	if _relief_pick.is_empty():
+		return
+	var pick := _relief_pick
+	Campaign.join(_main, _ff(), pick.sponsor, pick.helper, pick.foe, int(FactionAIState.Controller.HUMAN))
+	_refresh()
+
+
+func _on_aid(side: int) -> void:
+	Campaign.send_aid(_main, _ff(), side, int(FactionAIState.Controller.HUMAN))
+	_refresh()
+
+
+func _refresh_relief(f: int, d: DiplomacyState, lines: PackedStringArray) -> void:
+	var rt = _main.runtime
+	var cold: bool = _main.is_game_over or _main.is_simulation_frozen()
+	if not _relief_btn.button_pressed:
+		_relief_options = Campaign.relief_options(_main, f)
+		var next: Dictionary = {} if _relief_options.is_empty() else _relief_options[0]
+		for offer in _relief_options:
+			if offer.helper == _relief_pick.get("helper", -1) and offer.sponsor == _relief_pick.get("sponsor", -1) and offer.foe == _relief_pick.get("foe", -1):
+				next = offer
+		_relief_pick = next
+	_cycle_relief.visible = _relief_options.size() > 1
+	_relief_btn.get_parent().visible = not _relief_pick.is_empty()
+	_relief_btn.visible = not _relief_pick.is_empty()
+	if _relief_btn.visible:
+		var pick := _relief_pick
+		_relief_btn.disabled = cold
+		if pick.helper == f:
+			_relief_btn.text = "加入 %s、%s · 合围 %s" % [_faction_name(pick.sponsor), _faction_name(d.ally_of(pick.sponsor)), _faction_name(pick.foe)]
+			lines.append("加入后须战至盟约结束 · 还剩 %d 秒" % ceili(d.remaining(pick.sponsor, _main.match_tick) / 60.0))
+		else:
+			_relief_btn.text = "邀请 %s 加入联军" % _faction_name(pick.helper)
+	if _relief_btn.visible or d.support[f] >= 0 or d.helper(f) >= 0:
+		lines.append("目标出局，两家各付援军至多 2 格接壤土地")
+	_aid_row.visible = d.has_ally(f) and not d.supplied[f]
+	if _aid_row.visible:
+		for id in d.faction_count:
+			var button := _aid_buttons[id]
+			button.visible = d.are_allies(f, id)
+			button.disabled = cold or rt.development.reserve.balance(f) < Campaign.AID or rt.fire_system.inventory[id] + Campaign.AID > rt.fire_system.inventory_cap()
+		lines.append("8 储备换盟友 8 火力 · 本次限一次")
+	elif d.supplied[f]:
+		lines.append("已送出 8 火力")
+
+
 func _refresh_campaign(f: int, target: int, summary: Dictionary, terms: Dictionary) -> void:
 	var d: DiplomacyState = _main.runtime.diplomacy
 	var tick: int = _main.match_tick
@@ -875,7 +960,7 @@ func _refresh_campaign(f: int, target: int, summary: Dictionary, terms: Dictiona
 	_diplomacy_target.get_parent().visible = free
 	_diplomacy_propose_btn.visible = free
 	_diplomacy_accept_btn.get_parent().visible = incoming >= 0
-	_diplomacy_betray_btn.visible = ally >= 0
+	_diplomacy_betray_btn.visible = ally >= 0 and d.support[f] < 0
 	if not free:
 		_reply = ""
 	if _active_tab != "diplomacy":
@@ -886,17 +971,21 @@ func _refresh_campaign(f: int, target: int, summary: Dictionary, terms: Dictiona
 		_counter_btn.hide()
 	var lines := PackedStringArray()
 	if ally >= 0:
-		var goal := d.objective[f]
+		var goal := d.goal(f)
 		var status := "与 %s 停火中" % _faction_name(ally)
 		if goal >= 0:
-			var phase := (tick - d.alliance_started_tick[f]) % DiplomacyState.SALVO_PERIOD
+			var phase := (tick - d.alliance_started_tick[d.host(f)]) % DiplomacyState.SALVO_PERIOD
 			var firing := phase < DiplomacyState.SALVO_TICKS
 			var until := (DiplomacyState.SALVO_TICKS if firing else DiplomacyState.SALVO_PERIOD) - phase
+			var peers := PackedStringArray()
+			for member in d.group(f):
+				if member != f:
+					peers.append(_faction_name(member))
 			status = "与 %s 合围 %s · 还剩 %d 秒\n%s %.1f 秒" % [
-				_faction_name(ally), _faction_name(goal), ceili(d.remaining(f, tick) / 60.0),
+				"、".join(peers), _faction_name(goal), ceili(d.remaining(f, tick) / 60.0),
 				"集中火力中 · 剩余" if firing else "距下次集火", until / 60.0]
 		_diplomacy_terms_label.text = status
-		lines.append("背盟会失信，已让出的土地不退")
+		lines.append("你是援军，盟约结束后自动退出" if d.support[f] >= 0 else "背盟会失信，已让出的土地不退")
 		_diplomacy_betray_btn.text = "保护期 · %d 秒" % ceili(summary.protection_remaining / 60.0) if summary.protection_remaining > 0 else "背叛盟友"
 	elif incoming >= 0:
 		var offer: Dictionary = _main.get_diplomacy_pending_terms(incoming, f)
@@ -921,6 +1010,18 @@ func _refresh_campaign(f: int, target: int, summary: Dictionary, terms: Dictiona
 			lines.append("停火无固定期限 · 对方 15 秒内不能背盟")
 		_diplomacy_terms_label.text = "%s · %s" % [_faction_name(target), hint]
 		_diplomacy_propose_btn.text = "提议%s · 让出 %d 格" % ["合围" if foe >= 0 else "停火", terms["count"]]
+	if free:
+		var attacked := PackedStringArray()
+		for rival in d.faction_count:
+			if d.goal(rival) == f:
+				attacked.append(_faction_name(rival))
+		if not attacked.is_empty():
+			lines.append("正被 " + "、".join(attacked) + " 围攻")
+	if free and target >= 0:
+		var trust := int(d.goodwill[target][f])
+		if trust != 0:
+			lines.append("%s 记得你%s" % [_faction_name(target), "曾经援助它" if trust > 0 else "曾经背盟"])
+	_refresh_relief(f, d, lines)
 	if free and not _reply.is_empty():
 		_diplomacy_terms_label.text = _reply
 	var counts: Dictionary = _main.runtime.battlefield.owner_counts
@@ -936,10 +1037,12 @@ func _refresh_campaign(f: int, target: int, summary: Dictionary, terms: Dictiona
 		lines.append("金色斜纹 · " + ("对方让出的土地" if incoming >= 0 else "我方将让出的土地"))
 	lines.append("领土前三  " + "   ".join(lead))
 	for a in d.faction_count:
-		var b := d.ally_of(a)
-		if b <= a or f in [a, b]:
+		var b := d.ally[a]
+		if b <= a or f in [a, b] or d.support[f] == a or d.support[f] == b:
 			continue
 		var pair := "%s + %s" % [_faction_name(a), _faction_name(b)]
+		if d.helper(a) >= 0:
+			pair += " + " + _faction_name(d.helper(a))
 		var foe := d.objective[a]
 		if foe < 0:
 			lines.append(pair + " · 停火")

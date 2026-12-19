@@ -12,6 +12,7 @@ const BORDER_FORTRESS: String = "border_fortress"
 # stays formal-unavailable until M1-4 flips its definition gate.
 const HEXAGON_6: String = "hexagon_6"
 const OCTAGON_8: String = "octagon_8"
+const BRIDGEHEADS: String = "bridgeheads_8"
 const RING_MAZE: String = "ring_maze"
 const FOUR_NATIONS: String = "four_nations"
 const STRATEGIC_CROSSROADS: String = "strategic_crossroads"
@@ -198,6 +199,21 @@ const DEFINITIONS: Dictionary = {
 			{"faction": 6, "archetype": "standard", "display": "外围6", "initial_control_balls": 1, "turret_level": 1, "extra_resources": {"reserve": 0, "materials": 0, "fire_inventory": 0}},
 		],
 		"experimental_available": true,
+		"formal_available": true,
+	},
+	BRIDGEHEADS: {
+		"display": "八方飞地",
+		"version": 1,
+		"entity_capacity": 16,
+		"allows_neutral": false,
+		"facility_layout": "",
+		"fortress_layout": "",
+		"faction_count": 8,
+		"shape": "octagon_8",
+		"layout": "bridgeheads_8",
+		"default_grid_size": 60,
+		"allowed_grid_sizes": [60],
+		"initial_fire_inventory": 32,
 		"formal_available": true,
 	},
 }
@@ -795,6 +811,8 @@ static func rules_summary(map_id: String) -> String:
 			return "正六边形 6 方 · 60° 旋转对称 · 扇区初始领土"
 		OCTAGON_8:
 			return "正八边形 8 方 · 45° 旋转对称 · 扇区初始领土"
+		BRIDGEHEADS:
+			return "八方飞地 · 每家一块中央飞地，隔两席也能议价。可结成三方联军。"
 		RING_MAZE:
 			return "环形迷宫 · 实验室专属\n三层环墙各有四处缺口，外环另有四道可击破的铜色闸门。中央 64 格开局中立。"
 		STRATEGIC_CROSSROADS:

@@ -8,7 +8,7 @@ const REPEAT_BLOCK := 1200
 
 
 static func enabled(rt) -> bool:
-	return rt.map_id in [MapRules.HEXAGON_6, MapRules.OCTAGON_8]
+	return rt.map_id in [MapRules.HEXAGON_6, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]
 
 
 static func price(base: int, tier: int, available: int) -> int:
@@ -28,11 +28,15 @@ static func evaluate(result: Dictionary, snap, state, a: int, b: int, foe: int) 
 		adjustment += 0.12
 	if threat >= own:
 		adjustment += 0.08
-	var score := float(result.score) + adjustment
+	var score := float(result.score) + adjustment + int(state.goodwill[b][a]) * 0.16
 	var accept := score >= GameConfig.DIPLOMACY_AI_ACCEPT_THRESHOLD
 	var why := "愿意牵制强敌" if adjustment >= 0.1 else "开价合适"
+	if accept and state.goodwill[b][a] > 0:
+		why = "记得你上次的援助"
 	if not accept:
-		if state.betrayal_count[a] > 0:
+		if state.goodwill[b][a] < 0:
+			why = "对方还记得你曾背叛它"
+		elif state.betrayal_count[a] > 0:
 			why = "对方介意你的背盟记录"
 		elif adjustment < -0.05:
 			why = "目标偏弱，换个强敌或加价"
@@ -64,7 +68,7 @@ static func try_offer(main, f: int, snap) -> void:
 			var power := int(snap.faction(id).territory_cells)
 			# Counter an attack on either potential signatory. Prefer a new
 			# front to joining a pile-on unless the leader is far ahead.
-			if state.objective[id] in [f, b]:
+			if state.goal(id) in [f, b]:
 				power += own / 3
 			elif state.has_ally(id):
 				power += own / 12
@@ -77,13 +81,19 @@ static func try_offer(main, f: int, snap) -> void:
 		# Bid from our own exposure and the price of peace, without
 		# consulting the receiver's willingness to accept.
 		var tier := 1
-		if state.objective[foe] == f or state.betrayal_count[f] > 0:
+		if state.goal(foe) == f or state.betrayal_count[f] > 0:
 			tier = 2
 		elif danger < own * 1.12 and state.proposal_block_until[f][b] == 0:
 			tier = 0
 		var count := price(int(terms["count"]), tier, mini(terms.eligible.size(), own - 1))
-		var score := float(danger - count * 2) / maxi(1, own) + minf(0.2, terms.eligible.size() * 0.005)
-		score -= 0.2 * state.betrayal_count[b]
+		var score := float(danger - count * 2) / maxi(1, own) + minf(0.10, terms.eligible.size() * 0.004)
+		# Two guns approaching from the same direction cut the same lane.
+		# Prefer a second angle on the target while valuing border peace.
+		var focus: Vector2 = rt.turrets[foe].global_position
+		var our_ray := focus.direction_to(rt.turrets[f].global_position)
+		var other_ray := focus.direction_to(rt.turrets[b].global_position)
+		score += 0.14 * (1.0 - our_ray.dot(other_ray))
+		score += 0.16 * state.goodwill[f][b] - 0.2 * state.betrayal_count[b]
 		if score > best:
 			best = score
 			candidate = {"partner": b, "tier": tier, "foe": foe}
@@ -102,7 +112,7 @@ static func counter(main, a: int, b: int, entry: Dictionary) -> Array:
 	var border: Array = main._diplomacy_border_cells(a, b)
 	var standard := DiplomacyState.compensation_cell_count(own, int(counts.get(b, 0)), border.size())
 	var demand := ceili(entry.cells.size() * 1.5)
-	var attacked: bool = main.runtime.diplomacy.objective[foe] == a
+	var attacked: bool = main.runtime.diplomacy.goal(foe) == a
 	var desperate := attacked or int(counts.get(foe, 0)) > own * 1.08
 	if demand > standard * (2 if desperate else 1) or demand >= own or demand > border.size():
 		return []
@@ -115,17 +125,156 @@ static func counter(main, a: int, b: int, entry: Dictionary) -> Array:
 	return []
 
 
+const AID := 8
+
+
+# A signatory can recruit a willing AI. An independent player can volunteer
+# for an AI pair. Never enrol a human on an AI's decision.
+static func can_join(main, sponsor: int, helper: int) -> bool:
+	var rt = main.runtime
+	var d: DiplomacyState = rt.diplomacy
+	if not enabled(rt) or not d._valid_faction(sponsor) or not d._valid_faction(helper):
+		return false
+	var foe := d.objective[sponsor]
+	var partner := d.ally[sponsor]
+	if foe < 0 or helper == foe or d.helper(sponsor) >= 0 or d.has_ally(helper) or d.has_pending_for(helper):
+		return false
+	if d.remaining(sponsor, main.match_tick) < 600 or not main._diplomacy_faction_alive(helper):
+		return false
+	for side in [sponsor, partner]:
+		if d.proposal_blocked(side, helper, main.match_tick) or d.proposal_blocked(helper, side, main.match_tick):
+			return false
+		if d.goodwill[helper][side] < 0 or d.goodwill[side][helper] < 0:
+			return false
+	var counts: Dictionary = rt.battlefield.owner_counts
+	var threatened := d.goal(foe) in [sponsor, partner, helper]
+	var leader := int(counts.get(foe, 0))
+	var peak := 0
+	for id in rt.faction_count:
+		if main._diplomacy_faction_alive(id):
+			peak = maxi(peak, int(counts.get(id, 0)))
+	return threatened or (leader == peak and leader >= maxi(1, int(counts.get(helper, 0))) * 1.15)
+
+
+static func relief_options(main, f: int) -> Array[Dictionary]:
+	var rt = main.runtime
+	var d: DiplomacyState = rt.diplomacy
+	if d.support[f] >= 0 or d.has_pending_for(f):
+		return []
+	var recruit := d.has_ally(f)
+	var result: Array[Dictionary] = []
+	for other in d.faction_count:
+		var a := f if recruit else other
+		var h := other if recruit else f
+		if not rt.ai_state.is_ai(other) or not can_join(main, a, h):
+			continue
+		if not recruit and (a > d.ally[a] or not rt.ai_state.is_ai(d.ally[a])):
+			continue
+		var priority := float(rt.battlefield.owner_counts.get(other, 0)) + 100 * int(d.goodwill[f][other])
+		if d.goal(d.goal(a)) == h:
+			priority += 1000
+		result.append({"sponsor": a, "helper": h, "foe": d.goal(a), "priority": priority})
+	result.sort_custom(func(a, b): return a.priority > b.priority)
+	return result
+
+
+static func join(main, f: int, a: int, h: int, foe: int, actor: int) -> bool:
+	var rt = main.runtime
+	if not rt.formal_mode or main.is_game_over or main.is_simulation_frozen() or main._restore_barrier_active:
+		return false
+	if f not in [a, h] or not main._actor_allowed(f, actor) or not can_join(main, a, h):
+		return false
+	var d: DiplomacyState = rt.diplomacy
+	if d.goal(a) != foe:
+		return false
+	if f == a and not rt.ai_state.is_ai(h):
+		return false
+	if f == h and (not rt.ai_state.is_ai(a) or not rt.ai_state.is_ai(d.ally[a])):
+		return false
+	if f != rt.human_faction and d.ally[a] == rt.human_faction:
+		return false
+	d.support[h] = a
+	for side in [a, d.ally[a]]:
+		d.remember(side, h, 1)
+	main._war_review_record("diplomacy", h, "relief", a,
+		{"phase": "relief", "partner": a, "other": d.ally[a], "objective": foe})
+	main._on_scores_changed(main.current_score_counts)
+	main._confirm_player_action(f, actor, "联军")
+	return true
+
+
+static func send_aid(main, f: int, target: int, actor: int) -> bool:
+	var rt = main.runtime
+	var d: DiplomacyState = rt.diplomacy
+	if not rt.formal_mode or not enabled(rt) or main.is_game_over or main.is_simulation_frozen() or main._restore_barrier_active:
+		return false
+	if not d.are_allies(f, target) or d.supplied[f] or not main._actor_allowed(f, actor):
+		return false
+	var fs = rt.fire_system
+	if fs.inventory[target] + AID > fs.inventory_cap() or not rt.development.reserve.spend(f, AID):
+		return false
+	# Synchronous debit and credit. FireSystem.add accounts for accepted fire.
+	fs.add(target, AID)
+	d.supplied[f] = true
+	d.remember(target, f, 1)
+	main._war_review_record("diplomacy", f, "aid", target, {"phase": "aid", "partner": target, "fire": AID})
+	main._confirm_player_action(f, actor, "驰援")
+	return true
+
+
+static func coordinate(main, f: int) -> void:
+	var rt = main.runtime
+	var d: DiplomacyState = rt.diplomacy
+	var actor := int(FactionAIState.Controller.AI)
+	# Let the first exchange play out before an AI recruits a third party.
+	if d.objective[f] >= 0 and d.ally[f] != rt.human_faction and d.helper(f) < 0 \
+			and main.match_tick - d.alliance_started_tick[f] >= DiplomacyState.SALVO_PERIOD:
+		var options := relief_options(main, f)
+		if not options.is_empty():
+			var pick := options[0]
+			join(main, f, f, pick.helper, pick.foe, actor)
+	if not d.supplied[f] and rt.development.reserve.balance(f) >= AID * 2:
+		for other in d.group(f):
+			if other != f and d.objective.has(other) and rt.fire_system.inventory[other] < AID:
+				send_aid(main, f, other, actor)
+				break
+
+
+# A conditional reward from the two signatories, never inherited enemy
+# land. Quote both borders before transferring so the first payment cannot
+# create a new contact and trigger a second payment.
+static func settle_relief(main, side: int, defeated: int) -> void:
+	var d: DiplomacyState = main.runtime.diplomacy
+	var h := d.helper(side)
+	if h < 0 or d.goal(side) != defeated or d.remaining(side, main.match_tick) <= 0:
+		return
+	var field = main.runtime.battlefield
+	var grants := {}
+	for payer in [side, d.ally[side]]:
+		var border: Array = main._diplomacy_border_cells(payer, h)
+		var cap := mini(2, int(field.owner_counts.get(payer, 0)) - 1)
+		if cap > 0 and not border.is_empty():
+			grants[payer] = border.slice(0, cap)
+	for payer in grants:
+		var amount: int = field.transfer_cells(grants[payer], payer, h)
+		if amount > 0:
+			main._war_review_record("diplomacy", payer, "reward", h,
+				{"phase": "reward", "partner": h, "cells": amount, "objective": defeated})
+
+
 static func update(main) -> void:
 	var rt = main.runtime
 	var d: DiplomacyState = rt.diplomacy
 	d.orders.clear()
 	var tick: int = main.match_tick
 	for f in d.faction_count:
-		var foe := d.objective[f]
+		var foe := d.goal(f)
 		if foe < 0:
 			continue
 		var ally := d.ally_of(f)
 		if d.remaining(f, tick) == 0:
+			if d.support[f] >= 0:
+				continue
 			d.break_alliance(f, tick, false, 0)
 			d.set_proposal_block(f, ally, tick + REPEAT_BLOCK)
 			d.set_proposal_block(ally, f, tick + REPEAT_BLOCK)
@@ -133,7 +282,7 @@ static func update(main) -> void:
 				{"phase": "campaign_end", "partner": ally, "objective": foe})
 			main._on_scores_changed(main.current_score_counts)
 			continue
-		var phase := (tick - d.alliance_started_tick[f]) % DiplomacyState.SALVO_PERIOD
+		var phase := (tick - d.alliance_started_tick[d.host(f)]) % DiplomacyState.SALVO_PERIOD
 		if phase >= DiplomacyState.SALVO_TICKS:
 			continue
 		var gun = rt.turrets.get(f)

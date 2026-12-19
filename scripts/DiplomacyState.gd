@@ -4,7 +4,7 @@ class_name DiplomacyState
 # Diplomacy state for 2..8 factions. Legacy saves without objectives are truces.
 #
 # Rules (first version, parameters in GameConfig are candidates):
-# - At most one ally per faction; alliance is symmetric.
+# - One bilateral agreement plus at most one allied relief army per campaign.
 # - One side is the initiator (gave border land); the receiver gets a protection
 #   window. For joint campaigns this also protects the receiver against betrayal.
 # - Betrayal returns no land and records credit loss + a per-target re-proposal
@@ -20,6 +20,11 @@ const SALVO_TICKS := 120
 var objective: Array[int] = []
 # Transient aim, reconstructed at tick start from live representatives.
 var orders := {}
+# Only the third party points to a signatory. Its target and clock are
+# inherited, so a save cannot give it a different expiry or enemy.
+var support: Array[int] = []
+var goodwill: Array = []
+var supplied: Array[bool] = []
 const MIN_FACTIONS: int = 2
 const MAX_FACTIONS: int = 8
 const DEFAULT_FACTION_COUNT: int = 4
@@ -51,6 +56,9 @@ func _init(count: int = DEFAULT_FACTION_COUNT) -> void:
 func reset() -> void:
 	objective.clear()
 	orders.clear()
+	support.clear()
+	goodwill.clear()
+	supplied.clear()
 	ally.clear()
 	initiator.clear()
 	alliance_started_tick.clear()
@@ -60,6 +68,12 @@ func reset() -> void:
 	ai_proposal_cooldown_until.clear()
 	pending.clear()
 	for i in range(faction_count):
+		support.append(-1)
+		supplied.append(false)
+		var history := []
+		history.resize(faction_count)
+		history.fill(0)
+		goodwill.append(history)
 		objective.append(-1)
 		ally.append(-1)
 		initiator.append(-1)
@@ -80,15 +94,54 @@ func _valid_faction(faction: int) -> bool:
 func are_allies(a: int, b: int) -> bool:
 	if not _valid_faction(a) or not _valid_faction(b) or a == b:
 		return false
+	if support[a] >= 0:
+		return support[a] == b or ally[support[a]] == b
+	if support[b] >= 0:
+		return support[b] == a or ally[support[b]] == a
 	return ally[a] == b and ally[b] == a
 
 
+func helper(f: int) -> int:
+	if not _valid_faction(f) or ally[f] < 0:
+		return -1
+	var h := support.find(f)
+	return h if h >= 0 else support.find(ally[f])
+
+
+func group(f: int) -> Array[int]:
+	var members: Array[int] = [f]
+	for other in faction_count:
+		if are_allies(f, other):
+			members.append(other)
+	return members
+
+
+func host(f: int) -> int:
+	return support[f] if support[f] >= 0 else f
+
+
+func goal(f: int) -> int:
+	return objective[host(f)] if _valid_faction(f) else -1
+
+
+func remember(receiver: int, actor: int, delta: int) -> void:
+	goodwill[receiver][actor] = clampi(int(goodwill[receiver][actor]) + delta, -2, 2)
+
+
+func _dismiss(f: int) -> void:
+	var h := helper(f)
+	if h >= 0:
+		support[h] = -1
+		supplied[h] = false
+		orders.erase(h)
+
+
 func has_ally(faction: int) -> bool:
-	return _valid_faction(faction) and ally[faction] >= 0 and ally[faction] != faction
+	return _valid_faction(faction) and (support[faction] >= 0 or ally[faction] >= 0)
 
 
 func ally_of(faction: int) -> int:
-	return int(ally[faction]) if _valid_faction(faction) else -1
+	return maxi(support[faction], ally[faction]) if _valid_faction(faction) else -1
 
 
 func is_initiator(faction: int) -> bool:
@@ -96,10 +149,12 @@ func is_initiator(faction: int) -> bool:
 
 
 func is_receiver(faction: int) -> bool:
-	return has_ally(faction) and int(initiator[faction]) != faction
+	return has_ally(faction) and support[faction] < 0 and int(initiator[faction]) != faction
 
 
 func protection_remaining(faction: int, tick: int) -> int:
+	if _valid_faction(faction) and support[faction] >= 0:
+		return remaining(faction, tick)
 	if has_ally(faction) and objective[faction] >= 0:
 		return maxi(0, alliance_started_tick[faction] + GameConfig.DIPLOMACY_PROTECTION_TICKS - tick)
 	if not _valid_faction(faction) or not is_receiver(faction):
@@ -108,7 +163,7 @@ func protection_remaining(faction: int, tick: int) -> int:
 
 
 func can_betray(faction: int, tick: int) -> bool:
-	if not has_ally(faction):
+	if not has_ally(faction) or support[faction] >= 0:
 		return false
 	if objective[faction] >= 0:
 		return protection_remaining(faction, tick) == 0
@@ -253,11 +308,17 @@ func activate_alliance(proposer: int, target: int, tick: int, protection_ticks: 
 # Breaks the allied pair. record_betrayal applies the protection rule and the
 # betrayer credit/block; forced dissolution / elimination clears without blame.
 func break_alliance(faction: int, tick: int, record_betrayal: bool, block_ticks: int) -> Dictionary:
-	if not has_ally(faction):
+	if not has_ally(faction) or support[faction] >= 0:
 		return {"ok": false, "reason": "no_ally", "partner": -1, "betrayed": false}
 	if record_betrayal and not can_betray(faction, tick):
 		return {"ok": false, "reason": "protection", "partner": ally[faction], "betrayed": false}
 	var partner: int = ally[faction]
+	if record_betrayal and faction_count in [6, 8]:
+		remember(partner, faction, -2)
+		var h := helper(faction)
+		if h >= 0:
+			remember(h, faction, -2)
+	_dismiss(faction)
 	ally[faction] = -1
 	ally[partner] = -1
 	_clear_order(faction)
@@ -287,13 +348,14 @@ func expire_protections(tick: int) -> Array:
 
 func _clear_order(f: int) -> void:
 	objective[f] = -1
+	supplied[f] = false
 	orders.erase(f)
 
 
 func remaining(f: int, tick: int) -> int:
-	if not has_ally(f) or objective[f] < 0:
+	if not has_ally(f) or goal(f) < 0:
 		return 0
-	return maxi(0, alliance_started_tick[f] + CAMPAIGN_TICKS - tick)
+	return maxi(0, alliance_started_tick[host(f)] + CAMPAIGN_TICKS - tick)
 
 
 # Elimination: clears alliance (no blame, no land inheritance) and pending
@@ -306,6 +368,10 @@ func on_faction_eliminated(faction: int) -> int:
 	for i in faction_count:
 		if objective[i] == faction:
 			break_alliance(i, 0, false, 0)
+	if support[faction] >= 0:
+		support[faction] = -1
+		_clear_order(faction)
+	_dismiss(faction)
 	var former_ally: int = ally[faction] if has_ally(faction) else -1
 	if former_ally >= 0:
 		ally[faction] = -1
@@ -373,6 +439,9 @@ func export_state() -> Dictionary:
 		"faction_count": faction_count,
 		"ally": ally.duplicate(),
 		"objective": objective.duplicate(),
+		"support": support.duplicate(),
+		"goodwill": goodwill.duplicate(true),
+		"supplied": supplied.duplicate(),
 		"initiator": initiator.duplicate(),
 		"alliance_started_tick": alliance_started_tick.duplicate(),
 		"protection_end_tick": protection_end_tick.duplicate(),
@@ -541,6 +610,32 @@ static func validate_state(data, expected_count: int = -1) -> Dictionary:
 			if seen_cells.has(key):
 				return {"ok": false, "error": "diplomacy pending duplicate cell"}
 			seen_cells[key] = true
+	if block.has("support") or block.has("goodwill") or block.has("supplied"):
+		for key in ["support", "goodwill", "supplied"]:
+			if not (block.get(key) is Array) or block[key].size() != count:
+				return {"ok": false, "error": "diplomacy relief shape"}
+		var joined := {}
+		for f in count:
+			var row = block.goodwill[f]
+			if not (row is Array) or row.size() != count:
+				return {"ok": false, "error": "diplomacy history shape"}
+			for k in count:
+				if not _is_int(row[k]) or row[k] < -2 or row[k] > 2 or (k == f and row[k] != 0):
+					return {"ok": false, "error": "diplomacy history"}
+			if not _is_int(block.support[f]) or not (block.supplied[f] is bool):
+				return {"ok": false, "error": "diplomacy relief type"}
+			var a := int(block.support[f])
+			if a == -1:
+				if block.supplied[f] and int(ally_arr[f]) < 0:
+					return {"ok": false, "error": "diplomacy unbound aid"}
+				continue
+			if a < 0 or a >= count or int(ally_arr[f]) >= 0 or involved.has(f) or not block.has("objective"):
+				return {"ok": false, "error": "diplomacy support conflict"}
+			var b := int(ally_arr[a])
+			if b < 0 or int(block.objective[a]) < 0 or int(block.objective[a]) == f or joined.has(a):
+				return {"ok": false, "error": "diplomacy support host"}
+			joined[a] = true
+			joined[b] = true
 	return {"ok": true, "error": ""}
 
 
@@ -608,6 +703,9 @@ func import_state(data, expected_count: int = -1) -> bool:
 	faction_count = int(data.get("faction_count", DEFAULT_FACTION_COUNT))
 	objective.clear()
 	orders.clear()
+	support.clear()
+	goodwill.clear()
+	supplied.clear()
 	ally.clear()
 	initiator.clear()
 	alliance_started_tick.clear()
@@ -617,6 +715,12 @@ func import_state(data, expected_count: int = -1) -> bool:
 	ai_proposal_cooldown_until.clear()
 	pending.clear()
 	for i in range(faction_count):
+		support.append(int(data.support[i]) if data.has("support") else -1)
+		supplied.append(bool(data.supplied[i]) if data.has("supplied") else false)
+		var history := []
+		for k in faction_count:
+			history.append(int(data.goodwill[i][k]) if data.has("goodwill") else 0)
+		goodwill.append(history)
 		objective.append(int(data.objective[i]) if data.has("objective") else -1)
 		ally.append(int(data["ally"][i]))
 		initiator.append(int(data["initiator"][i]))

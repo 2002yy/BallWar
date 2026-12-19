@@ -204,9 +204,9 @@ func _sync_borders() -> void:
 		return
 	var pairs := []
 	for f in main.runtime.faction_count:
-		var b: int = dip.ally_of(f)
-		if b > f:
-			pairs.append(Vector2i(f, b))
+		for b in range(f + 1, dip.faction_count):
+			if dip.are_allies(f, b):
+				pairs.append(Vector2i(f, b))
 	if pairs != _partners:
 		if not truce_edges.is_empty():
 			_add(&"dissolve", Vector2.ZERO, -1, 0.35, truce_edges)
@@ -266,7 +266,7 @@ func _process(delta: float) -> void:
 func _campaign_goal() -> int:
 	var f := int(main.runtime.human_faction)
 	var d: DiplomacyState = main.runtime.diplomacy
-	return d.objective[f] if d != null and f >= 0 and f < d.faction_count else -1
+	return d.goal(f) if d != null and f >= 0 and f < d.faction_count else -1
 
 
 func _draw_campaign(goal: int) -> void:
@@ -284,7 +284,7 @@ func _draw_campaign(goal: int) -> void:
 		draw_arc(p, radius, a - 0.38, a + 0.38, 8, INK, 4.0, true)
 		draw_arc(p, radius, a - 0.38, a + 0.38, 8, HOT if firing else GOLD, 2.0, true)
 	if firing:
-		for side in [f, d.ally_of(f)]:
+		for side in d.group(f):
 			var source = rt.turrets.get(side)
 			if not is_instance_valid(source):
 				continue
