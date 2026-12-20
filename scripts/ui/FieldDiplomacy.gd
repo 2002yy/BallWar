@@ -1,6 +1,8 @@
 extends Control
 
 # Screen-space interaction only. Main owns the quote, transfer and AI response.
+const Court = preload("res://scripts/RoyalCourt.gd")
+var court_fire := Button.new()
 const Orders = preload("res://scripts/FieldOrders.gd")
 const UI = preload("res://scripts/ui/NeutralTheme.gd")
 const Campaign = preload("res://scripts/AllianceCampaign.gd")
@@ -97,6 +99,8 @@ func setup(command_panel) -> void:
 	_button(actions, truce, "谈停火", _quote_truce)
 	_button(actions, enlist, "邀其合围", _pick.bind(false))
 	_button(actions, surround, "合围此方", _pick.bind(true))
+	_button(box, court_fire, "集火主炮", _court_attack)
+	court_fire.hide()
 	_button(box, policy, "", toggle_policy)
 	policy.add_theme_color_override("font_color", GOLD)
 	box.add_child(controls)
@@ -256,6 +260,11 @@ func handle(event: InputEvent) -> bool:
 			or not event.pressed or event.device == InputEvent.DEVICE_ID_EMULATION:
 		return false
 	var id := _hit(event.position)
+	if mode == Mode.CLOSED and main.runtime.contest is Court:
+		var gate := Court.gate_at(main._construction_cell_at(event.position), 1)
+		if gate >= 0:
+			main.runtime.contest.command(main, Court.FIRST_GATE + gate)
+			return true
 	if id < 0:
 		if mode in [Mode.CLOSED, Mode.FRONT]:
 			var field = main.runtime.battlefield
@@ -396,7 +405,7 @@ func _raid_card(d: DiplomacyState, me: int) -> void:
 		blocked = "保护期还剩 %d 秒" % ceili(ticks / 60.0)
 	elif not d.sector.is_empty():
 		blocked = "进攻指令冷却中"
-	elif main.runtime.turrets[me].is_destroyed or main.runtime.turrets[focus_id].is_destroyed:
+	elif main.runtime.turrets[me].is_destroyed or not main._diplomacy_faction_alive(focus_id):
 		blocked = "主炮已毁"
 	raid.disabled = not blocked.is_empty()
 	if raid.disabled:
@@ -531,6 +540,11 @@ func _front_card(me: int) -> void:
 	var reason := Orders.reason(main, me, focus_id, target_cell)
 	note.text = reason if not reason.is_empty() else "按原射速消耗火力，不保证命中"
 	attack.disabled = not reason.is_empty()
+
+
+func _court_attack() -> void:
+	if mode == Mode.INTEL and main.runtime.contest is Court and main.runtime.contest.command(main, focus_id):
+		close()
 
 
 func _attack() -> void:
@@ -708,6 +722,13 @@ func refresh() -> void:
 	if mode in [Mode.INTEL, Mode.RECEIPT]:
 		_threat(me, focus_id)
 	var friend := mode == Mode.INTEL and d.are_allies(me, focus_id)
+	var court = main.runtime.contest
+	court_fire.visible = mode == Mode.INTEL and court is Court and not friend
+	if mode == Mode.INTEL and court is Court:
+		title.text = panel._faction_name(focus_id) + "  ·  " + court.clue(focus_id) + "  /  攻城 %d 次" % court.sieges[focus_id]
+		court_fire.disabled = not court.ready(main, me) or not main._diplomacy_faction_alive(focus_id)
+		var target := "辅助塔" if main.runtime.turrets[focus_id].is_destroyed else "主炮"
+		court_fire.text = "集火%s  ·  10 秒" % target if not court_fire.disabled else "集火令暂不可用"
 	controls.visible = mode in [Mode.OWN, Mode.FRONT] or (friend and campaign)
 	# Hiding a pressed Button cancels the pending release, even if it is
 	# shown again during the same refresh. Only change visibility on transitions.

@@ -10,7 +10,7 @@ const SAVE_FIRE := 120
 
 
 static func enabled(rt) -> bool:
-	return rt.map_id in [MapRules.HEXAGON_6, MapRules.THRONE, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]
+	return rt.map_id in [MapRules.HEXAGON_6, MapRules.THRONE, MapRules.ROYAL_COURT, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]
 
 
 static func price(base: int, tier: int, available: int) -> int:

@@ -497,9 +497,11 @@ func _end_text() -> String:
 	if end.get("winners") is Array and not end.winners.is_empty():
 		var names := PackedStringArray()
 		for id in end.winners:
-			if id is int and id >= 0 and id < 6:
+			if id is int and id >= 0 and id < (7 if end.get("court", false) else 6):
 				names.append(_faction_label(id))
 		if not names.is_empty():
+			if end.get("court", false):
+				return "%s · %s · %s" % [end.sub_text, "、".join(names), _clock(int(end.get("second", 0)))]
 			return "双都暗战 · %s 共同获胜 · %s" % ["、".join(names), _clock(int(end.get("second", 0)))]
 	var faction: int = int(end.get("faction", -1))
 	var who: String = _faction_label(faction) if faction >= 0 else "未知阵营"

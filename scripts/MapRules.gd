@@ -10,6 +10,8 @@ const BORDER_FACILITY: String = "border_facility"
 const BORDER_FORTRESS: String = "border_fortress"
 # M1 maps. hexagon_6 (M1-1) and octagon_8 (M1-2) are formal-enabled; four_nations
 # stays formal-unavailable until M1-4 flips its definition gate.
+const ROYAL_COURT := "royal_court"
+const COURT_GATES := [Rect2i(50, 44, 3, 3), Rect2i(19, 44, 3, 3), Rect2i(35, 16, 3, 3)]
 const THRONE := "throne_bastion"
 const HEXAGON_6: String = "hexagon_6"
 const OCTAGON_8: String = "octagon_8"
@@ -56,7 +58,41 @@ const DEFINITIONS: Dictionary = {
 		"fortress_wall_types": "permanent",
 		"formal_available": true,
 	},
-	# Scenario variant, selected within the six-seat route, never a lab preset.
+	# Command-only scenarios are selected within the matching seat count.
+	ROYAL_COURT: {
+		"display": "七方王城",
+		"version": 1,
+		"entity_capacity": 14,
+		"allows_neutral": true,
+		"formal_available": false,
+		"scenario": true,
+		"initial_neutral_regions": [
+			{"origin": [49, 43], "size": [5, 5]},
+			{"origin": [18, 43], "size": [5, 5]},
+			{"origin": [34, 15], "size": [5, 5]},
+		],
+		"facility_layout": "",
+		"fortress_layout": "royal",
+		"faction_count": 7,
+		"shape": "hexagon_6",
+		"layout": "polygon_inner_region_sector",
+		"default_grid_size": 72,
+		"allowed_grid_sizes": [72],
+		"initial_polygon_partition": {
+			"inner_faction": 0,
+			"inner_scale": 0.42,
+			"outer_factions": [1, 2, 3, 4, 5, 6],
+		},
+		"turret_spawns": [
+			{"faction": 0, "cell": [36, 36], "aim": "ring360", "scan_speed": 0.95},
+			{"faction": 1, "polar": {"center": [36, 36], "radius": 28, "angle_deg": 0}, "aim": "center"},
+			{"faction": 2, "polar": {"center": [36, 36], "radius": 28, "angle_deg": 60}, "aim": "center"},
+			{"faction": 3, "polar": {"center": [36, 36], "radius": 28, "angle_deg": 120}, "aim": "center"},
+			{"faction": 4, "polar": {"center": [36, 36], "radius": 28, "angle_deg": 180}, "aim": "center"},
+			{"faction": 5, "polar": {"center": [36, 36], "radius": 28, "angle_deg": 240}, "aim": "center"},
+			{"faction": 6, "polar": {"center": [36, 36], "radius": 28, "angle_deg": 300}, "aim": "center"},
+		],
+	},
 	THRONE: {
 		"display": "中央王座",
 		"version": 1,
@@ -645,10 +681,9 @@ static func validate_initial_conditions(map_id: String, grid_size: int) -> Dicti
 
 # Neutral ownership is allowed when the legacy territory rule requests it or
 # when the map definition itself declares initial neutral regions (M1-3).
-# Only the throne scenario starts with neutral polygon territory.
 static func neutral_allowed_for_map(map_id: String, territory_rule: String) -> bool:
 	if uses_polygon_layout(map_id):
-		return map_id == THRONE
+		return is_scenario(map_id)
 	return territory_allows_neutral(territory_rule) or has_initial_neutral_regions(map_id)
 
 
@@ -829,6 +864,8 @@ static func rules_summary(map_id: String) -> String:
 			return "4 主炮 + 2 中立设施（LR）+ 每方 1 座辅助塔；容量 10"
 		BORDER_FORTRESS:
 			return "4 主炮 + B1 永久反射墙 + 每方 1 座辅助塔；容量 8"
+		ROYAL_COURT:
+			return "门楼九格占五格。王城陷落时，活着且占两门的野心家独胜。"
 		THRONE:
 			return "双重城门 · 夺下中央 16 格中的 9 格，守住 30 秒。"
 		HEXAGON_6:

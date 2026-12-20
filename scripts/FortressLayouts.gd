@@ -27,6 +27,8 @@ static func label(layout_id: String) -> String:
 
 
 static func specs(layout_id: String, grid_size: int) -> Array:
+	if layout_id == "royal" and grid_size == 72:
+		return _throne([8])
 	if layout_id == "throne" and grid_size == 72:
 		return _throne()
 	if not grid_size in [10, 20, 30, 40, 50, 60]:
@@ -144,9 +146,9 @@ static func _border_layout_b1(grid_size: int) -> Array:
 
 # Two complete ramparts. Six copper doors per layer face the six starting guns.
 # Endpoints are half-open so corner walls never overlap.
-static func _throne() -> Array:
+static func _throne(radii := [14, 8]) -> Array:
 	var walls := []
-	for radius in [14, 8]:
+	for radius in radii:
 		var lo: int = 36 - radius
 		var hi: int = 36 + radius
 		var offset := roundi((radius - 0.5) / sqrt(3.0))

@@ -407,7 +407,7 @@ static func validate(config) -> Dictionary:
 	if not grid_raw is int:
 		return {"ok": false, "error": "formal grid type", "config": {}}
 	var grid_size: int = int(grid_raw)
-	if not ALLOWED_GRIDS.has(grid_size) and map_id != MapRules.THRONE:
+	if not ALLOWED_GRIDS.has(grid_size) and not MapRules.is_scenario(map_id):
 		return {"ok": false, "error": "formal grid", "config": {}}
 	if not MapRules.allowed_grid_sizes(map_id).has(grid_size):
 		return {"ok": false, "error": "formal map grid", "config": {}}
@@ -553,7 +553,8 @@ static func validate(config) -> Dictionary:
 	if not overwrite is bool:
 		return {"ok": false, "error": "formal overwrite flag", "config": {}}
 	var scenario = config.get("scenario", "")
-	if not scenario is String or scenario not in ["", "throne", "capitals"] \
+	if not scenario is String or scenario not in ["", "throne", "capitals", "court"] \
+			or (scenario == "court") != (map_id == MapRules.ROYAL_COURT) \
 			or (scenario == "throne") != (map_id == MapRules.THRONE) \
 			or (scenario == "capitals" and map_id != MapRules.HEXAGON_6) \
 			or (scenario != "" and (play_mode != PLAY_COMMAND or rule_preset != RULE_STANDARD or win_condition != WIN_ELIMINATION)):

@@ -253,7 +253,7 @@ static func update_top_bar(
 		var state_label: Label = top_bar_state_labels.get(faction_id, null) as Label
 		if state_label != null:
 			if eliminated:
-				state_label.text = "已淘汰"
+				state_label.text = str(status_texts.get(faction_id, "已淘汰"))
 				state_label.add_theme_color_override("font_color", Color(1.0, 0.72, 0.67))
 			else:
 				if status_texts.has(faction_id):

@@ -79,6 +79,7 @@ jobs:
               CommandSignalTestRunner.gd
               TreatyTermsTestRunner.gd
               ContestTestRunner.gd
+              RoyalCourtTestRunner.gd
               BattleEntryTestRunner.gd
               LocalGravityTestRunner.gd
               ChamberV033TestRunner.gd

@@ -519,7 +519,7 @@ func _build_command_panel() -> void:
 		_diplomacy_target.add_item(_faction_name(f), f)
 	_diplomacy_target.select(mini(1, maxi(0, fc - 1)))
 	target_row.add_child(_diplomacy_target)
-	if _main.runtime.map_id in [MapRules.HEXAGON_6, MapRules.THRONE, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]:
+	if _main.runtime.map_id in [MapRules.HEXAGON_6, MapRules.THRONE, MapRules.ROYAL_COURT, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]:
 		_diplomacy_target.select((_ff() + 1) % fc)
 		_diplomacy_target.set_item_disabled(_ff(), true)
 		_campaign_row = HBoxContainer.new()
