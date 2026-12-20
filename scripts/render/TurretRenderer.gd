@@ -18,6 +18,7 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 	var style: String = ArtStyle.slot_style(ArtStyle.SLOT_TURRET)
 	if style == ArtStyle.MINIATURE_MODERN:
 		_draw_miniature(c, s, radius)
+		_draw_torn_armor(c, s, radius)
 		return
 	if style == ArtStyle.MECHANIC:
 		_draw_mechanic(c, s, radius)
@@ -26,7 +27,35 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 
 	_draw_stockpile_ring(c, s, radius)
 	_draw_upgrade_markers(c, s, radius)
+	_draw_torn_armor(c, s, radius)
 	_draw_health_bar(c, s, radius)
+
+
+# Keep the breech, muzzle and upgrade markers readable. Damage follows current
+# health, so loading a save or repairing a gun needs no visual state replay.
+static func damage_stage(ratio: float) -> int:
+	return 2 if ratio <= 1.0 / 3 else (1 if ratio <= 2.0 / 3 else 0)
+
+
+static func _draw_torn_armor(c: CanvasItem, s: Dictionary, r: float) -> void:
+	if s.get("neutral", false):
+		return
+	var stage := damage_stage(s.get("health_ratio", 1.0))
+	for i in stage:
+		var a := 3.85 if i == 0 else 1.82
+		var n := Vector2.from_angle(a)
+		var tangent := n.orthogonal()
+		var crater := PackedVector2Array()
+		for v in [Vector2(0.92, -0.38), Vector2(1.03, -0.06), Vector2(0.94, 0.38),
+				Vector2(0.70, 0.25), Vector2(0.53, 0.1), Vector2(0.64, -0.06), Vector2(0.56, -0.25)]:
+			crater.append((n * v.x + tangent * v.y) * r)
+		c.draw_colored_polygon(crater, Color("#222129"))
+		c.draw_polyline(crater.slice(2), Color("#100f16"), 2.8, true)
+		c.draw_polyline(crater.slice(3), Color("#ff9544") if stage == 2 else Color("#b99069"), 1.5, true)
+		c.draw_line(crater[4], n * r * 0.25, Color("#1d1a1d"), 2.2)
+	if stage == 2:
+		c.draw_arc(Vector2.ZERO, r * 0.44, 0.9, 4.6, 20, Color("#e75121"), 2.8, true)
+		c.draw_arc(Vector2.ZERO, r * 0.44, 1.3, 3.9, 12, Color("#ffe992"), 1.2, true)
 
 
 # -------------------------------------------------------------- miniature ---
@@ -89,10 +118,6 @@ static func _draw_miniature(c: CanvasItem, s: Dictionary, r: float) -> void:
 	c.draw_set_transform(Vector2.LEFT * kick * kick * 3.6)
 	_draw_miniature_barrel(c, color, r, low, neutral, charge)
 	c.draw_set_transform(Vector2.ZERO)
-	if float(s.get("health_ratio", 1.0)) <= 0.33334:
-		c.draw_arc(Vector2.ZERO, 11.0, 1.0, 4.4, 15, Color("#725240"), 5.0)
-		c.draw_polyline(PackedVector2Array([Vector2(-5, 5), Vector2(-11, 4), Vector2(-9, 8), Vector2(-13, 12)]), Color("#20232c"), 2.0)
-		c.draw_line(Vector2(-12, -4), Vector2(-9, -8), Color("#ffac55"), 2.2)
 
 
 	# Faction core: bright bead on the ivory ring, easy to read at 18 px radius.

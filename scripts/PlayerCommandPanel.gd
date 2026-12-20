@@ -85,6 +85,7 @@ var _quick_incoming_btn: Button
 var _quick_expand_btn: Button
 var _quick_event_label: Label
 
+var settlement = preload("res://scripts/ui/SettlementPanel.gd").new()
 var joint_banner = preload("res://scripts/ui/JointBanner.gd").new()
 var field_orders = preload("res://scripts/ui/FieldDiplomacy.gd").new()
 var _faction_popup: PanelContainer
@@ -103,6 +104,8 @@ func setup(main) -> void:
 	_build()
 	_root.add_child(joint_banner)
 	joint_banner.setup(self)
+	_root.add_child(settlement)
+	settlement.setup(self)
 	_root.add_child(field_orders)
 	field_orders.setup(self)
 	refit(_main._view_size)
@@ -1684,6 +1687,7 @@ func _refresh() -> void:
 			_quick_bar.visible = false
 	_refresh_popup()
 	joint_banner.queue_redraw()
+	settlement.refresh()
 	field_orders.refresh()
 
 

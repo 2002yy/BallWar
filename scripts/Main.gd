@@ -2861,6 +2861,7 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 				if treaties.objective[side] == faction_id and side < treaties.ally_of(side):
 					var result := DiplomacyState.Joint.report(treaties, side, faction_id, match_tick)
 					AllianceCampaign.settle_relief(self, side, faction_id)
+					DiplomacyState.Aftermath.begin(self, side, result)
 					_war_review_record("diplomacy", side, "campaign_won", treaties.ally_of(side), result)
 					if runtime.human_faction in result.members:
 						if is_instance_valid(_player_command_panel):
@@ -3230,6 +3231,8 @@ func _format_war_feed_record(entry: Dictionary) -> String:
 			if payload.has("partner"):
 				partner = int(payload.get("partner", partner))
 			var foe := int(payload.get("objective", -1))
+			if detail == "settlement":
+				return str(payload.get("outcome", "边境划分"))
 			if detail == "reward":
 				return "%s 履约，给援军 %s %d 格" % [fname, _v07_short_faction_name(partner), payload.cells]
 			if detail == "relief":
@@ -4081,6 +4084,7 @@ func _diplomacy_enforce_final_two() -> bool:
 	var live: Array = runtime.turret_roster.live_factions()
 	if live.size() > 2:
 		return false
+	state.talks.clear()
 	var dropped: Array = state.clear_pending()
 	for entry in dropped:
 		var proposer: int = int(entry.get("proposer", -1))
@@ -4131,6 +4135,8 @@ func _tick_diplomacy() -> void:
 	_diplomacy_enforce_final_two()
 	if AllianceCampaign.enabled(runtime):
 		AllianceCampaign.update(self)
+		if not state.talks.is_empty():
+			DiplomacyState.Aftermath.tick(self)
 	FieldOrders.update(self)
 
 
@@ -5560,6 +5566,14 @@ func _close_formal_setup() -> void:
 	_formal_setup_panel = null
 	if menu_layer != null and is_instance_valid(menu_layer):
 		menu_layer.visible = true
+
+
+func _start_flank_drill() -> void:
+	var enemy: Turret = runtime.turrets[1]
+	enemy.take_damage(maxi(0, enemy.health - 12))
+	runtime.diplomacy.activate_alliance(0, 2, match_tick, GameConfig.DIPLOMACY_PROTECTION_TICKS, 1)
+	_on_scores_changed(current_score_counts)
+	_show_center_banner("合围残局", "联手击毁%s，决定如何划界" % GameConfig.faction_name(1), Color("#ffda8b"), true)
 
 
 func _start_formal_from_setup(config: Dictionary) -> bool:

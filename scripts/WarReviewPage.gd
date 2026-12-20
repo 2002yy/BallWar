@@ -458,6 +458,8 @@ func _add_timeline() -> void:
 			row_text += " · %s · %s出局 · 破防 %d 次\n%s" % [
 				"联军合击" if payload.joint_kill else "合围结束", _faction_label(payload.objective),
 				payload.breaks, payload.contribution]
+		elif detail == "settlement":
+			row_text += " · 战后划界 · " + str(payload.get("outcome", ""))
 		elif detail != "":
 			row_text += " · %s" % _friendly_detail(str(entry.get("kind", "")), detail)
 		var row := _label(row_text, 11, color)
