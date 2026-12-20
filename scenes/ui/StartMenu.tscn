@@ -179,7 +179,7 @@ theme_override_constants/separation = 6
 
 [node name="SummaryTitle" type="Label" parent="RootPanel/Columns/ActionColumn/SummaryPanel/SummaryVBox"]
 theme_type_variation = &"SectionLabel"
-text = "当前配置"
+text = "经典对局配置"
 
 [node name="SummaryCards" type="HBoxContainer" parent="RootPanel/Columns/ActionColumn/SummaryPanel/SummaryVBox"]
 theme_override_constants/separation = 6
@@ -342,7 +342,7 @@ theme_override_constants/separation = 8
 
 [node name="ModePageTitle" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/ModeSelectPage/ModeBody/ModeLeft"]
 theme_type_variation = &"PageHeadLabel"
-text = "选择玩法"
+text = "经典对局   /   选择玩法"
 
 [node name="ModePageHint" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/ModeSelectPage/ModeBody/ModeLeft"]
 unique_name_in_owner = true
@@ -403,7 +403,7 @@ clip_text = true
 
 [node name="DetailNote" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/ModeSelectPage/ModeBody/ModeRight/ModeDetailPanel/VBox"]
 theme_type_variation = &"HintLabel"
-text = "切换玩法只改变胜负条件。"
+text = "选好玩法后，可调地图大小和配色。"
 clip_text = true
 
 [node name="ModeNavRow" type="HBoxContainer" parent="RootPanel/Columns/StageColumn/PageHost/ModeSelectPage/ModeBody/ModeRight"]
@@ -432,7 +432,7 @@ theme_override_constants/separation = 12
 
 [node name="ConfigPageTitle" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/MatchConfigPage/VBox"]
 theme_type_variation = &"PageHeadLabel"
-text = "对局设置"
+text = "经典对局   /   对局设置"
 
 [node name="MatchSummaryLabel" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/MatchConfigPage/VBox"]
 unique_name_in_owner = true
@@ -660,7 +660,7 @@ text = "玩法说明"
 
 [node name="HelpIntro" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox"]
 theme_type_variation = &"HelpBodyLabel"
-text = "四名玩家各据一角，弹珠从控制仓落进战场并不断扩张领土；炮台被摧毁即出局。"
+text = "弹珠夺地，炮塔守城。首页点领土换阵营。下方是经典对局的四种玩法。"
 clip_text = true
 
 [node name="Rule" type="ColorRect" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox"]
@@ -753,7 +753,7 @@ theme_override_constants/separation = 9
 
 [node name="TipHead" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpTipPanel/TipVBox"]
 theme_type_variation = &"HelpHeadLabel"
-text = "操作提示"
+text = "外交与合围   /   六方争霸、八角笼、八方飞地"
 
 [node name="TipRule" type="ColorRect" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpTipPanel/TipVBox"]
 custom_minimum_size = Vector2(0, 1)
@@ -761,15 +761,16 @@ color = Color(0.203922, 0.27451, 0.352941, 1)
 
 [node name="TipBody" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpTipPanel/TipVBox"]
 theme_type_variation = &"HelpBodyLabel"
-text = "选玩法 → 调配置 → 开局。对局中可用控制仓按钮加球，右侧面板可暂停、调整音量或退出。"
-clip_text = true
+theme_override_font_sizes/font_size = 16
+text = "点敌炮查看威胁，向远邻提议结盟。结盟后，点另一座敌炮指定合围目标。\n点盟友炮塔协商互援。合围最后 15 秒可谈续约，保护期后可和平解盟。"
+autowrap_mode = 3
 
 [node name="TipSpacer" type="Control" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpTipPanel/TipVBox"]
 size_flags_vertical = 3
 
 [node name="TipNote" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpTipPanel/TipVBox"]
 theme_type_variation = &"HintLabel"
-text = "手机建议横屏游玩；Esc 或安卓返回键会回到上一级，不会直接退出游戏。"
+text = "Esc 或安卓返回键可返回上一级。"
 clip_text = true
 
 [node name="HelpNavRow" type="HBoxContainer" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox"]
@@ -829,7 +830,7 @@ color = Color(0.203922, 0.27451, 0.352941, 1)
 
 [node name="InfoBody" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/ContinuePage/VBox/SlotInfoPanel/InfoVBox"]
 theme_type_variation = &"HelpBodyLabel"
-text = "暂停或退出对局时，当前进度会写入所选槽位。选中已有存档的槽位后，右下角的读取按钮才会启用。"
+text = "暂停或退出时保存到所选槽。选择有效存档后，可在此读取，也可回首页继续。"
 clip_text = true
 
 [node name="InfoSpacer" type="Control" parent="RootPanel/Columns/StageColumn/PageHost/ContinuePage/VBox/SlotInfoPanel/InfoVBox"]

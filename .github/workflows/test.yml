@@ -78,6 +78,7 @@ jobs:
               SiegeTestRunner.gd
               CommandSignalTestRunner.gd
               TreatyTermsTestRunner.gd
+              BattleEntryTestRunner.gd
               LocalGravityTestRunner.gd
               ChamberV033TestRunner.gd
               MapDefinitionTestRunner.gd

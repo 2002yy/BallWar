@@ -120,7 +120,6 @@ func refit(view_size: Vector2) -> void:
 	_modes.add_theme_constant_override("separation", 6)
 	_summary.visible = wide
 	_start.custom_minimum_size.x = 214 if wide else 132
-	_start.text = "开始对局    ▶" if wide else "开始对局"
 	_scroll.custom_minimum_size = Vector2.ZERO
 	_panel.custom_minimum_size = Vector2(panel_w, panel_h)
 	_panel.size = _panel.custom_minimum_size
@@ -152,12 +151,19 @@ func _refresh_palette(raw_seed: String) -> void:
 	var seed_text := raw_seed.strip_edges()
 	if not seed_text.is_valid_int():
 		return
-	var chosen := str(_main.get("selected_palette_name"))
+	_palette = preview_palette(str(_main.get("selected_palette_name")), int(seed_text))
+	_apply_palette()
+
+
+static func preview_palette(chosen: String, seed_value: int) -> Dictionary:
 	if chosen == "默认随机":
 		# Negative seeds request fresh entropy at launch. Use a stable sample here.
-		var preview_rng := MatchRandom.new(maxi(0, int(seed_text)))
+		var preview_rng := MatchRandom.new(maxi(0, seed_value))
 		chosen = GameConfig.roll_palette(preview_rng.get_stream(MatchRandom.Stream.PALETTE))
-	_palette = GameConfig.palette_data(chosen)
+	return GameConfig.palette_data(chosen)
+
+
+func _apply_palette() -> void:
 	_map_preview.palette = _palette
 	for tile in _tiles:
 		var preview = tile.get_node("Preview")
@@ -414,6 +420,14 @@ func _column(title: String, parent: Container = _columns) -> VBoxContainer:
 	return column
 
 
+func apply_entry(map_id: String, mode: int, seat: int, match_seed: int) -> void:
+	_seed_edit.text = str(match_seed)
+	_refresh_palette(_seed_edit.text)
+	_set_mode(mode)
+	_choose_tile(_map_ids.find(map_id))
+	_select_seat(seat)
+
+
 func _set_mode(id: int) -> void:
 	_mode_option.select(id)
 	_refresh_visibility()
@@ -435,6 +449,7 @@ func _sync_seats() -> void:
 	var count := MapRules.faction_count(map_id)
 	var command := _mode() == FormalMatchConfigScript.PLAY_COMMAND
 	var me := _faction_option.selected if command else -1
+	_start.text = ["开始观战", "开始指挥", "运行实验"][_mode_option.selected] + "   ▶"
 	_drill.visible = command and map_id == MapRules.BRIDGEHEADS
 	_map_preview.mark_seat(me)
 	_grid_option.disabled = _grid_option.item_count == 1
@@ -466,7 +481,7 @@ func _sync_seats() -> void:
 		_summary.text += "    ·    负种子开局随机配色"
 
 
-func _paint_action(button: Button) -> void:
+static func paint_action(button: Button) -> void:
 	NeutralThemeScript.apply_button(button, 17, true)
 	for state in ["normal", "hover", "pressed"]:
 		var frame := NeutralThemeScript.card_style(Color("#ffe0a1"))
@@ -699,13 +714,13 @@ func _build() -> void:
 	var seed_row := HBoxContainer.new()
 	seed_row.add_child(_label("种子"))
 	_seed_edit = LineEdit.new()
-	_seed_edit.text = str(_random_seed())
+	_seed_edit.text = str(random_setup_seed())
 	_seed_edit.custom_minimum_size = Vector2(160, 0)
 	seed_row.add_child(_seed_edit)
 	var random_seed := Button.new()
 	random_seed.text = "随机"
 	random_seed.pressed.connect(func():
-		_seed_edit.text = str(_random_seed())
+		_seed_edit.text = str(random_setup_seed())
 		_refresh_palette(_seed_edit.text)
 	)
 	seed_row.add_child(random_seed)
@@ -723,7 +738,7 @@ func _build() -> void:
 	_advanced_box.add_child(slot_row)
 
 	_lab_box = VBoxContainer.new()
-	_lab_box.add_theme_constant_override("separation", 4)
+	_lab_box.add_theme_constant_override("separation", 2)
 	box.add_child(_lab_box)
 	_rebuild_lab_rows(MapRules.faction_count(MapRules.CLASSIC_PLAINS), MapRules.CLASSIC_PLAINS)
 
@@ -737,7 +752,8 @@ func _build() -> void:
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 14)
 	var back := Button.new()
-	back.text = "返回"
+	back.name = "BackToMenu"
+	back.text = "返回菜单"
 	back.custom_minimum_size = Vector2(86, 42)
 	back.pressed.connect(func(): _main._close_formal_setup())
 	actions.add_child(back)
@@ -745,7 +761,7 @@ func _build() -> void:
 	_summary.add_theme_font_size_override("font_size", 15)
 	_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions.add_child(_summary)
-	_drill.text = "合围残局  ·  一号位"
+	_drill.text = "合围演练  ·  一号位"
 	_drill.tooltip_text = "独立演练 · 固定一号位，与三号位夹击耐久仅剩 12 的二号位。沿用所选存档槽。"
 	_drill.pressed.connect(_on_drill)
 	actions.add_child(_drill)
@@ -763,7 +779,7 @@ func _build() -> void:
 	_overwrite_dialog.confirmed.connect(_on_overwrite_confirmed)
 	add_child(_overwrite_dialog)
 	_apply_neutral_style(panel)
-	_paint_action(_start)
+	paint_action(_start)
 	refit(_logical_view_size())
 
 
@@ -831,6 +847,8 @@ func _refresh_visibility() -> void:
 	_sync_lab_map()
 	_faction_row.visible = mode == FormalMatchConfigScript.PLAY_COMMAND
 	_lab_box.visible = mode == FormalMatchConfigScript.PLAY_LAB
+	# Keep the eight controller rows together. The central map retains its briefing.
+	_options_box.add_theme_constant_override("separation", 5 if _lab_box.visible else 11)
 	_seed_edit.editable = true
 	_grid_option.disabled = false
 	if mode != FormalMatchConfigScript.PLAY_LAB:
@@ -869,7 +887,7 @@ func _refresh_rule_visibility() -> void:
 	_refresh_map_preview()
 
 
-func _random_seed() -> int:
+static func random_setup_seed() -> int:
 	return int(Time.get_unix_time_from_system() * 1000.0) ^ randi()
 
 
