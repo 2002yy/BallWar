@@ -6,7 +6,12 @@ const GOLD := Color("#ffda8b")
 const INK := Color("#101924")
 var main
 var c
+const Envoys = Court.Envoys
 var brief := Label.new()
+var dispatch := VBoxContainer.new()
+var public_line := Label.new()
+var pledge := Label.new()
+var private_line := Label.new()
 var clues := Button.new()
 var book := PanelContainer.new()
 var rows := []
@@ -18,6 +23,20 @@ func setup(battle) -> void:
 	main = battle
 	c = main.runtime.contest
 	mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(dispatch)
+	dispatch.mouse_filter = MOUSE_FILTER_IGNORE
+	dispatch.add_theme_constant_override("separation", 10)
+	for line in [public_line, pledge, private_line]:
+		line.mouse_filter = MOUSE_FILTER_IGNORE
+		var tint := Color("#bcd5e9")
+		if line == private_line:
+			tint = Color("#93edd4")
+		elif line == pledge:
+			tint = GOLD
+		UI.apply_label(line, 15, tint)
+		line.add_theme_constant_override("outline_size", 5)
+		line.add_theme_color_override("font_outline_color", INK)
+		dispatch.add_child(line)
 	add_child(brief)
 	brief.mouse_filter = MOUSE_FILTER_IGNORE
 	UI.apply_label(brief, 16, GOLD)
@@ -47,7 +66,7 @@ func setup(battle) -> void:
 		UI.apply_label(row, 16, GOLD if i == 0 else Color("#d5e3ee"))
 		box.add_child(row)
 		rows.append(row)
-	rows[0].text = "最近集火令   /   出局亮身份   /   占五格夺门"
+	rows[0].text = "公开线索   ·   最近宣言与集火令   ·   出局亮身份"
 	rows[8].text = "君主与两禁卫消灭三叛军，叛军要破城。"
 	rows[9].text = "野心家存活且占两门，破城时独胜。"
 	_process(0)
@@ -58,10 +77,55 @@ func _toggle(open: bool) -> void:
 	clues.text = "收起线索" if open else "查看线索"
 
 
+func _news(me: int, tick: int, width: float) -> void:
+	var env = c.diplomacy
+	var latest := -1
+	for f in 7:
+		if f != me and env.speaking(f, tick) and (latest < 0 or env.words[f].at > env.words[latest].at):
+			latest = f
+	public_line.visible = latest >= 0
+	if latest >= 0:
+		public_line.text = "%s宣言\n%s" % [GameConfig.faction_name(latest), env.statement(latest)]
+	if env.speaking(me, tick):
+		var left := ceili((env.words[me].at + Envoys.TERM - tick) / 60.0)
+		pledge.text = "我方 · %s\n%s %d秒" % [env.statement(me), env.evidence(me), left]
+	else:
+		pledge.text = "点己炮护驾\n点敌炮讨伐、密约"
+	var mail: Dictionary = env.letter(me, me, tick)
+	private_line.visible = not mail.is_empty()
+	if private_line.visible:
+		var partner := GameConfig.faction_name(mail.partner)
+		var seconds := ceili(env.remaining(tick) / 60.0)
+		var detail := "婉拒密约"
+		match mail.status:
+			Envoys.AGREED:
+				detail = "共攻" + GameConfig.faction_name(mail.foe)
+				if mail.proof:
+					detail = ["", "我已命中", "对方命中", "双方命中"][mail.proof]
+					partner += "→" + GameConfig.faction_name(mail.foe)
+			Envoys.BROKEN: detail = "密约破裂"
+			Envoys.FINISHED: detail = "密约结束"
+		private_line.text = "密信 %s\n%s %d秒" % [partner, detail, seconds]
+	for line in [public_line, pledge, private_line]:
+		line.add_theme_font_size_override("font_size", 14 if width < 134 else 16)
+	dispatch.reset_size()
+	dispatch.position = Vector2(10, brief.position.y - dispatch.size.y - 18)
+	dispatch.visible = not book.visible
+
+
 func _process(_delta: float) -> void:
 	if not is_instance_valid(main) or not is_instance_valid(c) or main.runtime.contest != c or main.is_game_over:
 		hide()
 		return
+	# The inspection card can dock on either side. Give it input priority
+	# over the notebook and the floating gate buttons while choosing a target.
+	var orders = get_parent().field_orders
+	var inspecting: bool = orders.card.visible or orders.hint.visible
+	z_index = -1 if inspecting else 0
+	brief.visible = not inspecting
+	clues.visible = not inspecting
+	if inspecting:
+		clues.button_pressed = false
 	var rt = main.runtime
 	var me: int = rt.human_faction
 	var age: int = main.match_tick - c.times[me]
@@ -80,14 +144,23 @@ func _process(_delta: float) -> void:
 	brief.add_theme_font_size_override("font_size", 15 if width < 140 else 17)
 	brief.position = Vector2(10, main._view_size.y - 222)
 	brief.text = "%s  ·  %d 门\n%s\n%s" % [c.roles[me], c.owners.count(me), c.mission(me), status]
+	if inspecting:
+		dispatch.hide()
+	else:
+		_news(me, main.match_tick, width)
 	clues.position = brief.position + Vector2(0, 90)
 	clues.size = Vector2(maxf(102, width), 38)
 	if book.visible:
 		for f in 7:
 			var live: bool = main._diplomacy_faction_alive(f)
 			var ident: String = c.visible_role(f, me, live)
-			rows[f + 1].text = "%s   %s%s   ·   %s   /   攻城令 %d 次" % [GameConfig.faction_name(f),
-				"" if live else "已亡·", ident, c.clue(f), c.sieges[f]]
+			var env = c.diplomacy
+			var claim: String = env.statement(f)
+			if env.words[f].at >= 0:
+				claim += "·" + (env.evidence(f) if env.words[f].proof or env.speaking(f, main.match_tick) else "未证")
+			var action: String = "无令" if c.targets[f] < 0 else c.clue(f)
+			rows[f + 1].text = "%s %s%s   /   %s   /   %s  攻城%d次" % [GameConfig.faction_name(f),
+				"" if live else "亡·", ident, claim, action, c.sieges[f]]
 			rows[f + 1].add_theme_color_override("font_color", GameConfig.faction_color(f).lightened(0.52))
 		book.reset_size()
 		book.position = Vector2(10, clues.position.y - book.size.y - 8)
@@ -99,13 +172,15 @@ func _process(_delta: float) -> void:
 		var f: int = c.owners[i]
 		var mine := 0 if c.progress[i].is_empty() else int(c.progress[i][me])
 		var value: String = GameConfig.faction_name(f) if f >= 0 else ("我%d/5" % mine if mine else "中立")
-		marker.disabled = not c.ready(main, me)
+		marker.disabled = inspecting or not c.ready(main, me)
+		marker.mouse_filter = MOUSE_FILTER_IGNORE if inspecting else MOUSE_FILTER_STOP
 		marker.text = Court.GATES[i] + " " + value
 		var tint: Color = GOLD if f < 0 else GameConfig.faction_color(f).lightened(0.48)
 		marker.add_theme_color_override("font_color", tint)
 		marker.add_theme_color_override("font_disabled_color", tint)
 		marker.reset_size()
 		marker.position = (p - Vector2(marker.size.x * 0.5, marker.size.y + 2 * field.cell_size)).round()
+		marker.visible = not orders.hint.visible and (not inspecting or not marker.get_global_rect().intersects(orders.card.get_global_rect()))
 	queue_redraw()
 
 

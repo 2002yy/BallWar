@@ -1,5 +1,6 @@
 extends "res://scripts/Contest.gd"
 
+const Envoys = preload("res://scripts/CourtDiplomacy.gd")
 const MODE := "court"
 const LORD := "君主"
 const GUARD := "禁卫"
@@ -10,6 +11,7 @@ const FIRST_GATE := 7
 const DURATION := 10 * MatchClock.TICKS_PER_SECOND
 const RESET := 16 * MatchClock.TICKS_PER_SECOND
 
+var diplomacy
 var roles := [LORD]
 var owners := [-1, -1, -1]
 var progress := [[], [], []]
@@ -20,6 +22,7 @@ var sieges := [0, 0, 0, 0, 0, 0, 0]
 
 func _init(config: Dictionary, state := {}) -> void:
 	super(config, state)
+	diplomacy = Envoys.new(state.get("envoys", {}))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(config.seed) ^ 0x723AF181
 	var deck := [GUARD, GUARD, REBEL, REBEL, REBEL, CLAIMANT]
@@ -32,11 +35,14 @@ func _init(config: Dictionary, state := {}) -> void:
 
 
 func save() -> Dictionary:
-	return {"targets": targets.duplicate(), "times": times.duplicate(), "sieges": sieges.duplicate()}
+	return {"targets": targets.duplicate(), "times": times.duplicate(), "sieges": sieges.duplicate(),
+		"envoys": diplomacy.save()}
 
 
-static func valid_court(state, tick: int) -> bool:
-	if not state is Dictionary or state.size() != 3 or tick < 0:
+static func valid_court(state, tick: int, human := -1) -> bool:
+	if not state is Dictionary or state.size() != (4 if state.has("envoys") else 3) or tick < 0:
+		return false
+	if state.has("envoys") and not Envoys.valid(state.envoys, tick, human):
 		return false
 	for key in ["targets", "times", "sieges"]:
 		if not state.get(key) is Array or state[key].size() != 7:
@@ -175,6 +181,40 @@ func command(main, target: int) -> bool:
 	return true
 
 
+func _can_speak(main) -> bool:
+	var me: int = main.runtime.human_faction
+	return not main.is_game_over and not main.is_simulation_frozen() and not main._restore_barrier_active \
+		and main._construction_faction < 0 and main._local_gravity_target_faction < 0 \
+		and main._diplomacy_faction_alive(me) and main._actor_allowed(me, int(FactionAIState.Controller.HUMAN))
+
+
+func declare(main, target: int) -> bool:
+	var me: int = main.runtime.human_faction
+	if not _can_speak(main) or (target != Envoys.PROTECT and not _possible(main.runtime, me, target)):
+		return false
+	return diplomacy.announce(me, target, main.match_tick)
+
+
+func secret_choices(main, partner: int) -> Array[int]:
+	var out: Array[int] = []
+	var rt = main.runtime
+	var me: int = rt.human_faction
+	if not _can_speak(main) or partner == me or not main._diplomacy_faction_alive(partner) \
+			or not rt.ai_state.is_ai(partner) or diplomacy.remaining(main.match_tick) > 0:
+		return out
+	for foe in 7:
+		if _possible(rt, me, foe) and _possible(rt, partner, foe):
+			out.append(foe)
+	return out
+
+
+func invite(main, partner: int, foe: int) -> bool:
+	if foe not in secret_choices(main, partner):
+		return false
+	diplomacy.offer(self, main.runtime.human_faction, partner, foe, main.match_tick)
+	return true
+
+
 func _commit(f: int, target: int, tick: int) -> void:
 	targets[f] = target
 	times[f] = tick
@@ -184,6 +224,9 @@ func _commit(f: int, target: int, tick: int) -> void:
 
 # Bot decisions use only the actor's own objective and public orders / territory.
 func _choose(rt, f: int, tick: int) -> int:
+	var advice: int = diplomacy.suggested(self, rt, f, tick)
+	if advice >= 0:
+		return advice
 	var danger := -1
 	var score := 0
 	for id in range(1, 7):
@@ -226,6 +269,7 @@ func _choose(rt, f: int, tick: int) -> int:
 func aim(main) -> void:
 	var rt = main.runtime
 	var d = rt.diplomacy
+	diplomacy.maintain(main)
 	for f in 7:
 		var gun = rt.turrets[f]
 		if gun.is_destroyed or d.orders.has(f):
@@ -235,6 +279,12 @@ func aim(main) -> void:
 			var choice := _choose(rt, f, tick)
 			if choice >= 0:
 				_commit(f, choice, tick)
+				# Only speak about public decisions. An envoy's reply stays private.
+				if diplomacy.letter(f, rt.human_faction, tick).is_empty() and (tick / RESET + f) % 3 == 0:
+					if choice >= FIRST_GATE or (choice == 0 and (tick / RESET + f) % 2 == 0):
+						diplomacy.announce(f, Envoys.PROTECT, tick)
+					else:
+						diplomacy.announce(f, choice, tick)
 		var age: int = tick - times[f]
 		var t: int = targets[f]
 		if age < 0 or age >= DURATION or not _possible(rt, f, t):
