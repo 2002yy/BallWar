@@ -856,19 +856,22 @@ func _draw_frontiers(size: float) -> void:
 	# Inset into the owned cell. Reuse the incremental frontier cache, including
 	# neutral areas and corridors; the opposite side keeps its faction color.
 	if local_player >= 0:
-		var trim := Color("#ffe099", 0.92)
+		var trim := Color("#ffe099")
+		var shadow := Color("#101c2a", 0.54)
 		for key in _frontier_h:
 			var cell: Vector2i = key
 			var side := -1 if _cell_border_state(cell.x, cell.y - 1) == local_player else 1
 			if side < 0 or _cell_border_state(cell.x, cell.y) == local_player:
 				var start := Vector2(cell) * cs + Vector2(0, side * 2.1)
-				draw_line(start, start + Vector2(cs, 0), trim, 1.7)
+				draw_line(start, start + Vector2(cs, 0), shadow, 4.0)
+				draw_line(start, start + Vector2(cs, 0), trim, 2.0)
 		for key in _frontier_v:
 			var cell: Vector2i = key
 			var side := -1 if _cell_border_state(cell.x - 1, cell.y) == local_player else 1
 			if side < 0 or _cell_border_state(cell.x, cell.y) == local_player:
 				var start := Vector2(cell) * cs + Vector2(side * 2.1, 0)
-				draw_line(start, start + Vector2(0, cs), trim, 1.7)
+				draw_line(start, start + Vector2(0, cs), shadow, 4.0)
+				draw_line(start, start + Vector2(0, cs), trim, 2.0)
 	for key in _frontier_h.keys():
 		var k: Vector2i = key
 		var y: float = float(k.y) * cs
