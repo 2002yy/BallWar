@@ -148,12 +148,21 @@ func _compare_art() -> void:
 	var cells := field.owners.duplicate(true)
 	var hp: Array = field.fortress.export_wall_health()
 	var image := field.cell_image.get_data()
+	hud._process(0)
+	var gate_ticks: Array = hud._taken_at.duplicate()
+	_t.eq(hud._capture_pulse(2), 0.0, "neutral gate remains quiet")
+	var effects: bool = _main.battle_fx_enabled and not Battlefield.ArtStyleScript.low_effect()
+	_t.eq(hud._capture_pulse(0) > 0.0, effects, "ownership cues respect battle effects")
+	_t.that(hud._taken_at[0] >= 0, "freshly held gate records the capture")
+	var detail := not Battlefield.ArtStyleScript.low_effect()
 	var key := InputEventKey.new()
 	key.keycode = KEY_F7
 	key.pressed = true
 	hud._unhandled_key_input(key)
 	hud._process(0)
 	_t.eq(field.court_art_enabled(), not initial, "F7 compares court art")
+	field._sync_court_ground()
+	_t.eq(field.material != null, detail and not initial, "only the full court study shades territory")
 	_t.that(field.cell_image.get_data() != image, "palette changes with the pieces")
 	key.echo = true
 	hud._unhandled_key_input(key)
@@ -162,6 +171,12 @@ func _compare_art() -> void:
 	hud._unhandled_key_input(key)
 	hud._process(0)
 	_t.eq(field.court_art_enabled(), initial, "second press restores presentation")
+	field._sync_court_ground()
+	_t.eq(field.material != null, detail and initial, "F7 restores ground lighting")
+	_t.eq(hud._taken_at, gate_ticks, "comparison cannot replay capture cues")
+	hud._taken_at[0] = _main.match_tick - MatchClock.TICKS_PER_SECOND
+	_t.eq(hud._capture_pulse(0), 0.0, "cue expires after the capture")
+	hud._taken_at[0] = gate_ticks[0]
 	_t.that(field.cell_image.get_data() == image, "same pixels after switching back")
 	_t.that(field.owners == cells and field.fortress.export_wall_health() == hp, "cells and walls unchanged")
 	_t.that(rt.contest.save() == before, "orders, clues and secret roles unchanged")
@@ -169,6 +184,8 @@ func _compare_art() -> void:
 	other.court_study = true
 	other.map_id = MapRules.THRONE
 	_t.that(not other.court_art_enabled(), "shared fortress layout does not opt in throne")
+	other._sync_court_ground()
+	_t.that(other.material == null, "throne uses its own unshaded terrain")
 	other.free()
 
 

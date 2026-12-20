@@ -1,5 +1,6 @@
 extends Control
 
+const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
 const CourtArt = preload("res://scripts/render/CourtArt.gd")
 const Court = preload("res://scripts/RoyalCourt.gd")
 const UI = preload("res://scripts/ui/NeutralTheme.gd")
@@ -18,6 +19,8 @@ var book := PanelContainer.new()
 var rows := []
 var markers := []
 var _study := false
+var _gate_owner := [-2, -2, -2]
+var _taken_at := [-60, -60, -60]
 
 
 func setup(battle) -> void:
@@ -213,6 +216,11 @@ func _process(_delta: float) -> void:
 		var p: Vector2 = xf * (Rect2(MapRules.COURT_GATES[i]).get_center() * field.cell_size)
 		var marker: Button = markers[i]
 		var f: int = c.owners[i]
+		if _gate_owner[i] != f:
+			# Use the match clock so pausing and F7 don't replay a capture.
+			if _gate_owner[i] != -2 and f >= 0:
+				_taken_at[i] = main.match_tick
+			_gate_owner[i] = f
 		var mine := 0 if c.progress[i].is_empty() else int(c.progress[i][me])
 		var value: String = GameConfig.faction_name(f) if f >= 0 else ("我%d/5" % mine if mine else "中立")
 		marker.disabled = inspecting or not c.ready(main, me)
@@ -230,6 +238,13 @@ func _process(_delta: float) -> void:
 	queue_redraw()
 
 
+func _capture_pulse(i: int) -> float:
+	var age := float(main.match_tick - _taken_at[i]) / MatchClock.TICKS_PER_SECOND
+	if c.owners[i] < 0 or age < 0.0 or age >= 0.55 or not main.battle_fx_enabled or ArtStyle.low_effect():
+		return 0.0
+	return 1.0 - age / 0.55
+
+
 func _draw() -> void:
 	if not is_instance_valid(c):
 		return
@@ -240,7 +255,7 @@ func _draw() -> void:
 		for corner in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN, Vector2.ZERO]:
 			path.append(xf * ((Vector2(MapRules.COURT_GATES[i].position) + corner * 3.0) * field.cell_size))
 		if _study:
-			CourtArt.draw_gate(self, path, c.owners[i])
+			CourtArt.draw_gate(self, path, c.owners[i], _capture_pulse(i))
 			continue
 		draw_polyline(path, INK, 5, true)
 		draw_polyline(path, GOLD if c.owners[i] < 0 else GameConfig.faction_color(c.owners[i]).lightened(0.4), 2, true)

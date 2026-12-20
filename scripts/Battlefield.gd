@@ -6,6 +6,7 @@ signal scores_changed(counts)
 
 const BattlefieldDecorLayerScript = preload("res://scripts/BattlefieldDecorLayer.gd")
 const FortressRendererScript = preload("res://scripts/render/FortressRenderer.gd")
+const CourtGround = preload("res://scripts/render/CourtGround.gdshader")
 const ArtStyleScript = preload("res://scripts/render/ArtStyle.gd")
 
 var grid_size: int = GameConfig.GRID_SIZE
@@ -19,6 +20,7 @@ var shape_id: String = ""
 var map_id: String = MapRules.DEFAULT_MAP
 # Local visual comparison only. Never written to FormalMatchConfig or a save.
 var court_study := OS.get_environment("BALLWAR_COURT_STUDY") == "1"
+var _court_ground: ShaderMaterial
 var effective_mask: Array = []
 var effective_cell_count: int = 0
 var owner_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
@@ -840,7 +842,19 @@ func toggle_court_art() -> void:
 	queue_redraw()
 
 
+func _sync_court_ground() -> void:
+	if court_art_enabled() and not ArtStyleScript.low_effect():
+		if _court_ground == null:
+			_court_ground = ShaderMaterial.new()
+			_court_ground.shader = CourtGround
+		if material != _court_ground:
+			material = _court_ground
+	elif _court_ground != null and material == _court_ground:
+		material = null
+
+
 func _draw() -> void:
+	_sync_court_ground()
 	redraw_calls_this_second += 1
 	var size: float = grid_size * cell_size
 
