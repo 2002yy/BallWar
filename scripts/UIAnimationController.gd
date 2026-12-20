@@ -1,18 +1,8 @@
 extends RefCounted
 class_name UIAnimationController
 
-static func animate_menu_and_title(ui_time: float, menu_title_label, menu_start_button, menu_continue_button, game_title_label, winner_label) -> void:
-    if menu_title_label != null and is_instance_valid(menu_title_label):
-        menu_title_label.rotation = sin(ui_time * 1.2) * 0.01
-
-    if menu_start_button != null and is_instance_valid(menu_start_button):
-        var pulse: float = 1.0 + 0.03 * sin(ui_time * 2.8)
-        menu_start_button.scale = Vector2(pulse, pulse)
-
-    if menu_continue_button != null and is_instance_valid(menu_continue_button):
-        var cpulse: float = 1.0 + 0.02 * sin(ui_time * 2.2 + 0.8)
-        menu_continue_button.scale = Vector2(cpulse, cpulse)
-
+# Leave menu hit targets fixed. Feedback comes from the button states.
+static func animate_battle_titles(ui_time: float, game_title_label, winner_label) -> void:
     if game_title_label != null and is_instance_valid(game_title_label):
         var t: float = 1.0 + 0.018 * sin(ui_time * 2.0)
         game_title_label.scale = Vector2(t, t)

@@ -122,6 +122,61 @@ static func _register_label_variant(theme: Theme, type_name: String, color: Colo
 		theme.set_color("font_outline_color", type_name, outline_color)
 
 
+const MENU_SHEET = preload("res://assets/ui/menu_insignia.png")
+
+
+static func nav_icon(index: int) -> AtlasTexture:
+	var icon := AtlasTexture.new()
+	icon.atlas = MENU_SHEET
+	icon.region = Rect2(416 + (index % 3) * 192, 32 + (index / 3) * 176, 160, 160)
+	icon.filter_clip = true
+	return icon
+
+
+static func _plaque(row: int, tint := Color.WHITE) -> StyleBoxTexture:
+	var box := StyleBoxTexture.new()
+	box.texture = MENU_SHEET
+	box.region_rect = Rect2(8, 400 + row * 152, 1008, 144)
+	box.modulate_color = tint
+	box.content_margin_right = 26
+	box.content_margin_top = 8
+	box.content_margin_bottom = 8
+	return box
+
+
+static func _navigation(theme: Theme, kind: StringName, lead: bool) -> void:
+	theme.set_type_variation(kind, "Button")
+	var normal := _plaque(3 if lead else 0)
+	var hover := _plaque(3, Color(1.14, 1.13, 1.12)) if lead else _plaque(1)
+	var pressed := _plaque(3, Color("#d8cab6")) if lead else _plaque(2)
+	theme.set_stylebox("normal", kind, normal)
+	theme.set_stylebox("hover", kind, hover)
+	theme.set_stylebox("pressed", kind, pressed)
+	theme.set_stylebox("hover_pressed", kind, pressed)
+	theme.set_stylebox("focus", kind, _focus_ring(GOLD_HI))
+	theme.set_color("font_color", kind, GOLD_TEXT if lead else TEXT)
+	theme.set_color("font_hover_color", kind, GOLD_TEXT if lead else Color.WHITE)
+	theme.set_color("font_focus_color", kind, GOLD_TEXT if lead else GOLD_HI)
+	theme.set_color("font_pressed_color", kind, GOLD_TEXT if lead else GOLD_HI)
+	theme.set_color("font_hover_pressed_color", kind, GOLD_TEXT if lead else GOLD_HI)
+	var ink := Color("#382611")
+	_register_icon_colors(theme, kind, ink if lead else Color("#d7c49f"),
+		ink if lead else GOLD_HI, ink if lead else GOLD_HI, TEXT_FAINT, 26)
+
+
+# The divider in the artwork sits at 14 percent of the actual column width.
+static func fit_navigation(theme: Theme, width: float) -> void:
+	var divider := roundi(width * 0.14)
+	var icon_w := clampi(roundi(width * 0.078), 21, 27)
+	var pad := roundi((divider - icon_w) * 0.5)
+	for kind in [&"NavButton", &"DeployButton"]:
+		theme.set_font_size("font_size", kind, 16 if width < 290 else 18)
+		theme.set_constant("icon_max_width", kind, icon_w)
+		theme.set_constant("h_separation", kind, divider + 15 - icon_w - pad)
+		for state in [&"normal", &"hover", &"pressed"]:
+			theme.get_stylebox(state, kind).content_margin_left = pad
+
+
 static func build() -> Theme:
 	var theme := Theme.new()
 
@@ -146,16 +201,8 @@ static func build() -> Theme:
 		18)
 	_register_icon_colors(theme, "PrimaryButton", GOLD_TEXT, GOLD_TEXT, Color("#0E0A04"), Color("#7C7465"), 20)
 
-	# Persistent navigation: rounded slate pills; selected state uses accent edge.
-	_register_button_variant(theme, "NavButton",
-		_padded(PLATE_HI, EDGE, 1, 16.0, 12.0, 11),
-		_padded(BLUE_HI, EDGE_HI, 1, 16.0, 12.0, 11),
-		_padded(BLUE, GOLD, 2, 16.0, 12.0, 11),
-		_padded(PLATE_LO, EDGE_LO, 1, 16.0, 12.0, 11),
-		CYAN,
-		TEXT, Color("#FFFFFF"), GOLD_HI, TEXT_FAINT,
-		17)
-	_register_icon_colors(theme, "NavButton", TEXT_DIM, Color("#FFFFFF"), GOLD_HI, TEXT_FAINT, 20)
+	_navigation(theme, &"NavButton", false)
+	_navigation(theme, &"DeployButton", true)
 
 	# Secondary action: calm slate.
 	_register_button_variant(theme, "SecondaryButton",
@@ -205,6 +252,17 @@ static func build() -> Theme:
 	theme.set_type_variation("CardPanel", "PanelContainer")
 	theme.set_stylebox("panel", "CardPanel", _padded(Color("#223140"), Color("#36495C"), 1, 9.0, 8.0, 10))
 
+	theme.set_type_variation("MottoPanel", "PanelContainer")
+	theme.set_stylebox("panel", "MottoPanel", _top_rule(Color.TRANSPARENT, Color("#6a5d44"), 1, 0, 6))
+	theme.set_type_variation("BriefPanel", "PanelContainer")
+	theme.set_stylebox("panel", "BriefPanel", _top_rule(Color("#131f2b"), Color("#536071"), 1, 6, 9))
+	theme.set_type_variation("BriefFirst", "PanelContainer")
+	theme.set_stylebox("panel", "BriefFirst", _padded(Color.TRANSPARENT, EDGE, 0, 2, 2))
+	theme.set_type_variation("BriefField", "PanelContainer")
+	var field := _padded(Color.TRANSPARENT, EDGE, 0, 2, 2, 0)
+	field.border_width_left = 1
+	theme.set_stylebox("panel", "BriefField", field)
+
 	theme.set_type_variation("FooterPanel", "PanelContainer")
 	theme.set_stylebox("panel", "FooterPanel", _top_rule(Color("#121A22"), Color("#2E4052"), 1, 8.0, 3.0))
 
@@ -234,21 +292,21 @@ static func build() -> Theme:
 	# ------------------------------------------------------------ Label variants
 	_register_label_variant(theme, "TitleLabel", Color("#F8E8C4"), 44, 6, Color("#080B0E"))
 	_register_label_variant(theme, "SubtitleLabel", TEXT_DIM, 17)
-	_register_label_variant(theme, "HintLabel", TEXT_FAINT, 13)
+	_register_label_variant(theme, "HintLabel", Color("#a8bacb"), 14)
 	_register_label_variant(theme, "StatusLabel", AMBER, 14, 2, Color("#0C1014"))
 	_register_label_variant(theme, "PageTitleLabel", TEXT, 24, 3, Color("#080B0E"))
-	_register_label_variant(theme, "SectionLabel", TEXT_FAINT, 12)
+	_register_label_variant(theme, "SectionLabel", GOLD_HI, 15)
 	_register_label_variant(theme, "ValueLabel", TEXT, 15)
 	_register_label_variant(theme, "StageCaptionLabel", TEXT_DIM, 13)
 	_register_label_variant(theme, "ModeTipLabel", TEXT_DIM, 13)
 
-	_register_label_variant(theme, "LogoWordLabel", Color("#F7E7C0"), 38, 6, Color("#06090C"))
-	_register_label_variant(theme, "LogoLatinLabel", Color("#E3EBF2"), 15, 3, Color("#06090C"))
+	_register_label_variant(theme, "LogoWordLabel", Color("#ffebbc"), 40, 4, Color("#06090C"))
+	_register_label_variant(theme, "LogoLatinLabel", GOLD, 15, 1, Color("#06090C"))
 	_register_label_variant(theme, "LogoKickerLabel", Color("#bdd7e5"), 13, 2, Color("#06090C"))
 
 	_register_label_variant(theme, "TaglineLabel", Color("#F6F1E5"), 15)
-	_register_label_variant(theme, "SummaryCaptionLabel", TEXT_DIM, 13)
-	_register_label_variant(theme, "SummaryValueLabel", TEXT, 15)
+	_register_label_variant(theme, "SummaryCaptionLabel", TEXT_DIM, 14)
+	_register_label_variant(theme, "SummaryValueLabel", TEXT, 16)
 
 	_register_label_variant(theme, "PageHeadLabel", Color("#F2EFE7"), 22, 3, Color("#080B0E"))
 	_register_label_variant(theme, "FieldCaptionLabel", TEXT_DIM, 14)
@@ -259,7 +317,7 @@ static func build() -> Theme:
 	_register_label_variant(theme, "ChipDescLabel", Color("#DDE6ED"), 13)
 	_register_label_variant(theme, "ChipTagLabel", Color("#A9D5EB"), 13)
 
-	_register_label_variant(theme, "FooterLabel", Color("#BDCEDD"), 13)
+	_register_label_variant(theme, "FooterLabel", Color("#BDCEDD"), 14)
 	_register_label_variant(theme, "FooterStrongLabel", Color("#D2E0EB"), 14)
 
 	return theme

@@ -694,11 +694,8 @@ func _process(delta: float) -> void:
 		hud_meta_update_timer = HUD_META_UPDATE_INTERVAL
 		RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count, _faction_display_names())
 
-	UIAnimationController.animate_menu_and_title(
+	UIAnimationController.animate_battle_titles(
 		ui_time,
-		menu_title_label,
-		menu_start_button,
-		menu_continue_button,
 		_hud_ref("game_title_label"),
 		_hud_ref("winner_label")
 	)

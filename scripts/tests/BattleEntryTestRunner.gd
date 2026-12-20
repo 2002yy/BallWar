@@ -28,6 +28,7 @@ func _run() -> void:
 	main.audio_manager.set_enabled(false)
 	await process_frame
 	var menu = main.menu_layer
+	await _check_navigation(t, menu)
 	var entry = menu.battle_entry
 	t.eq(entry.preview.map_id, MapRules.BRIDGEHEADS, "diplomacy is featured")
 	t.that(not entry.resume.visible, "damaged slots have no shortcut")
@@ -118,3 +119,37 @@ func _run() -> void:
 	await process_frame
 	t.report("BattleEntryTest")
 	quit(0 if t.failures.is_empty() else 1)
+
+
+func _check_navigation(t: Checks, menu) -> void:
+	var nav: VBoxContainer = menu.nav_start_button.get_parent()
+	var mark: TextureRect = menu.action_column.get_node("LogoBlock/Emblem")
+	t.eq(nav.get_child_count(), 6, "full menu includes deployment")
+	t.that(menu.mobile_hint_label.text.contains("退出"), "home explains quit confirmation")
+	var regions := []
+	for button in nav.get_children():
+		var icon := button.icon as AtlasTexture
+		t.that(icon != null and icon.atlas != null, "each menu action has an insignia")
+		if icon != null:
+			t.that(not regions.has(icon.region), "different commands have distinct marks")
+			regions.append(icon.region)
+		t.that(button.get_theme_stylebox("normal") is StyleBoxTexture, "navigation uses the plaque sheet")
+	for view in [Vector2(1152, 720), Vector2(1440, 900), Vector2(1280, 720)]:
+		menu.refit(view, LayoutCoordinator.calculate_layout(40, view, false))
+		await process_frame
+		await process_frame
+		var bounds: Rect2 = menu.action_column.get_global_rect()
+		t.that(not mark.get_global_rect().intersects(menu.brand_title.get_global_rect()), "title clear of emblem")
+		t.that(bounds.encloses(menu.brand_title.get_global_rect()), "title inside column")
+		t.that(bounds.encloses(nav.get_global_rect()), "navigation fits the column")
+		t.that(not bounds.intersects(menu.footer_bar.get_global_rect()), "summary clear of footer")
+		for button in nav.get_children():
+			t.eq(button.scale, Vector2.ONE, "click targets stay still")
+			t.that(bounds.encloses(button.get_global_rect()), "plaque stays in navigation")
+	menu.nav_start_button.pressed.emit()
+	t.that(menu.nav_start_button.button_pressed, "classic page highlighted")
+	t.that(menu.mobile_hint_label.text.contains("返回"), "inner page explains back action")
+	menu.nav_help_button.pressed.emit()
+	t.that(not menu.nav_start_button.button_pressed and menu.nav_help_button.button_pressed, "only help stays lit")
+	menu.help_back_button.pressed.emit()
+	t.that(not menu.nav_help_button.button_pressed, "return clears page highlight")

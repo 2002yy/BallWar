@@ -1,0 +1,101 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+ <linearGradient id="brass" x2=".25" y2="1">
+  <stop stop-color="#fff4bd"/><stop offset=".27" stop-color="#e6b55f"/><stop offset=".48" stop-color="#a56928"/><stop offset=".6" stop-color="#ffe49a"/><stop offset="1" stop-color="#b68340"/>
+ </linearGradient>
+ <linearGradient id="steel" x2=".15" y2="1">
+  <stop stop-color="#fffbe2"/><stop offset=".34" stop-color="#e3e8dc"/><stop offset=".54" stop-color="#879eae"/><stop offset=".84" stop-color="#e3d7b5"/><stop offset="1" stop-color="#af935a"/>
+ </linearGradient>
+ <radialGradient id="ball" cx=".33" cy=".26" r=".77">
+  <stop stop-color="#ffffff"/><stop offset=".24" stop-color="#d1efff"/><stop offset=".52" stop-color="#6395c6"/><stop offset=".84" stop-color="#1e4169"/><stop offset="1" stop-color="#8db4da"/>
+ </radialGradient>
+ <linearGradient id="normal" x2="0" y2="1"><stop stop-color="#304456"/><stop offset=".56" stop-color="#233546"/><stop offset="1" stop-color="#1e2c3b"/></linearGradient>
+ <linearGradient id="hover" x2="0" y2="1"><stop stop-color="#465e72"/><stop offset="1" stop-color="#243a4b"/></linearGradient>
+ <linearGradient id="active" x2="0" y2="1"><stop stop-color="#38516a"/><stop offset="1" stop-color="#142636"/></linearGradient>
+ <linearGradient id="lead" x2=".04" y2="1"><stop stop-color="#f8dda1"/><stop offset=".48" stop-color="#e4bd78"/><stop offset=".99" stop-color="#bd9049"/></linearGradient>
+ <path id="plaque" d="M6 27L28 5H980L1002 27V117L980 139H28L6 117Z"/>
+ <path id="inlay" d="M16 32L33 15H975L992 32V112L975 129H33L16 112Z"/>
+ <path id="flute" d="M140 18L144 72L140 126L136 72ZM933 47L957 72L933 97L945 72Z"/>
+</defs>
+<!-- The top-left 384px square is the mark. Its four fields echo the classic board. -->
+<g stroke="#0b1420" stroke-linejoin="round">
+ <path d="M23 76L192 14L361 76L338 234L284 304L192 369L100 304L46 234Z" fill="url(#brass)" stroke-width="15"/>
+ <path d="M46 91L192 39L338 91L318 223L268 289L192 341L116 289L66 223Z" fill="#142131" stroke-width="7"/>
+ <g stroke-width="5">
+  <path d="M60 100L186 56V186H73Z" fill="#548ace"/>
+  <path d="M324 100L198 56V186H311Z" fill="#b84f44"/>
+  <path d="M76 197H186V321L124 278L80 219Z" fill="#418667"/>
+  <path d="M308 197H198V321L260 278L304 219Z" fill="#d4a140"/>
+ </g>
+ <path d="M4 162L131 227L115 254L38 216ZM380 162L253 227L269 254L346 216Z" fill="url(#brass)" stroke-width="10"/>
+ <path d="M34 230L120 269L139 296L67 268ZM350 230L264 269L245 296L317 268Z" fill="url(#steel)" stroke-width="9"/>
+ <circle cx="192" cy="183" r="103" fill="#131f31" stroke-width="9"/>
+ <circle cx="192" cy="183" r="92" fill="url(#steel)" stroke="#f4deaa" stroke-width="5"/>
+ <circle cx="192" cy="183" r="69" fill="#213548" stroke-width="8"/>
+ <g transform="rotate(42 192 183)">
+  <path fill="url(#steel)" stroke-width="11" d="M156 181L164 34H220L228 181Z"/>
+  <path fill="#425163" stroke="none" d="M200 56H216L220 120H200Z"/>
+  <rect x="149" y="10" width="86" height="49" rx="10" fill="url(#brass)" stroke-width="11"/>
+  <rect x="161" y="22" width="62" height="12" rx="6" fill="#192736" stroke="none"/>
+  <path d="M153 100H231" stroke-width="18"/><path d="M153 100H231" stroke="#f8d68a" stroke-width="9"/>
+ </g>
+ <circle cx="192" cy="183" r="62" fill="url(#brass)" stroke-width="10"/>
+ <circle cx="192" cy="183" r="48" fill="url(#ball)" stroke-width="8"/>
+ <circle cx="175" cy="165" r="12" fill="white" stroke="none"/>
+ <path d="M192 275L212 298L192 324L172 298Z" fill="url(#brass)" stroke-width="7"/>
+</g>
+<!-- Six 160px glyphs. They are tinted by each button state. -->
+<g fill="#fff" fill-rule="evenodd">
+ <g transform="translate(416 32)">
+  <path d="M17 36H35V53H51V36H68V69L58 79V120H102V79L92 69V36H109V53H125V36H143V71L133 81V120H144V135H16V120H27V81L17 71ZM39 87V106H48V87ZM112 87V106H121V87Z"/>
+  <path d="M47 88L80 59L113 88V125H92V107Q80 90 68 107V125H47ZM74 61V10H92L132 25L87 39V61Z"/>
+ </g>
+ <g transform="translate(608 32)">
+  <path d="M14 11L45 21L116 99L104 111L24 42ZM76 114L111 79L122 90L87 125ZM105 119L118 106L144 132L131 145Z"/>
+  <path d="M146 11L115 21L86 53L102 69L136 42ZM58 86L44 100L56 112L71 98ZM84 114L49 79L38 90L73 125ZM55 119L42 106L16 132L29 145Z"/>
+ </g>
+ <g transform="translate(800 32)">
+  <path d="M26 25L41 40A61 61 0 1 1 21 94L39 90A43 43 0 1 0 54 53L72 71H26Z"/>
+  <path d="M68 57L106 82L68 107Z"/>
+ </g>
+ <g transform="translate(416 208)">
+  <path d="M67 12H93L98 33L109 38L127 27L145 46L132 65L136 77L154 83L148 108L127 109L118 120L120 141L96 150L84 132L71 132L56 150L33 138L37 116L28 105L8 103L6 77L26 71L30 59L20 42L40 25L58 37L66 32ZM48 81A32 32 0 1 0 112 81A32 32 0 1 0 48 81Z"/>
+  <circle cx="80" cy="81" r="15"/>
+ </g>
+ <g transform="translate(608 208)">
+  <path d="M11 30Q48 21 80 40Q112 21 149 30V126Q112 117 80 137Q48 117 11 126ZM25 43V110Q47 107 73 118V52Q51 39 25 43ZM135 43V110Q113 107 87 118V52Q109 39 135 43Z"/>
+  <path d="M49 53L54 70L69 76L54 82L49 99L44 82L29 76L44 70ZM95 59L127 52V62L95 69ZM95 82L127 75V85L95 92Z"/>
+ </g>
+ <g transform="translate(800 208)">
+  <path d="M20 21H92V54H78V36H58V138L20 129ZM78 106H92V129H68V115H78ZM63 72H116L99 55L110 44L146 80L110 116L99 105L116 88H63Z"/>
+ </g>
+</g>
+<g transform="translate(8 400)">
+  <use xlink:href="#plaque" stroke="#475b6d" stroke-width="4" fill="url(#normal)"/>
+  <use xlink:href="#inlay" stroke="#a4b5c7" opacity=".1" fill="none" stroke-width="2"/>
+  <path d="M8 29L30 7H978L1000 29" fill="none" stroke="#ffedc4" stroke-width="3" opacity=".26"/>
+  <path d="M8 114L30 136H978L1000 114" fill="none" stroke="#040e1b" stroke-width="5" opacity=".46"/>
+  <use xlink:href="#flute" fill="#fae2ac" opacity=".45"/>
+</g>
+<g transform="translate(8 552)">
+  <use xlink:href="#plaque" stroke="#d5b781" stroke-width="4" fill="url(#hover)"/>
+  <use xlink:href="#inlay" stroke="#a4b5c7" opacity=".46" fill="none" stroke-width="2"/>
+  <path d="M8 29L30 7H978L1000 29" fill="none" stroke="#ffedc4" stroke-width="3" opacity=".26"/>
+  <path d="M8 114L30 136H978L1000 114" fill="none" stroke="#040e1b" stroke-width="5" opacity=".46"/>
+  <use xlink:href="#flute" fill="#fae2ac" opacity=".91"/>
+</g>
+<g transform="translate(8 704)">
+  <use xlink:href="#plaque" stroke="#e8bc70" stroke-width="4" fill="url(#active)"/>
+  <use xlink:href="#inlay" stroke="#a4b5c7" opacity=".46" fill="none" stroke-width="2"/>
+  <path d="M8 29L30 7H978L1000 29" fill="none" stroke="#ffedc4" stroke-width="3" opacity=".26"/>
+  <path d="M8 114L30 136H978L1000 114" fill="none" stroke="#040e1b" stroke-width="5" opacity=".46"/>
+  <use xlink:href="#flute" fill="#fae2ac" opacity=".91"/>
+</g>
+<g transform="translate(8 856)">
+  <use xlink:href="#plaque" stroke="#ffe9ac" stroke-width="4" fill="url(#lead)"/>
+  <use xlink:href="#inlay" stroke="#885a21" opacity=".46" fill="none" stroke-width="2"/>
+  <path d="M8 29L30 7H978L1000 29" fill="none" stroke="#ffedc4" stroke-width="3" opacity=".95"/>
+  <path d="M8 114L30 136H978L1000 114" fill="none" stroke="#040e1b" stroke-width="5" opacity=".46"/>
+  <use xlink:href="#flute" fill="#482f12" opacity=".91"/>
+</g>
+</svg>
