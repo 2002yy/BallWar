@@ -344,6 +344,7 @@ var selected_save_slot: int = 1
 var game_elapsed_time: float = 0.0
 # G5-A1 authority tick: one unit per completed normal simulation step. It is
 # independent of the debug speed panel, wall clock, FPS and render frames.
+const Royal = preload("res://scripts/RoyalCourt.gd")
 const Contest = preload("res://scripts/Contest.gd")
 var match_tick: int = 0
 # G5-D1: true while restoring, so imported history is not recorded twice.
@@ -1369,7 +1370,7 @@ func _start_development_match(
 	lucky_blast_price: int = DevelopmentState.COMBINED_DEFAULT_LUCKY_BLAST_PRICE,
 	map_config: Dictionary = {}
 ) -> bool:
-	if grid_size == 72 and map_config.get("map_id") != MapRules.THRONE:
+	if grid_size == 72 and not MapRules.is_scenario(str(map_config.get("map_id", ""))):
 		return false
 	if not grid_size in [20, 30, 40, 50, 60, 72] or _restore_barrier_active:
 		return false
@@ -2784,7 +2785,8 @@ func _lucky_blast_candidates(faction_id: int) -> Array:
 			var cell := Vector2i(x, y)
 			if not field.is_effective_cell(cell):
 				continue
-			if runtime.map_id == MapRules.THRONE and Contest.KEEP.has_point(cell):
+			if (runtime.map_id == MapRules.THRONE and Contest.KEEP.has_point(cell)) \
+					or (runtime.map_id == MapRules.ROYAL_COURT and Royal.gate_at(cell) >= 0):
 				continue
 			var owner: int = int(field.owners[x][y])
 			if owner < 0 or owner == faction_id:
@@ -2811,7 +2813,8 @@ func _apply_lucky_blast(center: Vector2i, radius: int, faction_id: int) -> int:
 				continue
 			var cell := center + Vector2i(dx, dy)
 			# Random territorial blasts cannot bypass the inner gates.
-			if runtime.map_id == MapRules.THRONE and Contest.KEEP.has_point(cell):
+			if (runtime.map_id == MapRules.THRONE and Contest.KEEP.has_point(cell)) \
+					or (runtime.map_id == MapRules.ROYAL_COURT and Royal.gate_at(cell) >= 0):
 				continue
 			# D1 ally immunity: a blast radius never takes allied territory.
 			if runtime.diplomacy != null and runtime.diplomacy.are_allies(faction_id, field.owner_at(cell)):
@@ -2963,6 +2966,14 @@ func _end_match(result: Dictionary) -> void:
 	_cancel_pending_industrialization_at_end(match_tick)
 	_terminate_gravity_at_end(match_tick)
 	_terminate_local_gravity_at_end(match_tick)
+	if runtime.contest is Royal:
+		var teams: String = runtime.contest.reveal()
+		var title := "我方胜利" if runtime.human_faction in result.winners else "我方落败"
+		_war_review_record("end", result.winner, Royal.MODE, 0, {"draw": false, "court": true,
+			"winners": result.winners, "teams": teams, "sub_text": result.sub_text})
+		presentation_events.finished.emit(result.winner)
+		GameStateCoordinator._apply_game_over(self, _hud_ref("winner_label"), title, result.sub_text + "\n" + teams, Color("#ffda8b"))
+		return
 	if runtime.contest != null and runtime.contest.mode == Contest.CAPITALS:
 		var c = runtime.contest
 		var winners := []
@@ -3115,7 +3126,14 @@ func _on_scores_changed(counts: Dictionary) -> void:
 						label_text += "·待复"
 					elif int(dsum.get("pending_out", -1)) >= 0:
 						label_text += "·已提"
-			if alive and runtime.contest != null:
+			if runtime.contest is Royal:
+				if not alive:
+					label_text = "出局·" + runtime.contest.visible_role(faction_id, runtime.human_faction, false)
+				elif faction_id == 0:
+					label_text = "君主"
+				elif label_text == "存活" and runtime.contest.targets[faction_id] >= 0:
+					label_text = runtime.contest.clue(faction_id)
+			elif alive and runtime.contest != null:
 				if runtime.contest.mode == Contest.CAPITALS and faction_id in [0, 3]:
 					label_text = "我方首都" if runtime.contest.patron[runtime.human_faction] == faction_id else "敌方首都"
 				elif runtime.contest.king == faction_id:
@@ -4270,6 +4288,8 @@ func _maybe_ai_diplomacy(faction_id: int, snapshot) -> void:
 	var ally_id: int = state.ally_of(faction_id)
 	if ally_id < 0 or not _diplomacy_faction_alive(ally_id):
 		return
+	if runtime.contest is Royal and ally_id == 0 and runtime.contest.protects(faction_id):
+		return
 	if runtime.contest != null and runtime.contest.mode == Contest.CAPITALS and runtime.contest.patron[faction_id] == ally_id:
 		return
 	var ally_data: Dictionary = snapshot.faction(ally_id)
@@ -4820,7 +4840,7 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 		return false
 	var clean: Dictionary = check.get("config", {})
 	if clean.has("scenario"):
-		clean.initial_personalities = Contest.personalities(clean.seed)
+		clean.initial_personalities = Contest.personalities(clean.seed, MapRules.faction_count(clean.map_id))
 	# Lab-only maps need both the lab mode and a playable definition. Apply
 	# this to restarts too, without inferring eligibility from a UI flag.
 	var map_id_clean: String = str(clean.get("map_id", MapRules.DEFAULT_MAP))
@@ -4915,7 +4935,7 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 		# A real opening sample, not a zero placeholder.
 		_war_review_summary(0)
 	if clean.has("scenario"):
-		runtime.contest = Contest.new(clean)
+		runtime.contest = Royal.new(clean) if clean.scenario == Royal.MODE else Contest.new(clean)
 	_create_formal_panel()
 	_show_center_banner(
 		FormalMatchConfigScript.play_mode_label(str(clean.get("play_mode", ""))),
@@ -5108,7 +5128,7 @@ func _create_formal_panel() -> void:
 		player_panel.setup(self)
 		_player_command_panel = player_panel
 		if runtime.contest != null:
-			var hud := preload("res://scripts/ui/ContestHUD.gd").new()
+			var hud = preload("res://scripts/ui/CourtHUD.gd").new() if runtime.contest is Royal else preload("res://scripts/ui/ContestHUD.gd").new()
 			player_panel.add_child(hud)
 			hud.setup(self)
 		_apply_event_log_setting()
@@ -6020,10 +6040,17 @@ func _restore_formal_state(data) -> bool:
 	runtime.formal_slot_was_occupied = true
 	runtime.formal_overwrite_confirmed = true
 	runtime.formal_save_written = true
-	if not Contest.valid(clean, state.get("contest"), match_tick):
+	if clean.get("scenario") == Royal.MODE:
+		if not Royal.valid_court(state.get("contest"), match_tick):
+			return false
+	elif not Contest.valid(clean, state.get("contest"), match_tick):
 		return false
 	if clean.has("scenario"):
-		runtime.contest = Contest.new(clean, state.contest)
+		if clean.scenario == Royal.MODE:
+			runtime.contest = Royal.new(clean, state.contest)
+			runtime.contest.measure(runtime.battlefield, runtime.turret_roster.live_factions())
+		else:
+			runtime.contest = Contest.new(clean, state.contest)
 		runtime.contest.settled = match_tick
 	_create_formal_panel()
 	return true

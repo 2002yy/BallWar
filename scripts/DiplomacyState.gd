@@ -244,7 +244,7 @@ func pending_index(proposer: int, target: int) -> int:
 
 
 static func valid_objective(count: int, a: int, b: int, foe: int) -> bool:
-	return foe == -1 or (count in [6, 8] and foe >= 0 and foe < count and foe != a and foe != b)
+	return foe == -1 or (count in [6, 7, 8] and foe >= 0 and foe < count and foe != a and foe != b)
 
 
 func add_pending(proposer: int, target: int, expiry_tick: int, cells: Array, foe: int = -1) -> bool:
@@ -344,7 +344,7 @@ func break_alliance(faction: int, tick: int, record_betrayal: bool, block_ticks:
 	if record_betrayal and not can_betray(faction, tick):
 		return {"ok": false, "reason": "protection", "partner": ally[faction], "betrayed": false}
 	var partner: int = ally[faction]
-	if record_betrayal and faction_count in [6, 8]:
+	if record_betrayal and faction_count in [6, 7, 8]:
 		remember(partner, faction, -2)
 		var h := helper(faction)
 		if h >= 0:
@@ -709,8 +709,10 @@ static func validate_state(data, expected_count: int = -1) -> Dictionary:
 
 # Only maps supporting joint campaigns can carry amendments.
 func compatible_terms(map_id: String) -> bool:
-	if map_id in [MapRules.HEXAGON_6, MapRules.THRONE, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]:
+	if map_id in [MapRules.HEXAGON_6, MapRules.THRONE, MapRules.ROYAL_COURT, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]:
 		return true
+	if faction_count == 7 and objective.any(func(t): return t != -1):
+		return false
 	for row in terms:
 		if row != Terms.fresh():
 			return false

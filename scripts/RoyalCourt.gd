@@ -1,0 +1,254 @@
+extends "res://scripts/Contest.gd"
+
+const MODE := "court"
+const LORD := "君主"
+const GUARD := "禁卫"
+const REBEL := "叛军"
+const CLAIMANT := "野心家"
+const GATES := ["甲门", "乙门", "丙门"]
+const FIRST_GATE := 7
+const DURATION := 10 * MatchClock.TICKS_PER_SECOND
+const RESET := 16 * MatchClock.TICKS_PER_SECOND
+
+var roles := [LORD]
+var owners := [-1, -1, -1]
+var progress := [[], [], []]
+var targets := [-1, -1, -1, -1, -1, -1, -1]
+var times := [-RESET, -RESET, -RESET, -RESET, -RESET, -RESET, -RESET]
+var sieges := [0, 0, 0, 0, 0, 0, 0]
+
+
+func _init(config: Dictionary, state := {}) -> void:
+	super(config, state)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(config.seed) ^ 0x723AF181
+	var deck := [GUARD, GUARD, REBEL, REBEL, REBEL, CLAIMANT]
+	while not deck.is_empty():
+		roles.append(deck.pop_at(rng.randi_range(0, deck.size() - 1)))
+	if not state.is_empty():
+		targets = state.targets.duplicate()
+		times = state.times.duplicate()
+		sieges = state.sieges.duplicate()
+
+
+func save() -> Dictionary:
+	return {"targets": targets.duplicate(), "times": times.duplicate(), "sieges": sieges.duplicate()}
+
+
+static func valid_court(state, tick: int) -> bool:
+	if not state is Dictionary or state.size() != 3 or tick < 0:
+		return false
+	for key in ["targets", "times", "sieges"]:
+		if not state.get(key) is Array or state[key].size() != 7:
+			return false
+		for n in state[key]:
+			if not n is int:
+				return false
+	for f in 7:
+		var t: int = state.targets[f]
+		var start: int = state.times[f]
+		var hits: int = state.sieges[f]
+		if t < -1 or t >= 10 or t == f or start > tick or hits < 0 or (f == 0 and hits > 0):
+			return false
+		if t == -1:
+			if start != -RESET or hits != 0:
+				return false
+		elif start < 0 or (t == 0 and hits == 0) or hits > start / RESET + int(t == 0):
+			return false
+	return true
+
+
+static func gate_at(cell: Vector2i, pad := 0) -> int:
+	for i in 3:
+		if MapRules.COURT_GATES[i].grow(pad).has_point(cell):
+			return i
+	return -1
+
+
+func measure(field, live: Array) -> void:
+	for i in 3:
+		var cells: Rect2i = MapRules.COURT_GATES[i]
+		var row: Array = progress[i]
+		row.resize(7)
+		row.fill(0)
+		owners[i] = -1
+		for x in range(cells.position.x, cells.end.x):
+			for y in range(cells.position.y, cells.end.y):
+				var f: int = field.owner_at(Vector2i(x,y))
+				if f in live:
+					row[f] += 1
+					if row[f] >= 5:
+						owners[i] = f
+
+
+func mission(f: int) -> String:
+	match roles[f]:
+		LORD: return "消灭三支叛军"
+		GUARD: return "保君主，灭叛军"
+		REBEL: return "击破王城主炮"
+		_: return "破城时占两门"
+
+
+func role(f: int) -> String:
+	return roles[f] + "  ·  " + mission(f)
+
+
+func visible_role(f: int, me: int, alive: bool) -> String:
+	return roles[f] if f == 0 or f == me or not alive else "未明"
+
+
+func reveal() -> String:
+	var groups := []
+	for team in [LORD, GUARD, REBEL, CLAIMANT]:
+		var names := []
+		for f in 7:
+			if roles[f] == team:
+				names.append(GameConfig.faction_name(f))
+		groups.append(team + " " + "、".join(names))
+	return "%s   %s\n%s   %s" % groups
+
+
+func decide(fallen: bool, live: Array) -> Dictionary:
+	var winners := []
+	var summary := ""
+	if fallen:
+		var heir := roles.find(CLAIMANT)
+		if heir in live and owners.count(heir) >= 2:
+			winners = [heir]
+			summary = "王城陷落 · 野心家据门独胜"
+		else:
+			for f in 7:
+				if roles[f] == REBEL:
+					winners.append(f)
+			summary = "王城陷落 · 叛军获胜"
+	else:
+		for f in live:
+			if roles[f] == REBEL:
+				return {"ended": false}
+		for f in 7:
+			if roles[f] in [LORD, GUARD]:
+				winners.append(f)
+		summary = "叛军覆灭 · 王廷获胜"
+	return {"ended": true, "winner": winners[0], "winners": winners, "draw": false, "sub_text": summary}
+
+
+func verdict(rt) -> Dictionary:
+	var live: Array = rt.turret_roster.live_factions()
+	measure(rt.battlefield, live)
+	return decide(rt.turrets[0].is_destroyed, live)
+
+
+func protects(f: int) -> bool:
+	return roles[f] in [LORD, GUARD] or (roles[f] == CLAIMANT and owners.count(f) < 2)
+
+
+func conflicts(f: int, partner: int, foe: int) -> bool:
+	return (foe == 0 and protects(f)) or (partner == 0 and not protects(f))
+
+
+func clue(f: int) -> String:
+	var t: int = targets[f]
+	if t < 0:
+		return "尚无集火令"
+	if t == 0:
+		return "攻王城"
+	return "夺" + GATES[t - FIRST_GATE] if t >= FIRST_GATE else "攻" + GameConfig.faction_name(t)
+
+
+func ready(main, f: int) -> bool:
+	return not main.is_game_over and not main.is_simulation_frozen() and not main._restore_barrier_active \
+		and main._construction_faction < 0 and main._local_gravity_target_faction < 0 \
+		and not main.runtime.turrets[f].is_destroyed and main.match_tick - times[f] >= RESET
+
+
+func _possible(rt, f: int, t: int) -> bool:
+	return t >= 0 and t < 10 and t != f and (t >= FIRST_GATE or \
+		(not rt.turret_roster.live_ids(t).is_empty() and not rt.diplomacy.are_allies(f, t)))
+
+
+func command(main, target: int) -> bool:
+	var f: int = main.runtime.human_faction
+	if not ready(main, f) or not main._actor_allowed(f, int(FactionAIState.Controller.HUMAN)) \
+			or not _possible(main.runtime, f, target):
+		return false
+	_commit(f, target, main.match_tick)
+	return true
+
+
+func _commit(f: int, target: int, tick: int) -> void:
+	targets[f] = target
+	times[f] = tick
+	if target == 0:
+		sieges[f] += 1
+
+
+# Bot decisions use only the actor's own objective and public orders / territory.
+func _choose(rt, f: int, tick: int) -> int:
+	var danger := -1
+	var score := 0
+	for id in range(1, 7):
+		if not _possible(rt, f, id):
+			continue
+		var threat: int = mini(3, sieges[id]) * 2 + 3 * int(targets[id] == 0) + int(targets[id] == f)
+		if threat > 0:
+			if f != 0 and posmod(id - f, 6) in [1, 5]:
+				threat += 5
+			if rt.turrets[id].health < 90:
+				threat += 3
+		if threat > score:
+			score = threat
+			danger = id
+	var lap := tick / RESET
+	var nearest := maxi(0, f - 1) / 2
+	if protects(f):
+		if danger >= 0 and (roles[f] != CLAIMANT or (targets[danger] == 0 and lap % 4 == 1)):
+			return danger
+		if f == 0:
+			return -1
+	elif _possible(rt, f, 0):
+		for owner in owners:
+			if owner >= 0 and owners.count(owner) >= 2 and _possible(rt, f, owner):
+				return owner
+		# Return fire when publicly challenged. A rebel can look like a defender.
+		if roles[f] == REBEL and lap % 3 != 0:
+			for id in range(1, 7):
+				if targets[id] == f and _possible(rt, f, id):
+					return id
+		if roles[f] == CLAIMANT or lap > 1 or f % 2 == 1:
+			return 0
+	var step := 1 if f % 2 == 0 else -1
+	for i in [nearest, posmod(nearest + step, 3), posmod(nearest - step, 3)]:
+		if owners[i] != f:
+			return FIRST_GATE + i
+	return -1
+
+
+func aim(main) -> void:
+	var rt = main.runtime
+	var d = rt.diplomacy
+	for f in 7:
+		var gun = rt.turrets[f]
+		if gun.is_destroyed or d.orders.has(f):
+			continue
+		var tick: int = main.match_tick
+		if rt.ai_state.is_ai(f) and tick - times[f] >= RESET and tick >= 600 + (f * 137 + int(rt.formal_config.seed) % 300) % 600:
+			var choice := _choose(rt, f, tick)
+			if choice >= 0:
+				_commit(f, choice, tick)
+		var age: int = tick - times[f]
+		var t: int = targets[f]
+		if age < 0 or age >= DURATION or not _possible(rt, f, t):
+			continue
+		var field = rt.battlefield
+		var point: Vector2
+		if t >= FIRST_GATE:
+			var rect := Rect2(MapRules.COURT_GATES[t - FIRST_GATE])
+			var offset := Vector2(sin(age / 27.0), cos(age / 39.0)) * 1.1
+			point = field.to_global((rect.get_center() + offset) * field.cell_size)
+		else:
+			var enemy = rt.turrets[t]
+			if enemy.is_destroyed:
+				enemy = rt.turret_roster.next_live_turret(t)
+			point = enemy.global_position
+		d.orders[f] = {"gun": gun.get_instance_id(), "angle": gun.global_position.angle_to_point(point),
+			"weight": minf(1.0, age / 10.0), "sector": true, "focus": true}

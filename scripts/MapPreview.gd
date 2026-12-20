@@ -149,9 +149,9 @@ func set_map(new_map_id: String, new_grid_size: int) -> void:
 		if bool(partition.get("ok", false)):
 			p_owners = partition.get("owners", [])
 			p_mask = partition.get("mask", [])
-			if map_id == MapRules.THRONE:
-				for x in range(22, 50):
-					for y in range(22, 50):
+			for region in MapRules.initial_neutral_regions(map_id):
+				for x in range(region.origin[0], region.origin[0] + region.size[0]):
+					for y in range(region.origin[1], region.origin[1] + region.size[1]):
 						p_owners[x][y] = -1
 	elif MapRules.has_initial_territory_regions(map_id):
 		var filled: Dictionary = MapDefinition.fill_region_owners(
@@ -262,6 +262,11 @@ func _draw() -> void:
 				wall_color,
 				true
 			)
+	if map_id == MapRules.ROYAL_COURT:
+		for gate in MapRules.COURT_GATES:
+			var rect := Rect2(origin + Vector2(gate.position) * cell, Vector2(gate.size) * cell)
+			draw_rect(rect.grow(1), Color("#172131"), false, 4.0)
+			draw_rect(rect, Color("#ffd789"), false, 2.0)
 	# M1-4/M1-5: map-defined turret spawns and country names.
 	var spawns: Array = MapRules.turret_spawns(map_id)
 	for raw_spawn in spawns:

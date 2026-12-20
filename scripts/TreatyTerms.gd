@@ -31,7 +31,7 @@ static func valid(block: Dictionary, n: int) -> bool:
 		var other: int = block.ally[f]
 		if row.renewed < 0 and not row.mutual:
 			continue
-		if n not in [6, 8] or other < 0 or not block.has("objective") or block.objective[f] < 0 \
+		if n not in [6, 7, 8] or other < 0 or not block.has("objective") or block.objective[f] < 0 \
 				or not block.has("supplied") or rows[other].renewed != row.renewed or rows[other].mutual != row.mutual:
 			return false
 		var expiry: int = block.alliance_started_tick[f] + DiplomacyState.CAMPAIGN_TICKS

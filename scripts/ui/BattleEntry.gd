@@ -7,12 +7,13 @@ signal resume_requested
 const Preview = preload("res://scripts/ui/WarTable.gd")
 const Setup = preload("res://scripts/FormalPlaySetupPanel.gd")
 const MenuTheme = preload("res://scripts/ui/NeutralTheme.gd")
-const MAPS := [MapRules.CLASSIC_PLAINS, MapRules.HEXAGON_6, MapRules.BRIDGEHEADS]
-const ROUTES := ["四方入门", "六方争霸", "八方外交"]
+const MAPS := [MapRules.CLASSIC_PLAINS, MapRules.HEXAGON_6, MapRules.BRIDGEHEADS, MapRules.ROYAL_COURT]
+const ROUTES := ["四方入门", "六方争霸", "八方外交", "七方王城"]
 const TIPS := [
 	"先看第一轮弹道，再决定扩产还是储备火力。",
 	"进入部署可选经典征服、中央王座或双都暗战。",
-	"开战后点远邻的炮塔结盟，再点近敌指定合围目标。"
+	"开战后点远邻的炮塔结盟，再点近敌指定合围目标。",
+	"中心是君主，外圈随机分配身份。看谁在攻城，谁在抢第二座门楼。"
 ]
 
 var preview := Preview.new()
@@ -94,6 +95,9 @@ func select_route(index: int) -> void:
 	title.text = Setup.BRIEFINGS[map_id][0]
 	headline.text = "新局   /   %s   /   %d 方" % [Setup.BRIEFINGS[map_id][1], MapRules.faction_count(map_id)]
 	tip.text = TIPS[index]
+	watch.visible = map_id != MapRules.ROYAL_COURT
+	lab.visible = watch.visible
+	command.text = "部署王城    ▶" if not watch.visible else "部署指挥    ▶"
 	for i in tabs.size():
 		tabs[i].set_pressed_no_signal(i == index)
 
@@ -123,7 +127,7 @@ func _fit() -> void:
 	var small := size.x < 650 or size.y < 490
 	var margin := 12 if small else 22
 	var width := size.x - margin * 2
-	var tab_w := (width - 16) / 3
+	var tab_w := (width - 8 * (tabs.size() - 1)) / tabs.size()
 	var tab_h := 38 if small else 46
 	for i in tabs.size():
 		MenuTheme.apply_button(tabs[i], 16 if small else 18)

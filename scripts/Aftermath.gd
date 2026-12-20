@@ -11,7 +11,7 @@ const KEYS := ["a", "b", "foe", "start", "first", "second"]
 
 
 static func valid(rows, count: int, tick := -1, alive := []) -> bool:
-	if not rows is Array or rows.size() > count / 2 or (not rows.is_empty() and count not in [6, 8]):
+	if not rows is Array or rows.size() > count / 2 or (not rows.is_empty() and count not in [6, 7, 8]):
 		return false
 	var used := {}
 	var victims := {}

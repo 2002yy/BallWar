@@ -59,7 +59,7 @@ static func orient_slots(layout: Dictionary, rt) -> void:
 	else:
 		# Walk the perimeter clockwise from the player's lower-left rail
 		# slot. The central citadel occupies the remaining seventh slot.
-		var inner := 1 if rt.map_id == MapRules.CENTRAL_CITADEL else 0
+		var inner := 1 if rt.map_id in [MapRules.CENTRAL_CITADEL, MapRules.ROYAL_COURT] else 0
 		var sides := count - inner
 		var bottom_left := count + inner - 2
 		if inner == 1:

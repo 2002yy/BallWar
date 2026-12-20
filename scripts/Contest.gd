@@ -8,7 +8,7 @@ func _physics_process(_delta: float) -> void:
 		battle._settle_contest()
 
 
-# Only the six-seat command route uses these rules. The public capitals are
+# The public capitals are
 # opposite primary guns. Hidden loyalties never enter BattleSnapshot or offers.
 const THRONE := "throne"
 const CAPITALS := "capitals"
@@ -30,10 +30,12 @@ var settled := -1
 
 # Seat number must not permanently determine who has the economic opening.
 # Use an independent stream, even when the scenario also deals hidden roles.
-static func personalities(match_seed: int) -> Array:
+static func personalities(match_seed: int, seats := 6) -> Array:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = match_seed ^ 0x15516D7
 	var pool := [0, 1, 2, 3, 0, 1]
+	if seats == 7:
+		pool.append(2)
 	var out := []
 	while not pool.is_empty():
 		out.append(pool.pop_at(rng.randi_range(0, pool.size() - 1)))

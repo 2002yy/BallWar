@@ -37,6 +37,7 @@ const BRIEFINGS := {
 	MapRules.RING_MAZE: ["环形迷宫", "错位突围", "沿对角线穿过缺口，或打通外环闸门。虚线演示墙面反弹路径，实战中炮弹会消耗火力。"],
 	MapRules.STRATEGIC_CROSSROADS: ["十字路口", "破门争中", "暖色闸口可以击破。开路后尽早抢占中央 64 格中立领土。"],
 	MapRules.FOUR_NATIONS: ["四国纷争", "非对称开局", "选工业可更快积累资源，选军事可用开局火力抢攻。"],
+	MapRules.ROYAL_COURT: ["七方王城", "身份推理", "君主与两名禁卫要消灭三支叛军。叛军要击破王城主炮。"],
 	MapRules.CENTRAL_CITADEL: ["中央孤城", "一城六国", "中央拥有环形射界。外围六国各自为战，可借停战集中攻城。"],
 }
 var _map_ids: Array[String] = []
@@ -72,7 +73,7 @@ var _start: Button
 var _drill := Button.new()
 var _scenarios := HBoxContainer.new()
 var _scenario := ""
-const VARIANTS := {"": "经典征服", "throne": "中央王座", "capitals": "双都暗战"}
+const VARIANTS := {"": "经典征服", "throne": "中央王座", "capitals": "双都暗战", "court": "七方王城"}
 var _advanced_box: VBoxContainer = null
 var _advanced_toggle: Button = null
 var _advanced_expanded: bool = false
@@ -303,7 +304,7 @@ func _select_aggregation_weight(weight: int) -> void:
 
 func _choose_scenario(value: String) -> void:
 	_scenario = value
-	_rebuild_grid_options(MapRules.THRONE if value == "throne" else MapRules.HEXAGON_6)
+	_rebuild_grid_options({"throne": MapRules.THRONE, "court": MapRules.ROYAL_COURT}.get(value, _selected_map_id()))
 	_refresh_map_preview()
 
 
@@ -311,12 +312,15 @@ func _refresh_map_preview() -> void:
 	if _map_option == null or _grid_option == null:
 		return
 	var map_id: String = _map_ids[_map_option.selected] if not _map_ids.is_empty() else MapRules.CLASSIC_PLAINS
-	if map_id != MapRules.HEXAGON_6 or _mode() != FormalMatchConfigScript.PLAY_COMMAND:
-		if _scenario == "throne":
+	var base := MapRules.CENTRAL_CITADEL if _scenario == "court" else MapRules.HEXAGON_6
+	if map_id != base or _mode() != FormalMatchConfigScript.PLAY_COMMAND:
+		if _scenario in ["court", "throne"]:
 			_rebuild_grid_options(map_id)
 		_scenario = ""
 	if _scenario == "throne":
 		map_id = MapRules.THRONE
+	elif _scenario == "court":
+		map_id = MapRules.ROYAL_COURT
 	var grid: int = _grid_option.get_selected_id()
 	if _map_preview != null:
 		_map_preview.set_map(map_id, grid)
@@ -345,6 +349,11 @@ func _refresh_map_preview() -> void:
 	for i in _tiles.size():
 		var tile := _tiles[i]
 		var selected := i == _map_option.selected
+		if _map_ids[i] == MapRules.CENTRAL_CITADEL:
+			var shown := MapRules.ROYAL_COURT if _scenario == "court" else MapRules.CENTRAL_CITADEL
+			tile.get_node("Caption").text = MapRules.display_name(shown)
+			tile.get_node("Preview").set_map(shown, MapRules.default_grid_size(shown))
+			tile.set_meta("tip", BRIEFINGS[shown][2])
 		tile.set_pressed_no_signal(selected)
 		tile.disabled = _map_option.disabled
 		tile.self_modulate = Color(1, 1, 1, 0.38) if tile.disabled and not selected else Color.WHITE
@@ -445,7 +454,9 @@ func apply_entry(map_id: String, mode: int, seat: int, match_seed: int) -> void:
 	_seed_edit.text = str(match_seed)
 	_refresh_palette(_seed_edit.text)
 	_set_mode(mode)
-	_choose_tile(_map_ids.find(map_id))
+	_choose_tile(_map_ids.find(MapRules.CENTRAL_CITADEL if map_id == MapRules.ROYAL_COURT else map_id))
+	if map_id == MapRules.ROYAL_COURT:
+		_choose_scenario("court")
 	_select_seat(seat)
 
 
@@ -471,14 +482,21 @@ func _sync_seats() -> void:
 	var command := _mode() == FormalMatchConfigScript.PLAY_COMMAND
 	var me := _faction_option.selected if command else -1
 	_start.text = ["开始观战", "开始指挥", "运行实验"][_mode_option.selected] + "   ▶"
-	_scenarios.visible = command and map_id == MapRules.HEXAGON_6
+	var seven := map_id == MapRules.CENTRAL_CITADEL
+	_scenarios.visible = command and (map_id == MapRules.HEXAGON_6 or seven)
 	for button in _scenarios.get_children():
+		if button.name == "Variant_":
+			button.text = "中央孤城" if seven else "经典征服"
+		else:
+			button.visible = (button.name == "Variant_court") == seven
 		button.set_pressed_no_signal(button.name == "Variant_" + _scenario)
 	if _scenarios.visible:
 		_start.text = "指挥 · " + VARIANTS[_scenario] + "   ▶"
 	_drill.visible = command and map_id == MapRules.BRIDGEHEADS
 	_map_preview.mark_seat(me)
 	_grid_option.disabled = _grid_option.item_count == 1
+	if _scenario == "court":
+		map_id = MapRules.ROYAL_COURT
 	_preview_title.text = MapRules.display_name(map_id)
 	if _scenario == "throne":
 		_preview_title.text = "中央王座   ·   双重城门"
@@ -505,12 +523,14 @@ func _sync_seats() -> void:
 		btn.text = ("◆  " if active else "") + (_faction_row_label(map_id, i) if not MapRules.faction_setup(map_id).is_empty() else _seat_name(i))
 		if _scenario == "capitals":
 			btn.text += " · 首都" if i in [0, 3] else " · 暗卫"
+		if _scenario == "court":
+			btn.text += " · 君主" if i == 0 else " · 暗位"
 		btn.tooltip_text = _faction_option_label(map_id, i)
 	var role := _seats[me].text if command else _mode_option.get_item_text(_mode_option.selected)
 	_summary.add_theme_color_override("font_color", _map_preview.preview_color(me).lightened(0.5) if command else ACCENT)
 	_summary.text = "%s    /    %s    /    %d 方    ·    %s" % [role, MapRules.display_name(map_id), count, "动态战争" if _map_option.disabled else "标准战争"]
 	if _scenarios.visible:
-		_summary.text = role + "   /   六方争霸"
+		_summary.text = role + ("   /   七方" if seven else "   /   六方争霸")
 	if _seed_edit != null and int(_seed_edit.text) < 0 and _main.get("selected_palette_name") == "默认随机":
 		_summary.text += "    ·    负种子开局随机配色"
 
@@ -964,6 +984,8 @@ func _on_start() -> void:
 		else (_map_ids[_map_option.selected] if not _map_ids.is_empty() else MapRules.CLASSIC_PLAINS)
 	if _scenario == "throne":
 		map_id = MapRules.THRONE
+	elif _scenario == "court":
+		map_id = MapRules.ROYAL_COURT
 	var faction_count: int = MapRules.faction_count(map_id)
 	var controllers: Array = []
 	var personalities: Array = []
