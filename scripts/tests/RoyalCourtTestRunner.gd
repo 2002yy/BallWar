@@ -139,6 +139,39 @@ func _deal() -> void:
 	_t.eq(seats.size(), 6, "all outer seats can be claimant")
 
 
+func _compare_art() -> void:
+	var rt = _main.runtime
+	var field: Battlefield = rt.battlefield
+	var hud = _panel().get_node("Objective")
+	var initial := field.court_art_enabled()
+	var before: Dictionary = rt.contest.save().duplicate(true)
+	var cells := field.owners.duplicate(true)
+	var hp: Array = field.fortress.export_wall_health()
+	var image := field.cell_image.get_data()
+	var key := InputEventKey.new()
+	key.keycode = KEY_F7
+	key.pressed = true
+	hud._unhandled_key_input(key)
+	hud._process(0)
+	_t.eq(field.court_art_enabled(), not initial, "F7 compares court art")
+	_t.that(field.cell_image.get_data() != image, "palette changes with the pieces")
+	key.echo = true
+	hud._unhandled_key_input(key)
+	_t.eq(field.court_art_enabled(), not initial, "ignore key repeat")
+	key.echo = false
+	hud._unhandled_key_input(key)
+	hud._process(0)
+	_t.eq(field.court_art_enabled(), initial, "second press restores presentation")
+	_t.that(field.cell_image.get_data() == image, "same pixels after switching back")
+	_t.that(field.owners == cells and field.fortress.export_wall_health() == hp, "cells and walls unchanged")
+	_t.that(rt.contest.save() == before, "orders, clues and secret roles unchanged")
+	var other := Battlefield.new()
+	other.court_study = true
+	other.map_id = MapRules.THRONE
+	_t.that(not other.court_art_enabled(), "shared fortress layout does not opt in throne")
+	other.free()
+
+
 func _battle(solo: bool) -> void:
 	var rt = _main.runtime
 	var c = rt.contest
@@ -185,6 +218,7 @@ func _battle(solo: bool) -> void:
 	for step in 4:
 		await physics_frame
 	_t.eq(c.owners.count(heir), 2, "holds two")
+	_compare_art()
 	var bad: Dictionary = c.save()
 	bad.times[me] = _main.match_tick + 1
 	_t.that(not Court.valid_court(bad, _main.match_tick), "future command rejected")

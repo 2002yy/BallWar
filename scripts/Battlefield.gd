@@ -17,6 +17,8 @@ var owners: Array = []
 var faction_count: int = 4
 var shape_id: String = ""
 var map_id: String = MapRules.DEFAULT_MAP
+# Local visual comparison only. Never written to FormalMatchConfig or a save.
+var court_study := OS.get_environment("BALLWAR_COURT_STUDY") == "1"
 var effective_mask: Array = []
 var effective_cell_count: int = 0
 var owner_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
@@ -585,7 +587,8 @@ func _owner_draw_color(owner_id: int) -> Color:
 		neutral.a = 0.94
 		return neutral
 	if ArtStyleScript.miniature_enabled():
-		return ArtStyleScript.territory_color(GameConfig.faction_color(owner_id))
+		var pigment := ArtStyleScript.territory_color(GameConfig.faction_color(owner_id))
+		return pigment.lerp(Color("#acbaca"), 0.19) if court_art_enabled() else pigment
 	var c: Color = GameConfig.faction_color(owner_id).darkened(0.08)
 	c.a = 0.94
 	return c
@@ -823,6 +826,20 @@ func bounce_polygon_point(local_position: Vector2, direction: Vector2) -> Dictio
 	return {"position": center + rel * half, "direction": dir, "bounced": bounced}
 
 
+func court_art_enabled() -> bool:
+	return court_study and map_id == MapRules.ROYAL_COURT and ArtStyleScript.miniature_enabled()
+
+
+func toggle_court_art() -> void:
+	if map_id != MapRules.ROYAL_COURT or not ArtStyleScript.miniature_enabled():
+		return
+	court_study = not court_study
+	_rebuild_cell_texture()
+	if is_instance_valid(fortress_renderer):
+		fortress_renderer.queue_redraw()
+	queue_redraw()
+
+
 func _draw() -> void:
 	redraw_calls_this_second += 1
 	var size: float = grid_size * cell_size
@@ -852,13 +869,16 @@ func _draw_frontiers(size: float) -> void:
 	var low: bool = ArtStyleScript.low_effect()
 	var ink := Color(0.065, 0.090, 0.115, 0.66 if not low else 0.55)
 	var rim := Color(0.96, 0.94, 0.88, 0.34)
+	if court_art_enabled():
+		ink.a = 0.44
+		rim.a = 0.13
 	var ink_w: float = 2.5 if not low else 1.8
 	var rim_w: float = 1.0
 	# Inset into the owned cell. Reuse the incremental frontier cache, including
 	# neutral areas and corridors; the opposite side keeps its faction color.
 	if local_player >= 0:
-		var trim := Color("#ffe099")
-		var shadow := Color("#101c2a", 0.54)
+		var trim := Color("#d8fff8", 0.62) if court_art_enabled() else Color("#ffe099")
+		var shadow := Color("#101c2a", 0.18 if court_art_enabled() else 0.54)
 		for key in _frontier_h:
 			var cell: Vector2i = key
 			var side := -1 if _cell_border_state(cell.x, cell.y - 1) == local_player else 1

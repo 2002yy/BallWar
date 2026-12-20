@@ -1,5 +1,6 @@
 extends Control
 
+const CourtArt = preload("res://scripts/render/CourtArt.gd")
 const Court = preload("res://scripts/RoyalCourt.gd")
 const UI = preload("res://scripts/ui/NeutralTheme.gd")
 const GOLD := Color("#ffda8b")
@@ -16,6 +17,7 @@ var clues := Button.new()
 var book := PanelContainer.new()
 var rows := []
 var markers := []
+var _study := false
 
 
 func setup(battle) -> void:
@@ -70,6 +72,46 @@ func setup(battle) -> void:
 	rows[8].text = "君主与两禁卫消灭三叛军，叛军要破城。"
 	rows[9].text = "野心家存活且占两门，破城时独胜。"
 	_process(0)
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F7):
+		return
+	if not is_visible_in_tree() or not is_instance_valid(main) or main.runtime.contest != c:
+		return
+	main.runtime.battlefield.toggle_court_art()
+	for gun in main.runtime.turrets.values():
+		if is_instance_valid(gun):
+			gun.queue_redraw()
+	if is_instance_valid(main.player_view):
+		main.player_view.queue_redraw()
+	get_viewport().set_input_as_handled()
+
+
+func _sync_markers(study: bool) -> void:
+	if _study == study:
+		return
+	_study = study
+	for marker in markers:
+		UI.apply_button(marker, 15)
+		if not study:
+			marker.remove_theme_constant_override("outline_size")
+			marker.remove_theme_color_override("font_outline_color")
+			marker.add_theme_stylebox_override("normal", UI.card_style(GOLD))
+			continue
+		marker.add_theme_constant_override("outline_size", 4)
+		marker.add_theme_color_override("font_outline_color", INK)
+		var style := UI.card_style()
+		style.set_border_width_all(0)
+		style.set_corner_radius_all(4)
+		style.bg_color = Color.TRANSPARENT
+		style.content_margin_top = 4
+		style.content_margin_bottom = 4
+		for state in ["normal", "disabled", "hover", "pressed"]:
+			var surface := style.duplicate() as StyleBoxFlat
+			if state == "hover" or state == "pressed":
+				surface.bg_color = Color(INK, 0.70)
+			marker.add_theme_stylebox_override(state, surface)
 
 
 func _toggle(open: bool) -> void:
@@ -165,6 +207,7 @@ func _process(_delta: float) -> void:
 		book.reset_size()
 		book.position = Vector2(10, clues.position.y - book.size.y - 8)
 	var field = rt.battlefield
+	_sync_markers(field.court_art_enabled())
 	var xf: Transform2D = get_global_transform_with_canvas().affine_inverse() * field.get_global_transform_with_canvas()
 	for i in 3:
 		var p: Vector2 = xf * (Rect2(MapRules.COURT_GATES[i]).get_center() * field.cell_size)
@@ -175,11 +218,14 @@ func _process(_delta: float) -> void:
 		marker.disabled = inspecting or not c.ready(main, me)
 		marker.mouse_filter = MOUSE_FILTER_IGNORE if inspecting else MOUSE_FILTER_STOP
 		marker.text = Court.GATES[i] + " " + value
-		var tint: Color = GOLD if f < 0 else GameConfig.faction_color(f).lightened(0.48)
+		var tint: Color = (Color("#eef3f5") if _study else GOLD) if f < 0 else GameConfig.faction_color(f).lightened(0.48)
 		marker.add_theme_color_override("font_color", tint)
 		marker.add_theme_color_override("font_disabled_color", tint)
 		marker.reset_size()
-		marker.position = (p - Vector2(marker.size.x * 0.5, marker.size.y + 2 * field.cell_size)).round()
+		var offset: float = 2 * field.cell_size
+		if _study:
+			offset = 3.0 * field.cell_size * xf.x.length() / sqrt(2.0) + 12.0
+		marker.position = (p - Vector2(marker.size.x * 0.5, marker.size.y + offset)).round()
 		marker.visible = not orders.hint.visible and (not inspecting or not marker.get_global_rect().intersects(orders.card.get_global_rect()))
 	queue_redraw()
 
@@ -193,8 +239,16 @@ func _draw() -> void:
 		var path := PackedVector2Array()
 		for corner in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN, Vector2.ZERO]:
 			path.append(xf * ((Vector2(MapRules.COURT_GATES[i].position) + corner * 3.0) * field.cell_size))
+		if _study:
+			CourtArt.draw_gate(self, path, c.owners[i])
+			continue
 		draw_polyline(path, INK, 5, true)
 		draw_polyline(path, GOLD if c.owners[i] < 0 else GameConfig.faction_color(c.owners[i]).lightened(0.4), 2, true)
 	var pos: Vector2 = xf * (Vector2.ONE * 36 * field.cell_size) + Vector2(0, -34)
+	if _study:
+		pos += Vector2(-26, 4)
+		draw_string_outline(ThemeDB.fallback_font, pos + Vector2(-9, 6), "王", HORIZONTAL_ALIGNMENT_CENTER, 18, 17, 5, INK)
+		draw_string(ThemeDB.fallback_font, pos + Vector2(-9, 6), "王", HORIZONTAL_ALIGNMENT_CENTER, 18, 17, Color.WHITE)
+		return
 	draw_circle(pos, 14, INK)
 	draw_string(ThemeDB.fallback_font, pos + Vector2(-9, 6), "王", HORIZONTAL_ALIGNMENT_CENTER, 18, 17, GOLD)

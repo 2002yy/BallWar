@@ -125,7 +125,9 @@ func _draw() -> void:
 	if not _active or not is_instance_valid(gun) or gun.is_destroyed:
 		return
 	var animated := _motion and not Art.low_effect()
-	var tint := GOLD.lerp(ALERT, warning)
+	var field: Battlefield = gun.battlefield
+	var study := field.court_art_enabled()
+	var tint := (Color("#d8fff8") if study else GOLD).lerp(ALERT, warning)
 	var center: Vector2 = gun.global_position
 	draw_set_transform(center, -angle)
 	# Interrupted arcs and a hollow diamond express selection, not rank.
@@ -145,12 +147,15 @@ func _draw() -> void:
 	var chevron := PackedVector2Array([tip - heading * 7.0 + wing, tip, tip - heading * 7.0 - wing])
 	draw_polyline(chevron, INK, 5.5, true)
 	draw_polyline(chevron, tint, 2.8, true)
-	var field: Battlefield = gun.battlefield
 	var relative := (center - field.position - Vector2.ONE * field.map_pixel_size() * 0.5).rotated(angle)
 	var tag := Vector2(-62 if relative.x > 80.0 else 62, 0)
+	if study and faction == 0 and not gun.is_auxiliary:
+		# The king sits between six destructible wall segments.
+		tag = Vector2(0, 45)
 	var rect := Rect2(tag - Vector2(30, 12), Vector2(60, 24))
 	draw_rect(rect, Color(INK, 0.94))
-	draw_rect(rect, tint, false, 1.2)
+	if not study:
+		draw_rect(rect, tint, false, 1.2)
 	var diamond := tag - Vector2(19, 0)
 	draw_polyline(PackedVector2Array([diamond + Vector2.UP * 4, diamond + Vector2.RIGHT * 4,
 		diamond + Vector2.DOWN * 4, diamond + Vector2.LEFT * 4, diamond + Vector2.UP * 4]), tint, 1.7, true)

@@ -9,6 +9,7 @@ const TurretHudOverlayScript = preload("res://scripts/render/TurretHudOverlay.gd
 
 signal shot(turret, origin: Vector2, heading: Vector2, weight: int, wave: int)
 var presentation_bound := false
+var _court_bearing := 0.0
 var salvo_kick := 0.0
 
 signal destroyed(faction_id)
@@ -300,6 +301,12 @@ func _stockpile_view() -> Dictionary:
 	}
 
 func _process(delta: float) -> void:
+	# Godot caches local draw commands as the node turns. Refresh the
+	# stationary plinth once the bearing has shifted by about half a pixel.
+	if battlefield is Battlefield and battlefield.court_study and not is_auxiliary and not is_destroyed \
+			and absf(rotation - _court_bearing) > 0.03 and battlefield.court_art_enabled():
+		_court_bearing = rotation
+		queue_redraw()
 	# F2-C0 presentation: the stockpile ring only redraws when its enabled state
 	# or fill ratio changes, so a quiet battlefield keeps zero extra redraws.
 	var stockpile_view: Dictionary = _stockpile_view()
@@ -680,6 +687,7 @@ func _draw() -> void:
 		"upgrade_level": int(upgrade_level),
 		"upgrade_flash": float(upgrade_flash),
 		"auxiliary": is_auxiliary,
+		"court": not is_auxiliary and not neutral and battlefield is Battlefield and battlefield.court_art_enabled(),
 	})
 	if show_lab_aim and not is_destroyed:
 		var r := float(GameConfig.TURRET_RADIUS)

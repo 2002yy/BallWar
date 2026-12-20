@@ -6,6 +6,7 @@ extends RefCounted
 # rotation already points the barrel). Nothing here reads or writes simulation
 # state - every value comes in through the snapshot.
 
+const CourtArt = preload("res://scripts/render/CourtArt.gd")
 const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
 
 
@@ -67,6 +68,12 @@ static func _draw_miniature(c: CanvasItem, s: Dictionary, r: float) -> void:
 	var color: Color = s.get("color", Color.WHITE)
 	var low: bool = ArtStyle.low_effect()
 	var neutral: bool = bool(s.get("neutral", false))
+
+	if s.get("court", false):
+		_draw_hit_flash(c, s, r)
+		CourtArt.draw_gun(c, s, r)
+		_draw_miniature_signals(c, s, r, color, low)
+		return
 
 	# Soft layered drop shadow gives the piece gentle tabletop height.
 	if not low:
@@ -137,6 +144,10 @@ static func _draw_miniature(c: CanvasItem, s: Dictionary, r: float) -> void:
 	if neutral:
 		_draw_neutral_ring(c, r * 1.13)
 
+	_draw_miniature_signals(c, s, r, color, low)
+
+
+static func _draw_miniature_signals(c: CanvasItem, s: Dictionary, r: float, color: Color, low: bool) -> void:
 	if not s.get("presentation_bound", false):
 		_draw_muzzle_flash(c, color, r, low, float(s.get("muzzle_flash", 0.0)))
 	_draw_stockpile_ring(c, s, r)
