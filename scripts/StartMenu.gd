@@ -125,11 +125,32 @@ var _menu_layout: Dictionary = {}
 var _current_page: String = PAGE_MAIN
 var _page_nodes: Dictionary = {}
 var _slot_buttons: Dictionary = {}
+var _selected_playable := false
+var battle_entry: Control
 var _mode_cards: Dictionary = {}
 var _view_size: Vector2 = Vector2(1120.0, 720.0)
 var _fitting: bool = false
+var _config_parent := PAGE_MODE
 # 程序化同步选中态时会触发 toggled，用它挡掉回写，免得每次 setup 都落一次偏好。
 var _syncing: bool = false
+
+
+func install_battle_entry() -> void:
+	for node in [stage_chrome, stage_header_title, stage_header_sub, preview_container, preview_chip]:
+		node.hide()
+	preview_container.process_mode = Node.PROCESS_MODE_DISABLED
+	nav_config_button.text = "经典设置"
+	nav_continue_button.text = "继续游戏   ·   存档"
+	mode_next_button.text = "配置经典对局"
+	help_start_button.text = "选择经典玩法"
+	mode_page_hint.add_theme_font_size_override("font_size", 15)
+	mode_page_hint.add_theme_color_override("font_color", Color("#c7d6e4"))
+	battle_entry = preload("res://scripts/ui/BattleEntry.gd").new()
+	main_menu_page.add_child(battle_entry)
+	battle_entry.deploy_requested.connect(_owner._show_formal_setup)
+	battle_entry.resume_requested.connect(_owner._continue_saved_game)
+	battle_entry.refresh_palette(str(_owner.selected_palette_name))
+	battle_entry.refresh_resume(_owner.selected_save_slot, _selected_playable, slot_detail_label.tooltip_text)
 
 
 # ------------------------------------------------------------------ 静态文案
@@ -550,6 +571,8 @@ func _init_mode_cards() -> void:
 		rule.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 		rule.offset_left = 17.0
 		rule.offset_right = -16.0
+		rule.add_theme_font_size_override("font_size", 15)
+		rule.add_theme_color_override("font_color", Color("#dae4ef"))
 		rule.offset_top = -32.0
 		rule.offset_bottom = -13.0
 		card.add_child(rule)
@@ -620,7 +643,7 @@ func _sync_options_from_owner() -> void:
 	_update_mode_tip()
 	_refresh_match_summary()
 	_refresh_stage_caption()
-	_refresh_action_labels(_owner._has_save_file(_owner.selected_save_slot))
+	_refresh_action_labels(_selected_playable)
 
 
 func _refresh_slots(save_summaries: Array) -> void:
@@ -662,9 +685,12 @@ func _refresh_slots(save_summaries: Array) -> void:
 
 	_syncing = false
 
-	_refresh_action_labels(bool(selected_summary.get("is_playable", false)))
+	_selected_playable = bool(selected_summary.get("is_playable", false))
+	_refresh_action_labels(_selected_playable)
 	_refresh_menu_status_label(bool(selected_summary.get("has_data", false)))
 	_refresh_slot_detail(selected_summary)
+	if battle_entry != null:
+		battle_entry.refresh_resume(_owner.selected_save_slot, _selected_playable, slot_detail_label.tooltip_text)
 	# 槽位变了，设置页概要里的"存档槽"也要跟着变。
 	_refresh_match_summary()
 
@@ -774,6 +800,9 @@ func _sync_nav_state(page_key: String) -> void:
 
 func _on_page_shown(page_key: String) -> void:
 	match page_key:
+		PAGE_MAIN:
+			if battle_entry != null:
+				battle_entry.refresh_palette(str(_owner.selected_palette_name))
 		PAGE_CONFIG:
 			# 从"选择玩法"进来时，摘要和"恢复默认"的可用态都要重算。
 			_refresh_match_summary()
@@ -782,10 +811,10 @@ func _on_page_shown(page_key: String) -> void:
 			_update_mode_tip()
 		PAGE_MODE:
 			var grid: int = int(_owner.selected_grid_size)
-			mode_page_hint.text = "四种玩法共用同一张 %d × %d 战场 —— 规则不同，胜负条件不同。" % [grid, grid]
+			mode_page_hint.text = "四方战场   ·   %d × %d   ·   选择获胜方式" % [grid, grid]
 			_update_mode_tip()
 		PAGE_CONTINUE:
-			_refresh_action_labels(_owner._has_save_file(_owner.selected_save_slot))
+			_refresh_action_labels(_selected_playable)
 		_:
 			pass
 
@@ -855,6 +884,7 @@ func _on_nav_continue_pressed() -> void:
 
 
 func _on_nav_config_pressed() -> void:
+	_config_parent = PAGE_MAIN
 	show_page(PAGE_CONFIG)
 
 
@@ -867,11 +897,12 @@ func _on_mode_back_pressed() -> void:
 
 
 func _on_mode_next_pressed() -> void:
+	_config_parent = PAGE_MODE
 	show_page(PAGE_CONFIG)
 
 
 func _on_config_back_pressed() -> void:
-	show_page(PAGE_MODE)
+	show_page(_config_parent)
 
 
 func _on_continue_back_pressed() -> void:
@@ -955,12 +986,17 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _handle_back() -> bool:
+	if not visible:
+		if is_instance_valid(_owner) and is_instance_valid(_owner.get("_formal_setup_panel")):
+			_owner._close_formal_setup()
+			return true
+		return false
 	match _current_page:
 		PAGE_MODE:
 			show_page(PAGE_MAIN)
 			return true
 		PAGE_CONFIG:
-			show_page(PAGE_MODE)
+			_on_config_back_pressed()
 			return true
 		PAGE_HELP:
 			show_page(PAGE_MAIN)
