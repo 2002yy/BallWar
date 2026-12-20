@@ -63,7 +63,7 @@ func _apply_neutral_style() -> void:
 	if mode_label != null:
 		mode_label.visible = false
 	if leader_label != null:
-		leader_label.add_theme_font_size_override("font_size", 12)
+		leader_label.add_theme_font_size_override("font_size", 15)
 		leader_label.add_theme_color_override("font_color", NeutralThemeScript.TEXT_MUTED)
 	if timer_label != null:
 		timer_label.add_theme_font_size_override("font_size", 19)
@@ -131,7 +131,7 @@ func setup_static(controller_ref, view_size: Vector2, current_layout: Dictionary
 	mode_label.position = mode_label_rect.position - top_panel.position
 	mode_label.size = mode_label_rect.size
 	mode_label.text = "· %s" % RuntimeHudController.mode_short_name()
-	mode_label.add_theme_font_size_override("font_size", 12 if mobile_mode else 13)
+	mode_label.add_theme_font_size_override("font_size", 12 if mobile_mode else 14)
 
 	var bar_bg_rect: Rect2 = hud_positions.get(
 		"bar_bg_rect",
@@ -285,25 +285,19 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 	var card_w: float = (band.x - CARD_GAP * float(count - 1)) / float(count)
 	var card_h: float = band.y
 
-	# V03.2C card anatomy. The track width is deliberately unchanged
-	# (card_w - 16 = 146.5 px), so 24 % is still ~35 px: the length was always
-	# right, what was wrong was a 7 px bar sitting on the text like an underline.
-	# Height and breathing room are what changed.
-	#
-	#   3 .. 3+name_h    name (left) / percentage (right)
-	#   track_y .. +9    full track well
-	#   state_y .. +12   turret state
-	var dense: bool = count >= 7
-	var pad_x: float = 8.0 if count <= 4 else (4.0 if dense else 5.0)
-	var compact: bool = count > 4
-	var value_w: float = 74.0 if not compact else clampf(card_w * (0.36 if dense else 0.38), 26.0, 74.0)
-	var name_w: float = maxf(0.0, card_w - pad_x * 2.0 - value_w - 2.0) if compact else maxf(0.0, card_w - 82.0)
-	var track_w: float = maxf(0.0, card_w - pad_x * 2.0)
-	var track_h: float = clampf(round(card_h * 0.21), 8.0, 10.0)
-	var state_h: float = clampf(card_h * 0.27, 11.0, 13.0)
-	var track_y: float = card_h - 2.0 - state_h - 3.0 - track_h
-	var name_h: float = maxf(12.0, track_y - 3.0 - 2.0)
-	var state_y: float = card_h - 2.0 - state_h
+	# Two full text rows with a separate territory track between them.
+	var dense := count >= 7
+	var compact := count > 4
+	var pad_x := 4.0 if dense else (5.0 if compact else 8.0)
+	var track_w := maxf(0.0, card_w - pad_x * 2.0)
+	var value_w := minf(58.0, floorf(track_w * 0.54))
+	var name_w := maxf(0.0, track_w - value_w - 1.0)
+	var track_h := clampf(card_h - 39.0, 5.0, 9.0)
+	var track_y := ceilf((card_h - track_h) * 0.5)
+	var name_h := track_y
+	var state_y := track_y + track_h
+	var state_h := card_h - state_y
+	var name_px := mini(14, floori(name_w * 0.5))
 	var x: float = 0.0
 	for faction_id in factions:
 		var segment: Panel = top_bar_segments.get(faction_id, null)
@@ -340,21 +334,21 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 
 		var name_label: Label = top_bar_name_labels.get(faction_id, null)
 		if name_label != null:
-			name_label.position = Vector2(pad_x, 2.0)
+			name_label.position = Vector2(pad_x, -1.0)
 			name_label.size = Vector2(name_w, name_h)
 			name_label.text = GameConfig.faction_name(faction_id)
 			name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment
 			name_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP as VerticalAlignment
-			name_label.add_theme_font_size_override("font_size", 10 if dense else (10 if compact else 11))
+			name_label.add_theme_font_size_override("font_size", maxi(11, name_px))
 			name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.42))
 
 		var value_label: Label = top_bar_labels.get(faction_id, null)
 		if value_label != null:
-			value_label.position = Vector2(maxf(0.0, card_w - pad_x - value_w), 0.0)
-			value_label.size = Vector2(value_w, name_h + 3.0)
+			value_label.position = Vector2(maxf(0.0, card_w - pad_x - value_w), -1.0)
+			value_label.size = Vector2(value_w, name_h)
 			value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT as HorizontalAlignment
 			value_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP as VerticalAlignment
-			value_label.add_theme_font_size_override("font_size", 12 if dense else (14 if compact else 17))
+			value_label.add_theme_font_size_override("font_size", 14 if dense else 16)
 
 		var state_label: Label = top_bar_state_labels.get(faction_id, null)
 		if state_label != null:
@@ -362,7 +356,7 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 			state_label.size = Vector2(maxf(0.0, card_w - pad_x * 2.0), state_h)
 			state_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment
 			state_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP as VerticalAlignment
-			state_label.add_theme_font_size_override("font_size", 8 if dense else (9 if compact else 10))
+			state_label.add_theme_font_size_override("font_size", 13 if compact else 14)
 
 		if segment.has_node("Separator"):
 			(segment.get_node("Separator") as ColorRect).visible = false
@@ -413,7 +407,7 @@ func _layout_bottom_hud(view_size: Vector2, mobile_mode: bool, current_layout: D
 	event_label.size = event_label_rect.size
 	event_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment
 	# V07-0 compact desktop feedback row: keep the text legible inside 18 px.
-	event_label.add_theme_font_size_override("font_size", 12 if mobile_mode else 13)
+	event_label.add_theme_font_size_override("font_size", 12 if mobile_mode else 14)
 
 func _layout_pause_overlay(view_size: Vector2) -> void:
 	pause_overlay.position = Vector2.ZERO

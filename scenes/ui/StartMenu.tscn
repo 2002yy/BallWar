@@ -66,7 +66,7 @@ offset_right = 311.0
 theme_override_constants/separation = 8
 
 [node name="LogoBlock" type="Control" parent="RootPanel/Columns/ActionColumn"]
-custom_minimum_size = Vector2(0, 108)
+custom_minimum_size = Vector2(0, 94)
 
 [node name="LogoSwoosh" type="TextureRect" parent="RootPanel/Columns/ActionColumn/LogoBlock"]
 anchors_preset = 15
@@ -112,13 +112,14 @@ theme_type_variation = &"CardPanel"
 
 [node name="TaglineLabel" type="Label" parent="RootPanel/Columns/ActionColumn/TaglinePill"]
 theme_type_variation = &"TaglineLabel"
-text = "操控彩球 · 争夺领土 · 赢取胜利"
+text = "弹珠供火   ·   炮塔夺地   ·   联军合围"
 horizontal_alignment = 1
 clip_text = true
 
 [node name="SubTagline" type="Label" parent="RootPanel/Columns/ActionColumn"]
 theme_type_variation = &"HintLabel"
-text = "简单易上手的领土对抗策略游戏"
+text = "八方飞地可结盟、增援、合围敌炮"
+visible = false
 horizontal_alignment = 1
 autowrap_mode = 3
 
@@ -135,7 +136,7 @@ alignment = 0
 
 [node name="NavContinueButton" type="Button" parent="RootPanel/Columns/ActionColumn/NavList"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 50)
+custom_minimum_size = Vector2(0, 46)
 theme_type_variation = &"NavButton"
 toggle_mode = true
 text = "继续游戏"
@@ -144,7 +145,7 @@ alignment = 0
 
 [node name="NavConfigButton" type="Button" parent="RootPanel/Columns/ActionColumn/NavList"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 50)
+custom_minimum_size = Vector2(0, 46)
 theme_type_variation = &"NavButton"
 toggle_mode = true
 text = "对局设置"
@@ -153,7 +154,7 @@ alignment = 0
 
 [node name="NavHelpButton" type="Button" parent="RootPanel/Columns/ActionColumn/NavList"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 50)
+custom_minimum_size = Vector2(0, 46)
 theme_type_variation = &"NavButton"
 toggle_mode = true
 text = "玩法说明"
@@ -162,7 +163,7 @@ alignment = 0
 
 [node name="NavQuitButton" type="Button" parent="RootPanel/Columns/ActionColumn/NavList"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 50)
+custom_minimum_size = Vector2(0, 46)
 theme_type_variation = &"NavButton"
 text = "退出游戏"
 icon = ExtResource("9_nav_quit")
@@ -274,7 +275,7 @@ offset_top = 0.0
 offset_right = 160.0
 offset_bottom = 33.0
 theme_type_variation = &"FooterStrongLabel"
-text = "游戏主菜单"
+text = "战场预览"
 vertical_alignment = 1
 
 [node name="StageHeaderSub" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/MainMenuPage"]
@@ -284,7 +285,7 @@ offset_top = 0.0
 offset_right = 500.0
 offset_bottom = 33.0
 theme_type_variation = &"HintLabel"
-text = "领土战争 BALLWAR · 策略领地对抗游戏"
+text = "在战场部署中选择八方飞地，点击炮塔发起外交"
 vertical_alignment = 1
 clip_text = true
 
@@ -314,7 +315,7 @@ theme_override_constants/separation = 2
 
 [node name="ChipTitle" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/MainMenuPage/PreviewChip/ChipVBox"]
 theme_type_variation = &"ChipTitleLabel"
-text = "对战预览"
+text = "经典对局"
 
 [node name="ChipDesc" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/MainMenuPage/PreviewChip/ChipVBox"]
 theme_type_variation = &"ChipDescLabel"

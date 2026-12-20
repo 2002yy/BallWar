@@ -244,22 +244,22 @@ static func build() -> Theme:
 
 	_register_label_variant(theme, "LogoWordLabel", Color("#F7E7C0"), 38, 6, Color("#06090C"))
 	_register_label_variant(theme, "LogoLatinLabel", Color("#E3EBF2"), 15, 3, Color("#06090C"))
-	_register_label_variant(theme, "LogoKickerLabel", Color("#9CC0D2"), 10, 2, Color("#06090C"))
+	_register_label_variant(theme, "LogoKickerLabel", Color("#bdd7e5"), 13, 2, Color("#06090C"))
 
-	_register_label_variant(theme, "TaglineLabel", Color("#E6E3DB"), 13)
-	_register_label_variant(theme, "SummaryCaptionLabel", TEXT_FAINT, 10)
-	_register_label_variant(theme, "SummaryValueLabel", TEXT, 13)
+	_register_label_variant(theme, "TaglineLabel", Color("#F6F1E5"), 15)
+	_register_label_variant(theme, "SummaryCaptionLabel", TEXT_DIM, 13)
+	_register_label_variant(theme, "SummaryValueLabel", TEXT, 15)
 
 	_register_label_variant(theme, "PageHeadLabel", Color("#F2EFE7"), 22, 3, Color("#080B0E"))
 	_register_label_variant(theme, "FieldCaptionLabel", TEXT_DIM, 14)
 	_register_label_variant(theme, "HelpHeadLabel", GOLD_HI, 15)
 	_register_label_variant(theme, "HelpBodyLabel", TEXT_DIM, 14)
 
-	_register_label_variant(theme, "ChipTitleLabel", GOLD_HI, 11)
-	_register_label_variant(theme, "ChipDescLabel", Color("#B8C8D6"), 11)
-	_register_label_variant(theme, "ChipTagLabel", Color("#8BAFC4"), 10)
+	_register_label_variant(theme, "ChipTitleLabel", GOLD_HI, 14)
+	_register_label_variant(theme, "ChipDescLabel", Color("#DDE6ED"), 13)
+	_register_label_variant(theme, "ChipTagLabel", Color("#A9D5EB"), 13)
 
-	_register_label_variant(theme, "FooterLabel", Color("#93A6B8"), 12)
-	_register_label_variant(theme, "FooterStrongLabel", Color("#D2E0EB"), 12)
+	_register_label_variant(theme, "FooterLabel", Color("#BDCEDD"), 13)
+	_register_label_variant(theme, "FooterStrongLabel", Color("#D2E0EB"), 14)
 
 	return theme

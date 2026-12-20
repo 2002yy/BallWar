@@ -33,7 +33,7 @@ func setup(owner_panel) -> void:
 	crest.custom_minimum_size = Vector2(21, 21)
 	head.add_child(crest)
 	head.add_child(title)
-	UI.apply_label(title, 14, UI.WARN)
+	UI.apply_label(title, 16, UI.WARN)
 	rail.show_percentage = false
 	rail.max_value = Rules.WINDOW
 	rail.custom_minimum_size.y = 3
@@ -44,12 +44,12 @@ func setup(owner_panel) -> void:
 	box.add_child(rail)
 	box.add_child(offer)
 	box.add_child(legend)
-	UI.apply_label(offer, 13)
-	UI.apply_label(legend, 12, UI.TEXT_MUTED)
+	UI.apply_label(offer, 15)
+	UI.apply_label(legend, 14, UI.TEXT)
 	for i in 3:
 		var b := Button.new()
-		UI.apply_button(b, 13, i == 0)
-		b.custom_minimum_size.y = 31
+		UI.apply_button(b, 15, i == 0)
+		b.custom_minimum_size.y = 36
 		b.focus_mode = FOCUS_NONE
 		b.mouse_entered.connect(_preview.bind(i))
 		b.mouse_exited.connect(_preview.bind(0))
@@ -58,7 +58,7 @@ func setup(owner_panel) -> void:
 		actions.append(b)
 		box.add_child(b)
 	box.add_child(tip)
-	UI.apply_label(tip, 12, UI.WARN)
+	UI.apply_label(tip, 14, UI.WARN)
 	hide()
 
 
@@ -109,7 +109,7 @@ func refresh() -> void:
 	card.position = Vector2(9, 286)
 	var remaining: int = maxi(0, row.start + Rules.WINDOW - main.match_tick)
 	rail.value = remaining
-	title.text = "划界 %d秒" % ceili(remaining / 60.0) if slim else "战后划界   ·   %.1f 秒" % (remaining / 60.0)
+	title.text = "划界 %ds" % ceili(remaining / 60.0) if slim else "战后划界   ·   %.1f 秒" % (remaining / 60.0)
 	var partner: String = panel._faction_name(row.b)
 	offer.text = partner + ["提议平分", "愿意让利", "要求多拿"][row.second]
 	legend.text = "我方  /  " + partner if slim else "分配%s边境    我方  /  %s" % [panel._faction_name(row.foe), partner]
@@ -120,7 +120,7 @@ func refresh() -> void:
 		proposals.append({"start": row.start, "foe": row.foe, "deal": deal})
 		var label: String = ["接受", "让利", "争抢"][i]
 		var counts := "%d / %d" % [deal.cells[0].size(), deal.cells[1].size()]
-		actions[i].text = label + ("  " if slim else "           ") + counts
+		actions[i].text = label + (" " if slim else "           ") + counts
 		actions[i].add_theme_color_override("font_color", [UI.TEXT, UI.SUCCESS, UI.DANGER][i])
 	_update_tip()
 	card.reset_size()

@@ -59,6 +59,7 @@ func setup(command_panel) -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	UI.apply_panel(card, true, 10, 12)
 	card.custom_minimum_size.x = 276
+	card.minimum_size_changed.connect(_fit_visible_card)
 	add_child(card)
 	var box := VBoxContainer.new()
 	card.add_child(box)
@@ -66,13 +67,13 @@ func setup(command_panel) -> void:
 	var header := HBoxContainer.new()
 	box.add_child(header)
 	title.size_flags_horizontal = SIZE_EXPAND_FILL
-	UI.apply_label(title, 17)
+	UI.apply_label(title, 19)
 	header.add_child(title)
 	var dismiss := Button.new()
 	_button(header, dismiss, "关闭", close)
 	dismiss.size_flags_horizontal = SIZE_SHRINK_END
 	for line in [stats, warning, note]:
-		UI.apply_label(line, 13, UI.TEXT_MUTED)
+		UI.apply_label(line, 15, UI.TEXT)
 		box.add_child(line)
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_theme_color_override("font_color", GOLD)
@@ -98,7 +99,7 @@ func setup(command_panel) -> void:
 	send.button_down.connect(func(): pressed_cells = cells.duplicate())
 	send.custom_minimum_size.y = 36
 	for action in [send, upgrade, request, attack]:
-		UI.apply_button(action, 14, true)
+		UI.apply_button(action, 16, true)
 	for state in ["normal", "hover", "pressed"]:
 		var box_style := UI.card_style(GOLD)
 		box_style.bg_color = {"normal": Color("#ddb872"), "hover": GOLD, "pressed": Color("#c39250")}[state]
@@ -119,8 +120,8 @@ func _button(parent: Control, b: Button, text: String, action: Callable) -> void
 	b.text = text
 	b.focus_mode = FOCUS_NONE
 	b.size_flags_horizontal = SIZE_EXPAND_FILL
-	b.custom_minimum_size.y = 30
-	UI.apply_button(b, 13)
+	b.custom_minimum_size.y = 35
+	UI.apply_button(b, 15)
 	b.pressed.connect(action)
 	parent.add_child(b)
 
@@ -659,6 +660,13 @@ func refresh() -> void:
 		request.visible = not armed
 	supply.visible = request.visible and friend and campaign
 	_place()
+
+
+# The note wraps after the first container layout. Shrink the popup as
+# soon as its real line count is known, before the next simulation refresh.
+func _fit_visible_card() -> void:
+	if card.is_visible_in_tree() and mode != Mode.CLOSED and _available():
+		_place()
 
 
 func _place() -> void:

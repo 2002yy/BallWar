@@ -439,6 +439,8 @@ func _apply_layout(view_size: Vector2) -> void:
 	stage_header_title.position = Vector2(side_pad + 4.0, 0.0)
 	stage_header_title.size = Vector2(146.0, header_height - 3.0)
 	var sub_x: float = side_pad + 4.0 + 150.0
+	stage_header_sub.add_theme_font_size_override("font_size", 15)
+	stage_header_sub.add_theme_color_override("font_color", Color("#d2dfe9"))
 	stage_header_sub.position = Vector2(sub_x, 0.0)
 	stage_header_sub.size = Vector2(
 		maxf(60.0, stage_rect.size.x - sub_x - side_pad - 56.0),

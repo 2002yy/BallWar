@@ -247,14 +247,14 @@ static func update_top_bar(
 		if name_label != null:
 			name_label.text = _faction_label(faction_names, faction_id)
 			name_label.add_theme_color_override("font_color",
-				Color(0.42, 0.46, 0.51) if eliminated
+				Color(0.67, 0.71, 0.77) if eliminated
 				else GameConfig.faction_color(faction_id).lightened(0.38))
 
 		var state_label: Label = top_bar_state_labels.get(faction_id, null) as Label
 		if state_label != null:
 			if eliminated:
 				state_label.text = "已淘汰"
-				state_label.add_theme_color_override("font_color", Color(0.80, 0.46, 0.42))
+				state_label.add_theme_color_override("font_color", Color(1.0, 0.72, 0.67))
 			else:
 				if status_texts.has(faction_id):
 					state_label.text = str(status_texts[faction_id])
@@ -262,12 +262,14 @@ static func update_top_bar(
 						state_label.add_theme_color_override("font_color", Color(0.95, 0.80, 0.56))
 					elif faction_id == observed_faction:
 						state_label.add_theme_color_override("font_color", Color(0.95, 0.80, 0.56))
-					elif state_label.text == "盟友":
-						state_label.add_theme_color_override("font_color", Color(0.62, 0.82, 0.72))
-					elif state_label.text == "待复" or state_label.text == "已提":
+					elif state_label.text in ["合围目标", "围攻我方"]:
+						state_label.add_theme_color_override("font_color", Color("#ffb19a"))
+					elif state_label.text in ["盟友", "援军"]:
+						state_label.add_theme_color_override("font_color", Color("#97f1d3"))
+					elif state_label.text.ends_with("待复") or state_label.text.ends_with("已提"):
 						state_label.add_theme_color_override("font_color", Color(0.94, 0.77, 0.50))
 					else:
-						state_label.add_theme_color_override("font_color", Color(0.66, 0.72, 0.79))
+						state_label.add_theme_color_override("font_color", Color("#c4cfd9"))
 				else:
 					if not show_lab_route:
 						state_label.text = "炮台存活"
@@ -287,7 +289,7 @@ static func update_top_bar(
 				card_bg.color = Color(0.137, 0.188, 0.243, 0.94)
 		# An eliminated faction's card is dimmed as a whole, so "0% but alive"
 		# and "0% and eliminated" never read the same at a glance.
-		segment.modulate = Color(0.58, 0.58, 0.62, 1.0) if eliminated else Color(1, 1, 1, 1)
+		segment.modulate = Color(0.84, 0.84, 0.86, 1.0) if eliminated else Color(1, 1, 1, 1)
 
 
 # Territory share as displayed. Never rounds a real 0.4% up to "1%" and never
