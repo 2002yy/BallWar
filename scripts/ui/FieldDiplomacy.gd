@@ -130,6 +130,11 @@ func _disarm() -> void:
 	hold_start = -1
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and armed:
+		close()
+
+
 func _exit_tree() -> void:
 	_disarm()
 
@@ -641,6 +646,10 @@ func refresh() -> void:
 
 
 func _place() -> void:
+	# Live status can change in the middle of a hold. Keep the release target
+	# under the pointer until the command is cancelled or released.
+	if armed and raid.button_pressed and hold_start >= 0:
+		return
 	card.reset_size()
 	var points := _anchors()
 	if not points.has(focus_id):
@@ -667,6 +676,8 @@ func _place() -> void:
 		var area := Rect2(pos, card.size).grow(30)
 		var score := pos.distance_to(p + offset) + p.distance_to(pos + card.size / 2) * 0.2
 		if mode == Mode.FRONT and area.has_point(p):
+			score += 2000
+		if panel.settlement.visible and area.intersects(panel.settlement.card.get_rect()):
 			score += 2000
 		for chamber in chambers:
 			if Rect2(pos, card.size).intersects(chamber):

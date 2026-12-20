@@ -1348,6 +1348,13 @@ static func validate_diplomacy_block(clean: Dictionary) -> Dictionary:
 	var temp = DiplomacyState.new(expected_count)
 	if not temp.import_state(block, expected_count):
 		return {"ok": false, "error": "diplomacy import failed"}
+	if not temp.talks.is_empty():
+		if not clean.formal_state is Dictionary:
+			return {"ok": false, "error": "settlement requires formal match"}
+		var human = clean.formal_state.get("human_faction", -1)
+		for row in temp.talks:
+			if row.b == human or _save_map_id(clean) not in [MapRules.HEXAGON_6, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]:
+				return {"ok": false, "error": "settlement map or commander"}
 	if not temp.sector.is_empty():
 		var formal = clean.get("formal_state")
 		var order: Dictionary = temp.sector

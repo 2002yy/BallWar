@@ -11,6 +11,8 @@ var main
 var board
 var clock := 0.0
 var effects: Array[Dictionary] = []
+const TurretArt = preload("res://scripts/render/TurretRenderer.gd")
+var stages := {}
 var smoke: Dictionary = {}
 var flashes: Dictionary = {}
 var truce_edges := PackedVector2Array()
@@ -88,6 +90,7 @@ func _capture(cell: Vector2i, f: int) -> void:
 
 
 func _damage_state(gun) -> void:
+	stages[gun] = TurretArt.damage_stage(float(gun.health) / maxi(1, gun.max_health))
 	if not gun.is_destroyed and gun.health > 0 and gun.health * 3 <= gun.max_health:
 		smoke[gun] = to_local(gun.global_position)
 	else:
@@ -95,7 +98,15 @@ func _damage_state(gun) -> void:
 
 
 func _structure(kind: StringName, gun) -> void:
+	var previous: int = stages.get(gun, 0)
 	_damage_state(gun)
+	if not Art.low_effect():
+		if kind == &"hit" and gun.health > 0:
+			for index in range(previous, stages[gun]):
+				var angle: float = gun.rotation + (3.85 if index == 0 else 1.82)
+				_add(&"armor", to_local(gun.global_position), gun.faction_id, 0.74, [angle, false])
+		elif kind == &"destroy":
+			_add(&"armor", to_local(gun.global_position), gun.faction_id, 1.08, [gun.rotation, true])
 	var f: int = gun.faction_id
 	if kind == &"hit":
 		if gun.health <= 0 or clock < _last_hit.get(gun, -1.0):
@@ -373,6 +384,8 @@ func _draw() -> void:
 				for i in 4:
 					var a := axis.angle() + PI - 0.74 + i * 0.40
 					draw_arc(p, 23, a, a + 0.30, 6, Color(GOLD if i <= e.data[1] else INK, 1 - t), 3.0)
+			&"armor":
+				_scatter_armor(p, t, e.data[0], e.data[1], col)
 			&"shot":
 				_muzzle(p, e.data[0], e.data[1], e.data[2], t, col)
 			&"hit", &"destroy", &"blast":
@@ -384,6 +397,24 @@ func _draw() -> void:
 				draw_multiline(e.data, Color(0.72, 1.0, 0.88, 0.68 * (1.0 - t)), 2.0)
 			_:
 				_assembly(e, t, col)
+
+
+func _scatter_armor(p: Vector2, t: float, angle: float, wreck: bool, tint: Color) -> void:
+	# Ballistic arc and a small bounce over the ground shadow, in board space.
+	var u := t / 0.72 if t < 0.72 else (t - 0.72) / 0.28
+	var lift := (28.0 if t < 0.72 else 4.0) * u * (1.0 - u) * 4.0
+	var alpha := minf(1.0, (1.0 - t) * 4.0)
+	for i in (9 if wreck else 3):
+		var a := angle + (TAU * i / 9 if wreck else (i - 1) * 0.44)
+		var travel := (62.0 if wreck else 39.0) + 12.0 * sin(i * 4.0)
+		var ground := p + Vector2.from_angle(a) * (14 + travel * t * (1.6 - t * 0.6))
+		var center := ground + Vector2.UP * lift * (0.73 + 0.13 * (i % 4))
+		var axis := Vector2.from_angle(a + (5.0 if i % 2 else -7.0) * t)
+		var half := 10.0 if wreck and i == 0 else 3.0 + (i % 3)
+		draw_circle(ground, half * 0.8, Color(INK, 0.37 * alpha))
+		draw_line(center - axis * half, center + axis * half, Color(INK, alpha), 6, true)
+		draw_line(center - axis * half, center + axis * half, Color(tint, alpha), 3, true)
+		draw_line(center, center + axis * half, Color(HOT, alpha), 1.5, true)
 
 
 func _muzzle(p: Vector2, dir: Vector2, weight: int, salvo: bool, t: float, col: Color) -> void:

@@ -20,6 +20,8 @@ const CAMPAIGN_TICKS := 3600
 const SALVO_PERIOD := 360
 const SALVO_TICKS := 120
 var objective: Array[int] = []
+const Aftermath = preload("res://scripts/Aftermath.gd")
+var talks: Array = []
 const Joint = preload("res://scripts/JointOffensive.gd")
 var joint: Array = []
 var combat_tick := 0
@@ -65,6 +67,7 @@ func _init(count: int = DEFAULT_FACTION_COUNT) -> void:
 
 
 func reset() -> void:
+	talks.clear()
 	joint.clear()
 	combat_tick = 0
 	lethal_attacker = -1
@@ -389,6 +392,9 @@ func remaining(f: int, tick: int) -> int:
 func on_faction_eliminated(faction: int) -> int:
 	if not _valid_faction(faction):
 		return -1
+	for row in talks.duplicate():
+		if faction in [row.a, row.b]:
+			talks.erase(row)
 	# A defeated objective leaves neither a stale target nor a permanent
 	# ceasefire purchased for only one campaign.
 	for i in faction_count:
@@ -470,6 +476,7 @@ func export_state() -> Dictionary:
 		"supplied": supplied.duplicate(),
 		"sector": sector.duplicate(),
 		"joint": joint.duplicate(true),
+		"talks": talks.duplicate(true),
 		"initiator": initiator.duplicate(),
 		"alliance_started_tick": alliance_started_tick.duplicate(),
 		"protection_end_tick": protection_end_tick.duplicate(),
@@ -508,6 +515,8 @@ static func validate_state(data, expected_count: int = -1) -> Dictionary:
 		return {"ok": false, "error": "diplomacy faction_count range"}
 	if expected_count > 0 and count != expected_count:
 		return {"ok": false, "error": "diplomacy faction_count mismatch"}
+	if not Aftermath.valid(block.get("talks", []), count):
+		return {"ok": false, "error": "invalid settlement"}
 	if block.has("joint") and not Joint.valid(block.joint, count, MAX_TICK):
 		return {"ok": false, "error": "joint history"}
 	var command = block.get("sector", {})
@@ -723,6 +732,8 @@ func validate_against_match(tick: int, alive_flags: Array) -> Dictionary:
 				return {"ok": false, "error": "diplomacy expired protection retained"}
 			if protect > tick + GameConfig.DIPLOMACY_PROTECTION_TICKS:
 				return {"ok": false, "error": "diplomacy protection beyond match tick"}
+	if not Aftermath.valid(talks, faction_count, tick, alive_flags):
+		return {"ok": false, "error": "inactive settlement"}
 	if alive_count <= 2:
 		for i in range(faction_count):
 			if has_ally(i):
@@ -757,6 +768,7 @@ func import_state(data, expected_count: int = -1) -> bool:
 	orders.clear()
 	sector = data.get("sector", {}).duplicate()
 	clear_preparation()
+	talks = data.get("talks", []).duplicate(true)
 	joint = data.get("joint", []).duplicate(true)
 	if joint.is_empty():
 		for i in faction_count:

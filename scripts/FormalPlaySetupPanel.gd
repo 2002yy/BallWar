@@ -69,6 +69,7 @@ var _seat_grid: GridContainer
 var _seats: Array[Button] = []
 var _summary: Label
 var _start: Button
+var _drill := Button.new()
 var _advanced_box: VBoxContainer = null
 var _advanced_toggle: Button = null
 var _advanced_expanded: bool = false
@@ -434,6 +435,7 @@ func _sync_seats() -> void:
 	var count := MapRules.faction_count(map_id)
 	var command := _mode() == FormalMatchConfigScript.PLAY_COMMAND
 	var me := _faction_option.selected if command else -1
+	_drill.visible = command and map_id == MapRules.BRIDGEHEADS
 	_map_preview.mark_seat(me)
 	_grid_option.disabled = _grid_option.item_count == 1
 	_preview_title.text = MapRules.display_name(map_id)
@@ -743,6 +745,10 @@ func _build() -> void:
 	_summary.add_theme_font_size_override("font_size", 15)
 	_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions.add_child(_summary)
+	_drill.text = "合围残局  ·  一号位"
+	_drill.tooltip_text = "独立演练 · 固定一号位，与三号位夹击耐久仅剩 12 的二号位。沿用所选存档槽。"
+	_drill.pressed.connect(_on_drill)
+	actions.add_child(_drill)
 	_start = Button.new()
 	_start.name = "StartBattle"
 	_start.custom_minimum_size.y = 44
@@ -867,6 +873,25 @@ func _random_seed() -> int:
 	return int(Time.get_unix_time_from_system() * 1000.0) ^ randi()
 
 
+func _on_drill() -> void:
+	var controllers := []
+	var traits := []
+	for f in 8:
+		controllers.append(int(FactionAIState.Controller.HUMAN if f == 0 else FactionAIState.Controller.AI))
+		traits.append(f % 4)
+	var slot := _slot_option.get_selected_id()
+	var config := FormalMatchConfigScript.make("command", 0, controllers, traits, 20505,
+		MapRules.default_grid_size(MapRules.BRIDGEHEADS), "elimination", 15, 0,
+		int(FactionAIState.PROFILE_VERSION), slot, false, MapRules.BRIDGEHEADS)
+	config["fire_aggregation_weight"] = 1
+	config["drill"] = true
+	if _main._has_save_file(slot):
+		_pending_config = config
+		_overwrite_dialog.popup_centered()
+	else:
+		_start_with_config(config)
+
+
 func _on_start() -> void:
 	var mode: String = _mode()
 	var rule_preset: String = _rule()
@@ -950,5 +975,8 @@ func _on_overwrite_confirmed() -> void:
 
 
 func _start_with_config(config: Dictionary) -> void:
+	var drill := config.erase("drill")
 	if not _main._start_formal_from_setup(config):
 		_status.text = "启动失败：配置不合法或对局初始化失败"
+	elif drill:
+		_main._start_flank_drill()
