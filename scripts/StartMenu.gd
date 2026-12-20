@@ -26,8 +26,7 @@ const PAGE_CONFIG := "config"
 const PAGE_HELP := "help"
 const PAGE_CONTINUE := "continue"
 
-# 退出时的平台惯例：桌面直接退出；安卓/iOS 先确认，且**只有**在根页按返回键
-# 才询问退出 —— 内页的返回键一律先回上一级（见 _handle_back）。
+# 桌面和移动端都先确认退出，内页返回则按进入路径回退（见 _handle_back）。
 const MOBILE_PLATFORMS := ["Android", "iOS"]
 
 # 地图显示名。MatchConfig 目前只有一张图，这里也就只有一条：
@@ -139,6 +138,9 @@ func install_battle_entry() -> void:
 	for node in [stage_chrome, stage_header_title, stage_header_sub, preview_container, preview_chip]:
 		node.hide()
 	preview_container.process_mode = Node.PROCESS_MODE_DISABLED
+	nav_start_button.icon = MechThemeScript.nav_icon(1)
+	nav_start_button.toggle_mode = true
+	nav_start_button.set_pressed_no_signal(_current_page == PAGE_MODE)
 	nav_config_button.text = "经典设置"
 	nav_continue_button.text = "继续游戏   ·   存档"
 	mode_next_button.text = "配置经典对局"
@@ -259,6 +261,11 @@ func setup(p_owner, view_size: Vector2, save_summaries: Array, current_layout: D
 	# 挂在 RootPanel 上而不是自己身上 —— CanvasLayer 不是 Control，没有 theme；
 	# 挂在面板根节点后，所有 Control 后代都会继承。
 	root_panel.theme = MechThemeScript.build()
+	nav_start_button.icon = MechThemeScript.nav_icon(0)
+	nav_continue_button.icon = MechThemeScript.nav_icon(2)
+	nav_config_button.icon = MechThemeScript.nav_icon(3)
+	nav_help_button.icon = MechThemeScript.nav_icon(4)
+	nav_quit_button.icon = MechThemeScript.nav_icon(5)
 	# 退出确认框与覆盖存档确认框都是 Window，不是 Control 后代，
 	# 不会继承 RootPanel 的主题，得单独挂。
 	quit_dialog.theme = root_panel.theme
@@ -416,6 +423,11 @@ func _apply_layout(view_size: Vector2) -> void:
 	_fix_wrapped_label_widths(action_rect.size.x)
 	action_column.position = action_rect.position
 	action_column.size = action_rect.size
+	brand_title.add_theme_font_size_override("font_size", clampi(int(action_rect.size.x * 0.134), 30, 44))
+	tagline_label.add_theme_font_size_override("font_size", 14 if action_rect.size.x < 300 else 16)
+	%ShellArt.divider_x = columns.position.x + action_rect.end.x + float(layout.get("column_gap", 16.0)) * 0.5
+	%ShellArt.queue_redraw()
+	MechThemeScript.fit_navigation(root_panel.theme, action_rect.size.x)
 
 	var gap: float = float(layout.get("column_gap", 16.0))
 	var stage_rect: Rect2 = layout.get(
@@ -792,6 +804,8 @@ func _compact_mode_name(mode_name: String) -> String:
 
 func _sync_nav_state(page_key: String) -> void:
 	_syncing = true
+	if nav_start_button.toggle_mode:
+		nav_start_button.set_pressed_no_signal(page_key == PAGE_MODE)
 	nav_continue_button.button_pressed = page_key == PAGE_CONTINUE
 	nav_config_button.button_pressed = page_key == PAGE_CONFIG
 	nav_help_button.button_pressed = page_key == PAGE_HELP
@@ -799,6 +813,10 @@ func _sync_nav_state(page_key: String) -> void:
 
 
 func _on_page_shown(page_key: String) -> void:
+	if _is_mobile_platform():
+		mobile_hint_label.text = "建议横屏游玩"
+	else:
+		mobile_hint_label.text = "Esc  退出确认" if page_key == PAGE_MAIN else "Esc  返回上一级"
 	match page_key:
 		PAGE_MAIN:
 			if battle_entry != null:
