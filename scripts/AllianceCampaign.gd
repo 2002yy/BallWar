@@ -217,12 +217,15 @@ static func send_aid(main, f: int, target: int, actor: int) -> bool:
 		return false
 	if not d.are_allies(f, target) or d.supplied[f] or not main._actor_allowed(f, actor):
 		return false
+	if d.terms[f].mutual and d.ally[f] != target:
+		return false
 	var fs = rt.fire_system
 	if fs.inventory[target] + AID > fs.inventory_cap() or not rt.development.reserve.spend(f, AID):
 		return false
 	# Synchronous debit and credit. FireSystem.add accounts for accepted fire.
 	fs.add(target, AID)
 	d.supplied[f] = true
+	d.terms[f].aid = mini(d.terms[f].aid + 1, DiplomacyState.MAX_TICK)
 	d.remember(target, f, 1)
 	d.joint_changed.emit()
 	if is_instance_valid(main.battle_fx):
@@ -243,7 +246,7 @@ static func coordinate(main, f: int) -> void:
 		if not options.is_empty():
 			var pick := options[0]
 			join(main, f, f, pick.helper, pick.foe, actor)
-	if not d.supplied[f] and d.joint[f].risk < 0 and rt.development.reserve.balance(f) >= AID * 2:
+	if not d.terms[f].mutual and not d.supplied[f] and d.joint[f].risk < 0 and rt.development.reserve.balance(f) >= AID * 2:
 		for other in d.group(f):
 			var dry: bool = d.goal(f) >= 0 and rt.fire_system.inventory[other] == 0 and d.goodwill[f][other] >= 0
 			if other != f and (dry or d.objective.has(other)) and rt.fire_system.inventory[other] < AID:
@@ -321,3 +324,7 @@ static func update(main) -> void:
 			spread = minf(spread, GameConfig.TURRET_HIT_RADIUS * 0.60 / maxf(1.0, distance))
 		d.orders[f] = {"gun": gun.get_instance_id(), "angle": heading + spread * sin(TAU * phase / DiplomacyState.SALVO_TICKS),
 			"weight": weight, "siege_start": start if siege else -1}
+	# Evaluate after rebuilding all hold flags so seat order cannot affect aid.
+	for f in d.faction_count:
+		if d.terms[f].mutual:
+			DiplomacyState.Terms.deliver(main, f)

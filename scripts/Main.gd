@@ -3240,6 +3240,9 @@ func _format_war_feed_record(entry: Dictionary) -> String:
 				return "%s 履约，给援军 %s %d 格" % [fname, _v07_short_faction_name(partner), payload.cells]
 			if detail == "relief":
 				return "%s 支援 %s，三方合围 %s" % [fname, _v07_short_faction_name(partner), _v07_short_faction_name(foe)]
+			if detail in ["peace", "renew", "mutual"]:
+				var action: String = DiplomacyState.Terms.LABELS[detail]
+				return "%s 与 %s %s" % [fname, _v07_short_faction_name(partner), action]
 			if detail == "aid":
 				return "%s 向 %s 增援 %d 火力" % [fname, _v07_short_faction_name(partner), payload.fire]
 			if detail == "counter":
@@ -4204,6 +4207,7 @@ func _maybe_ai_diplomacy(faction_id: int, snapshot) -> void:
 		return
 	if AllianceCampaign.enabled(runtime):
 		AllianceCampaign.coordinate(self, faction_id)
+		DiplomacyState.Terms.ai_review(self, faction_id)
 		if state.support[faction_id] >= 0:
 			return
 	# Campaigns also allow the receiver to turn against a runaway ally.
@@ -4222,6 +4226,8 @@ func _maybe_ai_diplomacy(faction_id: int, snapshot) -> void:
 		and int(ally_data.territory_cells) > int(snapshot.faction(foe).territory_cells) * 1.25
 	var betrayal := own_safe and (ally_health < 0.35 or runaway)
 	if foe >= 0:
+		if state.protection_remaining(faction_id, match_tick) > 0:
+			return
 		betrayal = DiplomacyState.Joint.weighs_betrayal(self, faction_id, ally_id, ally_health < 0.35, runaway, own_safe)
 	if betrayal:
 		betray_alliance(faction_id, int(FactionAIState.Controller.AI))
@@ -6082,6 +6088,8 @@ func _validate_restored_diplomacy() -> bool:
 	var order: Dictionary = runtime.diplomacy.sector
 	if not order.is_empty() and (order.side != runtime.human_faction or runtime.formal_config.get("play_mode") != "command" \
 			or not runtime.battlefield.is_effective_cell(Vector2i(order.x, order.y))):
+		return false
+	if not runtime.diplomacy.compatible_terms(runtime.map_id):
 		return false
 	var check: Dictionary = runtime.diplomacy.validate_against_match(match_tick, alive)
 	if not bool(check.get("ok", false)):

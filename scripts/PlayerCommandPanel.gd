@@ -1134,7 +1134,7 @@ func _refresh_campaign(f: int, target: int, summary: Dictionary, terms: Dictiona
 				"、".join(peers), _faction_name(goal), ceili(d.remaining(f, tick) / 60.0),
 				"集中火力中 · 剩余" if firing else "距下次集火", until / 60.0]
 		_diplomacy_terms_label.text = status
-		lines.append("你是援军，盟约结束后自动退出" if d.support[f] >= 0 else "背盟会失信，已让出的土地不退")
+		lines.append("你是援军，盟约结束后自动退出" if d.support[f] >= 0 else "点盟友炮塔协商盟约 · 背盟会失信")
 		_diplomacy_betray_btn.text = "保护期 · %d 秒" % ceili(summary.protection_remaining / 60.0) if summary.protection_remaining > 0 else "背叛盟友"
 	elif incoming >= 0:
 		var offer: Dictionary = _main.get_diplomacy_pending_terms(incoming, f)
