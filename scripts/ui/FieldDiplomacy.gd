@@ -691,6 +691,12 @@ func _place() -> void:
 	# Leave the offered cells visible, including on rotated boards.
 	var offsets := [Vector2(42, -card.size.y / 2), Vector2(-42 - card.size.x, -card.size.y / 2),
 		Vector2(-card.size.x / 2, 42), Vector2(-card.size.x / 2, -42 - card.size.y)]
+	# An adjacent enemy may be beside our own gun. A diagonal placement
+	# leaves both muzzles and the command target visible.
+	for x in [42, -42 - card.size.x]:
+		offsets.append(Vector2(x, -42 - card.size.y))
+		offsets.append(Vector2(x, 42))
+	var me: int = panel._ff()
 	var chambers: Array = main._chamber_screen_rects()
 	offsets.append_array([Vector2(start.x - p.x, -card.size.y / 2), Vector2(end.x - p.x, -card.size.y / 2)])
 	if not cells.is_empty():
@@ -711,7 +717,7 @@ func _place() -> void:
 				score += 2000
 		for id in points:
 			if area.has_point(points[id]):
-				score += 1000 if id in [focus_id, ally, foe] else 250
+				score += 1000 if id in [me, focus_id, ally, foe] else 250
 		if score < best:
 			best = score
 			card.position = pos.floor()

@@ -37,6 +37,14 @@ func _compact_readability() -> void:
 	for i in 4:
 		await process_frame
 	_t.that(w.card.size.y <= w.card.get_combined_minimum_size().y + 1, "no empty area from first-frame wrapping")
+	for target in range(1, 8):
+		w.close()
+		_t.that(w.handle(_press(target)), "inspect enemy %d" % target)
+		for i in 3:
+			await process_frame
+		var covered: Rect2 = w.card.get_global_rect().grow(25)
+		_t.that(not covered.has_point(_press(0).position), "intel leaves our primary visible")
+		_t.that(not covered.has_point(_press(target).position), "intel leaves the selected gun visible")
 	_t.that(w.note.get_theme_font_size("font_size") >= 14, "readable field note")
 	_t.that(p._top_left_buttons.get_global_rect().end.x <= hud.top_panel.get_global_rect().position.x,
 		"narrow entries %s clear of standings %s" % [p._top_left_buttons.get_global_rect(), hud.top_panel.get_global_rect()])
