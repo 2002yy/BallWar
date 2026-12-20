@@ -738,7 +738,7 @@ func _build() -> void:
 	_advanced_box.add_child(slot_row)
 
 	_lab_box = VBoxContainer.new()
-	_lab_box.add_theme_constant_override("separation", 4)
+	_lab_box.add_theme_constant_override("separation", 2)
 	box.add_child(_lab_box)
 	_rebuild_lab_rows(MapRules.faction_count(MapRules.CLASSIC_PLAINS), MapRules.CLASSIC_PLAINS)
 
@@ -847,6 +847,8 @@ func _refresh_visibility() -> void:
 	_sync_lab_map()
 	_faction_row.visible = mode == FormalMatchConfigScript.PLAY_COMMAND
 	_lab_box.visible = mode == FormalMatchConfigScript.PLAY_LAB
+	# Keep the eight controller rows together. The central map retains its briefing.
+	_options_box.add_theme_constant_override("separation", 5 if _lab_box.visible else 11)
 	_seed_edit.editable = true
 	_grid_option.disabled = false
 	if mode != FormalMatchConfigScript.PLAY_LAB:

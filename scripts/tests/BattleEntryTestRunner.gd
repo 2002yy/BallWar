@@ -45,6 +45,12 @@ func _run() -> void:
 			t.that(Rect2(Vector2.ZERO, view).encloses(item.get_rect()), "control contained at %s" % view)
 		t.that(not entry.side.get_rect().intersects(entry.command.get_rect()), "identity stays clear")
 		t.that(not entry.resume.get_rect().intersects(entry.watch.get_rect()), "resume stays clear")
+	menu.nav_help_button.pressed.emit()
+	await process_frame
+	await process_frame
+	var tip: Label = menu.help_page.get_node("VBox/HelpTipPanel/TipVBox/TipBody")
+	t.that(tip.size.y >= 36 and tip.text.contains("续约"), "both diplomacy lines have room")
+	menu.help_back_button.pressed.emit()
 	menu.nav_config_button.pressed.emit()
 	menu._handle_back()
 	t.eq(menu.current_page(), "main", "direct settings returns home")
@@ -67,6 +73,12 @@ func _run() -> void:
 			t.eq(int(sheet._seed_edit.text), entry.match_seed, "same seed")
 			t.that(sheet._start.text.contains(["观战", "指挥", "实验"][mode]), "mode-specific action")
 			t.that(not menu.visible and not sheet._overwrite_dialog.visible, "review first")
+			if mode == 2 and i == 2:
+				sheet.refit(Vector2(1152, 720))
+				await process_frame
+				await process_frame
+				var last: Control = sheet._lab_box.get_child(7)
+				t.that(sheet._options_scroll.get_global_rect().encloses(last.get_global_rect()), "last lab row fits 720p")
 			if mode == 1:
 				sheet._start.pressed.emit()
 				t.that(sheet._overwrite_dialog.visible, "existing slot still requires confirmation")

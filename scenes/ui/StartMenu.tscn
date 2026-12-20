@@ -764,7 +764,6 @@ theme_type_variation = &"HelpBodyLabel"
 theme_override_font_sizes/font_size = 16
 text = "点敌炮查看威胁，向远邻提议结盟。结盟后，点另一座敌炮指定合围目标。\n点盟友炮塔协商互援。合围最后 15 秒可谈续约，保护期后可和平解盟。"
 autowrap_mode = 3
-clip_text = true
 
 [node name="TipSpacer" type="Control" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpTipPanel/TipVBox"]
 size_flags_vertical = 3
