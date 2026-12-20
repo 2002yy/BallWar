@@ -23,6 +23,12 @@ var gravity_immune: bool = false
 # points; `remaining_fire` drops by 1 per captured hostile/neutral cell.
 var fire_weight: int = 1
 var remaining_fire: int = 1
+# A volley belongs to one treaty, even if a new one names the same foe.
+var siege_start := -1:
+	set(value):
+		if siege_start != value:
+			siege_start = value
+			queue_redraw()
 var controlled: bool = false
 var spawn_serial: int = 0
 var spawn_frame: int = -1
@@ -76,6 +82,7 @@ func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, n
 	gravity_immune = false
 	fire_weight = 1
 	remaining_fire = 1
+	siege_start = -1
 	diplomacy = null
 	local_gravity = null
 	gravity_diag_entered = false
@@ -172,6 +179,7 @@ func restore_from_state(state: Dictionary, new_battlefield, new_target_turrets =
 	age = clampf(float(state.get("age", 0.0)), 0.0, GameConfig.BULLET_MAX_LIFETIME)
 	lifetime = clampf(float(state.get("lifetime", GameConfig.BULLET_MAX_LIFETIME)), 0.05, GameConfig.BULLET_MAX_LIFETIME)
 	is_flood = bool(state.get("is_flood", false))
+	siege_start = int(state.get("siege_start", -1))
 	gravity_immune = bool(state.get("gravity_immune", false))
 	# Historical ordinary bullets carry no fields: default 1/1. The codec has
 	# already validated explicit values; clamp defensively for direct callers.
@@ -270,7 +278,12 @@ func step_tick(delta: float) -> void:
 		map_shape = str(battlefield.get("shape_id"))
 	var step_start: Vector2 = start_local
 	var step_dir: Vector2 = direction
-	var step_remaining: Vector2 = step_dir * speed * delta
+	# A direct salvo is ballistic. Turrets, walls and gravity still intercept
+	# it. A rebound or dissolution ends the bypass, even before the next tick.
+	if siege_start >= 0 and (not diplomacy is DiplomacyState or diplomacy.goal(faction_id) < 0 \
+			or diplomacy.alliance_started_tick[diplomacy.host(faction_id)] != siege_start):
+		siege_start = -1
+	var step_remaining: Vector2 = step_dir * speed * delta * (2.0 if siege_start >= 0 else 1.0)
 	var local_position: Vector2 = start_local + step_remaining
 	var wall_reflections: int = 0
 	var max_wall_reflections: int = FortressTerrain.MAX_REFLECTIONS
@@ -307,6 +320,7 @@ func step_tick(delta: float) -> void:
 				direction = step_dir
 				resolved = true
 				break
+			siege_start = -1
 			wall_reflections += 1
 			var flip := Vector2(-1.0 if wall_normal.x != 0.0 else 1.0, -1.0 if wall_normal.y != 0.0 else 1.0)
 			step_dir = (step_dir * flip).normalized()
@@ -317,6 +331,7 @@ func step_tick(delta: float) -> void:
 				terrain.record_reflection(wall_id, impact, wall_normal)
 			continue
 		if boundary_t <= 1.0:
+			siege_start = -1
 			var boundary_result: Dictionary = _apply_boundary_bounce(move_end, step_dir, map_shape, map_size)
 			local_position = boundary_result.get("position", move_end)
 			direction = boundary_result.get("direction", step_dir)
@@ -343,6 +358,8 @@ func step_tick(delta: float) -> void:
 		return
 
 	last_cell = cell
+	if siege_start >= 0:
+		return
 	# D1 ally immunity: a shell passes through allied territory without
 	# capturing and without spending fire. Third-party/own rules are unchanged.
 	if diplomacy != null and battlefield.has_method("owner_at"):
@@ -555,6 +572,9 @@ func _visual_radius() -> float:
 	return GameConfig.BULLET_RADIUS * scale
 
 func _draw() -> void:
+	if siege_start >= 0 and not simple_draw and not reduce_visual_effects:
+		draw_line(-direction * 16, Vector2.ZERO, Color("#ffbd58"), 3.0, true)
+		draw_line(-direction * 11, Vector2.ZERO, Color("#fff6dc"), 1.4, true)
 	BulletRendererScript.draw(self, {
 		"color": GameConfig.faction_color(faction_id),
 		"radius": _visual_radius(),

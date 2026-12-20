@@ -1,5 +1,6 @@
 extends Control
 
+const Campaign = preload("res://scripts/AllianceCampaign.gd")
 const CREST := preload("res://assets/ui/joint_guard.png")
 const GOLD := Color("#ffda8b")
 const MINT := Color("#85f5de")
@@ -90,6 +91,9 @@ func _draw() -> void:
 	if not slim and not done:
 		_line(w - 42, y + 5, "%02ds" % ceili(d.remaining(me, tick) / 60.0), QUIET)
 	_line(x, y + 32, status, accent)
+	var show_ammo := not done and w >= 218
+	if show_ammo:
+		_line(w - 94, y + 32, "可用", QUIET, 12)
 	if not slim:
 		_line(w - 41, y + 32, "伤害", QUIET, 12)
 	for i in members.size():
@@ -101,6 +105,9 @@ func _draw() -> void:
 		var aid: bool = row.aid if done else d.supplied[f]
 		if aid:
 			_line(x + 46, baseline, "+8" if slim else "增援 +8", MINT, 12)
+		if show_ammo:
+			var ammo: int = main.runtime.fire_system.available(f)
+			_line(w - 92, baseline, str(ammo) if ammo < 1000 else "999+", MINT if ammo else QUIET, 13)
 		_line(w - 27 if slim else w - 39, baseline, str(row.damage), PAPER, 12 if slim else 14)
 	var bottom := box.end.y - 16
 	var progress := 1.0
@@ -118,6 +125,13 @@ func _draw() -> void:
 			progress = 1.0 - float(left_ticks) / (DiplomacyState.SALVO_PERIOD - DiplomacyState.SALVO_TICKS)
 			info = "齐射 %.1f 秒" % (left_ticks / 60.0) if d.remaining(me, tick) > left_ticks else "合围即将结束"
 			tint = QUIET
+		if d.holding.has(me):
+			var ticks_to_lock := posmod(Campaign.ALIGN - phase, DiplomacyState.SALVO_PERIOD)
+			info = "蓄火 %.1f 秒" % (ticks_to_lock / 60.0)
+			progress = 1.0 - float(ticks_to_lock) / (Campaign.SAVE_FIRE + Campaign.ALIGN)
+			tint = GOLD
+		elif d.orders.get(me, {}).get("siege_start", -1) >= 0:
+			info = "攻城锁定" if slim else "攻城锁定 · 穿境不占地"
 		if breach_ticks > 0:
 			progress = float(breach_ticks) / DiplomacyState.Joint.BREACH_TICKS
 			info = "交叉破防 +25%" if slim else "交叉破防 +25%%   ·   %.1f 秒" % (breach_ticks / 60.0)

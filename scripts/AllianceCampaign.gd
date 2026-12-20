@@ -5,6 +5,8 @@ extends RefCounted
 const FIRST_TICK := 1500
 const REVIEW_INTERVAL := GameConfig.DIPLOMACY_AI_PROPOSAL_FAIL_COOLDOWN_TICKS
 const REPEAT_BLOCK := 1200
+const ALIGN := 12
+const SAVE_FIRE := 120
 
 
 static func enabled(rt) -> bool:
@@ -73,6 +75,11 @@ static func try_offer(main, f: int, snap) -> void:
 			elif state.has_ally(id):
 				power += own / 12
 			power -= state.objective.count(id) * own / 6
+			# An exposed, damaged battery is a more attainable objective.
+			var target = rt.turrets[id]
+			if is_instance_valid(target) and not target.is_destroyed:
+				var lost := 1.0 - float(target.health) / maxi(1, target.max_health)
+				power += roundi(own * lost * 0.65)
 			if power > danger:
 				danger = power
 				foe = id
@@ -270,6 +277,7 @@ static func update(main) -> void:
 	var rt = main.runtime
 	var d: DiplomacyState = rt.diplomacy
 	d.orders.clear()
+	d.holding.clear()
 	var tick: int = main.match_tick
 	for f in d.faction_count:
 		var foe := d.goal(f)
@@ -286,13 +294,30 @@ static func update(main) -> void:
 				{"phase": "campaign_end", "partner": ally, "objective": foe})
 			main._on_scores_changed(main.current_score_counts)
 			continue
-		var phase := (tick - d.alliance_started_tick[d.host(f)]) % DiplomacyState.SALVO_PERIOD
-		if phase >= DiplomacyState.SALVO_TICKS:
-			continue
+
 		var gun = rt.turrets.get(f)
 		var enemy = rt.turrets.get(foe)
 		if not is_instance_valid(gun) or not is_instance_valid(enemy) or gun.is_destroyed or enemy.is_destroyed:
 			continue
+		var start := d.alliance_started_tick[d.host(f)]
+		var elapsed := tick - start
+		var phase := elapsed % DiplomacyState.SALVO_PERIOD
+		# Withhold the primary's draw, leaving real inventory available for
+		# other guns and manual orders. Never save for a volley past expiry.
+		var until_lock := posmod(ALIGN - phase, DiplomacyState.SALVO_PERIOD)
+		if until_lock > 0 and until_lock <= SAVE_FIRE + ALIGN and elapsed + until_lock >= DiplomacyState.SALVO_PERIOD \
+				and d.remaining(f, tick) > until_lock:
+			d.holding[f] = gun.get_instance_id()
+		if phase >= DiplomacyState.SALVO_TICKS:
+			continue
 		var heading: float = gun.global_position.angle_to_point(enemy.global_position)
-		var weight := clampf(mini(phase, DiplomacyState.SALVO_TICKS - phase) / 12.0, 0.0, 1.0)
-		d.orders[f] = {"gun": gun.get_instance_id(), "angle": heading + 0.075 * sin(TAU * phase / DiplomacyState.SALVO_TICKS), "weight": weight}
+		var weight := clampf(float(mini(phase, DiplomacyState.SALVO_TICKS - phase)) / ALIGN, 0.0, 1.0)
+		# First salvo opens a lane. Once the joint guns have ranged in, trade
+		# capture for a direct shot only during the fully aligned part.
+		var siege := elapsed >= DiplomacyState.SALVO_PERIOD and weight >= 1.0
+		var spread := 0.075
+		if siege:
+			var distance: float = gun.global_position.distance_to(enemy.global_position)
+			spread = minf(spread, GameConfig.TURRET_HIT_RADIUS * 0.60 / maxf(1.0, distance))
+		d.orders[f] = {"gun": gun.get_instance_id(), "angle": heading + spread * sin(TAU * phase / DiplomacyState.SALVO_TICKS),
+			"weight": weight, "siege_start": start if siege else -1}

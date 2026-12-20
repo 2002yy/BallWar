@@ -323,7 +323,16 @@ func _draw_campaign(goal: int) -> void:
 				continue
 			var start := to_local(source.global_position)
 			var offset := start.direction_to(p) * radius
-			draw_dashed_line(start + offset, p - offset, Color(HOT, 0.58), 1.3, 6.0)
+			if d.orders.get(side, {}).get("siege_start", -1) >= 0:
+				var ray := start.direction_to(p)
+				var tip := (start + offset).lerp(p - offset, fposmod(clock * 1.5, 1.0))
+				draw_dashed_line(start + offset, p - offset, Color(GOLD, 0.78), 1.6, 8.0)
+				for signum in [-1, 1]:
+					var tail := tip - ray.rotated(signum * 0.58) * 10.0
+					draw_line(tail, tip, INK, 4.0, true)
+					draw_line(tail, tip, HOT, 2.1, true)
+			else:
+				draw_dashed_line(start + offset, p - offset, Color(HOT, 0.58), 1.3, 6.0)
 
 
 func _draw() -> void:

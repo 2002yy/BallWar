@@ -75,6 +75,7 @@ jobs:
               FieldOrdersTestRunner.gd
               JointOffensiveTestRunner.gd
               AftermathTestRunner.gd
+              SiegeTestRunner.gd
               LocalGravityTestRunner.gd
               ChamberV033TestRunner.gd
               MapDefinitionTestRunner.gd

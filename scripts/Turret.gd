@@ -176,7 +176,8 @@ func _physics_process(_delta: float) -> void:
 # fire is left, so no fire is lost or stuck).
 func _tick_inventory_fire(delta: float) -> void:
 	if bullet_container is BulletPool and bullet_container.diplomacy is DiplomacyState \
-			and bullet_container.diplomacy.preparing_gun == get_instance_id():
+			and (bullet_container.diplomacy.preparing_gun == get_instance_id() \
+			or bullet_container.diplomacy.holding.get(faction_id) == get_instance_id()):
 		return
 	var fs = _fire_system()
 	if fs == null:
@@ -589,6 +590,10 @@ func _spawn_bullet(fire_weight: int = 1) -> bool:
 		)
 		if spawned == null:
 			return false
+		if spawned is Bullet and spawned.diplomacy is DiplomacyState:
+			var order: Dictionary = spawned.diplomacy.orders.get(faction_id, {})
+			if order.get("gun") == get_instance_id():
+				spawned.siege_start = order.get("siege_start", -1)
 	else:
 		var bullet = Bullet.new()
 		bullet.setup(faction_id, spawn_position, shot_direction, battlefield, all_turrets, projectile_random)
