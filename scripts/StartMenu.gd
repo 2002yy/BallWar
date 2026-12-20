@@ -149,7 +149,7 @@ func install_battle_entry() -> void:
 	main_menu_page.add_child(battle_entry)
 	battle_entry.deploy_requested.connect(_owner._show_formal_setup)
 	battle_entry.resume_requested.connect(_owner._continue_saved_game)
-	battle_entry.refresh_palette(str(_owner.selected_palette_name))
+	battle_entry.refresh_palette(str(_owner.selected_palette_name), str(_owner.selected_quality_name))
 	battle_entry.refresh_resume(_owner.selected_save_slot, _selected_playable, slot_detail_label.tooltip_text)
 
 
@@ -802,7 +802,7 @@ func _on_page_shown(page_key: String) -> void:
 	match page_key:
 		PAGE_MAIN:
 			if battle_entry != null:
-				battle_entry.refresh_palette(str(_owner.selected_palette_name))
+				battle_entry.refresh_palette(str(_owner.selected_palette_name), str(_owner.selected_quality_name))
 		PAGE_CONFIG:
 			# 从"选择玩法"进来时，摘要和"恢复默认"的可用态都要重算。
 			_refresh_match_summary()

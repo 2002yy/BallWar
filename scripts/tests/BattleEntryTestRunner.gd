@@ -31,7 +31,23 @@ func _run() -> void:
 	var entry = menu.battle_entry
 	t.eq(entry.preview.map_id, MapRules.BRIDGEHEADS, "diplomacy is featured")
 	t.that(not entry.resume.visible, "damaged slots have no shortcut")
+	var table = entry.preview
+	var initial_seed: int = entry.match_seed
+	var initial_land: Array = table.p_owners.duplicate(true)
+	entry.refresh_palette("经典", GameConfig.QUALITY_LOW)
+	t.that(not table.is_processing() and table.material == null, "low quality keeps a still board")
+	t.eq(entry.silk.get_shader_parameter("wind"), 0.0, "low quality keeps the standard still")
+	entry.refresh_palette("经典", GameConfig.QUALITY_MEDIUM)
+	if not table.ArtStyle.low_effect():
+		var before: float = table.clock
+		t.that(table.is_processing(), "visible table animates")
+		table._process(0.12)
+		t.neq(table.clock, before, "artillery timeline advances")
+	t.eq(entry.match_seed, initial_seed, "preview leaves launch seed alone")
+	t.eq(table.p_owners, initial_land, "preview never captures a tile")
+	t.eq(entry.standard.mouse_filter, Control.MOUSE_FILTER_IGNORE, "flag does not intercept input")
 	menu.nav_continue_button.pressed.emit()
+	t.that(not table.is_processing(), "no background salvos on another menu page")
 	t.that(menu.continue_button.disabled, "opening slots cannot re-enable a damaged save")
 	menu.continue_back_button.pressed.emit()
 	menu.refresh_slots([{"slot": main.selected_save_slot, "has_data": true, "state": "valid",
@@ -41,8 +57,11 @@ func _run() -> void:
 	t.eq(main.loads, 1, "one explicit load request")
 	for view in [Vector2(550, 410), Vector2(720, 590), Vector2(960, 660)]:
 		entry.size = view
-		for item in [entry.command, entry.watch, entry.lab, entry.resume, entry.preview, entry.side]:
+		for item in [entry.command, entry.watch, entry.lab, entry.resume, entry.preview, entry.side, entry.number]:
 			t.that(Rect2(Vector2.ZERO, view).encloses(item.get_rect()), "control contained at %s" % view)
+		if entry.standard.visible:
+			t.that(not entry.standard.get_rect().intersects(entry.side.get_rect()), "standard clear of faction name")
+			t.that(not entry.standard.get_rect().intersects(entry.number.get_rect()), "standard clear of seat")
 		t.that(not entry.side.get_rect().intersects(entry.command.get_rect()), "identity stays clear")
 		t.that(not entry.resume.get_rect().intersects(entry.watch.get_rect()), "resume stays clear")
 	menu.nav_help_button.pressed.emit()
@@ -62,9 +81,13 @@ func _run() -> void:
 		t.eq(entry.preview.map_id, map_id, "route sets map")
 		main.selected_palette_name = ["经典", "霓虹", "默认随机"][i]
 		menu.show_page("main")
+		t.eq(entry.silk.get_shader_parameter("livery"), table.preview_color(seat), "standard reflects selected palette")
+		t.that(entry.number.text.contains(str(seat + 1)), "one-based seat on standard")
+		t.eq(table.guns.size(), 8, "switching maps reuses the same models")
 		for mode in 3:
 			[entry.watch, entry.command, entry.lab][mode].pressed.emit()
 			await process_frame
+			t.that(not table.is_processing(), "no animation behind setup")
 			var sheet = main._formal_setup_panel
 			t.eq(sheet._mode_option.selected, mode, "correct mode")
 			t.eq(sheet._map_preview.seat, seat if mode == 1 else -1, "marker only in command")
