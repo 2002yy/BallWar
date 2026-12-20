@@ -1491,7 +1491,14 @@ func _create_development_panel() -> void:
 		panel.refit(_view_size)
 
 
+func _court_hit(attacker: int, victim: int) -> void:
+	if runtime.contest is Royal and not is_game_over and not _restore_barrier_active:
+		runtime.contest.diplomacy.hit(runtime.contest, runtime.human_faction, attacker, victim, match_tick)
+
+
 func _bind_multi_turret_signals(turret: Turret, connect_sfx: bool) -> void:
+	if not turret.projectile_landed.is_connected(_court_hit):
+		turret.projectile_landed.connect(_court_hit)
 	var destroyed_cb: Callable = Callable(self, "_on_turret_destroyed")
 	if turret.destroyed.is_connected(destroyed_cb):
 		turret.destroyed.disconnect(destroyed_cb)
@@ -6041,7 +6048,7 @@ func _restore_formal_state(data) -> bool:
 	runtime.formal_overwrite_confirmed = true
 	runtime.formal_save_written = true
 	if clean.get("scenario") == Royal.MODE:
-		if not Royal.valid_court(state.get("contest"), match_tick):
+		if not Royal.valid_court(state.get("contest"), match_tick, clean.human_faction):
 			return false
 	elif not Contest.valid(clean, state.get("contest"), match_tick):
 		return false

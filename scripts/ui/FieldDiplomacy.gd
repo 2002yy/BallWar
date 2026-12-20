@@ -3,6 +3,10 @@ extends Control
 # Screen-space interaction only. Main owns the quote, transfer and AI response.
 const Court = preload("res://scripts/RoyalCourt.gd")
 var court_fire := Button.new()
+var court_actions := HBoxContainer.new()
+var protect := Button.new()
+var denounce := Button.new()
+var whisper := Button.new()
 const Orders = preload("res://scripts/FieldOrders.gd")
 const UI = preload("res://scripts/ui/NeutralTheme.gd")
 const Campaign = preload("res://scripts/AllianceCampaign.gd")
@@ -10,7 +14,7 @@ const GOLD := Color("#ffda8c")
 const FOE := Color("#ff967d")
 const FRIEND := Color("#89ecd0")
 const INK := Color("#091522")
-enum Mode { CLOSED, INTEL, PICK_ALLY, PICK_FOE, QUOTE, RECEIPT, OWN, FRONT }
+enum Mode { CLOSED, INTEL, PICK_ALLY, PICK_FOE, PICK_SECRET, QUOTE, RECEIPT, OWN, FRONT }
 
 var panel
 var main
@@ -101,6 +105,15 @@ func setup(command_panel) -> void:
 	_button(actions, surround, "合围此方", _pick.bind(true))
 	_button(box, court_fire, "集火主炮", _court_attack)
 	court_fire.hide()
+	box.add_child(court_actions)
+	court_actions.hide()
+	_button(court_actions, protect, "护驾", _declare.bind(true))
+	_button(court_actions, denounce, "讨伐", _declare.bind(false))
+	_button(court_actions, whisper, "密约", _secret)
+	protect.tooltip_text = "公开承诺护驾。集火命中攻城者可取信，反攻君主会失信。"
+	denounce.tooltip_text = "公开号召讨伐此方，不自动开炮。32 秒内集火命中可取信。"
+	whisper.tooltip_text = "只向此方发出邀请，一起对付第三方 32 秒。不转让土地，也不自动停火。"
+	whisper.add_theme_color_override("font_color", FRIEND)
 	_button(box, policy, "", toggle_policy)
 	policy.add_theme_color_override("font_color", GOLD)
 	box.add_child(controls)
@@ -208,7 +221,7 @@ func _positions() -> Dictionary:
 
 
 func _hit(pos: Vector2) -> int:
-	if mode in [Mode.PICK_ALLY, Mode.PICK_FOE]:
+	if mode in [Mode.PICK_ALLY, Mode.PICK_FOE, Mode.PICK_SECRET]:
 		for id in tags:
 			if candidates.has(id) and tags[id].has_point(pos):
 				hover_gun = null
@@ -284,9 +297,13 @@ func handle(event: InputEvent) -> bool:
 		close()
 		return true
 	var clicked = hover_gun
-	if mode in [Mode.PICK_ALLY, Mode.PICK_FOE]:
+	if mode in [Mode.PICK_ALLY, Mode.PICK_FOE, Mode.PICK_SECRET]:
 		refresh()
 		if candidates.has(id):
+			if mode == Mode.PICK_SECRET:
+				if main.runtime.contest.invite(main, ally, id):
+					close()
+				return true
 			if mode == Mode.PICK_ALLY:
 				ally = id
 			else:
@@ -542,6 +559,24 @@ func _front_card(me: int) -> void:
 	attack.disabled = not reason.is_empty()
 
 
+func _declare(guard: bool) -> void:
+	if not _available() or mode not in [Mode.OWN, Mode.INTEL] or not main.runtime.contest is Court:
+		return
+	if main.runtime.contest.declare(main, Court.Envoys.PROTECT if guard else focus_id):
+		close()
+
+
+func _secret() -> void:
+	if not _available() or mode != Mode.INTEL or not main.runtime.contest is Court:
+		return
+	if main.runtime.contest.secret_choices(main, focus_id).is_empty():
+		return
+	ally = focus_id
+	mode = Mode.PICK_SECRET
+	hover = -1
+	refresh()
+
+
 func _court_attack() -> void:
 	if mode == Mode.INTEL and main.runtime.contest is Court and main.runtime.contest.command(main, focus_id):
 		close()
@@ -699,23 +734,28 @@ func refresh() -> void:
 		return
 	var me: int = panel._ff()
 	var d: DiplomacyState = main.runtime.diplomacy
-	var picking := mode in [Mode.PICK_ALLY, Mode.PICK_FOE]
+	var picking := mode in [Mode.PICK_ALLY, Mode.PICK_FOE, Mode.PICK_SECRET]
 	var campaign := Campaign.enabled(main.runtime)
 	card.visible = not picking
 	hint.visible = picking
 	queue_redraw()
 	if picking:
-		candidates = _choices(me, mode == Mode.PICK_ALLY)
+		if mode == Mode.PICK_SECRET:
+			candidates = main.runtime.contest.secret_choices(main, ally)
+		else:
+			candidates = _choices(me, mode == Mode.PICK_ALLY)
 		if mode == Mode.PICK_FOE and not main.get_diplomacy_proposal_terms(me, ally).ok:
 			candidates.clear()
 		if candidates.is_empty():
 			instruction.text = "局势有变，暂无可选阵营"
+		elif mode == Mode.PICK_SECRET:
+			instruction.text = "密约%s   ·   点红圈选择共同目标" % panel._faction_name(ally)
 		elif mode == Mode.PICK_ALLY:
 			instruction.text = "合围%s    点亮圈炮塔选盟友" % panel._faction_name(foe)
 		else:
 			instruction.text = "联合%s    点亮圈炮塔选目标" % panel._faction_name(ally)
 		hint.reset_size()
-		hint.position = ((size - hint.size) * 0.5).floor()
+		hint.position = Vector2(10, 100) if main.runtime.contest is Court else ((size - hint.size) * 0.5).floor()
 		return
 	title.text = panel._faction_name(focus_id) + "   /   战场情报"
 	title.add_theme_color_override("font_color", GameConfig.faction_color(focus_id).lightened(0.56))
@@ -723,9 +763,27 @@ func refresh() -> void:
 		_threat(me, focus_id)
 	var friend := mode == Mode.INTEL and d.are_allies(me, focus_id)
 	var court = main.runtime.contest
+	court_actions.visible = court is Court and mode in [Mode.OWN, Mode.INTEL] and not armed and not negotiating
+	if court_actions.visible:
+		var talking: bool = court.diplomacy.speaking(me, main.match_tick)
+		protect.visible = mode == Mode.OWN or focus_id == 0
+		protect.text = "召集护驾" if me == 0 else "护驾"
+		protect.disabled = talking
+		denounce.visible = mode == Mode.INTEL and not friend
+		denounce.disabled = talking
+		whisper.visible = mode == Mode.INTEL
+		whisper.disabled = court.secret_choices(main, focus_id).is_empty()
+		var left: int = court.diplomacy.remaining(main.match_tick)
+		whisper.text = "密约 %d秒" % ceili(left / 60.0) if left else "密约"
 	court_fire.visible = mode == Mode.INTEL and court is Court and not friend
 	if mode == Mode.INTEL and court is Court:
 		title.text = panel._faction_name(focus_id) + "  ·  " + court.clue(focus_id) + "  /  攻城 %d 次" % court.sieges[focus_id]
+		var env = court.diplomacy
+		if env.words[focus_id].at >= 0:
+			var proof: String = env.evidence(focus_id)
+			if not env.speaking(focus_id, main.match_tick) and not env.words[focus_id].proof:
+				proof = "未证"
+			warning.text += "\n上次宣言   " + env.statement(focus_id) + " · " + proof
 		court_fire.disabled = not court.ready(main, me) or not main._diplomacy_faction_alive(focus_id)
 		var target := "辅助塔" if main.runtime.turrets[focus_id].is_destroyed else "主炮"
 		court_fire.text = "集火%s  ·  10 秒" % target if not court_fire.disabled else "集火令暂不可用"
@@ -902,7 +960,7 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	for id in points:
 		var p: Vector2 = points[id]
-		var selectable := mode in [Mode.PICK_ALLY, Mode.PICK_FOE] and candidates.has(id)
+		var selectable := mode in [Mode.PICK_ALLY, Mode.PICK_FOE, Mode.PICK_SECRET] and candidates.has(id)
 		var hovered: bool = id == hover and (mode == Mode.CLOSED or selectable)
 		if mode == Mode.FRONT or (id not in [focus_id, ally, foe] and not selectable and not hovered):
 			continue
@@ -921,7 +979,7 @@ func _draw() -> void:
 		if selectable:
 			tag = panel._faction_name(id)
 			var angle := _flank_angle(id, foe) if mode == Mode.PICK_ALLY else _flank_angle(ally, id)
-			if angle >= DiplomacyState.Joint.MIN_ANGLE:
+			if mode != Mode.PICK_SECRET and angle >= DiplomacyState.Joint.MIN_ANGLE:
 				tag += " · 夹击"
 		elif mode == Mode.CLOSED and id == hover:
 			tag = "我方 · 点击升级" if id == panel._ff() else panel._faction_name(id) + " · 点击外交"
@@ -935,6 +993,8 @@ func _draw() -> void:
 			continue
 		var w := font.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 14.0
 		var at := p + Vector2(-w / 2, 44 if p.y < 160 else -54)
+		if id == 0 and main.runtime.contest is Court:
+			at = p + Vector2(34, 12)
 		var label_rect := Rect2(at, Vector2(w, 22))
 		if selectable:
 			tags[id] = label_rect

@@ -1,0 +1,206 @@
+extends RefCounted
+
+# A declaration costs no ammunition and does not turn the gun. Only a
+# deliberate hit during a focus order can prove or contradict it.
+const PROTECT := 7
+const TERM := 32 * MatchClock.TICKS_PER_SECOND
+const RETRY := 12 * MatchClock.TICKS_PER_SECOND
+const AGREED := 1
+const DECLINED := 2
+const BROKEN := 3
+const FINISHED := 4
+
+var words := []
+var pact := {}
+var private_trust := [0, 0, 0, 0, 0, 0, 0]
+
+
+func _init(data := {}) -> void:
+	if data.is_empty():
+		for f in 7:
+			words.append({"at": -1, "target": -1, "proof": 0, "trust": 0})
+	else:
+		words = data.words.duplicate(true)
+		pact = data.pact.duplicate()
+		private_trust = data.private_trust.duplicate()
+
+
+func save() -> Dictionary:
+	return {"words": words.duplicate(true), "pact": pact.duplicate(), "private_trust": private_trust.duplicate()}
+
+
+static func _ints(row, keys: Array) -> bool:
+	if not row is Dictionary or row.size() != keys.size():
+		return false
+	for key in keys:
+		if not row.get(key) is int:
+			return false
+	return true
+
+
+static func valid(data, tick: int, human: int) -> bool:
+	if not data is Dictionary or data.size() != 3 or not data.get("pact") is Dictionary:
+		return false
+	for key in ["words", "private_trust"]:
+		if not data.get(key) is Array or data[key].size() != 7:
+			return false
+	for f in 7:
+		var row = data.words[f]
+		if not _ints(row, ["at", "target", "proof", "trust"]):
+			return false
+		if row.at < -1 or row.at > tick or row.target < -1 or row.target > PROTECT or row.target == f:
+			return false
+		if row.proof not in [-1, 0, 1] or row.trust < -2 or row.trust > 2:
+			return false
+		if (row.at == -1) != (row.target == -1) or (row.at == -1 and (row.trust != 0 or row.proof != 0)):
+			return false
+		if row.proof == -1 and (row.target != PROTECT or f == 0):
+			return false
+		var trust = data.private_trust[f]
+		if not trust is int or trust < -2 or trust > 2 or (f == human and trust != 0):
+			return false
+	var p: Dictionary = data.pact
+	if p.is_empty():
+		return true
+	if not _ints(p, ["partner", "foe", "at", "status", "proof"]):
+		return false
+	return p.at >= 0 and p.at <= tick and p.partner >= 0 and p.partner < 7 and p.partner != human \
+		and p.foe >= 0 and p.foe < 7 and p.foe not in [human, p.partner] and p.proof in [0, 1, 2, 3] \
+		and p.status in [AGREED, DECLINED, BROKEN, FINISHED] and (p.status != DECLINED or p.proof == 0)
+
+
+func speaking(f: int, tick: int) -> bool:
+	return words[f].at >= 0 and tick < words[f].at + TERM
+
+
+func announce(f: int, target: int, tick: int) -> bool:
+	if target == f or target < 0 or target > PROTECT or speaking(f, tick):
+		return false
+	words[f] = {"target": target, "at": tick, "proof": 0, "trust": words[f].trust}
+	return true
+
+
+func statement(f: int) -> String:
+	var t: int = words[f].target
+	if t == -1:
+		return "未表态"
+	if t == PROTECT:
+		return "召集护驾" if f == 0 else "护驾"
+	return "讨伐" + GameConfig.faction_name(t)
+
+
+func evidence(f: int) -> String:
+	match words[f].proof:
+		1: return "已践言"
+		-1: return "反攻王城"
+		_: return "待证" if words[f].at >= 0 else "—"
+
+
+func remaining(tick: int) -> int:
+	if pact.is_empty():
+		return 0
+	var duration := TERM if pact.status == AGREED else RETRY
+	return maxi(0, pact.at + duration - tick)
+
+
+# One human-initiated correspondence. Neither offers nor replies are written
+# to the shared diplomacy state, public clues or war review.
+func letter(viewer: int, human: int, tick: int) -> Dictionary:
+	if remaining(tick) == 0 or viewer not in [human, pact.partner]:
+		return {}
+	return pact.duplicate()
+
+
+func offer(court, me: int, partner: int, foe: int, tick: int) -> void:
+	var trust: int = words[me].trust + private_trust[partner]
+	var refuse: bool = court.conflicts(partner, me, foe) or trust < 0
+	if (court.targets[me] == partner and tick - court.times[me] < court.DURATION) \
+			or (court.targets[partner] == me and tick - court.times[partner] < court.DURATION):
+		refuse = true
+	pact = {"partner": partner, "foe": foe, "at": tick, "status": DECLINED if refuse else AGREED, "proof": 0}
+
+
+func maintain(main) -> void:
+	if pact.is_empty() or pact.status != AGREED or remaining(main.match_tick) == 0:
+		return
+	var me: int = main.runtime.human_faction
+	var d = main.runtime.diplomacy
+	if not main._diplomacy_faction_alive(me) or not main._diplomacy_faction_alive(pact.partner) \
+			or not main._diplomacy_faction_alive(pact.foe) or d.are_allies(me, pact.foe) or d.are_allies(pact.partner, pact.foe):
+		pact.status = FINISHED
+		pact.at = main.match_tick
+
+
+func hit(court, me: int, attacker: int, victim: int, tick: int) -> void:
+	if attacker < 0 or attacker >= 7 or victim < 0 or victim >= 7 or victim == attacker:
+		return
+	if court.targets[attacker] != victim or tick - court.times[attacker] >= court.DURATION:
+		return
+	if speaking(attacker, tick):
+		var row: Dictionary = words[attacker]
+		if row.target == PROTECT and victim == 0 and row.proof != -1:
+			row.trust = maxi(-2, row.trust - 2)
+			row.proof = -1
+		elif row.proof == 0 and (row.target == victim or (row.target == PROTECT and court.sieges[victim] > 0)):
+			row.trust = mini(2, row.trust + 1)
+			row.proof = 1
+	if remaining(tick) == 0 or pact.status != AGREED or attacker not in [me, pact.partner]:
+		return
+	var partner: int = pact.partner
+	if victim in [me, partner]:
+		pact.status = BROKEN
+		pact.at = tick
+		if attacker == me:
+			private_trust[partner] = maxi(-2, private_trust[partner] - 2)
+	elif victim == pact.foe:
+		if attacker == me and (pact.proof & 1) == 0:
+			private_trust[partner] = mini(2, private_trust[partner] + 1)
+		pact.proof |= 1 if attacker == me else 2
+
+
+# Public persuasion is weaker than an active private commitment. The bot
+# only queries its own objectives, never another seat's hidden role.
+func suggested(court, rt, f: int, tick: int) -> int:
+	var mail := letter(f, rt.human_faction, tick)
+	if not mail.is_empty() and mail.status == AGREED and court._possible(rt, f, mail.foe):
+		return mail.foe
+	# Keep independent turns. A public accusation cannot redirect the whole
+	# board on every volley, even if everyone believes the speaker.
+	if (tick / court.RESET + f) % 2 != 0:
+		return -1
+	var best := -1
+	var weight := 0
+	for speaker in 7:
+		if speaker == f or not speaking(speaker, tick) or rt.turret_roster.live_ids(speaker).is_empty():
+			continue
+		var row: Dictionary = words[speaker]
+		if row.trust < 0 or court.targets[speaker] == f:
+			continue
+		var id: int = row.target
+		if id == PROTECT:
+			if not court.protects(f):
+				continue
+			id = -1
+			for candidate in range(1, 7):
+				if court.targets[candidate] == 0 and court._possible(rt, f, candidate):
+					id = candidate
+					break
+		if id < 0 or not court._possible(rt, f, id) or court.conflicts(f, speaker, id):
+			continue
+		var committed := 0
+		for gun in 7:
+			if gun != f and court.targets[gun] == id and tick - court.times[gun] < court.RESET \
+					and not rt.turrets[gun].is_destroyed:
+				committed += 1
+		if committed >= 3:
+			continue
+		var score: int = int(row.trust) + int(rt.diplomacy.are_allies(f, speaker)) + int(speaker == 0)
+		# An unproven call can still persuade a neighbour of the accused.
+		if f > 0 and id > 0 and posmod(id - f, 6) in [1, 5] and (tick / TERM + f) % 2 == 0:
+			score += 1
+		if court.targets[id] == f or (court.protects(f) and court.targets[id] == 0):
+			score += 1
+		if score > weight:
+			best = id
+			weight = score
+	return best

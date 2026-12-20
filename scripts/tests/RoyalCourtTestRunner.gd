@@ -14,6 +14,7 @@ func _run() -> void:
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.CENTRAL_CITADEL, "command")).ok, "no hidden game on old map")
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.ROYAL_COURT, "spectate")).ok, "command only")
 	_deal()
+	await _envoys()
 	for solo in [false, true]:
 		var ok := await _boot(MapRules.ROYAL_COURT, "command", 2)
 		_t.that(ok, "royal court opens")
@@ -22,6 +23,95 @@ func _run() -> void:
 	await _dispose_main()
 	_t.report("RoyalCourtTest")
 	quit(0 if _t.failures.is_empty() else 1)
+
+
+func _envoys() -> void:
+	var ok := await _boot(MapRules.ROYAL_COURT, "command", 2)
+	_t.that(ok, "court diplomacy starts")
+	if not ok:
+		return
+	var rt = _main.runtime
+	var c = rt.contest
+	var f = _panel().field_orders
+	var tick: int = _main.match_tick
+	var old: Dictionary = c.save()
+	old.erase("envoys")
+	_t.that(Court.valid_court(old, tick, 2), "legacy court remains loadable")
+	var legacy := Court.new(rt.formal_config, old)
+	_t.that(legacy.diplomacy.pact.is_empty(), "legacy has no letter")
+	legacy.free()
+	var hud = _panel().get_node("Objective")
+	f.inspect_gun(1)
+	hud._process(0)
+	_t.that(not hud.clues.visible and f.denounce.visible, "clue button cannot intercept a left-side declaration")
+	f.inspect_gun(0)
+	_t.that(f.protect.visible and f.denounce.visible and f.whisper.visible, "king card offers all actions")
+	f.protect.pressed.emit()
+	hud._process(0)
+	_t.that(hud.clues.visible, "clue button returns after declaration")
+	_t.eq(c.diplomacy.words[2].target, Court.Envoys.PROTECT, "public oath")
+	_t.that(not c.declare(_main, 4), "no immediate rewrite")
+	_t.eq(c.targets[2], -1, "speech leaves aim untouched")
+	_t.that(not c.invite(_main, 2, 3) and not c.invite(_main, 3, 3), "three distinct parties")
+	var before: Dictionary = rt.battlefield.owner_counts.duplicate()
+	var words: Array = c.diplomacy.words.duplicate(true)
+	var outsider: int = c._choose(rt, 5, tick)
+	_t.that(c.invite(_main, 3, 4), "send")
+	_t.that(not c.invite(_main, 1, 5), "single letter")
+	_t.eq(c.diplomacy.words, words, "no public announcement of private terms")
+	_t.eq(c._choose(rt, 5, tick), outsider, "outsider cannot react")
+	for viewer in 7:
+		var seen: Dictionary = c.diplomacy.letter(viewer, 2, tick)
+		_t.eq(not seen.is_empty(), viewer in [2, 3], "only correspondents read private terms")
+	_t.eq(c._choose(rt, 3, tick), 4, "partner chooses common target")
+	_t.that(not rt.diplomacy.are_allies(2, 3) and before == rt.battlefield.owner_counts, "no treaty or land transfer")
+	_t.that(c.diplomacy.letter(2, 2, tick + Court.Envoys.TERM).is_empty(), "expiry at exact tick")
+	var bad: Dictionary = c.save()
+	bad.envoys.pact.partner = 2
+	_t.that(not Court.valid_court(bad, tick, 2), "reject self pact")
+	bad = c.save()
+	bad.envoys.words[0].at = tick + 5
+	_t.that(not Court.valid_court(bad, tick, 2), "reject future oath")
+	await _roundtrip()
+	rt = _main.runtime
+	c = rt.contest
+	_t.eq(c.diplomacy.pact.foe, 4, "private target restored")
+	_t.eq(c.diplomacy.words[2].target, Court.Envoys.PROTECT, "oath restored")
+	var now: int = _main.match_tick
+	rt.turrets[0].receive_projectile_hit(2, 1, now)
+	_t.eq(c.diplomacy.words[2].proof, 0, "stray shot not treated as deliberate")
+	c._commit(4, 0, now)
+	_t.that(c.command(_main, 4), "attack a known assailant")
+	for i in 2:
+		rt.turrets[4].receive_projectile_hit(2, 1, now)
+	_t.eq(c.diplomacy.words[2].trust, 1, "one public credit per promise")
+	_t.eq(c.diplomacy.private_trust[3], 1, "partner remembers help")
+	_t.eq(c.diplomacy.private_trust[5], 0, "third party has no private credit")
+	c._commit(2, 0, now)
+	rt.turrets[0].receive_projectile_hit(2, 1, now)
+	_t.eq(c.diplomacy.words[2].proof, -1, "deliberate reversal")
+	_t.eq(c.diplomacy.words[2].trust, -1, "broken oath outweighs earlier credit")
+	c._commit(2, 3, now)
+	rt.turrets[3].receive_projectile_hit(2, 1, now)
+	_t.eq(c.diplomacy.pact.status, Court.Envoys.BROKEN, "partner hit breaks secret deal")
+	_t.eq(c.diplomacy.private_trust[3], -1, "betrayal remembered")
+	var later: int = now + Court.Envoys.TERM
+	c.diplomacy.offer(c, 2, 3, 4, later)
+	_t.eq(c.diplomacy.pact.status, Court.Envoys.DECLINED, "distrust changes reply")
+	_t.that(c.diplomacy.announce(2, 6, later), "new declaration after expiry")
+	_t.eq(c.diplomacy.suggested(c, rt, 0, later), -1, "discredited accusation ignored")
+	c._commit(2, 6, later)
+	c.diplomacy.hit(c, 2, 2, 6, later)
+	_t.eq(c.diplomacy.words[2].proof, 1, "punitive strike verified")
+	c.diplomacy.words[2].trust = 1
+	_t.eq(c.diplomacy.suggested(c, rt, 0, later), 6, "trusted call changes AI target")
+	_t.eq(c.diplomacy.suggested(c, rt, 0, later + Court.RESET), -1, "independent turn")
+	for gun in [1, 3]:
+		c._commit(gun, 6, later)
+	_t.eq(c.diplomacy.suggested(c, rt, 0, later), -1, "no fourth follower")
+	c._commit(3, 2, later)
+	c.diplomacy.offer(c, 2, 3, 6, later)
+	_t.eq(c.diplomacy.pact.status, Court.Envoys.DECLINED, "partner will not agree during an attack on sender")
 
 
 func _deal() -> void:
