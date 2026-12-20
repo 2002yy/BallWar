@@ -3,7 +3,7 @@ class_name LayoutProfiles
 
 static func sanitize_grid_size(value) -> int:
     var n: int = int(value)
-    if n in [10, 20, 30, 40, 50, 60]:
+    if n in [10, 20, 30, 40, 50, 60, 72]:
         return n
     return 40
 
@@ -104,7 +104,7 @@ static func get_profile(grid_size: int) -> Dictionary:
                 "banner_title_y": 292.0,
                 "banner_sub_y": 344.0,
             }
-        60:
+        60, 72:
             return {
                 "map_y": 106.0,
                 "chamber_scale": 0.76,

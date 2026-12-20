@@ -183,7 +183,7 @@ static func get_cell_size(grid_size: int) -> float:
 			return 13.0
 		50:
 			return 11.0
-		60:
+		60, 72:
 			return 9.0
 		_:
 			return 13.0

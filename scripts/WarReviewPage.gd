@@ -494,6 +494,13 @@ func _end_text() -> String:
 		return "对局进行中 · 战报随对局持续更新"
 	if bool(end.get("draw", false)):
 		return "终局 · 平局"
+	if end.get("winners") is Array and not end.winners.is_empty():
+		var names := PackedStringArray()
+		for id in end.winners:
+			if id is int and id >= 0 and id < 6:
+				names.append(_faction_label(id))
+		if not names.is_empty():
+			return "双都暗战 · %s 共同获胜 · %s" % ["、".join(names), _clock(int(end.get("second", 0)))]
 	var faction: int = int(end.get("faction", -1))
 	var who: String = _faction_label(faction) if faction >= 0 else "未知阵营"
 	return "终局 · %s 获胜 · %s" % [who, _clock(int(end.get("second", 0)))]

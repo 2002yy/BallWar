@@ -344,6 +344,7 @@ var selected_save_slot: int = 1
 var game_elapsed_time: float = 0.0
 # G5-A1 authority tick: one unit per completed normal simulation step. It is
 # independent of the debug speed panel, wall clock, FPS and render frames.
+const Contest = preload("res://scripts/Contest.gd")
 var match_tick: int = 0
 # G5-D1: true while restoring, so imported history is not recorded twice.
 var _war_review_suppress: bool = false
@@ -1368,7 +1369,9 @@ func _start_development_match(
 	lucky_blast_price: int = DevelopmentState.COMBINED_DEFAULT_LUCKY_BLAST_PRICE,
 	map_config: Dictionary = {}
 ) -> bool:
-	if not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
+	if grid_size == 72 and map_config.get("map_id") != MapRules.THRONE:
+		return false
+	if not grid_size in [20, 30, 40, 50, 60, 72] or _restore_barrier_active:
 		return false
 	if not DevelopmentState.is_valid_add_ball_price(add_ball_price):
 		return false
@@ -2781,6 +2784,8 @@ func _lucky_blast_candidates(faction_id: int) -> Array:
 			var cell := Vector2i(x, y)
 			if not field.is_effective_cell(cell):
 				continue
+			if runtime.map_id == MapRules.THRONE and Contest.KEEP.has_point(cell):
+				continue
 			var owner: int = int(field.owners[x][y])
 			if owner < 0 or owner == faction_id:
 				continue
@@ -2805,6 +2810,9 @@ func _apply_lucky_blast(center: Vector2i, radius: int, faction_id: int) -> int:
 			if dx * dx + dy * dy > radius * radius:
 				continue
 			var cell := center + Vector2i(dx, dy)
+			# Random territorial blasts cannot bypass the inner gates.
+			if runtime.map_id == MapRules.THRONE and Contest.KEEP.has_point(cell):
+				continue
 			# D1 ally immunity: a blast radius never takes allied territory.
 			if runtime.diplomacy != null and runtime.diplomacy.are_allies(faction_id, field.owner_at(cell)):
 				continue
@@ -2909,7 +2917,28 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 		_on_scores_changed(current_score_counts)
 	_check_winner()
 
+# Both primary hits in a single physics step must be seen together.
+func _settle_contest() -> void:
+	var c = runtime.contest
+	if c == null or is_game_over or _restore_barrier_active or match_tick <= c.settled or match_tick == 0:
+		return
+	c.settled = match_tick
+	if c.mode == Contest.THRONE:
+		var before: int = c.king
+		c.count_tiles(runtime.battlefield)
+		c.advance(runtime.turret_roster.live_factions())
+		if before != c.king:
+			_on_scores_changed(current_score_counts)
+			_show_center_banner("王座易主" if c.king >= 0 else "王座失守",
+				GameConfig.faction_name(c.king) + "开始守城" if c.king >= 0 else "重夺 9 格即可称王", Color("#ffd178"), true)
+	var result: Dictionary = c.verdict(runtime)
+	if result.ended:
+		_end_match(result)
+
+
 func _check_winner() -> void:
+	if runtime.contest != null:
+		return
 	if is_game_over:
 		return
 	if game_layer == null or runtime.battlefield == null or runtime.turrets.is_empty():
@@ -2925,11 +2954,26 @@ func _check_winner() -> void:
 
 	if not result.ended:
 		return
+	_end_match(result)
+
+
+func _end_match(result: Dictionary) -> void:
 	# Sample the real final state before any presentation cleanup clears bullets.
 	_war_review_summary(match_tick)
 	_cancel_pending_industrialization_at_end(match_tick)
 	_terminate_gravity_at_end(match_tick)
 	_terminate_local_gravity_at_end(match_tick)
+	if runtime.contest != null and runtime.contest.mode == Contest.CAPITALS:
+		var c = runtime.contest
+		var winners := []
+		for f in 6:
+			if c.patron[f] == result.winner:
+				winners.append(f)
+		var title := "双都同陷 · 平局" if result.draw else ("我方胜利" if runtime.human_faction in winners else "我方落败")
+		_war_review_record("end", result.winner, "capitals", 0, {"draw": result.draw, "winners": winners, "teams": c.reveal(), "sub_text": result.sub_text})
+		presentation_events.finished.emit(result.winner)
+		GameStateCoordinator._apply_game_over(self, _hud_ref("winner_label"), title, c.reveal(), Color("#ffda8b"))
+		return
 	if result.draw:
 		_war_review_record("end", -1, "draw", 0, {"draw": true, "sub_text": result.sub_text})
 		_finish_as_draw(result.sub_text)
@@ -3071,6 +3115,11 @@ func _on_scores_changed(counts: Dictionary) -> void:
 						label_text += "·待复"
 					elif int(dsum.get("pending_out", -1)) >= 0:
 						label_text += "·已提"
+			if alive and runtime.contest != null:
+				if runtime.contest.mode == Contest.CAPITALS and faction_id in [0, 3]:
+					label_text = "我方首都" if runtime.contest.patron[runtime.human_faction] == faction_id else "敌方首都"
+				elif runtime.contest.king == faction_id:
+					label_text = "守擂中"
 			status_texts[faction_id] = label_text
 	RuntimeHudController.update_top_bar(
 		counts,
@@ -3846,6 +3895,8 @@ func _diplomacy_third_party_dominant_cells(snapshot: BattleSnapshot, proposer: i
 
 
 func _diplomacy_ai_evaluation(proposer: int, target: int, land_count: int, foe: int = -1) -> Dictionary:
+	if runtime.contest != null and runtime.contest.conflicts(target, proposer, foe):
+		return {"accept": false, "score": -1.0, "reason": "另有打算，换个目标"}
 	var snapshot: BattleSnapshot = battle_snapshot()
 	var pdata: Dictionary = snapshot.faction(proposer)
 	var tdata: Dictionary = snapshot.faction(target)
@@ -4142,6 +4193,8 @@ func _tick_diplomacy() -> void:
 		if not state.talks.is_empty():
 			DiplomacyState.Aftermath.tick(self)
 	FieldOrders.update(self)
+	if runtime.contest != null:
+		runtime.contest.aim(self)
 
 
 func _maybe_ai_diplomacy(faction_id: int, snapshot) -> void:
@@ -4216,6 +4269,8 @@ func _maybe_ai_diplomacy(faction_id: int, snapshot) -> void:
 		return
 	var ally_id: int = state.ally_of(faction_id)
 	if ally_id < 0 or not _diplomacy_faction_alive(ally_id):
+		return
+	if runtime.contest != null and runtime.contest.mode == Contest.CAPITALS and runtime.contest.patron[faction_id] == ally_id:
 		return
 	var ally_data: Dictionary = snapshot.faction(ally_id)
 	var ally_health: float = float(ally_data.get("health_total", 0)) / float(maxi(1, int(ally_data.get("health_max_total", 1))))
@@ -4764,10 +4819,12 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 		push_warning("[Formal] invalid config: %s" % str(check.get("error", "unknown")))
 		return false
 	var clean: Dictionary = check.get("config", {})
+	if clean.has("scenario"):
+		clean.initial_personalities = Contest.personalities(clean.seed)
 	# Lab-only maps need both the lab mode and a playable definition. Apply
 	# this to restarts too, without inferring eligibility from a UI flag.
 	var map_id_clean: String = str(clean.get("map_id", MapRules.DEFAULT_MAP))
-	if not MapRules.is_formal_available(map_id_clean):
+	if not MapRules.is_formal_available(map_id_clean) and not MapRules.is_scenario(map_id_clean):
 		if str(clean.get("play_mode", "")) != FormalMatchConfigScript.PLAY_LAB or not MapRules.is_experimental_available(map_id_clean):
 			if experimental_map:
 				push_warning("[Formal] experimental map is not implemented: %s" % map_id_clean)
@@ -4857,6 +4914,8 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 		enable_war_review()
 		# A real opening sample, not a zero placeholder.
 		_war_review_summary(0)
+	if clean.has("scenario"):
+		runtime.contest = Contest.new(clean)
 	_create_formal_panel()
 	_show_center_banner(
 		FormalMatchConfigScript.play_mode_label(str(clean.get("play_mode", ""))),
@@ -4882,6 +4941,8 @@ func _dynamic_event_is_public(config: Dictionary) -> bool:
 
 
 func _formal_banner_subtitle(config: Dictionary) -> String:
+	if runtime.contest != null:
+		return runtime.contest.role(runtime.human_faction)
 	if str(config.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD)) == FormalMatchConfigScript.RULE_DYNAMIC:
 		if not _dynamic_event_is_public(config):
 			return "动态战争 · 三种事件等概率 · 预告时揭晓 · 经典平原"
@@ -5011,6 +5072,9 @@ func _create_formal_panel() -> void:
 	if game_layer == null:
 		return
 	_sync_player_view()
+	if runtime.contest != null and not runtime.contest.is_inside_tree():
+		runtime.contest.battle = self
+		game_layer.add_child(runtime.contest)
 	for node_name in ["DevelopmentLabPanel", "PlayerCommandPanel"]:
 		var existing = game_layer.get_node_or_null(node_name)
 		if existing != null and is_instance_valid(existing):
@@ -5043,6 +5107,10 @@ func _create_formal_panel() -> void:
 		game_layer.add_child(player_panel)
 		player_panel.setup(self)
 		_player_command_panel = player_panel
+		if runtime.contest != null:
+			var hud := preload("res://scripts/ui/ContestHUD.gd").new()
+			player_panel.add_child(hud)
+			hud.setup(self)
 		_apply_event_log_setting()
 		_apply_performance_setting()
 		_on_scores_changed(current_score_counts)
@@ -5878,6 +5946,7 @@ func _formal_save_state() -> Dictionary:
 		"territory_rule": runtime.territory_rule,
 		"initial_config": runtime.formal_config.duplicate(true),
 		"formal_match_started": true,
+		"contest": runtime.contest.save() if runtime.contest != null else null,
 	}
 
 
@@ -5951,6 +6020,11 @@ func _restore_formal_state(data) -> bool:
 	runtime.formal_slot_was_occupied = true
 	runtime.formal_overwrite_confirmed = true
 	runtime.formal_save_written = true
+	if not Contest.valid(clean, state.get("contest"), match_tick):
+		return false
+	if clean.has("scenario"):
+		runtime.contest = Contest.new(clean, state.contest)
+		runtime.contest.settled = match_tick
 	_create_formal_panel()
 	return true
 

@@ -289,7 +289,7 @@ static func validate_bullet_fire_fields(payload: Dictionary) -> Dictionary:
 			var tick = payload.get("match_tick")
 			if not start is int or start < 0 or start > 1000000000 or not tick is int \
 					or tick - start < DiplomacyState.SALVO_PERIOD or entry.get("is_flood", false) \
-					or _save_map_id(payload) not in [MapRules.HEXAGON_6, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]:
+					or _save_map_id(payload) not in [MapRules.HEXAGON_6, MapRules.THRONE, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]:
 				return {"ok": false, "error": "invalid siege projectile"}
 		var has_weight: bool = (entry as Dictionary).has("fire_weight")
 		var has_remaining: bool = (entry as Dictionary).has("remaining_fire")
@@ -1155,6 +1155,8 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 	if not bool(check.get("ok", false)):
 		return {"ok": false, "error": str(check.get("error", "formal config"))}
 	var clean_config: Dictionary = check.get("config", {})
+	if not preload("res://scripts/Contest.gd").valid(clean_config, block.get("contest"), int(clean.get("match_tick", -1))):
+		return {"ok": false, "error": "invalid contest"}
 	var identity: Dictionary = MapRules.parse_save_identity(clean)
 	if not bool(identity.get("ok", false)):
 		return {"ok": false, "error": str(identity.get("error", "map identity"))}
@@ -1364,7 +1366,7 @@ static func validate_diplomacy_block(clean: Dictionary) -> Dictionary:
 			return {"ok": false, "error": "settlement requires formal match"}
 		var human = clean.formal_state.get("human_faction", -1)
 		for row in temp.talks:
-			if row.b == human or _save_map_id(clean) not in [MapRules.HEXAGON_6, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]:
+			if row.b == human or _save_map_id(clean) not in [MapRules.HEXAGON_6, MapRules.THRONE, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]:
 				return {"ok": false, "error": "settlement map or commander"}
 	if not temp.sector.is_empty():
 		var formal = clean.get("formal_state")
@@ -1729,7 +1731,10 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 		var shape_owner: String = MapRules.shape_id(map_id_owner)
 		var neutral_owner_value: int = MapDefinition.neutral_owner_for_faction_count(fc_owner)
 		var max_owner: int = neutral_owner_value if allow_neutral else fc_owner - 1
-		if shape_owner != "" and allow_neutral:
+		if (grid_size == 72 or map_id_owner == MapRules.THRONE) and (not clean.has("formal_state") or map_id_owner != MapRules.THRONE or grid_size != 72):
+			clean["_invalid_reason"] = "throne map identity"
+			return clean
+		if shape_owner != "" and allow_neutral and map_id_owner != MapRules.THRONE:
 			clean["_invalid_reason"] = "polygon map cannot use neutral owner"
 			return clean
 		var faction_counts: Array[int] = []

@@ -97,6 +97,17 @@ func _run() -> void:
 			t.eq(int(sheet._seed_edit.text), entry.match_seed, "same seed")
 			t.that(sheet._start.text.contains(["观战", "指挥", "实验"][mode]), "mode-specific action")
 			t.that(not menu.visible and not sheet._overwrite_dialog.visible, "review first")
+			if i == 1 and mode == 1:
+				t.that(sheet._scenarios.visible, "objectives on six-seat command")
+				sheet._scenarios.get_child(1).pressed.emit()
+				t.eq(sheet._grid_option.get_selected_id(), 72, "dedicated throne size")
+				t.eq(sheet._map_preview.map_id, MapRules.THRONE, "preview walls and buffer")
+				sheet._scenarios.get_child(2).pressed.emit()
+				t.that(sheet._seats[0].text.contains("首都") and sheet._seats[1].text.contains("暗卫"), "public role labels")
+				sheet._scenarios.get_child(1).pressed.emit()
+				sheet._set_mode(0)
+				t.that(not sheet._scenarios.visible and sheet._scenario == "" and sheet._grid_option.get_selected_id() == 60, "leaving command resets map")
+				sheet._set_mode(1)
 			if mode == 2 and i == 2:
 				sheet.refit(Vector2(1152, 720))
 				await process_frame

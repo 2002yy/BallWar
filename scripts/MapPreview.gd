@@ -149,6 +149,10 @@ func set_map(new_map_id: String, new_grid_size: int) -> void:
 		if bool(partition.get("ok", false)):
 			p_owners = partition.get("owners", [])
 			p_mask = partition.get("mask", [])
+			if map_id == MapRules.THRONE:
+				for x in range(22, 50):
+					for y in range(22, 50):
+						p_owners[x][y] = -1
 	elif MapRules.has_initial_territory_regions(map_id):
 		var filled: Dictionary = MapDefinition.fill_region_owners(
 			MapRules.initial_territory_regions(map_id), grid_size, MapRules.faction_count(map_id)

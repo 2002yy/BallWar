@@ -407,7 +407,7 @@ static func validate(config) -> Dictionary:
 	if not grid_raw is int:
 		return {"ok": false, "error": "formal grid type", "config": {}}
 	var grid_size: int = int(grid_raw)
-	if not ALLOWED_GRIDS.has(grid_size):
+	if not ALLOWED_GRIDS.has(grid_size) and map_id != MapRules.THRONE:
 		return {"ok": false, "error": "formal grid", "config": {}}
 	if not MapRules.allowed_grid_sizes(map_id).has(grid_size):
 		return {"ok": false, "error": "formal map grid", "config": {}}
@@ -552,18 +552,23 @@ static func validate(config) -> Dictionary:
 	var overwrite = config.get("overwrite_confirmed", false)
 	if not overwrite is bool:
 		return {"ok": false, "error": "formal overwrite flag", "config": {}}
-	return {
-		"ok": true,
-		"error": "",
-		"config": make(
+	var scenario = config.get("scenario", "")
+	if not scenario is String or scenario not in ["", "throne", "capitals"] \
+			or (scenario == "throne") != (map_id == MapRules.THRONE) \
+			or (scenario == "capitals" and map_id != MapRules.HEXAGON_6) \
+			or (scenario != "" and (play_mode != PLAY_COMMAND or rule_preset != RULE_STANDARD or win_condition != WIN_ELIMINATION)):
+		return {"ok": false, "error": "scenario configuration", "config": {}}
+	var clean := make(
 			play_mode, human_faction, controllers, personalities, int(seed_value), grid_size,
 			win_condition, minutes, observed_faction, profile, slot, bool(overwrite),
 			map_id, map_version, territory_rule, rule_preset, event_id, event_version,
 			preview_tick, apply_tick, event_width,
 			end_tick, outer_ratio, turn_rate, core_cells, falloff, model,
 			event_pool_version, fire_aggregation_weight
-		),
-	}
+		)
+	if scenario != "":
+		clean["scenario"] = scenario
+	return {"ok": true, "error": "", "config": clean}
 
 
 static func play_mode_label(play_mode: String) -> String:

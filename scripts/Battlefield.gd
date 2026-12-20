@@ -96,7 +96,7 @@ static func cell_size_for_grid(grid_size: int) -> int:
 			return 13
 		50:
 			return 11
-		60:
+		60, 72:
 			return 9
 		_:
 			return GameConfig.CELL_SIZE
@@ -315,6 +315,7 @@ func reset_polygon_territory() -> bool:
 			var owner: int = int(owners[x][y])
 			if owner >= 0:
 				owner_counts[owner] = int(owner_counts.get(owner, 0)) + 1
+	apply_initial_neutral_regions()
 	_rebuild_cell_texture()
 	return true
 

@@ -150,6 +150,8 @@ static func build(records: Array, meta: Dictionary = {}) -> Dictionary:
 					"draw": bool(payload.get("draw", false)),
 					"sub_text": str(payload.get("sub_text", "")),
 				}
+				if payload.get("winners") is Array:
+					end["winners"] = payload.winners.duplicate()
 
 	var has_history: bool = not records.is_empty()
 	if not has_history:

@@ -709,7 +709,7 @@ static func validate_state(data, expected_count: int = -1) -> Dictionary:
 
 # Only maps supporting joint campaigns can carry amendments.
 func compatible_terms(map_id: String) -> bool:
-	if map_id in [MapRules.HEXAGON_6, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]:
+	if map_id in [MapRules.HEXAGON_6, MapRules.THRONE, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]:
 		return true
 	for row in terms:
 		if row != Terms.fresh():

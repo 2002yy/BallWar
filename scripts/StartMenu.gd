@@ -255,6 +255,8 @@ func setup(p_owner, view_size: Vector2, save_summaries: Array, current_layout: D
 	_owner = p_owner
 	_owner.selected_save_slot = clampi(int(_owner.selected_save_slot), 1, int(_owner.SAVE_SLOT_COUNT))
 	_owner.selected_grid_size = LayoutProfiles.sanitize_grid_size(int(_owner.selected_grid_size))
+	if _owner.selected_grid_size == 72:
+		_owner.selected_grid_size = 40  # 72 belongs only to the throne scenario.
 	_menu_layout = current_layout.get("start_menu_layout", {})
 
 	# 主题必须早于布局：容器的尺寸是按字号算出来的，先布局再换主题会差一档。
