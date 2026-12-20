@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "asset": "field_standard",
+  "type": "vector_ui",
+  "sources": {
+    "canonical": "source/field_standard.svg"
+  },
+  "publish": {
+    "directory": "out/field_standard",
+    "required_artifacts": [
+      "png"
+    ]
+  },
+  "validation": {
+    "sha256_required": true,
+    "visual_required": true,
+    "width": 256,
+    "height": 256
+  },
+  "consumers": [
+    {
+      "engine": "godot",
+      "profile": "vector_ui",
+      "project": "consumer"
+    }
+  ]
+}
