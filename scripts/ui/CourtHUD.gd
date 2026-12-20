@@ -121,6 +121,7 @@ func _process(_delta: float) -> void:
 	# over the notebook and the floating gate buttons while choosing a target.
 	var orders = get_parent().field_orders
 	var inspecting: bool = orders.card.visible or orders.hint.visible
+	z_index = -1 if inspecting else 0
 	brief.visible = not inspecting
 	clues.visible = not inspecting
 	if inspecting:
