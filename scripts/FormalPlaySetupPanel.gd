@@ -116,7 +116,7 @@ func refit(view_size: Vector2) -> void:
 	_header.vertical = panel_w < 690
 	for tab in _mode_tabs.values():
 		tab.custom_minimum_size.x = 94 if wide else 74
-		tab.add_theme_font_size_override("font_size", 13 if wide else 11)
+		tab.add_theme_font_size_override("font_size", 15 if wide else 12)
 	_modes.add_theme_constant_override("separation", 6)
 	_summary.visible = wide
 	_start.custom_minimum_size.x = 214 if wide else 132
@@ -394,10 +394,10 @@ func _build_gallery() -> GridContainer:
 		caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		caption.text = brief[0]
-		caption.add_theme_font_size_override("font_size", 12)
+		caption.add_theme_font_size_override("font_size", 15)
 		tile.add_child(caption)
 		caption.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-		caption.offset_top = -27
+		caption.offset_top = -28
 		gallery.add_child(tile)
 		_tiles.append(tile)
 	return gallery
@@ -597,12 +597,12 @@ func _build() -> void:
 	preview_box.add_child(_map_preview)
 	_map_tip = Label.new()
 	_map_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_map_tip.add_theme_font_size_override("font_size", 14)
+	_map_tip.add_theme_font_size_override("font_size", 16)
 	_map_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	preview_box.add_child(_map_tip)
 	_map_rules_label = Label.new()
 	_map_rules_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_map_rules_label.add_theme_font_size_override("font_size", 13)
+	_map_rules_label.add_theme_font_size_override("font_size", 15)
 	box.add_child(_map_rules_label)
 	box.add_child(HSeparator.new())
 
@@ -645,7 +645,7 @@ func _build() -> void:
 	_advanced_box.add_child(_event_row)
 	_rule_hint = Label.new()
 	_rule_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_rule_hint.add_theme_font_size_override("font_size", 11)
+	_rule_hint.add_theme_font_size_override("font_size", 14)
 	_rule_hint.add_theme_color_override("font_color", NeutralThemeScript.TEXT_MUTED)
 	_advanced_box.add_child(_rule_hint)
 
@@ -790,7 +790,7 @@ func _reveal_advanced() -> void:
 
 func _apply_neutral_style(node: Node) -> void:
 	if node is Button:
-		NeutralThemeScript.apply_button(node as Button, 13)
+		NeutralThemeScript.apply_button(node as Button, 15)
 	elif node is Label:
 		var lbl: Label = node as Label
 		if lbl == _status:
@@ -799,11 +799,11 @@ func _apply_neutral_style(node: Node) -> void:
 			lbl.add_theme_color_override("font_color", NeutralThemeScript.TEXT if lbl.get_theme_font_size("font_size") >= 14 else NeutralThemeScript.TEXT_MUTED)
 	elif node is OptionButton:
 		var opt: OptionButton = node as OptionButton
-		opt.add_theme_font_size_override("font_size", 13)
+		opt.add_theme_font_size_override("font_size", 15)
 		opt.add_theme_color_override("font_color", NeutralThemeScript.TEXT)
 	elif node is LineEdit:
 		var le: LineEdit = node as LineEdit
-		le.add_theme_font_size_override("font_size", 13)
+		le.add_theme_font_size_override("font_size", 15)
 		le.add_theme_color_override("font_color", NeutralThemeScript.TEXT)
 	for child in node.get_children():
 		_apply_neutral_style(child)

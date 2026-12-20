@@ -7,6 +7,8 @@ func _run() -> void:
 	_t = TestAssert.new()
 	if await _boot(MapRules.BRIDGEHEADS, "command"):
 		_campaign_from_board()
+	if await _boot(MapRules.BRIDGEHEADS, "command"):
+		await _compact_readability()
 	if await _boot(MapRules.HEXAGON_6, "command", 4):
 		_reversed_order()
 	if await _boot(MapRules.CLASSIC_PLAINS, "command"):
@@ -24,6 +26,45 @@ func _press(id: int) -> InputEventMouseButton:
 	ev.pressed = true
 	ev.position = _main.runtime.turrets[id].get_global_transform_with_canvas().origin
 	return ev
+
+
+func _compact_readability() -> void:
+	_main._apply_view_size(Vector2(1152, 720))
+	var p = _panel()
+	var hud = _main._hud_ref("ui_canvas")
+	var w = p.field_orders
+	_t.that(w.handle(_press(1)), "open the first intel card")
+	for i in 4:
+		await process_frame
+	_t.that(w.card.size.y <= w.card.get_combined_minimum_size().y + 1, "no empty area from first-frame wrapping")
+	for target in range(1, 8):
+		w.close()
+		_t.that(w.handle(_press(target)), "inspect enemy %d" % target)
+		for i in 3:
+			await process_frame
+		var covered: Rect2 = w.card.get_global_rect().grow(25)
+		_t.that(not covered.has_point(_press(0).position), "intel leaves our primary visible")
+		_t.that(not covered.has_point(_press(target).position), "intel leaves the selected gun visible")
+	_t.that(w.note.get_theme_font_size("font_size") >= 14, "readable field note")
+	_t.that(p._top_left_buttons.get_global_rect().end.x <= hud.top_panel.get_global_rect().position.x,
+		"narrow entries %s clear of standings %s" % [p._top_left_buttons.get_global_rect(), hud.top_panel.get_global_rect()])
+	for f in 8:
+		var name_tag: Label = hud.top_bar_name_labels[f]
+		var value: Label = hud.top_bar_labels[f]
+		var status: Label = hud.top_bar_state_labels[f]
+		_t.that(status.get_theme_font_size("font_size") >= 13, "readable faction status")
+		_t.that(name_tag.get_rect().end.x <= value.position.x, "score clears name")
+		_t.that(status.get_rect().end.y <= hud.top_bar_segments[f].size.y + 1, "status fits card")
+	w.close()
+	p._quick_expand_btn.pressed.emit()
+	p._tab_buttons["diplomacy"].pressed.emit()
+	for i in 4:
+		await process_frame
+	_t.that(p._quick_bar.visible and p._command_panel.visible, "expanded narrow view")
+	_t.that(p._quick_expand_btn.size.y >= 30 and p._quick_resources.get_theme_font_size("font_size") >= 14, "compact controls stay legible")
+	_t.that(p._command_panel.get_global_rect().end.y <= p._quick_bar.position.y, "sheet clears quick commands")
+	_main._finish_with_winner(0, "胜负已定")
+	_t.that(not hud.winner_label.text.is_empty() and not hud.winner_label.visible, "single result with saved winner text")
 
 
 func _campaign_from_board() -> void:

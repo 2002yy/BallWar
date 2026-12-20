@@ -811,10 +811,13 @@ func _create_start_menu() -> void:
 		var formal_button = instance.nav_start_button.duplicate()
 		formal_button.name = "NavFormalButton"
 		formal_button.unique_name_in_owner = false
-		formal_button.text = "正式玩法"
+		formal_button.text = "战场部署   ·   指挥 / 观战"
+		formal_button.tooltip_text = "选择地图、阵营与规则。六方争霸、八角笼和八方飞地可发起合围。"
+		instance.nav_start_button.text = "经典对局"
+		instance.nav_start_button.theme_type_variation = &"NavButton"
 		formal_button.pressed.connect(_show_formal_setup)
 		nav_list.add_child(formal_button)
-		nav_list.move_child(formal_button, 1)
+		nav_list.move_child(formal_button, 0)
 
 	menu_layer = menu_nodes.get("menu_layer", null)
 	menu_title_label = menu_nodes.get("menu_title_label", null)
@@ -3309,7 +3312,7 @@ func _bottom_event_text_for_ui() -> String:
 					break
 	items.reverse()
 	if items.is_empty():
-		return "战争事件：战局展开中"
+		return "战争事件：对局结束" if is_game_over else "战争事件：战局展开中"
 	return "战争事件：" + "  ·  ".join(items)
 
 func _refresh_event_log() -> void:

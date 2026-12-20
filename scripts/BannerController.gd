@@ -38,19 +38,34 @@ static func show(owner, ui_canvas, old_banner, view_size: Vector2, current_layou
     # Keep routine dispatches away from the central fight. The final result
     # retains the centre and scales around its own pivot.
     holder.pivot_offset = view_size * 0.5
+    # A docked command panel shifts the actual battlefield to the left.
+    var board: Rect2 = owner._board_screen_rect() if owner.has_method("_board_screen_rect") else Rect2()
+    if board.has_area():
+        var shift := board.get_center().x - view_size.x * 0.5
+        title.position.x += shift
+        sub.position.x += shift
+        holder.pivot_offset.x += shift
+    if not auto_hide:
+        # The centre banner presents the saved result. Keep the backing
+        # label's text for serialization without painting over the controls.
+        if ui_canvas.get("winner_label") != null and ui_canvas.winner_label.text == title_text:
+            ui_canvas.winner_label.hide()
+        sub.position.y = title.position.y + 75.0
     if auto_hide:
         var y := maxf(84.0, float(current_layout.get("banner_title_y", 284.0)) * 0.34)
         if owner.runtime.faction_count > 4:
             # Polygon deployments have a gun on the top centreline.
             var offset := minf(145.0, view_size.x * 0.125)
-            title.position.x -= offset
-            sub.position.x -= offset
+            # Move to the larger clear shoulder of the deployment.
+            var side := 1.0 if board.has_area() and board.get_center().x < view_size.x * 0.5 - 50 else -1.0
+            title.position.x += side * offset
+            sub.position.x += side * offset
         title.position.y = y
         title.size.y = 23
-        title.add_theme_font_size_override("font_size", 18)
+        title.add_theme_font_size_override("font_size", 21)
         title.add_theme_constant_override("outline_size", 5)
-        sub.position.y = y + 23
-        sub.add_theme_font_size_override("font_size", 13)
+        sub.position.y = y + 30
+        sub.add_theme_font_size_override("font_size", 15)
         sub.size.y = 19
         holder.pivot_offset.y = y
     holder.scale = Vector2(0.96, 0.96)
