@@ -5,6 +5,7 @@ const ThemeUI = preload("res://scripts/ui/NeutralTheme.gd")
 const GOLD := Color("#ffda8b")
 var main
 var c
+var commands := Control.new()
 var order := Button.new()
 var status := Label.new()
 var wings: Array[Button] = []
@@ -17,8 +18,10 @@ func setup(battle) -> void:
 	main = battle
 	c = main.runtime.contest
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(status)
-	add_child(order)
+	commands.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(commands)
+	commands.add_child(status)
+	commands.add_child(order)
 	status.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	status.add_theme_font_size_override("font_size", 16)
 	status.add_theme_color_override("font_color", GOLD)
@@ -45,7 +48,7 @@ func setup(battle) -> void:
 			button.text = "攻" + GameConfig.faction_name(f)
 			button.tooltip_text = "转向邻国主炮 6 秒，与集火王座共用冷却。盟友不可选。"
 			button.pressed.connect(c.call_focus.bind(main, f))
-			add_child(button)
+			commands.add_child(button)
 			wings.append(button)
 	_process(0)
 
@@ -56,7 +59,9 @@ func _fit() -> void:
 		margin = minf(margin, rect.position.x)
 	slim = margin < 184
 	var width := clampf(floorf(margin - 16), 96, 164)
-	position = Vector2(-4 if slim else 0, main._view_size.y - (248 if slim and not wings.is_empty() else 210))
+	# Keep the board overlay at canvas origin even when the narrow command
+	# column needs a negative inset. Godot culls off-screen control origins.
+	commands.position = Vector2(-4 if slim else 0, main._view_size.y - (248 if slim and not wings.is_empty() else 210))
 	status.add_theme_font_size_override("font_size", 15 if slim else 16)
 	order.add_theme_font_size_override("font_size", 15 if slim else 16)
 	order.custom_minimum_size.x = width
