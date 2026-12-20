@@ -38,6 +38,13 @@ var gather := Button.new()
 var request := Button.new()
 var supply := Button.new()
 var raid := Button.new()
+var credit := Label.new()
+var discuss := Button.new()
+var amendments := VBoxContainer.new()
+var treaty_buttons := {}
+var negotiating := false
+var treaty_start := -1
+var intent := ""
 var armed := false
 var hold_start := -1
 const HOLD_MS := 650
@@ -78,6 +85,14 @@ func setup(command_panel) -> void:
 		box.add_child(line)
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_theme_color_override("font_color", GOLD)
+	UI.apply_label(credit, 14, FRIEND)
+	box.add_child(credit)
+	_button(box, discuss, "协商盟约", _discuss)
+	box.add_child(amendments)
+	for kind in ["mutual", "renew", "peace"]:
+		var btn := Button.new()
+		_button(amendments, btn, "", _amend.bind(kind))
+		treaty_buttons[kind] = btn
 	box.add_child(actions)
 	_button(actions, truce, "谈停火", _quote_truce)
 	_button(actions, enlist, "邀其合围", _pick.bind(false))
@@ -148,6 +163,9 @@ func _exit_tree() -> void:
 func close() -> void:
 	_disarm()
 	mode = Mode.CLOSED
+	negotiating = false
+	intent = ""
+	treaty_start = -1
 	selected_gun = null
 	hover_gun = null
 	hover = -1
@@ -404,6 +422,92 @@ func _raid_card(d: DiplomacyState, me: int) -> void:
 			raid.text = "松开发起突袭" if elapsed >= HOLD_MS else "准备中  %d%%" % floori(elapsed * 100.0 / HOLD_MS)
 
 
+func _discuss() -> void:
+	if not _available() or mode != Mode.INTEL or armed:
+		return
+	var d: DiplomacyState = main.runtime.diplomacy
+	var me: int = panel._ff()
+	if d.ally[me] != focus_id:
+		return
+	negotiating = not negotiating
+	intent = ""
+	message = ""
+	treaty_start = d.alliance_started_tick[me]
+	refresh()
+
+
+func _amend(kind: String) -> void:
+	if not negotiating or mode != Mode.INTEL or not _available() or armed:
+		return
+	var me: int = panel._ff()
+	if main.runtime.diplomacy.alliance_started_tick[me] != treaty_start:
+		close()
+		return
+	if not DiplomacyState.Terms.reason(main, me, focus_id, kind).is_empty():
+		refresh()
+		return
+	if intent != kind:
+		intent = kind
+		refresh()
+		return
+	if DiplomacyState.Terms.agree(main, me, focus_id, kind, Orders.HUMAN, treaty_start):
+		intent = ""
+		negotiating = false
+		message = {"renew": "续约成功 · 延长 30 秒，保护 10 秒", "mutual": "互援生效 · 空仓时自动补给", "peace": "已和平解盟 · 20 秒后可再议"}[kind]
+		if kind == "peace":
+			mode = Mode.RECEIPT
+	panel._refresh()
+
+
+func _treaty_card(d: DiplomacyState, me: int, campaign: bool) -> void:
+	credit.visible = campaign and mode == Mode.INTEL and not armed
+	if credit.visible:
+		credit.text = "对方  " + DiplomacyState.Terms.credit(d, focus_id)
+	discuss.visible = credit.visible and d.ally[me] == focus_id and main.runtime.ai_state.is_ai(focus_id)
+	if not discuss.visible or d.alliance_started_tick[me] != treaty_start:
+		negotiating = false
+		intent = ""
+	amendments.visible = negotiating
+	note.custom_minimum_size.y = 50 if negotiating else 0
+	if not discuss.visible:
+		return
+	var left := d.remaining(me, main.match_tick)
+	var pact: bool = d.terms[me].mutual
+	discuss.text = "返回战场指令" if negotiating else "协商盟约"
+	if not negotiating:
+		if pact:
+			discuss.text += "  ·  互援" + ("已履行" if d.supplied[me] else "待命")
+		elif left > 0 and left <= DiplomacyState.Terms.WINDOW and d.terms[me].renewed < 0:
+			discuss.text += "  ·  可议续约"
+		return
+	controls.hide()
+	raid.hide()
+	title.text = panel._faction_name(focus_id) + "   /   协商盟约"
+	stats.text = "合围%s   剩余 %d 秒" % [panel._faction_name(d.goal(me)), ceili(left / 60.0)] if left > 0 else "双方停火中"
+	warning.text = "我方储备 %d    盟友储备 %d" % [main.runtime.development.reserve.balance(me), main.runtime.development.reserve.balance(focus_id)]
+	var captions := DiplomacyState.Terms.LABELS
+	var details := {"peace": "立即恢复交战，20 秒后可再议。\n土地不退，信用不扣。",
+		"renew": "延长 30 秒，双方获 10 秒保护。\n援助次数不重置。",
+		"mutual": "对方空仓自动花 8 储备补 8 火力。\n双方各一次，储备不足时等待。"}
+	for kind in treaty_buttons:
+		var btn: Button = treaty_buttons[kind]
+		btn.visible = kind == "peace" or left > 0
+		var reason := DiplomacyState.Terms.reason(main, me, focus_id, kind)
+		btn.disabled = not reason.is_empty()
+		if btn.disabled and intent == kind:
+			intent = ""
+		btn.text = ("确认" if intent == kind else "") + str(captions[kind])
+		btn.add_theme_color_override("font_color", GOLD if intent == kind else UI.TEXT)
+		if btn.disabled:
+			btn.text = str({"mutual": "互援", "renew": "续约", "peace": "解盟"}[kind]) + " · " + reason
+			if reason in ["互援已生效", "本次合围已续约", "最后 15 秒可续约", "不能替援军续约"]:
+				btn.text = reason
+		btn.tooltip_text = details[kind]
+	note.text = details.get(intent, "点选条款查看代价，再次点击确认。")
+	if intent.is_empty() and pact:
+		note.text = "互援 · 我方%s，盟友%s" % ["已供弹" if d.supplied[me] else "待命", "已供弹" if d.supplied[focus_id] else "待命"]
+
+
 func _supply() -> void:
 	if mode != Mode.INTEL or not _available() or armed:
 		return
@@ -607,7 +711,7 @@ func refresh() -> void:
 	controls.visible = mode in [Mode.OWN, Mode.FRONT] or (friend and campaign)
 	# Hiding a pressed Button cancels the pending release, even if it is
 	# shown again during the same refresh. Only change visibility on transitions.
-	raid.visible = friend and campaign and d.ally[me] == focus_id and d.goal(me) >= 0
+	raid.visible = friend and campaign and d.ally[me] == focus_id and d.goal(me) >= 0 and not negotiating
 	if not raid.visible:
 		_disarm()
 		request.visible = friend and campaign
@@ -640,8 +744,9 @@ func refresh() -> void:
 				request.disabled = not reason.is_empty()
 				var reserve: int = main.runtime.development.reserve.balance(me)
 				var fs = main.runtime.fire_system
-				supply.disabled = d.supplied[me] or reserve < Campaign.AID or fs.inventory[focus_id] + Campaign.AID > fs.inventory_cap()
-				supply.text = "已增援" if d.supplied[me] else "增援  −8 储备"
+				var pledged: bool = d.terms[me].mutual and d.ally[me] != focus_id
+				supply.disabled = pledged or d.supplied[me] or reserve < Campaign.AID or fs.inventory[focus_id] + Campaign.AID > fs.inventory_cap()
+				supply.text = "已承诺他方" if pledged else ("已增援" if d.supplied[me] else "增援  −8 储备")
 				supply.tooltip_text = "消耗 8 储备给盟友补充 8 火力，每份盟约限一次。我方储备 %d" % reserve
 				note.text = reason if not reason.is_empty() else "盟友消耗 8 储备 · 本次盟约限一次"
 				if not message.is_empty():
@@ -681,6 +786,7 @@ func refresh() -> void:
 		_raid_card(d, me)
 		request.visible = not armed
 	supply.visible = request.visible and friend and campaign
+	_treaty_card(d, me, campaign)
 	_place()
 
 
@@ -705,7 +811,8 @@ func _place() -> void:
 	var end := size - card.size - Vector2(10, 54)
 	if not panel._compact:
 		end.x = minf(end.x, panel._command_panel.position.x - card.size.x - 10)
-	var start := Vector2(10, 96)
+	# Keep the live dispatch strip clear, including during both confirmation clicks.
+	var start := Vector2(10, 164 if discuss.visible and end.y >= 164 else 96)
 	end = end.max(start)
 	var best := INF
 	var field = main.runtime.battlefield

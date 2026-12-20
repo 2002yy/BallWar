@@ -49,6 +49,8 @@ func _inspect() -> void:
 	refresh()
 	if visible and not report.is_empty() and intent == [report.kind, report.id]:
 		panel.field_orders.inspect_gun(report.id)
+		if report.kind == "renew":
+			panel.field_orders._discuss()
 
 
 func _resume() -> void:
@@ -77,7 +79,7 @@ func _read(main, me: int) -> Dictionary:
 		if d.are_allies(me, f):
 			if d.joint[f].risk >= 0 and d.ally[me] == f:
 				risk = f
-			elif not d.supplied[me] and main.match_tick - empty_since.get(f, main.match_tick) >= DRY_TICKS \
+			elif not d.terms[me].mutual and not d.supplied[me] and main.match_tick - empty_since.get(f, main.match_tick) >= DRY_TICKS \
 					and not rt.fire_system.is_stockpiling(f) and not d.holding.has(f) \
 					and rt.development.reserve.balance(me) >= Campaign.AID:
 				dry = f
@@ -95,6 +97,10 @@ func _read(main, me: int) -> Dictionary:
 		return {"kind": "siege", "id": id, "title": "%d 方合围我方" % sources.size(),
 			"hint": "%s  %d 秒" % [panel._faction_name(id), seconds], "color": DANGER,
 			"attackers": "、".join(attackers)}
+	var partner := d.ally[me]
+	if partner >= 0 and d.goal(me) >= 0 and d.remaining(me, main.match_tick) <= DiplomacyState.Terms.WINDOW \
+			and DiplomacyState.Terms.reason(main, me, partner, "renew").is_empty():
+		return {"kind": "renew", "id": partner, "title": panel._faction_name(partner) + "愿续约", "hint": "再战 30 秒", "color": GOLD}
 	if dry >= 0:
 		return {"kind": "aid", "id": dry, "title": panel._faction_name(dry) + "缺弹", "hint": "可援 8 火力", "color": MINT}
 	return {}
@@ -125,7 +131,7 @@ func refresh() -> void:
 	for rect in main._chamber_screen_rects():
 		left = minf(left, rect.position.x)
 	var width := floorf(left - 18)
-	visible = width >= 116 and (not report.is_empty() or main.is_faction_stockpiling(me))
+	visible = width >= 82 and (not report.is_empty() or main.is_faction_stockpiling(me))
 	if not visible:
 		return
 	alert.visible = not report.is_empty()
@@ -134,7 +140,10 @@ func refresh() -> void:
 		if report.kind == "siege" and width >= 205 and sources.size() <= 3:
 			detail = report.attackers
 		alert.text = report.title + "\n" + detail + ("   ›" if width >= 175 else "")
-		alert.tooltip_text = "查看" + panel._faction_name(report.id) + "战场情报"
+		if width < 116:
+			var compact := {"risk": "盟友动摇", "aid": "盟友缺弹", "siege": "%d 方围攻" % sources.size(), "renew": "愿意续约"}
+			alert.text = panel._faction_name(report.id) + "\n" + compact[report.kind]
+		alert.tooltip_text = report.hint + "\n查看" + panel._faction_name(report.id) + "战场情报"
 		if report.kind == "siege":
 			alert.tooltip_text += "\n参与合围  " + report.attackers + "\n" + report.hint
 		_style(alert, report.color, width, 285)
@@ -142,7 +151,7 @@ func refresh() -> void:
 	if release_fire.visible:
 		var ammo: int = main.get_faction_fire_inventory(me)
 		var ready: bool = main.runtime.diplomacy.orders.get(me, {}).get("siege_start", -1) >= 0
-		release_fire.text = "库存 %d\n恢复开火" % ammo
+		release_fire.text = ("%d 发\n恢复开火" if width < 116 else "库存 %d\n恢复开火") % ammo
 		release_fire.tooltip_text = "解除全军保留，合围自动蓄火仍按齐射节奏进行"
 		_style(release_fire, MINT if ready else GOLD, width, 368)
 

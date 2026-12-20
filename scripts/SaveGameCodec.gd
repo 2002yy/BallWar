@@ -1357,6 +1357,8 @@ static func validate_diplomacy_block(clean: Dictionary) -> Dictionary:
 	var temp = DiplomacyState.new(expected_count)
 	if not temp.import_state(block, expected_count):
 		return {"ok": false, "error": "diplomacy import failed"}
+	if not temp.compatible_terms(_save_map_id(clean)):
+		return {"ok": false, "error": "treaty terms on unsupported map"}
 	if not temp.talks.is_empty():
 		if not clean.formal_state is Dictionary:
 			return {"ok": false, "error": "settlement requires formal match"}

@@ -23,6 +23,8 @@ static func aid_reason(main, me: int, donor: int) -> String:
 		return "需要存活的 AI 盟友"
 	if rt.diplomacy.joint[donor].risk >= 0:
 		return "盟友正在动摇，拒绝支援"
+	if rt.diplomacy.terms[donor].mutual and rt.diplomacy.ally[donor] != me:
+		return "盟友已向签约方承诺互援"
 	if rt.diplomacy.supplied[donor]:
 		return "盟友本次盟约已提供过援助"
 	if rt.development.reserve_balance(donor) < Campaign.AID * 2:

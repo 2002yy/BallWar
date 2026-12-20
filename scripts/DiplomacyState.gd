@@ -22,6 +22,8 @@ const SALVO_TICKS := 120
 var objective: Array[int] = []
 const Aftermath = preload("res://scripts/Aftermath.gd")
 var talks: Array = []
+const Terms = preload("res://scripts/TreatyTerms.gd")
+var terms: Array = []
 const Joint = preload("res://scripts/JointOffensive.gd")
 var joint: Array = []
 var combat_tick := 0
@@ -69,6 +71,7 @@ func _init(count: int = DEFAULT_FACTION_COUNT) -> void:
 
 func reset() -> void:
 	talks.clear()
+	terms.clear()
 	joint.clear()
 	combat_tick = 0
 	lethal_attacker = -1
@@ -90,6 +93,7 @@ func reset() -> void:
 	pending.clear()
 	for i in range(faction_count):
 		joint.append(Joint.fresh())
+		terms.append(Terms.fresh())
 		support.append(-1)
 		supplied.append(false)
 		var history := []
@@ -180,7 +184,10 @@ func protection_remaining(faction: int, tick: int) -> int:
 	if _valid_faction(faction) and support[faction] >= 0:
 		return remaining(faction, tick)
 	if has_ally(faction) and objective[faction] >= 0:
-		return maxi(0, alliance_started_tick[faction] + GameConfig.DIPLOMACY_PROTECTION_TICKS - tick)
+		var until := alliance_started_tick[faction] + GameConfig.DIPLOMACY_PROTECTION_TICKS
+		if terms[faction].renewed >= 0:
+			until = maxi(until, terms[faction].renewed + Terms.GUARANTEE)
+		return maxi(0, until - tick)
 	if not _valid_faction(faction) or not is_receiver(faction):
 		return 0
 	return maxi(0, int(protection_end_tick[faction]) - tick)
@@ -379,6 +386,8 @@ func _clear_order(f: int) -> void:
 	if preparing_side == f:
 		clear_preparation()
 	joint[f] = Joint.fresh()
+	terms[f].mutual = false
+	terms[f].renewed = -1
 	objective[f] = -1
 	supplied[f] = false
 	holding.erase(f)
@@ -388,7 +397,9 @@ func _clear_order(f: int) -> void:
 func remaining(f: int, tick: int) -> int:
 	if not has_ally(f) or goal(f) < 0:
 		return 0
-	return maxi(0, alliance_started_tick[host(f)] + CAMPAIGN_TICKS - tick)
+	var s := host(f)
+	var extra := Terms.EXTRA if terms[s].renewed >= 0 else 0
+	return maxi(0, alliance_started_tick[s] + CAMPAIGN_TICKS + extra - tick)
 
 
 # Elimination: clears alliance (no blame, no land inheritance) and pending
@@ -481,6 +492,7 @@ func export_state() -> Dictionary:
 		"sector": sector.duplicate(),
 		"joint": joint.duplicate(true),
 		"talks": talks.duplicate(true),
+		"terms": terms.duplicate(true),
 		"initiator": initiator.duplicate(),
 		"alliance_started_tick": alliance_started_tick.duplicate(),
 		"protection_end_tick": protection_end_tick.duplicate(),
@@ -690,17 +702,30 @@ static func validate_state(data, expected_count: int = -1) -> Dictionary:
 				return {"ok": false, "error": "diplomacy support host"}
 			joined[a] = true
 			joined[b] = true
+	if not Terms.valid(block, count):
+		return {"ok": false, "error": "invalid treaty amendment"}
 	return {"ok": true, "error": ""}
 
 
-# Cross-validation against the live match: faction count/alive flags, the current
-# tick, and the permanent two-survivor no-alliance rule. Used on restore.
+# Only maps supporting joint campaigns can carry amendments.
+func compatible_terms(map_id: String) -> bool:
+	if map_id in [MapRules.HEXAGON_6, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]:
+		return true
+	for row in terms:
+		if row != Terms.fresh():
+			return false
+	return true
+
+
+# Cross-check the authority tick, live participants and final two on restore.
 func validate_against_match(tick: int, alive_flags: Array) -> Dictionary:
 	if tick < 0 or tick > MAX_TICK:
 		return {"ok": false, "error": "diplomacy match tick"}
 	if not Joint.valid(joint, faction_count, tick):
 		return {"ok": false, "error": "joint timing"}
 	for f in faction_count:
+		if terms[f].renewed > tick:
+			return {"ok": false, "error": "future renewal"}
 		var start := alliance_started_tick[host(f)]
 		if (joint[f].hit >= 0 and joint[f].hit < start) or (joint[f].risk >= 0 \
 				and (support[f] >= 0 or joint[f].risk < start + GameConfig.DIPLOMACY_AI_BETRAY_MIN_TICKS)):
@@ -774,6 +799,7 @@ func import_state(data, expected_count: int = -1) -> bool:
 	sector = data.get("sector", {}).duplicate()
 	clear_preparation()
 	talks = data.get("talks", []).duplicate(true)
+	terms.clear()
 	joint = data.get("joint", []).duplicate(true)
 	if joint.is_empty():
 		for i in faction_count:
@@ -790,6 +816,7 @@ func import_state(data, expected_count: int = -1) -> bool:
 	ai_proposal_cooldown_until.clear()
 	pending.clear()
 	for i in range(faction_count):
+		terms.append(data.terms[i].duplicate() if data.has("terms") else Terms.fresh())
 		support.append(int(data.support[i]) if data.has("support") else -1)
 		supplied.append(bool(data.supplied[i]) if data.has("supplied") else false)
 		var history := []
