@@ -358,6 +358,8 @@ func _louver(r: Rect2, slats: int) -> void:
 
 # ------------------------------------------------------------------ geometry
 func _chamber_design(fid: int) -> Rect2:
+	if _layout.has("court_cabinets"):
+		return _layout.court_cabinets.get(fid, Rect2())
 	# Authoritative: keyed by faction, never by array order.
 	var positions: Dictionary = _layout.get("chamber_positions", {})
 	var pos: Vector2 = positions.get(fid, Vector2.ZERO)
@@ -387,6 +389,13 @@ func _button_screen(fid: int) -> Rect2:
 
 
 func _side_factions(side: int) -> Array:
+	if _layout.has("court_cabinets"):
+		var ids := []
+		for id in _layout.court_cabinets:
+			var rect: Rect2 = _layout.court_cabinets[id]
+			if id != _layout.docked_faction and (rect.get_center().x < _board.get_center().x) == (side == 0):
+				ids.append(id)
+		return ids
 	# Left stanchion braces the left column, right stanchion the right column.
 	if side == 0:
 		return [GameConfig.Faction.BLUE, GameConfig.Faction.GREEN]

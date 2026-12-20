@@ -409,7 +409,8 @@ func _apply_queued_round_modifiers() -> void:
 # Six/eight-player rails scale the entire cabinet down. Keep the slots
 # fixed in chamber space so the text never moves a peg or a gate.
 func _compact_type() -> bool:
-	return scale.x <= 0.60 and ArtStyleScript.miniature_enabled()
+	# The court dock magnifies a cabinet with the same short status labels.
+	return (scale.x <= 0.60 or court_font != null) and ArtStyleScript.miniature_enabled()
 
 
 func set_court_font(face: Font) -> void:

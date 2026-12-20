@@ -114,8 +114,12 @@ func update_info(hud, width: float, role: String, gates: int, mission: String, s
 	if _state == next and is_equal_approx(size.x, width):
 		return
 	_state = next
-	size = Vector2(width, 116 + news.size() * 59)
+	size = Vector2(width, (104 if news.size() == 3 else 116) + news.size() * _news_height(news.size()))
 	queue_redraw()
+
+
+func _news_height(count: int) -> int:
+	return 43 if count == 3 else 59
 
 
 func _line(text: String, x: float, baseline: float, point: int, color: Color, strong := false, end := 0.0) -> void:
@@ -137,8 +141,8 @@ func _draw() -> void:
 	for message in news:
 		var lines: PackedStringArray = message[0].split("\n", true, 1)
 		_line(lines[0], 0, y + 16, 15 if narrow else 16, message[1])
-		_line(lines[1], 0, y + 39, 15 if narrow else 16, QUIET if message[1] == QUIET else PAPER)
-		y += 59
+		_line(lines[1], 0, y + (35 if news.size() == 3 else 39), 15 if narrow else 16, QUIET if message[1] == QUIET else PAPER)
+		y += _news_height(news.size())
 	draw_line(Vector2(0, y), Vector2(size.x, y), RULE, 1)
 	var index := ROLES.find(role)
 	if index >= 0:

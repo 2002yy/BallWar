@@ -97,6 +97,11 @@ func _sync_markers(study: bool) -> void:
 	if _study == study:
 		return
 	_study = study
+	# Refit the board only. Rebuilding the whole HUD during a paused F7
+	# comparison would refresh live controls against the next simulation tick.
+	main._sync_runtime_context(main._runtime_grid_size())
+	main._apply_board_transform()
+	main._refresh_chassis()
 	briefing.set_study(study, self)
 	for marker in markers:
 		UI.apply_button(marker, 15)
@@ -188,7 +193,10 @@ func _process(_delta: float) -> void:
 	elif age < Court.RESET:
 		status = "集火冷却 %d秒" % ceili((Court.RESET - age) / 60.0)
 	var width := 166.0
+	var own: Rect2 = rt.current_layout.get("court_cabinets", {}).get(me, Rect2())
 	for rect in main._chamber_screen_rects():
+		if rect == own:
+			continue
 		width = minf(width, rect.position.x - 18.0)
 	brief.add_theme_font_size_override("font_size", 15 if width < 140 else 17)
 	brief.position = Vector2(10, main._view_size.y - 222)

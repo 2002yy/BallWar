@@ -117,7 +117,21 @@ func _board_avail_rect(view: Vector2) -> Rect2:
 		var right_limit: float = side_rect.position.x - 12.0
 		var width: float = maxf(320.0, right_limit - region.position.x)
 		region = Rect2(region.position, Vector2(width, region.size.y))
+	if _court_dock_active():
+		# Leave room for the briefing on the left and the 220 px flyout
+		# plus its gutter on compact desktops. Keep the 16:9 field height.
+		var compact := not side_rect.has_area()
+		var right := view.x - 245.0 if compact else side_rect.position.x - 134.0
+		var left := minf(245.0, right - 725.0) if compact else 146.0
+		region.position.x = left
+		region.size.x = right - left
 	return region
+
+
+func _court_dock_active() -> bool:
+	return not is_mobile_layout and runtime.map_id == MapRules.ROYAL_COURT \
+		and is_instance_valid(runtime.battlefield) and runtime.battlefield.court_art_enabled() \
+		and runtime.formal_config.get("play_mode") == FormalMatchConfigScript.PLAY_COMMAND
 
 
 func _v071_formal_player_ui_active() -> bool:
@@ -216,6 +230,8 @@ func _board_screen_rect() -> Rect2:
 
 
 func _chamber_screen_rects() -> Array:
+	if runtime.current_layout.has("court_cabinets"):
+		return runtime.current_layout.court_cabinets.values()
 	var xf: Transform2D = _board_transform()
 	var out: Array = []
 	var size: Vector2 = _board_layout.get("chamber_size", Vector2.ZERO)
@@ -224,12 +240,56 @@ func _chamber_screen_rects() -> Array:
 	return out
 
 
+# Reserve a column for campaign notices beside the three right cabinets.
+# Its left edge follows the real rail even when the wide console is open.
+func _court_notice_rect() -> Rect2:
+	if not runtime.current_layout.has("court_cabinets"):
+		return Rect2()
+	var x := 0.0
+	for r in runtime.current_layout.court_cabinets.values():
+		x = maxf(x, r.end.x + 4)
+	var panel := _player_side_panel_rect(_view_size)
+	var end := _view_size.x if not panel.has_area() else panel.position.x
+	return Rect2(x, 93, clampf(end - x - 4, 120, 196), _view_size.y - 145)
+
+
+func _fit_court_cabinets(xf: Transform2D) -> void:
+	if runtime.map_id != MapRules.ROYAL_COURT or not is_instance_valid(runtime.battlefield) or runtime.chambers.size() != 7:
+		return
+	var layout: Dictionary = runtime.current_layout
+	var slots := {}
+	var size: Vector2 = _board_layout.chamber_size * xf.get_scale().x
+	for id in _board_layout.chamber_positions:
+		slots[id] = Rect2(xf * _board_layout.chamber_positions[id], size)
+	var cabinets := {}
+	if _court_dock_active():
+		cabinets = PlayerView.court_cabinets(slots, runtime.human_faction, _view_size)
+	var docked := not cabinets.is_empty()
+	if not docked:
+		layout.erase("court_cabinets")
+		cabinets = slots
+	else:
+		layout["court_cabinets"] = cabinets
+	var inverse := xf.affine_inverse()
+	for id in cabinets:
+		var rect: Rect2 = cabinets[id]
+		var ch = runtime.chambers[id]
+		layout.chamber_positions[id] = rect.position
+		ch.position = inverse * rect.position if docked else _board_layout.chamber_positions[id]
+		ch.scale = Vector2.ONE * (rect.size.x / size.x * chamber_scale)
+		ch.queue_redraw()
+	# A paused comparison must move existing peg flashes with their cabinet.
+	if is_instance_valid(battle_fx):
+		battle_fx.queue_redraw()
+
+
 func _apply_board_transform() -> void:
 	if board_root == null or not is_instance_valid(board_root):
 		return
 	var xf: Transform2D = _board_transform()
 	if chamber_layer != null:
 		chamber_layer.transform = xf
+		_fit_court_cabinets(xf)
 	board_root.transform = _arena_transform(xf)
 	if player_view != null:
 		player_view.queue_redraw()
@@ -997,12 +1057,17 @@ func _refresh_chassis() -> void:
 		return
 	# 布局字典是机架结构的唯一几何来源（底座/承重梁/立板/仪表塔都从它推导），
 	# 不在这里做任何坐标换算；机架内部用棋盘缩放比把设计坐标映射到屏幕坐标。
+	var design := _board_layout
+	if runtime.current_layout.has("court_cabinets"):
+		design = runtime.current_layout.duplicate(false)
+		design["docked_faction"] = runtime.human_faction
+		design["add_ball_button_positions"] = {}
 	board_chassis.setup(
 		_view_size,
 		_board_screen_rect(),
 		_chamber_screen_rects(),
 		ArtStyleScript.low_effect(),
-		_board_layout
+		design
 	)
 
 

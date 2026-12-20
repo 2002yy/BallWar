@@ -14,6 +14,7 @@ func _run() -> void:
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.CENTRAL_CITADEL, "command")).ok, "no hidden game on old map")
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.ROYAL_COURT, "spectate")).ok, "command only")
 	_deal()
+	await _cabinet_layouts()
 	await _envoys()
 	for solo in [false, true]:
 		var ok := await _boot(MapRules.ROYAL_COURT, "command", 2)
@@ -23,6 +24,64 @@ func _run() -> void:
 	await _dispose_main()
 	_t.report("RoyalCourtTest")
 	quit(0 if _t.failures.is_empty() else 1)
+
+
+func _cabinet_layouts() -> void:
+	for me in [0, 2, 6]:
+		if not await _boot(MapRules.ROYAL_COURT, "command", me):
+			_t.that(false, "cabinet layout opens")
+			return
+		var rt = _main.runtime
+		var hud = _panel().get_node("Objective")
+		if not rt.battlefield.court_art_enabled():
+			rt.battlefield.toggle_court_art()
+			hud._process(0)
+		var own = rt.chambers[me]
+		for size in [Vector2(1120, 720), Vector2(1152, 720), Vector2(1240, 720), Vector2(1280, 720), Vector2(1120, 840)]:
+			_main._apply_view_size(size)
+			hud._process(0)
+			var rects: Dictionary = rt.current_layout.get("court_cabinets", {})
+			_t.eq(rects.size(), 7, "court dock survives live resize")
+			if rects.size() != 7:
+				continue
+			var board: Rect2 = _main._board_screen_rect()
+			var notice: Rect2 = _main._court_notice_rect()
+			var panel: Rect2 = _main._player_side_panel_rect(size)
+			var right: float = panel.position.x if panel.has_area() else size.x - 230
+			var left_count := 0
+			for f in rects:
+				var r: Rect2 = rects[f]
+				var ch = rt.chambers[f]
+				var xf: Transform2D = ch.get_global_transform_with_canvas()
+				_t.that(r.is_equal_approx(Rect2(xf.origin, ch.chamber_size * xf.get_scale())), "hit and effect geometry matches drawn cabinet")
+				_t.that(r.end.x <= right and not r.intersects(notice), "clear of details and siege notice at %s, edge %.1f limit %.1f" % [size, r.end.x, right])
+				_t.that(not r.intersects(hud.clues.get_rect()) and not r.intersects(hud.briefing.get_rect()), "clear of role and clues")
+				for other in rects:
+					if other > f:
+						_t.that(not r.intersects(rects[other]), "distinct cabinet slots")
+				if f == me:
+					_t.that(ch == own and is_equal_approx(r.size.y, 252) and r.end.y <= 334, "classic-size local cabinet above dispatches")
+				else:
+					left_count += int(r.get_center().x < board.get_center().x)
+					var baseline: float = _main._board_layout.chamber_size.x * _main._board_transform().get_scale().x
+					_t.that(is_equal_approx(r.size.x, baseline * 1.2), "each remote cabinet enlarged by 20 percent")
+			_t.eq(left_count, 3, "three cabinets per side")
+			_t.that(not notice.intersects(panel), "campaign message beside console")
+		var signals = _panel().command_signals
+		var foe: int = (me + 1) % 7
+		rt.diplomacy.activate_alliance(foe, (me + 2) % 7, _main.match_tick, 900, me)
+		_main.set_fire_policy(me, int(FactionAIState.Controller.HUMAN), true)
+		signals.refresh()
+		_t.that(signals.alert.is_visible_in_tree() and signals.release_fire.is_visible_in_tree(), "siege and fire controls still available")
+		_t.that(not signals.release_fire.get_rect().intersects(hud.clues.get_rect()), "resume fire clears notebook")
+		for r in _main._chamber_screen_rects():
+			_t.that(not r.intersects(signals.alert.get_rect()) and not r.intersects(signals.release_fire.get_rect()), "signals clear both rails")
+		rt.battlefield.toggle_court_art()
+		hud._process(0)
+		_t.that(not rt.current_layout.has("court_cabinets"), "original layout restored")
+		for f in rt.chambers:
+			_t.eq(rt.chambers[f].position, _main._board_layout.chamber_positions[f], "original slot restored")
+			_t.eq(rt.chambers[f].scale, Vector2.ONE * _main.chamber_scale, "original scale restored")
 
 
 func _envoys() -> void:

@@ -105,8 +105,11 @@ func refresh() -> void:
 		margin = minf(margin, rect.position.x)
 	var slim := margin < 223
 	var width := clampf(floorf(margin - 18), 119, 246)
+	var notice: Rect2 = main._court_notice_rect()
+	if notice.has_area():
+		width = notice.size.x
 	card.custom_minimum_size.x = width
-	card.position = Vector2(9, 286)
+	card.position = Vector2(notice.position.x if notice.has_area() else 9.0, 286)
 	var remaining: int = maxi(0, row.start + Rules.WINDOW - main.match_tick)
 	rail.value = remaining
 	title.text = "划界 %ds" % ceili(remaining / 60.0) if slim else "战后划界   ·   %.1f 秒" % (remaining / 60.0)

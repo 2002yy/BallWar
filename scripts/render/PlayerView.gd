@@ -74,6 +74,35 @@ static func orient_slots(layout: Dictionary, rt) -> void:
 			layout[key][id] = original[slots[id]]
 
 
+# The oriented seven-seat layout always leaves the local gun in slot four
+# on the left. Move just that cabinet into the briefing column. The other
+# slots keep their clockwise order and the arena keeps its original fit.
+static func court_cabinets(slots: Dictionary, me: int, view: Vector2) -> Dictionary:
+	if slots.size() != 7 or not slots.has(me):
+		return {}
+	var local: Rect2 = slots[me]
+	var rail := local.size * 1.20
+	var left := local.end.x - rail.x
+	var top := INF
+	for r in slots.values():
+		top = minf(top, r.position.y)
+	var step := (local.end.y - top - rail.y) * 0.5
+	if left < 120 or step < rail.y + 4 or local.end.y > view.y - 110:
+		return {}
+	var hero := local.size * (252.0 / local.size.y)
+	var center := minf(93, left * 0.5)
+	var result := {}
+	for id in slots:
+		var r: Rect2 = slots[id]
+		if id == me:
+			result[id] = Rect2(Vector2(roundf(center - hero.x * 0.5), 80), hero)
+		else:
+			var row := roundi(3.0 * (r.position.y - top) / (local.position.y - top))
+			var x := left if is_equal_approx(r.position.x, local.position.x) else r.position.x
+			result[id] = Rect2(Vector2(x, top + step * row), rail)
+	return result
+
+
 func bind(rt, player: int, rotation_angle: float, motion: bool) -> void:
 	faction = player
 	angle = rotation_angle
