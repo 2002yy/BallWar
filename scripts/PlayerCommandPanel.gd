@@ -1122,7 +1122,7 @@ func _refresh_campaign(f: int, target: int, summary: Dictionary, terms: Dictiona
 		if foe >= 0:
 			hint = verdict.reason
 			lines.append("合围 60 秒 · 双方前 15 秒不能背盟")
-			lines.append("每 6 秒集火 2 秒，消耗各自弹药")
+			lines.append("首轮开路，之后蓄火穿境不占地")
 		else:
 			lines.append("停火无固定期限 · 对方 15 秒内不能背盟")
 		_diplomacy_terms_label.text = "%s · %s" % [_faction_name(target), hint]

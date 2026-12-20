@@ -35,6 +35,7 @@ var controls := HBoxContainer.new()
 var upgrade := Button.new()
 var gather := Button.new()
 var request := Button.new()
+var supply := Button.new()
 var raid := Button.new()
 var armed := false
 var hold_start := -1
@@ -82,7 +83,8 @@ func setup(command_panel) -> void:
 	box.add_child(controls)
 	_button(controls, upgrade, "", _upgrade)
 	_button(controls, gather, "收集建材", _gather)
-	_button(controls, request, "请求盟友支援  ·  +8 火力", _request)
+	_button(controls, request, "求援  +8 火力", _request)
+	_button(controls, supply, "增援  −8 储备", _supply)
 	_button(box, raid, "准备突袭", _raid)
 	raid.add_theme_color_override("font_color", FOE)
 	raid.button_down.connect(func(): hold_start = Time.get_ticks_msec() if armed else -1)
@@ -380,6 +382,14 @@ func _raid_card(d: DiplomacyState, me: int) -> void:
 			raid.text = "松开发起突袭" if elapsed >= HOLD_MS else "准备中  %d%%" % floori(elapsed * 100.0 / HOLD_MS)
 
 
+func _supply() -> void:
+	if mode != Mode.INTEL or not _available() or armed:
+		return
+	if Campaign.send_aid(main, panel._ff(), focus_id, Orders.HUMAN):
+		message = "已送达%s  ·  火力 +%d" % [panel._faction_name(focus_id), Campaign.AID]
+	panel._refresh()
+
+
 func _request() -> void:
 	if mode == Mode.INTEL and _available() and Orders.request_aid(main, panel._ff(), focus_id):
 		message = "支援抵达  ·  我方火力 +%d" % Campaign.AID
@@ -605,6 +615,11 @@ func refresh() -> void:
 			if campaign:
 				var reason := Orders.aid_reason(main, me, focus_id)
 				request.disabled = not reason.is_empty()
+				var reserve: int = main.runtime.development.reserve.balance(me)
+				var fs = main.runtime.fire_system
+				supply.disabled = d.supplied[me] or reserve < Campaign.AID or fs.inventory[focus_id] + Campaign.AID > fs.inventory_cap()
+				supply.text = "已增援" if d.supplied[me] else "增援  −8 储备"
+				supply.tooltip_text = "消耗 8 储备给盟友补充 8 火力，每份盟约限一次。我方储备 %d" % reserve
 				note.text = reason if not reason.is_empty() else "盟友消耗 8 储备 · 本次盟约限一次"
 				if not message.is_empty():
 					note.text = message
@@ -621,7 +636,7 @@ func refresh() -> void:
 		title.text = plan
 		title.add_theme_color_override("font_color", GOLD)
 		stats.text = "合围 60 秒    前 15 秒不可背盟" if foe >= 0 else "对方接受后让地，解除盟约时不退"
-		warning.text = "每 6 秒集火 2 秒，消耗各自弹药" if foe >= 0 else "停火期间双方无法互相攻击"
+		warning.text = "首轮开路，之后蓄火穿境不占地" if foe >= 0 else "停火期间双方无法互相攻击"
 		warning.add_theme_color_override("font_color", UI.TEXT)
 		if foe >= 0:
 			var angle := _flank_angle(ally, foe)
@@ -642,6 +657,7 @@ func refresh() -> void:
 	if raid.visible:
 		_raid_card(d, me)
 		request.visible = not armed
+	supply.visible = request.visible and friend and campaign
 	_place()
 
 

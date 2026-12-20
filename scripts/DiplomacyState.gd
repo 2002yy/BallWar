@@ -31,6 +31,7 @@ var lethal_attacker := -1
 var preparing_gun := 0
 var preparing_side := -1
 # Transient aim, reconstructed at tick start from live representatives.
+var holding := {}
 var orders := {}
 var sector: Dictionary = {}
 # Only the third party points to a signatory. Its target and clock are
@@ -73,6 +74,7 @@ func reset() -> void:
 	lethal_attacker = -1
 	clear_preparation()
 	objective.clear()
+	holding.clear()
 	orders.clear()
 	sector = {}
 	support.clear()
@@ -154,6 +156,7 @@ func _dismiss(f: int) -> void:
 		joint[h] = Joint.fresh()
 		support[h] = -1
 		supplied[h] = false
+		holding.erase(h)
 		orders.erase(h)
 
 
@@ -378,6 +381,7 @@ func _clear_order(f: int) -> void:
 	joint[f] = Joint.fresh()
 	objective[f] = -1
 	supplied[f] = false
+	holding.erase(f)
 	orders.erase(f)
 
 
@@ -765,6 +769,7 @@ func import_state(data, expected_count: int = -1) -> bool:
 		return false
 	faction_count = int(data.get("faction_count", DEFAULT_FACTION_COUNT))
 	objective.clear()
+	holding.clear()
 	orders.clear()
 	sector = data.get("sector", {}).duplicate()
 	clear_preparation()

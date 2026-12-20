@@ -284,6 +284,13 @@ static func validate_bullet_fire_fields(payload: Dictionary) -> Dictionary:
 	for entry in bullets:
 		if not (entry is Dictionary):
 			continue
+		if entry.has("siege_start"):
+			var start = entry.siege_start
+			var tick = payload.get("match_tick")
+			if not start is int or start < 0 or start > 1000000000 or not tick is int \
+					or tick - start < DiplomacyState.SALVO_PERIOD or entry.get("is_flood", false) \
+					or _save_map_id(payload) not in [MapRules.HEXAGON_6, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]:
+				return {"ok": false, "error": "invalid siege projectile"}
 		var has_weight: bool = (entry as Dictionary).has("fire_weight")
 		var has_remaining: bool = (entry as Dictionary).has("remaining_fire")
 		if not has_weight and not has_remaining:
@@ -471,6 +478,8 @@ static func collect_bullet_states(bullet_container) -> Array:
 			# historical save shapes stay byte-identical for ordinary bullets.
 			if float(node.lifetime) != GameConfig.BULLET_MAX_LIFETIME:
 				entry["lifetime"] = node.lifetime
+			if node.siege_start >= 0:
+				entry["siege_start"] = node.siege_start
 			if bool(node.is_flood):
 				entry["is_flood"] = true
 			if bool(node.gravity_immune):

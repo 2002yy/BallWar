@@ -165,4 +165,6 @@ static func update(main) -> void:
 	var point: Vector2 = field.to_global((Vector2(order.x, order.y) + Vector2.ONE * 0.5) * field.cell_size)
 	var angle: float = gun.global_position.angle_to_point(point)
 	var weight := clampf(mini(elapsed, DURATION - elapsed) / 10.0, 0.0, 1.0)
+	# A player's explicit target takes priority over saving the next volley.
+	d.holding.erase(side)
 	d.orders[side] = {"gun": gun.get_instance_id(), "angle": angle + 0.09 * sin(TAU * elapsed / 90.0), "weight": weight, "sector": true}
