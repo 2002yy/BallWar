@@ -139,6 +139,24 @@ func _deal() -> void:
 	_t.eq(seats.size(), 6, "all outer seats can be claimant")
 
 
+func _check_console(hud, study: bool) -> void:
+	var panel = _panel()
+	var rt = _main.runtime
+	_t.eq(hud.briefing.visible, study, "role briefing uses the trial skin")
+	_t.eq(hud.brief.visible, not study, "one role readout only")
+	_t.eq(hud.clues.icon != null, study, "clue icon follows comparison")
+	_t.eq(panel._direction_buttons[0].icon != null, study, "direction icons follow comparison")
+	_t.eq(panel._quick_direction_buttons[2].icon != null, study, "quick bar follows comparison")
+	_t.eq(is_instance_valid(panel._court_preview) and panel._court_preview.visible, study, "battery preview follows comparison")
+	if study:
+		_t.eq(hud.briefing._state[0], rt.contest.roles[rt.human_faction], "private emblem is the player's own role")
+		_t.eq(hud.briefing.mouse_filter, Control.MOUSE_FILTER_IGNORE, "readout never intercepts commands")
+	for chamber in rt.chambers.values():
+		_t.eq(chamber.court_font != null, study, "cabinet font restored on switching")
+	var gun = rt.turrets[rt.human_faction]
+	_t.eq(gun.presentation_snapshot().court, study, "console and board share one gun snapshot")
+
+
 func _compare_art() -> void:
 	var rt = _main.runtime
 	var field: Battlefield = rt.battlefield
@@ -160,6 +178,7 @@ func _compare_art() -> void:
 	key.pressed = true
 	hud._unhandled_key_input(key)
 	hud._process(0)
+	_check_console(hud, not initial)
 	_t.eq(field.court_art_enabled(), not initial, "F7 compares court art")
 	field._sync_court_ground()
 	_t.eq(field.material != null, detail and not initial, "only the full court study shades territory")
@@ -170,6 +189,7 @@ func _compare_art() -> void:
 	key.echo = false
 	hud._unhandled_key_input(key)
 	hud._process(0)
+	_check_console(hud, initial)
 	_t.eq(field.court_art_enabled(), initial, "second press restores presentation")
 	field._sync_court_ground()
 	_t.eq(field.material != null, detail and initial, "F7 restores ground lighting")

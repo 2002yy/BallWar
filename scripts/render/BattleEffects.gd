@@ -426,7 +426,33 @@ func _scatter_armor(p: Vector2, t: float, angle: float, wreck: bool, tint: Color
 		draw_line(center, center + axis * half, Color(HOT, alpha), 1.5, true)
 
 
+# The event carries the actual clipped spawn point and direction. A fast
+# hot core fades first, followed by the two expanding vents and powder.
+func _court_muzzle(p: Vector2, dir: Vector2, weight: int, salvo: bool, t: float, col: Color) -> void:
+	var k := (1.24 if salvo else 0.92) + clampf((weight - 1) * 0.07, 0.0, 0.32)
+	var side := dir.orthogonal()
+	var flare := maxf(0.0, 1.0 - t * 2.8)
+	var fade := (1.0 - t) * (1.0 - t)
+	if flare > 0:
+		var core := p + dir * 4
+		draw_circle(core, k * 15.0 * flare, Color("#ffb66e", 0.28 * flare), true, -1, true)
+		var tip := p + dir * (12.0 + 15.0 * flare) * k
+		var wing := side * (4.0 + 4.0 * flare) * k
+		draw_colored_polygon(PackedVector2Array([p - dir * 4, core + wing, tip, core - wing]),
+			Color("#ff9040", flare))
+		draw_line(p - dir * 3, p.lerp(tip, 0.76), Color("#fff9dc", flare), 5.0 * k, true)
+	for signum in [-1, 1]:
+		var axis: Vector2 = (dir * 0.66 + side * float(signum)).normalized()
+		var q := p + axis * (6.0 + t * 19.0) * k
+		draw_circle(q, k * (3.0 + t * 6.0), Color(col.lightened(0.72), 0.43 * fade), true, -1, true)
+		draw_line(q, q + axis * 7.0 * k, Color(HOT, fade), 1.8, true)
+		particles += 1
+
+
 func _muzzle(p: Vector2, dir: Vector2, weight: int, salvo: bool, t: float, col: Color) -> void:
+	if board is Battlefield and board.court_art_enabled() and not Art.low_effect():
+		_court_muzzle(p, dir, weight, salvo, t, col)
+		return
 	var k := (1.6 if salvo else 0.86) + (weight - 1) * 0.17
 	var side := dir.orthogonal()
 	var flash := maxf(0.0, 1.0 - t * 2.25)
@@ -470,6 +496,11 @@ func _impact(p: Vector2, t: float, radius: float, kind: StringName, col: Color) 
 			_plume(p, t * 1.25, alpha, 1.65)
 	if t < 0.24:
 		draw_circle(p, (0.24 - t) * radius * 1.9, Color(HOT, 0.88 - t * 3.4))
+	if not big and board is Battlefield and board.court_art_enabled() and not Art.low_effect():
+		var ripple := 18.0 + reach * 0.52
+		for i in 3:
+			var start := i * TAU / 3.0 + t
+			draw_arc(p, ripple, start, start + 1.4, 14, Color("#ffdfbd", alpha * alpha), 1.0 + alpha * 2.0, true)
 	var n := 4 if Art.low_effect() else (19 if big else 6)
 	for i in n:
 		var d := Vector2.from_angle(i * 2.4 + p.x)

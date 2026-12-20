@@ -662,12 +662,12 @@ func _destroy() -> void:
 	destroyed.emit(faction_id)
 	queue_redraw()
 
-func _draw() -> void:
+func presentation_snapshot() -> Dictionary:
 	var neutral: bool = is_neutral()
 	var color: Color = Color(0.62, 0.70, 0.78) if neutral else GameConfig.faction_color(faction_id)
 	if is_destroyed:
 		color = Color(0.28, 0.28, 0.28)
-	TurretRendererScript.draw(self, {
+	return {
 		"color": color,
 		"radius": GameConfig.TURRET_RADIUS,
 		"health_ratio": float(health) / float(maxi(1, max_health)),
@@ -688,12 +688,17 @@ func _draw() -> void:
 		"upgrade_flash": float(upgrade_flash),
 		"auxiliary": is_auxiliary,
 		"court": not is_auxiliary and not neutral and battlefield is Battlefield and battlefield.court_art_enabled(),
-	})
+	}
+
+
+func _draw() -> void:
+	var snapshot := presentation_snapshot()
+	TurretRendererScript.draw(self, snapshot)
 	if show_lab_aim and not is_destroyed:
 		var r := float(GameConfig.TURRET_RADIUS)
 		var muzzle := Vector2.RIGHT * r * 1.8
 		var tip := muzzle + Vector2.RIGHT * (24.0 if shows_next_volley else 17.0)
 		draw_line(muzzle, tip, Color(0.08, 0.1, 0.14, 0.85), 3.0, true)
-		draw_line(muzzle, tip, Color.WHITE if shows_next_volley else color.lightened(0.45), 1.5, true)
+		draw_line(muzzle, tip, Color.WHITE if shows_next_volley else snapshot.color.lightened(0.45), 1.5, true)
 		if shows_next_volley:
 			draw_colored_polygon(PackedVector2Array([tip + Vector2(3, 0), tip + Vector2(-3, -3), tip + Vector2(-3, 3)]), Color.WHITE)

@@ -9,6 +9,7 @@ const INK := Color("#101924")
 var main
 var c
 const Envoys = Court.Envoys
+var briefing := preload("res://scripts/ui/CourtBriefing.gd").new()
 var brief := Label.new()
 var dispatch := VBoxContainer.new()
 var public_line := Label.new()
@@ -28,6 +29,7 @@ func setup(battle) -> void:
 	main = battle
 	c = main.runtime.contest
 	mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(briefing)
 	add_child(dispatch)
 	dispatch.mouse_filter = MOUSE_FILTER_IGNORE
 	dispatch.add_theme_constant_override("separation", 10)
@@ -95,6 +97,7 @@ func _sync_markers(study: bool) -> void:
 	if _study == study:
 		return
 	_study = study
+	briefing.set_study(study, self)
 	for marker in markers:
 		UI.apply_button(marker, 15)
 		if not study:
@@ -167,7 +170,8 @@ func _process(_delta: float) -> void:
 	var orders = get_parent().field_orders
 	var inspecting: bool = orders.card.visible or orders.hint.visible
 	z_index = -1 if inspecting else 0
-	brief.visible = not inspecting
+	_sync_markers(main.runtime.battlefield.court_art_enabled())
+	brief.visible = not inspecting and not _study
 	clues.visible = not inspecting
 	if inspecting:
 		clues.button_pressed = false
@@ -193,7 +197,14 @@ func _process(_delta: float) -> void:
 		dispatch.hide()
 	else:
 		_news(me, main.match_tick, width)
+	briefing.visible = _study and not inspecting and not book.visible
+	if _study:
+		dispatch.hide()
+		if briefing.visible:
+			briefing.update_info(self, width, c.roles[me], c.owners.count(me), c.mission(me), status)
 	clues.position = brief.position + Vector2(0, 90)
+	if briefing.visible:
+		briefing.position = clues.position - Vector2(0, briefing.size.y)
 	clues.size = Vector2(maxf(102, width), 38)
 	if book.visible:
 		for f in 7:
@@ -210,7 +221,6 @@ func _process(_delta: float) -> void:
 		book.reset_size()
 		book.position = Vector2(10, clues.position.y - book.size.y - 8)
 	var field = rt.battlefield
-	_sync_markers(field.court_art_enabled())
 	var xf: Transform2D = get_global_transform_with_canvas().affine_inverse() * field.get_global_transform_with_canvas()
 	for i in 3:
 		var p: Vector2 = xf * (Rect2(MapRules.COURT_GATES[i]).get_center() * field.cell_size)

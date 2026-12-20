@@ -48,6 +48,7 @@ var _resource_labels: Dictionary = {}
 var _direction_buttons: Array = []
 var _direction_hint: Label
 var _battery_view: Control
+var _court_preview: Node2D
 var _battery_state := []
 var _battery_heading := Vector2.ZERO
 var _tab_buttons: Dictionary = {}
@@ -193,9 +194,14 @@ func refit(view_size: Vector2) -> void:
 				_command_panel.visible = _expanded
 				if _expanded:
 					var w: float = minf(360.0, maxf(280.0, view_size.x - 24.0))
+					var inset := 10.0
+					if _court_preview != null and _court_preview.visible:
+						inset = 5.0
+						for rail in _main._chamber_screen_rects():
+							w = minf(w, maxf(220, floorf(view_size.x - rail.end.x - 10)))
 					var h: float = minf(548.0, maxf(300.0, view_size.y - 132.0))
 					var desired := Vector2(w, h)
-					_command_panel.position = Vector2(view_size.x - w - 10.0, view_size.y - BOTTOM_BAND - h - 4.0)
+					_command_panel.position = Vector2(view_size.x - w - inset, view_size.y - BOTTOM_BAND - h - 4.0)
 					_command_panel.custom_minimum_size = desired
 					_command_panel.size = desired
 				else:
@@ -318,6 +324,8 @@ func _direction_tint(button: Button, mode: int) -> void:
 func _resource_mark(card: Control, key: String, tint: Color) -> void:
 	var x := card.size.x * 0.5
 	card.draw_line(Vector2(6, 1), Vector2(card.size.x - 6, 1), tint, 2)
+	if _court_preview != null and _court_preview.visible and card.size.x < 58:
+		return
 	var p := Vector2(x - 20, 13)
 	if key == "balls":
 		card.draw_circle(p - Vector2(4, 0), 3, tint)
@@ -360,6 +368,8 @@ func _make_action_row(parent: VBoxContainer, key: String, label: String) -> Butt
 func _fit_command_panel() -> void:
 	if _command_panel.is_visible_in_tree() and _command_panel.custom_minimum_size != Vector2.ZERO:
 		_command_panel.reset_size()
+		if _compact and _court_preview != null and _court_preview.visible:
+			_command_panel.position.x = _view_size.x - _command_panel.size.x - 5
 
 
 func _build_command_panel() -> void:
@@ -648,6 +658,30 @@ func _update_battery(f: int) -> void:
 		_battery_view.queue_redraw()
 
 
+func set_court_preview(enabled: bool) -> void:
+	if enabled and _court_preview == null:
+		_court_preview = Node2D.new()
+		_court_preview.position = Vector2(37, 50)
+		_court_preview.draw.connect(_draw_court_gun)
+		_battery_view.add_child(_court_preview)
+	if _court_preview != null:
+		_court_preview.visible = enabled
+	_battery_view.queue_redraw()
+	for label in _resource_labels.values():
+		label.get_parent().get_parent().queue_redraw()
+	_update_direction_hint()
+	if _expanded:
+		refit(_view_size)
+
+
+func _draw_court_gun() -> void:
+	var gun = _main.runtime.turrets.get(_ff())
+	if is_instance_valid(gun):
+		var snapshot: Dictionary = gun.presentation_snapshot()
+		snapshot.presentation_bound = true
+		preload("res://scripts/render/TurretRenderer.gd").draw(_court_preview, snapshot)
+
+
 func _draw_battery() -> void:
 	if _battery_state.is_empty():
 		return
@@ -655,8 +689,9 @@ func _draw_battery() -> void:
 	var w := c.size.x
 	var s := _battery_state
 	var tint := GameConfig.faction_color(s[0]).lightened(0.25)
-	var font := ThemeDB.fallback_font
-	var brass := Color("#d4b982")
+	var study := _court_preview != null and _court_preview.visible
+	var font := c.get_theme_default_font() if study else ThemeDB.fallback_font
+	var brass := Color("#a2c9db") if study else Color("#d4b982")
 	c.draw_rect(Rect2(0, 6, w, 100), Color("#0c161e"))
 	c.draw_line(Vector2(0, 6), Vector2(w, 6), Color("#40515a"))
 	# Engraved elevation of the gun, on an eight-unit drafting grid.
@@ -668,14 +703,15 @@ func _draw_battery() -> void:
 	for i in 12:
 		var v := Vector2.from_angle(i * PI / 6)
 		c.draw_line(p + v * 23, p + v * 28, brass if i % 3 == 0 else Color("#415666"))
-	c.draw_circle(p, 19, Color("#263d4b"))
-	c.draw_arc(p, 18, 0, TAU, 32, tint, 2.3, true)
-	# Follow the same live gun as the board marker, including view rotation.
-	if _battery_heading != Vector2.ZERO:
-		c.draw_line(p, p + _battery_heading * 32, tint, 10, true)
-		c.draw_line(p, p + _battery_heading * 30, Color("#182733"), 7, true)
-	c.draw_circle(p, 9, Color("#0d171f"))
-	c.draw_circle(p, 6, brass if s[6] else tint)
+	if not study:
+		c.draw_circle(p, 19, Color("#263d4b"))
+		c.draw_arc(p, 18, 0, TAU, 32, tint, 2.3, true)
+		# Follow the same live gun as the board marker, including view rotation.
+		if _battery_heading != Vector2.ZERO:
+			c.draw_line(p, p + _battery_heading * 32, tint, 10, true)
+			c.draw_line(p, p + _battery_heading * 30, Color("#182733"), 7, true)
+		c.draw_circle(p, 9, Color("#0d171f"))
+		c.draw_circle(p, 6, brass if s[6] else tint)
 	c.draw_string(font, Vector2(24, 99), "×%d" % s[8], HORIZONTAL_ALIGNMENT_CENTER, 28, 11, brass)
 	var span := w - 102
 	c.draw_string(font, Vector2(91, 25), "在役炮台  %d" % s[1], HORIZONTAL_ALIGNMENT_LEFT, span, 12, tint)
@@ -1411,6 +1447,16 @@ func _set_action(key: String, title: String, cost_text: String, detail: String, 
 		reason.add_theme_color_override("font_color", Color("#c6ad86") if blocked else NeutralThemeScript.TEXT_MUTED)
 
 
+func _update_direction_hint() -> void:
+	if _main.runtime.development == null or _ff() < 0:
+		return
+	var mode := clampi(_main.runtime.development.mode(_ff()), 0, 2)
+	if _court_preview != null and _court_preview.visible:
+		_direction_hint.text = ["弹珠仓为炮台补充火力", "积攒储备，购球或发动战术", "积攒建材，建造或升级炮台"][mode]
+	else:
+		_direction_hint.text = "当前：%s · %s" % [DIRECTION_LABELS[mode], DIRECTION_HINTS[mode]]
+
+
 func _refresh_command_controls() -> void:
 	var f: int = _ff()
 	if f < 0 or _main.runtime.development == null:
@@ -1453,7 +1499,7 @@ func _refresh_command_controls() -> void:
 					btn.button_pressed = (mode_value == current)
 					btn.disabled = blocked
 					btn.tooltip_text = reason_text if reason_text != "" else "切换到%s方向" % DIRECTION_LABELS[mode_value]
-	_direction_hint.text = "当前：%s · %s" % [DIRECTION_LABELS[clampi(current, 0, 2)], DIRECTION_HINTS[clampi(current, 0, 2)]]
+	_update_direction_hint()
 
 	# Develop actions.
 	var add_cost: int = economy.add_ball_cost()
@@ -1672,7 +1718,7 @@ func _refresh_command_controls() -> void:
 	if _incoming_btn != null:
 		_incoming_btn.visible = pending_in >= 0 and (_campaign_row == null or _active_tab != "diplomacy")
 		if pending_in >= 0:
-			_incoming_btn.text = "收到 %s 的结盟提案 · 立即查看 →" % _faction_name(pending_in)
+			_incoming_btn.text = ("查看%s的结盟提案" if _court_preview != null and _court_preview.visible else "收到 %s 的结盟提案 · 立即查看 →") % _faction_name(pending_in)
 	if _quick_incoming_btn != null:
 		_quick_incoming_btn.visible = pending_in >= 0
 		if pending_in >= 0:
@@ -1740,6 +1786,9 @@ func _process(delta: float) -> void:
 		var heading := Vector2.ZERO
 		if is_instance_valid(gun) and not gun.is_destroyed:
 			heading = gun.get_global_transform_with_canvas().x.normalized()
+		if _court_preview != null and _court_preview.visible:
+			_court_preview.rotation = heading.angle()
+			_court_preview.queue_redraw()
 		if heading.distance_squared_to(_battery_heading) > 0.001:
 			_battery_heading = heading
 			_battery_view.queue_redraw()
