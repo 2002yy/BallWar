@@ -302,9 +302,9 @@ func _stockpile_view() -> Dictionary:
 
 func _process(delta: float) -> void:
 	# Godot caches local draw commands as the node turns. Refresh the
-	# stationary plinth once the bearing has shifted by about half a pixel.
+	# stationary plinth whenever the barrel turns, including very slow sweeps.
 	if battlefield is Battlefield and battlefield.court_study and not is_auxiliary and not is_destroyed \
-			and absf(rotation - _court_bearing) > 0.03 and battlefield.court_art_enabled():
+			and rotation != _court_bearing and battlefield.court_art_enabled():
 		_court_bearing = rotation
 		queue_redraw()
 	# F2-C0 presentation: the stockpile ring only redraws when its enabled state

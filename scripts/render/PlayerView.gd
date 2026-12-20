@@ -109,9 +109,11 @@ func _process(delta: float) -> void:
 		warning = 1.0
 	_last_hp = gun.health
 	_clock += delta
-	if _clock < 1.0 / 30.0:
+	# Match the trial carriage on every turn so F7 cannot shift the aim pip.
+	var turning: bool = _bearing != gun.rotation and gun.battlefield is Battlefield and gun.battlefield.court_art_enabled()
+	if not turning and _clock < 1.0 / 30.0:
 		return
-	if pulse <= 0.0 and warning <= 0.0 and absf(angle_difference(_bearing, gun.rotation)) < 0.02:
+	if not turning and pulse <= 0.0 and warning <= 0.0 and absf(angle_difference(_bearing, gun.rotation)) < 0.02:
 		_clock = 0.0
 		return
 	_bearing = gun.rotation
@@ -149,10 +151,12 @@ func _draw() -> void:
 	draw_polyline(chevron, tint, 2.8, true)
 	var relative := (center - field.position - Vector2.ONE * field.map_pixel_size() * 0.5).rotated(angle)
 	var tag := Vector2(-62 if relative.x > 80.0 else 62, 0)
+	var half := Vector2(30, 12)
 	if study and faction == 0 and not gun.is_auxiliary:
-		# The king sits between six destructible wall segments.
-		tag = Vector2(0, 45)
-	var rect := Rect2(tag - Vector2(30, 12), Vector2(60, 24))
+		# Fit between the bottom of the health bar and the southern gates.
+		tag = Vector2(0, 47)
+		half.y = 10
+	var rect := Rect2(tag - half, half * 2)
 	draw_rect(rect, Color(INK, 0.94))
 	if not study:
 		draw_rect(rect, tint, false, 1.2)
