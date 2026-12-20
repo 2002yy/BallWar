@@ -9,6 +9,7 @@ const Campaign = preload("res://scripts/AllianceCampaign.gd")
 const NeutralThemeScript = preload("res://scripts/ui/NeutralTheme.gd")
 const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 
+const RESOURCE_TONES := [Color("#f0a075"), Color("#83d1ba"), Color("#e5c88c"), Color("#94c6e9")]
 const DIRECTION_LABELS: Array[String] = ["生产", "储备", "建设"]
 const DIRECTION_HINTS: Array[String] = [
 	"控制仓向炮台提供火力。",
@@ -87,6 +88,7 @@ var _quick_event_label: Label
 var _field_hint: Label
 
 var settlement = preload("res://scripts/ui/SettlementPanel.gd").new()
+var command_signals = preload("res://scripts/ui/CommandSignals.gd").new()
 var joint_banner = preload("res://scripts/ui/JointBanner.gd").new()
 var field_orders = preload("res://scripts/ui/FieldDiplomacy.gd").new()
 var _faction_popup: PanelContainer
@@ -105,6 +107,8 @@ func setup(main) -> void:
 	_build()
 	_root.add_child(joint_banner)
 	joint_banner.setup(self)
+	_root.add_child(command_signals)
+	command_signals.setup(self)
 	_root.add_child(settlement)
 	settlement.setup(self)
 	_root.add_child(field_orders)
@@ -300,6 +304,17 @@ func _console_button(btn: Button, font_size := 14, accent := false) -> void:
 	btn.add_theme_stylebox_override("focus", focus)
 
 
+func _direction_tint(button: Button, mode: int) -> void:
+	var tint: Color = RESOURCE_TONES[mode]
+	var selected := button.get_theme_stylebox("pressed") as StyleBoxFlat
+	selected.bg_color = tint
+	selected.border_color = tint.lightened(0.36)
+	button.add_theme_stylebox_override("hover_pressed", selected)
+	button.add_theme_color_override("font_hover_pressed_color", Color("#14222d"))
+	var idle := button.get_theme_stylebox("normal") as StyleBoxFlat
+	idle.border_color = tint.darkened(0.46)
+
+
 func _resource_mark(card: Control, key: String, tint: Color) -> void:
 	var x := card.size.x * 0.5
 	card.draw_line(Vector2(6, 1), Vector2(card.size.x - 6, 1), tint, 2)
@@ -388,8 +403,7 @@ func _build_command_panel() -> void:
 		var key: String = item[0]
 		var card := PanelContainer.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var tone: Color = {"fire": Color("#f0a075"), "reserve": Color("#83d1ba"),
-			"materials": Color("#e5c88c"), "balls": Color("#94c6e9")}[key]
+		var tone: Color = RESOURCE_TONES[res_row.get_child_count()]
 		var style := NeutralThemeScript.card_style()
 		style.set_corner_radius_all(4)
 		style.bg_color = Color("#1c2b36")
@@ -428,6 +442,7 @@ func _build_command_panel() -> void:
 		btn.custom_minimum_size = Vector2(0, 28)
 		btn.pressed.connect(_on_direction_pressed.bind(mode_value))
 		_console_button(btn)
+		_direction_tint(btn, mode_value)
 		dir_row.add_child(btn)
 		_direction_buttons.append(btn)
 	_direction_hint = Label.new()
@@ -722,6 +737,7 @@ func _build_quick_bar() -> void:
 		btn.pressed.connect(_on_direction_pressed.bind(mode_value))
 		_console_button(btn, 15)
 		_tighten_quick_button(btn)
+		_direction_tint(btn, mode_value)
 		row1.add_child(btn)
 		_quick_direction_buttons.append(btn)
 	_quick_incoming_btn = Button.new()
@@ -1694,7 +1710,7 @@ func _refresh() -> void:
 		if _quick_bar != null:
 			_quick_bar.visible = _compact
 		if _quick_event_label != null and is_instance_valid(_quick_event_label):
-			_field_hint.text = "对局结束  ·  点战报查看回顾" if _main.is_game_over else "点炮塔升级或外交  ·  点敌方边境进攻"
+			_field_hint.text = "对局结束  ·  点战报查看回顾" if _main.is_game_over else "点我方蓄火  ·  点敌炮外交  ·  点边境进攻"
 			_quick_event_label.text = _main._bottom_event_text_for_ui()
 		_refresh_command_controls()
 	else:
@@ -1706,6 +1722,7 @@ func _refresh() -> void:
 	joint_banner.queue_redraw()
 	settlement.refresh()
 	field_orders.refresh()
+	command_signals.refresh()
 
 
 func _refit_dynamic_mode() -> void:

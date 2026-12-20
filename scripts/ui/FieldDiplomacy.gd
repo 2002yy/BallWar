@@ -32,6 +32,7 @@ var warning := Label.new()
 var note := Label.new()
 var actions := HBoxContainer.new()
 var controls := HBoxContainer.new()
+var policy := Button.new()
 var upgrade := Button.new()
 var gather := Button.new()
 var request := Button.new()
@@ -81,6 +82,8 @@ func setup(command_panel) -> void:
 	_button(actions, truce, "谈停火", _quote_truce)
 	_button(actions, enlist, "邀其合围", _pick.bind(false))
 	_button(actions, surround, "合围此方", _pick.bind(true))
+	_button(box, policy, "", toggle_policy)
+	policy.add_theme_color_override("font_color", GOLD)
 	box.add_child(controls)
 	_button(controls, upgrade, "", _upgrade)
 	_button(controls, gather, "收集建材", _gather)
@@ -121,7 +124,7 @@ func _button(parent: Control, b: Button, text: String, action: Callable) -> void
 	b.focus_mode = FOCUS_NONE
 	b.size_flags_horizontal = SIZE_EXPAND_FILL
 	b.custom_minimum_size.y = 35
-	UI.apply_button(b, 15)
+	panel._console_button(b, 15)
 	b.pressed.connect(action)
 	parent.add_child(b)
 
@@ -267,15 +270,30 @@ func handle(event: InputEvent) -> bool:
 			hover = -1
 			refresh()
 		return true
+	inspect_gun(id, clicked)
+	return true
+
+
+func inspect_gun(id: int, clicked = null) -> void:
+	if not _available() or not _alive(id):
+		return
 	close()
 	panel.close_faction_popup()
 	if panel._compact and panel._expanded:
 		panel._on_expand_pressed()
 	mode = Mode.OWN if id == panel._ff() else Mode.INTEL
 	focus_id = id
-	selected_gun = clicked
+	selected_gun = clicked if clicked != null else main.runtime.turrets.get(id)
 	refresh()
-	return true
+
+
+func toggle_policy() -> void:
+	if not _available() or mode != Mode.OWN or not _alive(focus_id) or focus_id != panel._ff():
+		return
+	var actor := int(FactionAIState.Controller.HUMAN)
+	if main.set_fire_policy(focus_id, actor, not main.is_faction_stockpiling(focus_id)):
+		close()
+		panel._refresh()
 
 
 func _own_card(me: int) -> void:
@@ -291,6 +309,9 @@ func _own_card(me: int) -> void:
 	title.text = "我方%s   Lv.%d" % [kind, level + 1]
 	title.add_theme_color_override("font_color", GOLD)
 	stats.text = "耐久 %d/%d    建材 %d    火力 %d" % [gun.health, gun.max_health, materials, main.get_faction_fire_inventory(me)]
+	var floor_shots: int = main.get_faction_reserve_target(me)
+	policy.text = "全军蓄火  ·  暂缓抢地" if floor_shots == 0 else "恢复开火  ·  解除 %d 发保留" % floor_shots
+	policy.tooltip_text = "全军保留 %d 发，超过部分正常开火。可随时提前恢复，合围时可等攻城锁定再放。" % (floor_shots if floor_shots > 0 else GameConfig.FIRE_RESERVE_TARGET_DEFAULT)
 	var speed := 1.0 / GameConfig.get_turret_upgrade_interval_factor(level)
 	warning.add_theme_color_override("font_color", UI.TEXT)
 	warning.text = "射速倍率  ×%.1f" % speed
@@ -591,6 +612,7 @@ func refresh() -> void:
 		_disarm()
 		request.visible = friend and campaign
 	attack.visible = mode == Mode.FRONT
+	policy.visible = mode == Mode.OWN
 	upgrade.visible = mode == Mode.OWN
 	if mode != Mode.OWN:
 		gather.hide()

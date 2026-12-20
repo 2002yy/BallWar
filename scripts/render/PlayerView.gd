@@ -16,6 +16,8 @@ var pulse := 0.0
 var warning := 0.0
 var _clock := 0.0
 var _last_hp := 0
+var _bearing := 0.0
+var _fire
 var _active := false
 var _label := "我方"
 var _motion := true
@@ -76,6 +78,7 @@ func bind(rt, player: int, rotation_angle: float, motion: bool) -> void:
 	faction = player
 	angle = rotation_angle
 	gun = rt.turrets.get(faction)
+	_fire = rt.fire_system
 	chamber = rt.chambers.get(faction)
 	_motion = motion
 	_active = is_instance_valid(gun) and not gun.is_destroyed
@@ -105,11 +108,13 @@ func _process(delta: float) -> void:
 	if _last_hp > gun.health:
 		warning = 1.0
 	_last_hp = gun.health
-	if pulse <= 0.0 and warning <= 0.0:
-		return
 	_clock += delta
 	if _clock < 1.0 / 30.0:
 		return
+	if pulse <= 0.0 and warning <= 0.0 and absf(angle_difference(_bearing, gun.rotation)) < 0.02:
+		_clock = 0.0
+		return
+	_bearing = gun.rotation
 	pulse = maxf(0.0, pulse - _clock / 1.1)
 	warning = maxf(0.0, warning - _clock / 0.5)
 	_clock = 0.0
@@ -132,17 +137,26 @@ func _draw() -> void:
 		draw_arc(Vector2.ZERO, radius, a, b, 16, tint, 2.1, true)
 		if animated and pulse > 0.0:
 			draw_arc(Vector2.ZERO, radius + 3.0 + (1.0 - pulse) * 17.0, a, b, 16, Color(IVORY, pulse), 2.0, true)
+	# Board space rotates with the player. The pip follows the actual barrel,
+	# including the sweep and partial turn into a coordinated attack.
+	var heading := Vector2.from_angle(gun.rotation + angle)
+	var tip := heading * (radius + 21.0)
+	var wing := heading.orthogonal() * 6.0
+	var chevron := PackedVector2Array([tip - heading * 7.0 + wing, tip, tip - heading * 7.0 - wing])
+	draw_polyline(chevron, INK, 5.5, true)
+	draw_polyline(chevron, tint, 2.8, true)
 	var field: Battlefield = gun.battlefield
 	var relative := (center - field.position - Vector2.ONE * field.map_pixel_size() * 0.5).rotated(angle)
-	var tag := Vector2(-56 if relative.x > 80.0 else 56, 0)
-	var rect := Rect2(tag - Vector2(24, 9), Vector2(48, 18))
+	var tag := Vector2(-62 if relative.x > 80.0 else 62, 0)
+	var rect := Rect2(tag - Vector2(30, 12), Vector2(60, 24))
 	draw_rect(rect, Color(INK, 0.94))
 	draw_rect(rect, tint, false, 1.2)
-	var diamond := tag - Vector2(15, 0)
+	var diamond := tag - Vector2(19, 0)
 	draw_polyline(PackedVector2Array([diamond + Vector2.UP * 4, diamond + Vector2.RIGHT * 4,
 		diamond + Vector2.DOWN * 4, diamond + Vector2.LEFT * 4, diamond + Vector2.UP * 4]), tint, 1.7, true)
-	draw_string(ThemeDB.fallback_font, tag + Vector2(-7, 4), _label if pulse > 0.1 else "我方",
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 12, IVORY)
+	var resting := "蓄火" if _fire != null and _fire.is_stockpiling(faction) else "我方"
+	draw_string(ThemeDB.fallback_font, tag + Vector2(-10, 6), _label if pulse > 0.1 else resting,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 16, IVORY)
 	if is_instance_valid(chamber):
 		var xf: Transform2D = get_global_transform_with_canvas().affine_inverse() * chamber.get_global_transform_with_canvas()
 		draw_set_transform_matrix(xf)
