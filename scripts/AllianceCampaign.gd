@@ -10,7 +10,7 @@ const SAVE_FIRE := 120
 
 
 static func enabled(rt) -> bool:
-	return rt.map_id in [MapRules.HEXAGON_6, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]
+	return rt.map_id in [MapRules.HEXAGON_6, MapRules.THRONE, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]
 
 
 static func price(base: int, tier: int, available: int) -> int:
@@ -67,7 +67,11 @@ static func try_offer(main, f: int, snap) -> void:
 		for id in rt.faction_count:
 			if id in [f, b] or not main._diplomacy_faction_alive(id):
 				continue
+			if rt.contest != null and rt.contest.conflicts(f, b, id):
+				continue
 			var power := int(snap.faction(id).territory_cells)
+			if rt.contest != null and (rt.contest.king == id or (rt.contest.mode == "capitals" and id == 3 - rt.contest.patron[f])):
+				power += own
 			# Counter an attack on either potential signatory. Prefer a new
 			# front to joining a pile-on unless the leader is far ahead.
 			if state.goal(id) in [f, b]:
@@ -145,6 +149,8 @@ static func can_join(main, sponsor: int, helper: int) -> bool:
 	var foe := d.objective[sponsor]
 	var partner := d.ally[sponsor]
 	if foe < 0 or helper == foe or d.helper(sponsor) >= 0 or d.has_ally(helper) or d.has_pending_for(helper):
+		return false
+	if rt.contest != null and rt.ai_state.is_ai(helper) and rt.contest.conflicts(helper, sponsor, foe):
 		return false
 	if d.remaining(sponsor, main.match_tick) < 600 or not main._diplomacy_faction_alive(helper):
 		return false

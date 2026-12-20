@@ -89,7 +89,7 @@ func set_gate_enabled(faction: int, value: bool) -> bool:
 func auxiliary_cell(faction: int, grid_size: int) -> Vector2i:
 	# Fixed corner used only by tests/scripts; player construction uses active
 	# placement. Kept so deterministic fixtures do not need a second helper.
-	if not _valid_faction(faction) or not grid_size in [10, 20, 30, 40, 50, 60]:
+	if not _valid_faction(faction) or not grid_size in [10, 20, 30, 40, 50, 60, 72]:
 		return Vector2i(-1, -1)
 	var inset: int = mini(5, (grid_size >> 1) - 1)
 	var far: int = grid_size - 1 - inset

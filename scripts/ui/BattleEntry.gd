@@ -11,7 +11,7 @@ const MAPS := [MapRules.CLASSIC_PLAINS, MapRules.HEXAGON_6, MapRules.BRIDGEHEADS
 const ROUTES := ["四方入门", "六方争霸", "八方外交"]
 const TIPS := [
 	"先看第一轮弹道，再决定扩产还是储备火力。",
-	"两面受敌时，点一侧的敌炮谈停战，集中火力守另一侧。",
+	"进入部署可选经典征服、中央王座或双都暗战。",
 	"开战后点远邻的炮塔结盟，再点近敌指定合围目标。"
 ]
 

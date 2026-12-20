@@ -38,7 +38,7 @@ func _init(grid_size: int, cell_size: int, walls_breakable: bool = false, breaka
 	_grid_size = grid_size
 	_cell_size = cell_size
 	_shape_id = shape_id
-	if not grid_size in [10, 20, 30, 40, 50, 60] or cell_size < 1 or cell_size > 1024:
+	if not grid_size in [10, 20, 30, 40, 50, 60, 72] or cell_size < 1 or cell_size > 1024:
 		return
 	if not _shape_id.is_empty() and not MapDefinition.is_shape(_shape_id):
 		return

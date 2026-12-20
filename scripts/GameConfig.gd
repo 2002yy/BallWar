@@ -169,7 +169,7 @@ static func get_turret_max_health(grid_size: int) -> int:
 			return 120
 		50:
 			return 150
-		60:
+		60, 72:
 			return 180
 		_:
 			return 30

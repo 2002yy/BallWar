@@ -10,6 +10,7 @@ const BORDER_FACILITY: String = "border_facility"
 const BORDER_FORTRESS: String = "border_fortress"
 # M1 maps. hexagon_6 (M1-1) and octagon_8 (M1-2) are formal-enabled; four_nations
 # stays formal-unavailable until M1-4 flips its definition gate.
+const THRONE := "throne_bastion"
 const HEXAGON_6: String = "hexagon_6"
 const OCTAGON_8: String = "octagon_8"
 const BRIDGEHEADS: String = "bridgeheads_8"
@@ -54,6 +55,23 @@ const DEFINITIONS: Dictionary = {
 		# Legacy B1 formal map keeps all-permanent walls; lab B1 stays mixed.
 		"fortress_wall_types": "permanent",
 		"formal_available": true,
+	},
+	# Scenario variant, selected within the six-seat route, never a lab preset.
+	THRONE: {
+		"display": "中央王座",
+		"version": 1,
+		"entity_capacity": 12,
+		"allows_neutral": true,
+		"initial_neutral_regions": [{"origin": [22, 22], "size": [28, 28]}],
+		"facility_layout": "",
+		"fortress_layout": "throne",
+		"faction_count": 6,
+		"shape": "hexagon_6",
+		"layout": "polygon_equal_angle_sector",
+		"default_grid_size": 72,
+		"allowed_grid_sizes": [72],
+		"formal_available": false,
+		"scenario": true,
 	},
 	HEXAGON_6: {
 		"display": "正六边形·六方争霸",
@@ -275,7 +293,11 @@ static func is_experimental_available(map_id: String) -> bool:
 
 
 static func is_playable_available(map_id: String) -> bool:
-	return is_formal_available(map_id) or is_experimental_available(map_id)
+	return is_formal_available(map_id) or is_experimental_available(map_id) or is_scenario(map_id)
+
+
+static func is_scenario(map_id: String) -> bool:
+	return bool(definition(map_id).get("scenario", false))
 
 
 static func initial_neutral_regions(map_id: String) -> Array:
@@ -623,10 +645,10 @@ static func validate_initial_conditions(map_id: String, grid_size: int) -> Dicti
 
 # Neutral ownership is allowed when the legacy territory rule requests it or
 # when the map definition itself declares initial neutral regions (M1-3).
-# Polygon maps continue to reject neutral territory in this slice.
+# Only the throne scenario starts with neutral polygon territory.
 static func neutral_allowed_for_map(map_id: String, territory_rule: String) -> bool:
 	if uses_polygon_layout(map_id):
-		return false
+		return map_id == THRONE
 	return territory_allows_neutral(territory_rule) or has_initial_neutral_regions(map_id)
 
 
@@ -807,6 +829,8 @@ static func rules_summary(map_id: String) -> String:
 			return "4 主炮 + 2 中立设施（LR）+ 每方 1 座辅助塔；容量 10"
 		BORDER_FORTRESS:
 			return "4 主炮 + B1 永久反射墙 + 每方 1 座辅助塔；容量 8"
+		THRONE:
+			return "双重城门 · 夺下中央 16 格中的 9 格，守住 30 秒。"
 		HEXAGON_6:
 			return "正六边形 6 方 · 60° 旋转对称 · 扇区初始领土"
 		OCTAGON_8:

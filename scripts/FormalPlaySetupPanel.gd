@@ -70,6 +70,9 @@ var _seats: Array[Button] = []
 var _summary: Label
 var _start: Button
 var _drill := Button.new()
+var _scenarios := HBoxContainer.new()
+var _scenario := ""
+const VARIANTS := {"": "经典征服", "throne": "中央王座", "capitals": "双都暗战"}
 var _advanced_box: VBoxContainer = null
 var _advanced_toggle: Button = null
 var _advanced_expanded: bool = false
@@ -298,10 +301,22 @@ func _select_aggregation_weight(weight: int) -> void:
 		_aggregation_option.select(index)
 
 
+func _choose_scenario(value: String) -> void:
+	_scenario = value
+	_rebuild_grid_options(MapRules.THRONE if value == "throne" else MapRules.HEXAGON_6)
+	_refresh_map_preview()
+
+
 func _refresh_map_preview() -> void:
 	if _map_option == null or _grid_option == null:
 		return
 	var map_id: String = _map_ids[_map_option.selected] if not _map_ids.is_empty() else MapRules.CLASSIC_PLAINS
+	if map_id != MapRules.HEXAGON_6 or _mode() != FormalMatchConfigScript.PLAY_COMMAND:
+		if _scenario == "throne":
+			_rebuild_grid_options(map_id)
+		_scenario = ""
+	if _scenario == "throne":
+		map_id = MapRules.THRONE
 	var grid: int = _grid_option.get_selected_id()
 	if _map_preview != null:
 		_map_preview.set_map(map_id, grid)
@@ -312,6 +327,12 @@ func _refresh_map_preview() -> void:
 	if _map_tip != null:
 		var brief: Array = BRIEFINGS.get(map_id, [MapRules.display_name(map_id), "战场", ""])
 		_map_tip.text = "%s   ·   %d 方   ·   %d×%d\n%s" % [brief[1], MapRules.faction_count(map_id), grid, grid, brief[2]]
+		if _scenario == "throne":
+			_map_rules_label.text = "破门后，各方都能借道。敌方夺到 9 格立即易主。"
+			_map_tip.text = "72×72  ·  可先打侧翼，或破两重铜门。\n中央占 9 格，保住至少 4 格达 30 秒。"
+		elif _scenario == "capitals":
+			_map_tip.text = "两都对峙  ·  其余四席各有密令\n击毁敌都主炮，全队获胜。阵亡仍可赢。"
+			_map_rules_label.text = "一、四号位是首都，双方各有两名秘密援军。"
 		_map_tip.add_theme_color_override("font_color", ACCENT)
 	if _maze_button != null:
 		_maze_button.disabled = _map_option.disabled
@@ -450,10 +471,19 @@ func _sync_seats() -> void:
 	var command := _mode() == FormalMatchConfigScript.PLAY_COMMAND
 	var me := _faction_option.selected if command else -1
 	_start.text = ["开始观战", "开始指挥", "运行实验"][_mode_option.selected] + "   ▶"
+	_scenarios.visible = command and map_id == MapRules.HEXAGON_6
+	for button in _scenarios.get_children():
+		button.set_pressed_no_signal(button.name == "Variant_" + _scenario)
+	if _scenarios.visible:
+		_start.text = "指挥 · " + VARIANTS[_scenario] + "   ▶"
 	_drill.visible = command and map_id == MapRules.BRIDGEHEADS
 	_map_preview.mark_seat(me)
 	_grid_option.disabled = _grid_option.item_count == 1
 	_preview_title.text = MapRules.display_name(map_id)
+	if _scenario == "throne":
+		_preview_title.text = "中央王座   ·   双重城门"
+	elif _scenario == "capitals":
+		_preview_title.text = "双都暗战   ·   保护己方首都"
 	_options_box.get_child(0).text = "点选阵营或图中炮位" if command else ("实验室配置" if _mode_option.selected == 2 else "全员 AI 观战")
 	for id in _mode_tabs:
 		_mode_tabs[id].set_pressed_no_signal(id == _mode_option.selected)
@@ -473,10 +503,14 @@ func _sync_seats() -> void:
 		lit.bg_color = color.darkened(0.38)
 		btn.add_theme_stylebox_override("hover", lit)
 		btn.text = ("◆  " if active else "") + (_faction_row_label(map_id, i) if not MapRules.faction_setup(map_id).is_empty() else _seat_name(i))
+		if _scenario == "capitals":
+			btn.text += " · 首都" if i in [0, 3] else " · 暗卫"
 		btn.tooltip_text = _faction_option_label(map_id, i)
 	var role := _seats[me].text if command else _mode_option.get_item_text(_mode_option.selected)
 	_summary.add_theme_color_override("font_color", _map_preview.preview_color(me).lightened(0.5) if command else ACCENT)
 	_summary.text = "%s    /    %s    /    %d 方    ·    %s" % [role, MapRules.display_name(map_id), count, "动态战争" if _map_option.disabled else "标准战争"]
+	if _scenarios.visible:
+		_summary.text = role + "   /   六方争霸"
 	if _seed_edit != null and int(_seed_edit.text) < 0 and _main.get("selected_palette_name") == "默认随机":
 		_summary.text += "    ·    负种子开局随机配色"
 
@@ -765,6 +799,18 @@ func _build() -> void:
 	_drill.tooltip_text = "独立演练 · 固定一号位，与三号位夹击耐久仅剩 12 的二号位。沿用所选存档槽。"
 	_drill.pressed.connect(_on_drill)
 	actions.add_child(_drill)
+	actions.add_child(_scenarios)
+	for key in VARIANTS:
+		var tab := Button.new()
+		tab.name = "Variant_" + key
+		tab.text = VARIANTS[key]
+		tab.custom_minimum_size = Vector2(96, 42)
+		tab.toggle_mode = true
+		tab.add_theme_font_size_override("font_size", 17)
+		tab.add_theme_color_override("font_pressed_color", ACCENT)
+		tab.add_theme_stylebox_override("pressed", NeutralThemeScript.card_style(ACCENT))
+		tab.pressed.connect(_choose_scenario.bind(key))
+		_scenarios.add_child(tab)
 	_start = Button.new()
 	_start.name = "StartBattle"
 	_start.custom_minimum_size.y = 44
@@ -916,6 +962,8 @@ func _on_start() -> void:
 	var dynamic: bool = rule_preset == FormalMatchConfigScript.RULE_DYNAMIC
 	var map_id: String = MapRules.CLASSIC_PLAINS if dynamic \
 		else (_map_ids[_map_option.selected] if not _map_ids.is_empty() else MapRules.CLASSIC_PLAINS)
+	if _scenario == "throne":
+		map_id = MapRules.THRONE
 	var faction_count: int = MapRules.faction_count(map_id)
 	var controllers: Array = []
 	var personalities: Array = []
@@ -974,6 +1022,8 @@ func _on_start() -> void:
 	)
 	if dynamic and mode == FormalMatchConfigScript.PLAY_LAB and _event_option.selected > 0:
 		config = FormalMatchConfigScript.choose_lab_event(config, _event_option.get_selected_metadata())
+	if _scenario != "":
+		config["scenario"] = _scenario
 	config["fire_aggregation_weight"] = _aggregation_option.get_selected_id()
 	if _main._has_save_file(slot) and not _overwrite_confirmed:
 		_pending_config = config

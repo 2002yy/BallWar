@@ -1,0 +1,157 @@
+extends "res://scripts/tests/AllianceCampaignTestRunner.gd"
+
+const Rules = preload("res://scripts/Contest.gd")
+var variant := ""
+
+
+func _config(map_id: String, mode: String, human: int = 0) -> Dictionary:
+	var cfg := super._config(map_id, mode, human)
+	if variant != "":
+		cfg.scenario = variant
+	return cfg
+
+
+func _run() -> void:
+	_t = TestAssert.new()
+	_deal()
+	variant = Rules.THRONE
+	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.HEXAGON_6, "command")).ok, "no throne on open map")
+	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.THRONE, "spectate")).ok, "no observer scenario")
+	var ready := await _boot(MapRules.THRONE, "command")
+	_t.that(ready, "throne starts")
+	if ready:
+		await _throne()
+	variant = Rules.CAPITALS
+	for draw in [false, true]:
+		ready = await _boot(MapRules.HEXAGON_6, "command", 2)
+		_t.that(ready, "capitals start")
+		if ready:
+			await _capitals(draw)
+	variant = ""
+	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.THRONE, "command")).ok, "scenario map requires objective")
+	if await _boot(MapRules.HEXAGON_6, "command"):
+		_t.that(_main.runtime.contest == null and not _panel().has_node("Objective"), "classic remains independent")
+	await _dispose_main()
+	_t.report("ContestTest")
+	quit(0 if _t.failures.is_empty() else 1)
+
+
+func _deal() -> void:
+	var decks := {}
+	var economy := {}
+	for n in 48:
+		var config := {"scenario": Rules.CAPITALS, "seed": n}
+		var types := Rules.personalities(n)
+		_t.eq(types, Rules.personalities(n), "reproducible AI")
+		for seat in 6:
+			if types[seat] == 1:
+				economy[seat] = true
+		var c := Rules.new(config)
+		var copy := Rules.new(config)
+		_t.that(c.patron[0] == 0 and c.patron[3] == 3 and c.patron.count(0) == 3 and c.patron.count(3) == 3, "two hidden allies each")
+		_t.eq(c.patron, copy.patron, "stable deal")
+		decks[str(c.patron)] = true
+		_t.that(not c.save().has("patron"), "no roster in state")
+		for f in 6:
+			_t.that(c.conflicts(f, -1, c.patron[f]), "AI protects assigned capital")
+		copy.free()
+		c.free()
+	_t.eq(economy.size(), 6, "economy opening can reach every seat")
+	_t.eq(decks.size(), 6, "all six deals reachable")
+
+
+func _throne() -> void:
+	var field = _main.runtime.battlefield
+	var c = _main.runtime.contest
+	_t.eq(field.grid_size, 72, "expanded")
+	_t.eq(field.cell_size, int(LayoutCoordinator.get_cell_size(72)), "board geometry agrees")
+	_t.eq(field.neutral_count, 784, "buffer")
+	_t.eq(_main._apply_lucky_blast(Vector2i(36,36), 3, 0), 0, "cannot luck into a crown")
+	_t.that(Vector2i(36,36) not in _main._lucky_blast_candidates(0), "inner keep excluded from random targets")
+	var walls = field.fortress
+	_t.eq(walls.wall_count(), 32, "two layers")
+	var doors := 0
+	for i in range(1, 33):
+		if walls.is_wall_breakable(i):
+			doors += 1
+	_t.eq(doors, 12, "one door per seat on both layers")
+	for f in 6:
+		var start: Vector2 = field.to_local(_main.runtime.turrets[f].global_position)
+		var end := Vector2.ONE * 36 * float(field.cell_size)
+		var copy := FortressTerrain.new(72, field.cell_size, false, [], MapRules.wall_specs(MapRules.THRONE, 72), MapRules.HEXAGON_6)
+		for layer in 2:
+			var hit := copy.first_contact(start, end - start)
+			var gate := int(hit.get("wall_id", -1))
+			_t.that(copy.is_wall_breakable(gate), "seat %d blocked by gate %d" % [f, layer])
+			copy.damage_wall(gate, 3)
+		_t.that(copy.first_contact(start, end - start).get("wall_id", -1) == 0, "open lane after two gates")
+		var adjacent: Vector2 = field.to_local(_main.runtime.turrets[(f + 1) % 6].global_position)
+		_t.that(walls.first_contact(start, adjacent - start).get("wall_id", -1) == 0, "unimpeded flank")
+	walls.damage_wall(3, 1)
+	var live := [0,1,2,3,4,5]
+	c.tiles = [8,8,0,0,0,0]
+	c.advance(live)
+	_t.eq(c.king, -1, "ties cannot take throne")
+	c.tiles = [9,7,0,0,0,0]
+	c.advance(live)
+	c.advance(live)
+	c.tiles = [7,9,0,0,0,0]
+	c.advance(live)
+	_t.that(c.king == 1 and c.held == 1, "new majority resets clock")
+	c.tiles = [7,3,6,0,0,0]
+	c.advance(live)
+	_t.that(c.king == -1 and c.held == 0, "loss interrupts")
+	for x in range(34, 38):
+		for y in range(34, 38):
+			field.claim_cell(Vector2i(x,y), 0)
+	c.call_focus(_main, 2)
+	_t.eq(c.called, -Rules.CYCLE, "non-neighbor rejected")
+	c.call_focus(_main, 1)
+	_panel().get_node("Objective").order.pressed.emit()
+	_t.eq(c.flank, 1, "flank shares cooldown with centre")
+	var called: int = c.called
+	for i in 8:
+		await physics_frame
+	c.call_focus(_main)
+	_t.that(c.held > 0 and c.king == 0 and c.called == called and called >= 0, "step and cooldown")
+	var before: int = c.held
+	var bad: Dictionary = c.save()
+	bad.held = 99999
+	_t.that(not Rules.valid(_main.runtime.formal_config, bad, _main.match_tick), "reject impossible timer")
+	await _roundtrip()
+	c = _main.runtime.contest
+	_t.that(c != null, "restored contest")
+	if c == null:
+		return
+	_t.that(c.held >= before and c.called == called and c.flank == 1, "clock and order restored")
+	_t.eq(_main.runtime.battlefield.fortress.wall_hp(3), 2, "gate damage restored")
+	c.held = Rules.HOLD - 1
+	await physics_frame
+	await physics_frame
+	_t.that(_main.is_game_over and c.held == Rules.HOLD, "thirty seconds wins without elimination")
+
+
+func _capitals(draw: bool) -> void:
+	var c = _main.runtime.contest
+	var deck: Array = c.patron.duplicate()
+	var home: int = deck[2]
+	var foe := 3 - home
+	_t.that(not _main._diplomacy_ai_evaluation(2, home, 10, home).accept, "reject attack on home")
+	if not draw:
+		await _roundtrip()
+		c = _main.runtime.contest
+		_t.eq(c.patron, deck, "restored identities")
+	_main.runtime.turrets[2].take_damage(999)
+	_t.that(not _main.is_game_over, "lost supporter keeps watching")
+	_main.runtime.turrets[foe].take_damage(999)
+	_t.that(not _main.is_game_over, "wait for all hits")
+	if draw:
+		_main.runtime.turrets[home].take_damage(999)
+	await physics_frame
+	await physics_frame
+	_t.that(_main.is_game_over, "capital determines team result")
+	var summary := preload("res://scripts/WarReviewSummary.gd").build(_main.runtime.war_review.records)
+	_t.eq(summary.end.winners.size(), 0 if draw else 3, "war review team")
+	if not draw:
+		_t.that(2 in summary.end.winners, "eliminated supporter credited")
+	_t.eq(_main._hud_ref("winner_label").text, "双都同陷 · 平局" if draw else "我方胜利", "dead support shares victory or draw")

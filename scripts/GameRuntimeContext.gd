@@ -39,6 +39,7 @@ var development = null
 # model; the live controller authority stays in FactionAIState.
 var formal_mode: bool = false
 var formal_config: Dictionary = {}
+var contest = null
 # G5-C1 map identity. The rules are derived from map_id/map_version, never
 # trusted from an arbitrary save field.
 var map_id: String = MapRules.DEFAULT_MAP
@@ -108,6 +109,7 @@ func reset() -> void:
     development = null
     formal_mode = false
     formal_config.clear()
+    contest = null
     map_id = MapRules.DEFAULT_MAP
     map_version = MapRules.DEFAULT_VERSION
     map_entity_capacity = 8
