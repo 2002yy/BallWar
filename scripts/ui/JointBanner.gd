@@ -95,6 +95,10 @@ func _on_joint_changed() -> void:
 	queue_redraw()
 
 
+func reserves_notice(d: DiplomacyState, me: int, tick: int) -> bool:
+	return d.goal(me) >= 0 or (tick < expires and not receipt.is_empty())
+
+
 func _draw() -> void:
 	if panel == null or not is_instance_valid(panel._main) or not panel._command_live():
 		return
@@ -111,7 +115,7 @@ func _draw() -> void:
 	if goal >= 0:
 		_draw_hits(main, tick)
 	var done := goal < 0 and tick < expires and not receipt.is_empty()
-	if goal < 0 and not done:
+	if not reserves_notice(d, me, tick):
 		return
 	var members: Array = receipt.members if done else d.group(me)
 	var left := 272.0

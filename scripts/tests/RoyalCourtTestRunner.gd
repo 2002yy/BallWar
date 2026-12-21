@@ -47,10 +47,20 @@ func _cabinet_layouts() -> void:
 			var board: Rect2 = _main._board_screen_rect()
 			var notice: Rect2 = _main._court_notice_rect()
 			var panel: Rect2 = _main._player_side_panel_rect(size)
+			var front = hud.front
+			_t.eq(front.visible, not panel.has_area(), "shortcuts only occupy a vacant console")
+			if front.visible:
+				_t.eq(front.factions.size(), 6, "exactly six other sides")
+				_t.that(not front.factions.has(me), "own gun stays in the left column")
+				_t.that(Rect2(Vector2.ZERO, size).encloses(front.get_rect()), "front fits on screen")
+				_t.that(not front.get_rect().intersects(_panel()._quick_bar.get_rect()), "front clears bottom bar")
+				for b in front.gates + front.factions.values():
+					_t.that(front.get_global_rect().encloses(b.get_global_rect()), "shortcut inside right column")
 			var right: float = panel.position.x if panel.has_area() else size.x - 230
 			var left_count := 0
 			for f in rects:
 				var r: Rect2 = rects[f]
+				_t.that(not front.visible or not front.get_rect().intersects(r), "front clears chambers")
 				var ch = rt.chambers[f]
 				var xf: Transform2D = ch.get_global_transform_with_canvas()
 				_t.that(r.is_equal_approx(Rect2(xf.origin, ch.chamber_size * xf.get_scale())), "hit and effect geometry matches drawn cabinet")
@@ -68,6 +78,7 @@ func _cabinet_layouts() -> void:
 					_t.that(is_equal_approx(r.size.x, baseline * 1.2), "each remote cabinet enlarged by 20 percent")
 			_t.eq(left_count, 3, "three cabinets per side")
 			_t.that(not notice.intersects(panel), "campaign message beside console")
+		_check_front(hud, me)
 		var signals = _panel().command_signals
 		var foe: int = (me + 1) % 7
 		rt.diplomacy.activate_alliance(foe, (me + 2) % 7, _main.match_tick, 900, me)
@@ -82,10 +93,42 @@ func _cabinet_layouts() -> void:
 		rt.battlefield.toggle_court_art()
 		hud._process(0)
 		_t.that(not rt.current_layout.has("court_cabinets"), "original layout restored")
+		_t.that(not hud.front.visible, "original layout hides shortcuts")
 		_t.that(not _main.audio_manager.court_mix, "F7 restores the original sound mix")
 		for f in rt.chambers:
 			_t.eq(rt.chambers[f].position, _main._board_layout.chamber_positions[f], "original slot restored")
 			_t.eq(rt.chambers[f].scale, Vector2.ONE * _main.chamber_scale, "original scale restored")
+
+
+func _check_front(hud, me: int) -> void:
+	var panel = _panel()
+	var front = hud.front
+	var rival := (me + 1) % 7
+	var c = hud.c
+	panel._on_expand_pressed()
+	hud._process(0)
+	_t.that(not front.visible, "details replace shortcuts")
+	panel._on_expand_pressed()
+	hud._process(0)
+	_t.that(front.visible, "shortcuts return on collapse")
+	front.factions[rival].pressed.emit()
+	hud._process(0)
+	_t.that(panel.field_orders.card.visible and panel.field_orders.focus_id == rival and not front.visible, "inspect from roster")
+	_t.eq(c.targets[me], -1, "inspecting is not a focus order")
+	panel.field_orders.close()
+	hud._process(0)
+	front.gates[1].pressed.emit()
+	hud._process(0)
+	_t.eq(c.targets[me], Court.FIRST_GATE + 1, "right column focuses the requested gate")
+	_t.that(front.gates[0].disabled and hud.markers[0].disabled, "both gate shortcuts share cooldown")
+	front.gates[0].pressed.emit()
+	_t.eq(c.targets[me], Court.FIRST_GATE + 1, "cooldown cannot be bypassed")
+	panel.joint_banner.victory({"joint": false})
+	hud._process(0)
+	_t.that(not front.gates[0].visible and front.visible, "joint receipt replaces only gate controls")
+	panel.joint_banner.receipt.clear()
+	hud._process(0)
+	_t.that(front.gates[0].visible, "gate controls return after receipt")
 
 
 func _check_feedback(hud, own, me: int) -> void:

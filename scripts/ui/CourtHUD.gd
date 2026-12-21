@@ -10,6 +10,7 @@ var main
 var c
 const Envoys = Court.Envoys
 var briefing := preload("res://scripts/ui/CourtBriefing.gd").new()
+var front := preload("res://scripts/ui/CourtFront.gd").new()
 var brief := Label.new()
 var dispatch := VBoxContainer.new()
 var public_line := Label.new()
@@ -31,6 +32,8 @@ func setup(battle) -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(briefing)
 	briefing.bind(main)
+	add_child(front)
+	front.setup(self)
 	add_child(dispatch)
 	dispatch.mouse_filter = MOUSE_FILTER_IGNORE
 	dispatch.add_theme_constant_override("separation", 10)
@@ -204,6 +207,7 @@ func _process(_delta: float) -> void:
 	brief.text = "%s  ·  %d 门\n%s\n%s" % [c.roles[me], c.owners.count(me), c.mission(me), status]
 	var column: Rect2 = rt.current_layout.get("court_column", Rect2())
 	var docked := _study and column.has_area()
+	front.refresh(docked and not inspecting)
 	# Resizing can fit or remove the column without an F7 toggle.
 	if is_instance_valid(main.audio_manager):
 		main.audio_manager.court_mix = docked
@@ -289,6 +293,7 @@ func _draw() -> void:
 		draw_polyline(path, GOLD if c.owners[i] < 0 else GameConfig.faction_color(c.owners[i]).lightened(0.4), 2, true)
 	var pos: Vector2 = xf * (Vector2.ONE * 36 * field.cell_size) + Vector2(0, -34)
 	if _study:
+		front.draw_locator(self, xf)
 		pos += Vector2(-26, 4)
 		draw_string_outline(ThemeDB.fallback_font, pos + Vector2(-9, 6), "王", HORIZONTAL_ALIGNMENT_CENTER, 18, 17, 5, INK)
 		draw_string(ThemeDB.fallback_font, pos + Vector2(-9, 6), "王", HORIZONTAL_ALIGNMENT_CENTER, 18, 17, Color.WHITE)
