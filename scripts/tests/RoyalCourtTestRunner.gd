@@ -302,6 +302,14 @@ func _check_front(hud, me: int) -> void:
 	panel._on_expand_pressed()
 	hud._process(0)
 	_t.that(front.visible, "shortcuts return on collapse")
+	# During cold restore the formal panel is constructed before diplomacy.
+	var restored_diplomacy = _main.runtime.diplomacy
+	_main.runtime.diplomacy = null
+	front.refresh(true)
+	_t.that(not front.visible, "defer shortcuts until the treaty state is available")
+	_main.runtime.diplomacy = restored_diplomacy
+	front.refresh(true)
+	_t.that(front.visible, "restore shortcuts after diplomacy loads")
 	panel.select_faction(me)
 	hud._process(0)
 	_t.that(panel._popup_title.text.contains(_main.commander_name(me)), "detail shows commander name")

@@ -68,8 +68,9 @@ func _inspect(f: int) -> void:
 
 
 func refresh(available: bool) -> void:
+	# The formal panel may refresh once before a saved treaty is restored.
 	visible = available and panel._compact and not panel._expanded and panel._command_live() \
-		and not panel.settlement.visible and not panel._faction_popup.visible
+		and hud.main.runtime.diplomacy != null and not panel.settlement.visible and not panel._faction_popup.visible
 	if not visible:
 		return
 	var main = hud.main
