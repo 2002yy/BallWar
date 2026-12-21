@@ -258,7 +258,7 @@ func update_column(hud, extent: Vector2, me: int, status: String) -> void:
 	if _main.battle_fx_enabled and not hud.ArtStyle.low_effect():
 		pulse = clampi(12 - (tick - _shot_at), 0, 12)
 	var next := [role, rt.development.mode(me), hud.c.mission(me), status, news, _objective(hud, role),
-		_main.get_faction_fire_inventory(me), notice, pulse, tick < _receipt_until]
+		_main.get_faction_fire_inventory(me), notice, pulse, tick < _receipt_until, hud.c.card, hud.c.spent]
 	if _column and _state == next and size == extent:
 		return
 	_column = true
@@ -300,7 +300,11 @@ func _draw_column() -> void:
 		draw_rect(Rect2(pad, 424, span * progress, 4), Color("#ff9878") if role == Court.REBEL else ink)
 	_line(_state[3], pad, 450, 15, MINT, false, pad)
 	var y := size.y - 146
-	if messages.is_empty():
+	if messages.is_empty() and _state[10] >= 0:
+		var info: Array = Court.Cards.CARDS[_state[10]]
+		_line(("已用 " if _state[11] else "锦囊 ") + info[0], pad, y + 43, 16, MINT, true, pad)
+		_line(info[2] if _state[11] else Court.Cards.HINTS[_state[10]], pad, y + 66, 15, QUIET, false, pad)
+	elif messages.is_empty():
 		_line("点己炮护驾", pad, y + 43, 15, QUIET, false, pad)
 		_line("点敌炮讨伐、密约", pad, y + 66, 15, QUIET, false, pad)
 	if messages.size() == 3 and size.y >= 630:

@@ -12,6 +12,11 @@ const CALLSIGN_PATH := "user://commander.cfg"
 const Build = preload("res://scripts/CourtBuild.gd")
 var _training = preload("res://scripts/ui/CourtTraining.gd").new()
 var _training_button := Button.new()
+const Cards = preload("res://scripts/CourtCards.gd")
+var _draft = preload("res://scripts/ui/CourtDraft.gd").new()
+var _draft_button := Button.new()
+var _card := -1
+var _card_seed := -1
 var _profile := Build.profile()
 var _commander_row := HBoxContainer.new()
 var _callsign := LineEdit.new()
@@ -136,6 +141,7 @@ func refit(view_size: Vector2) -> void:
 	_panel.size = _panel.custom_minimum_size
 	_panel.position = ((view_size - _panel.size) * 0.5).floor()
 	_training.refit(view_size)
+	_draft.refit(view_size)
 
 
 func _on_map_selected(index: int) -> void:
@@ -161,6 +167,9 @@ func _seat_name(id: int, nickname := false) -> String:
 
 func _refresh_palette(raw_seed: String) -> void:
 	var seed_text := raw_seed.strip_edges()
+	if not seed_text.is_valid_int() or int(seed_text) != _card_seed:
+		_equip(-1)
+	_draft_button.disabled = not seed_text.is_valid_int()
 	if not seed_text.is_valid_int():
 		return
 	_palette = preview_palette(str(_main.get("selected_palette_name")), int(seed_text))
@@ -510,6 +519,7 @@ func _sync_seats() -> void:
 	if _scenario == "court":
 		map_id = MapRules.ROYAL_COURT
 	_training_button.visible = command and _scenario == "court"
+	_draft_button.visible = _training_button.visible
 	if _training_button.visible:
 		var build: Dictionary = _profile.build
 		var free: int = _profile.budget - Build.spent(build)
@@ -594,6 +604,11 @@ func _build() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size", 26)
 	_header.add_child(title)
+	_header.add_child(_draft_button)
+	_draft_button.name = "CourtDraft"
+	_draft_button.custom_minimum_size.y = 38
+	_draft_button.tooltip_text = "免费选择一张本局锦囊。更换种子会重新发牌，负数种子将在抽取时随机确定。"
+	_draft_button.pressed.connect(_open_draft)
 	_header.add_child(_training_button)
 	_training_button.name = "CourtTraining"
 	_training_button.custom_minimum_size.y = 38
@@ -908,8 +923,39 @@ func _build() -> void:
 	paint_action(_training.confirm)
 	_training.applied.connect(func(build): _profile.build = build; _sync_seats())
 	_training.hidden.connect(func(): _panel.show())
+	NeutralThemeScript.apply_button(_draft_button, 16)
+	_draft_button.add_theme_color_override("font_color", Color("#ffda99"))
+	add_child(_draft)
+	_draft.setup()
+	paint_action(_draft.confirm)
+	_draft.equipped.connect(_equip)
+	_draft.hidden.connect(func(): _panel.show())
 	paint_action(_start)
 	refit(_logical_view_size())
+
+
+func close_subpage() -> bool:
+	for page in [_draft, _training]:
+		if page.visible:
+			page.hide()
+			return true
+	return false
+
+
+func _open_draft() -> void:
+	var value := int(_seed_edit.text.strip_edges())
+	if value < 0:
+		value = random_setup_seed()
+		_seed_edit.text = str(value)
+		_refresh_palette(_seed_edit.text)
+	_panel.hide()
+	_draft.edit(value, _card)
+
+
+func _equip(id: int) -> void:
+	_card = id
+	_card_seed = int(_seed_edit.text.strip_edges()) if id >= 0 else -1
+	_draft_button.text = "锦囊 · " + Cards.CARDS[id][0] + "  ▸" if id >= 0 else "抽锦囊  三选一  ▸"
 
 
 func _toggle_advanced_options() -> void:
@@ -1113,6 +1159,8 @@ func _on_start() -> void:
 		config.opening_volley = true
 	if _scenario == "court":
 		config.training = _profile.build.duplicate(true)
+		if _card >= 0 and _card_seed == int(seed_text):
+			config.stratagem = _card
 	config["fire_aggregation_weight"] = _aggregation_option.get_selected_id()
 	if _main._has_save_file(slot) and not _overwrite_confirmed:
 		_pending_config = config

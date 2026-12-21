@@ -584,6 +584,11 @@ static func validate(config) -> Dictionary:
 		if scenario != "court" or not clean.has("opening_volley") or not preload("res://scripts/CourtBuild.gd").valid(config.training):
 			return {"ok": false, "error": "court training", "config": {}}
 		clean.training = config.training.duplicate(true)
+	if config.has("stratagem"):
+		if not clean.has("training") or not config.stratagem is int or seed_value < 0 \
+				or config.stratagem not in preload("res://scripts/CourtCards.gd").deal(seed_value):
+			return {"ok": false, "error": "court stratagem", "config": {}}
+		clean.stratagem = config.stratagem
 	return {"ok": true, "error": "", "config": clean}
 
 

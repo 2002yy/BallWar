@@ -88,7 +88,7 @@ func setup(battle) -> void:
 	book.add_theme_stylebox_override("panel", UI.card_style(GOLD))
 	var box := VBoxContainer.new()
 	book.add_child(box)
-	for i in 10:
+	for i in (11 if c.card >= 0 else 10):
 		var row := Label.new()
 		UI.apply_label(row, 16, GOLD if i == 0 else Color("#d5e3ee"))
 		box.add_child(row)
@@ -283,6 +283,10 @@ func _process(_delta: float) -> void:
 		tactic.text = Court.Build.STYLES[c.style] + " ⇄"
 		tactic.tooltip_text = "点击切换攻门射法，下一发起生效。\n铺射抢空门，夺格优先打敌方占格。\n本局专长 · " + Court.Build.title(rt.formal_config.training)
 	if book.visible:
+		if c.card >= 0:
+			var info: Array = Court.Cards.CARDS[c.card]
+			rows[10].text = "%s  %s  ·  %s  →  %s" % ["已用" if c.spent else "锦囊", info[0], info[1], info[2]]
+			rows[10].add_theme_color_override("font_color", Color("#9be6d6"))
 		for f in 7:
 			var live: bool = main._diplomacy_faction_alive(f)
 			var ident: String = c.visible_role(f, me, live)

@@ -15,6 +15,7 @@ func _run() -> void:
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.ROYAL_COURT, "spectate")).ok, "command only")
 	_deal()
 	await _training()
+	await _cards()
 	await _cabinet_layouts()
 	await _envoys()
 	for solo in [false, true]:
@@ -96,6 +97,123 @@ func _training() -> void:
 	_t.eq(rt.development.reserve_balance(2), 0, "exact debit")
 	_t.eq(rt.fire_system.inventory[1], 14, "ally gets full eight")
 	_t.that(not Campaign.send_aid(_main, 2, 1, int(FactionAIState.Controller.HUMAN)), "quota intact")
+	await _dispose_main()
+
+
+func _cards() -> void:
+	const Cards = Court.Cards
+	var seeds := {}
+	for n in 128:
+		var hand := Cards.deal(n)
+		_t.eq(hand, Cards.deal(n), "repeatable cards")
+		_t.eq(hand.size(), 3, "three offers")
+		var schools := []
+		for id in hand:
+			_t.that(id / 2 not in schools, "distinct schools")
+			schools.append(id / 2)
+			seeds[id] = n
+	_t.eq(seeds.size(), 10, "all cards reachable")
+	if not await _boot(MapRules.ROYAL_COURT, "command", 2):
+		_t.that(false, "court boot")
+		return
+	var cfg := _config(MapRules.ROYAL_COURT, "command", 2)
+	cfg.opening_volley = true
+	cfg.seed = 1
+	cfg.stratagem = Cards.CARAVAN
+	_t.that(not FormalMatchConfigScript.validate(cfg).ok, "cannot attach card without training")
+	cfg.training = {"points": [0, 0, 0, 0, 0], "style": 0}
+	for bad in [-1, 10, true, 5.0, Cards.LAST_CELL]:
+		cfg.stratagem = bad
+		_t.that(not FormalMatchConfigScript.validate(cfg).ok, "reject invalid or undealt card")
+	for id in Cards.CARDS.size():
+		cfg.seed = seeds[id]
+		cfg.stratagem = id
+		if not _main.start_formal_match(cfg):
+			_t.that(false, "card starts %s" % id)
+			continue
+		var rt = _main.runtime
+		var c = rt.contest
+		c._mastery_checked = true
+		c.verdict(rt)
+		c.settle_training(_main, false)
+		_t.that(not c.spent, "card waits %s" % id)
+		if id == Cards.CARAVAN:
+			await _roundtrip()
+			rt = _main.runtime
+			c = rt.contest
+			c._mastery_checked = true
+			_t.that(not c.spent and c.card == id, "unused card survives save")
+		var field = rt.battlefield
+		var gun = rt.turrets[2]
+		var gate: Rect2i = MapRules.COURT_GATES[0]
+		var fs = rt.fire_system
+		var fire := 0
+		match id:
+			Cards.LAST_CELL, Cards.TOLL, Cards.COMEBACK:
+				for i in (4 if id == Cards.LAST_CELL else 5):
+					field.claim_cell(gate.position + Vector2i(i % 3, i / 3), 1 if id == Cards.COMEBACK else 2)
+				c.verdict(rt)
+				if id == Cards.COMEBACK:
+					fire = 4
+			Cards.BATTERY:
+				c.pending = 1
+				c.settle_training(_main, false)
+				_t.that(not c.spent, "no fire for cancelled orders")
+				c.pending = c.NONE
+				c._commit(2, 1, 0)
+				fire = 3
+			Cards.STONE:
+				gun.health = gun.max_health / 2
+			Cards.AMBUSH:
+				c._commit(1, 2, 0)
+				fire = 4
+			Cards.CARAVAN:
+				_main.match_tick = 24 * MatchClock.TICKS_PER_SECOND - 1
+				c.settle_training(_main, false)
+				_t.that(not c.spent, "no early income")
+				_main.match_tick += 1
+			Cards.CROSSING:
+				c._commit(2, c.FIRST_GATE, 0)
+				rt.diplomacy.activate_alliance(2, 1, 0, GameConfig.DIPLOMACY_PROTECTION_TICKS, 4)
+				for i in 9:
+					field.claim_cell(gate.position + Vector2i(i % 3, i / 3), 1)
+				c.verdict(rt)
+				c.settle_training(_main, false)
+				_t.that(not c.spent and c.progress[0][1] == 9, "never steal allied cells")
+				field.claim_cell(gate.position, 3)
+				c.verdict(rt)
+			Cards.RELAY:
+				rt.diplomacy.activate_alliance(2, 1, 0, GameConfig.DIPLOMACY_PROTECTION_TICKS, 4)
+				var before: int = fs.inventory[1]
+				fs.inventory[1] = fs.inventory_cap() - 1
+				c.settle_training(_main, false)
+				_t.that(not c.spent and fs.inventory[2] == 6, "no partial delivery")
+				fs.inventory[1] = before
+				fire = 2
+			Cards.CONVOY:
+				rt.diplomacy.supplied[2] = true
+				fire = 5
+		for repeat in 2:
+			c.settle_training(_main, false)
+		_t.that(c.spent, "triggered %s" % id)
+		_t.eq(fs.inventory[2], 6 + fire, "single grant %s" % id)
+		_t.eq(fs.inventory[1], 8 if id == Cards.RELAY else 6, "ally share")
+		_t.eq(fs.conservation_gap(2), 0, "fire conservation")
+		if id == Cards.STONE:
+			_t.eq(gun.health, gun.max_health / 2 + ceili(gun.max_health * 0.15), "one repair")
+		if id in [Cards.CROSSING, Cards.LAST_CELL]:
+			_t.eq(c.progress[0][2], 1 if id == Cards.CROSSING else 5, "one cell")
+		if id in [Cards.TOLL, Cards.CARAVAN]:
+			_t.eq(rt.development.reserve_balance(2), 10 if id == Cards.TOLL else 6, "one reserve grant")
+		if id == Cards.LAST_CELL:
+			var state: Dictionary = c.save()
+			_t.that(not Court.valid_court(state, 0, 2, true), "legacy save cannot inject card")
+			state.spent = 1
+			_t.that(not Court.valid_court(state, 0, 2, true, true), "strict use flag")
+			state.erase("spent")
+			_t.that(not Court.valid_court(state, 0, 2, true, true), "use flag required")
+			await _roundtrip()
+			_t.that(_main.runtime.contest.spent and _main.runtime.contest.card == id, "disk preserves spent card")
 	await _dispose_main()
 
 

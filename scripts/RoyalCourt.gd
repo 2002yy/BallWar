@@ -2,6 +2,9 @@ extends "res://scripts/Contest.gd"
 
 const Envoys = preload("res://scripts/CourtDiplomacy.gd")
 const Build = preload("res://scripts/CourtBuild.gd")
+const Cards = preload("res://scripts/CourtCards.gd")
+var card := -1
+var spent := false
 var trained := false
 var style := 0
 var phase := [0, 0, 0, 0, 0, 0, 0]
@@ -30,6 +33,8 @@ func _init(config: Dictionary, state := {}) -> void:
 	super(config, state)
 	trained = config.has("training")
 	if trained:
+		card = config.get("stratagem", -1)
+		spent = state.get("spent", false)
 		style = state.get("style", config.training.style)
 		phase = state.get("phase", phase).duplicate()
 		gate_extra = Build.rank(config, Build.SKIRMISH) * MatchClock.TICKS_PER_SECOND
@@ -51,11 +56,15 @@ func save() -> Dictionary:
 	if trained:
 		data.style = style
 		data.phase = phase.duplicate()
+		if card >= 0:
+			data.spent = spent
 	return data
 
 
-static func valid_court(state, tick: int, human := -1, trained_match := false) -> bool:
-	if not state is Dictionary or state.size() != 3 + int(state.has("envoys")) + int(state.has("pending")) + 2 * int(trained_match) or tick < 0:
+static func valid_court(state, tick: int, human := -1, trained_match := false, has_card := false) -> bool:
+	if not state is Dictionary or state.size() != 3 + int(state.has("envoys")) + int(state.has("pending")) + 2 * int(trained_match) + int(has_card) or tick < 0:
+		return false
+	if has_card and (not trained_match or not state.get("spent") is bool):
 		return false
 	if trained_match:
 		if not state.get("style") is int or state.style not in [0, 1] or not state.get("phase") is Array or state.phase.size() != 7:
@@ -310,15 +319,27 @@ func _record_round(gun, _origin, _heading, _weight, _wave) -> void:
 	phase[f] = (phase[f] + 1) % 5
 
 
-func check_mastery(main) -> void:
+func settle_training(main, ended: bool) -> void:
+	var triggered := not ended and card >= 0 and not spent and Cards.activate(card, self, main.runtime, main.match_tick)
+	if triggered:
+		spent = true
+	var mastered := check_mastery(main)
+	if triggered:
+		var info: Array = Cards.CARDS[card]
+		var bonus := "  ·  专长点 +1" if mastered else ""
+		main._show_center_banner("锦囊 · " + info[0], info[2] + bonus, Color("#9be6d6"), true)
+	elif mastered:
+		main._show_center_banner("专长点 +1", "下次部署可专精或混搭", Color("#94e8d6"), true)
+
+
+func check_mastery(main) -> bool:
 	if _mastery_checked:
-		return
+		return false
 	var me: int = main.runtime.human_faction
 	if me not in owners and not main.runtime.diplomacy.supplied[me]:
-		return
+		return false
 	_mastery_checked = true
-	if Build.unlock():
-		main._show_center_banner("专长点 +1", "下次部署可专精或混搭", Color("#94e8d6"), true)
+	return Build.unlock()
 
 
 func gate_duration() -> int:

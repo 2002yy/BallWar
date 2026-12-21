@@ -3022,7 +3022,7 @@ func _settle_contest() -> void:
 				GameConfig.faction_name(c.king) + "开始守城" if c.king >= 0 else "重夺 9 格即可称王", Color("#ffd178"), true)
 	var result: Dictionary = c.verdict(runtime)
 	if c is Royal and c.trained:
-		c.check_mastery(self)
+		c.settle_training(self, result.ended)
 	if result.ended:
 		_end_match(result)
 
@@ -6165,7 +6165,7 @@ func _restore_formal_state(data) -> bool:
 	runtime.formal_overwrite_confirmed = true
 	runtime.formal_save_written = true
 	if clean.get("scenario") == Royal.MODE:
-		if not Royal.valid_court(state.get("contest"), match_tick, clean.human_faction, clean.has("training")):
+		if not Royal.valid_court(state.get("contest"), match_tick, clean.human_faction, clean.has("training"), clean.has("stratagem")):
 			return false
 	elif not Contest.valid(clean, state.get("contest"), match_tick):
 		return false
