@@ -580,6 +580,10 @@ static func validate(config) -> Dictionary:
 		if not config.opening_volley is bool or not config.opening_volley or not can_preload(map_id, play_mode):
 			return {"ok": false, "error": "opening volley", "config": {}}
 		clean.opening_volley = true
+	if config.has("training"):
+		if scenario != "court" or not clean.has("opening_volley") or not preload("res://scripts/CourtBuild.gd").valid(config.training):
+			return {"ok": false, "error": "court training", "config": {}}
+		clean.training = config.training.duplicate(true)
 	return {"ok": true, "error": "", "config": clean}
 
 

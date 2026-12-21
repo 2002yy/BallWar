@@ -18,6 +18,7 @@ var public_line := Label.new()
 var pledge := Label.new()
 var private_line := Label.new()
 var clues := Button.new()
+var tactic := Button.new()
 var book := PanelContainer.new()
 var rows := []
 var markers := []
@@ -69,7 +70,7 @@ func setup(battle) -> void:
 		marker.focus_mode = Control.FOCUS_NONE
 		UI.apply_button(marker, 15)
 		marker.add_theme_stylebox_override("normal", UI.card_style(GOLD))
-		marker.tooltip_text = "首炮起集火 10 秒，16 秒后可再用。待发时再点撤销。九格占五格控制，合围与边境命令优先。"
+		marker.tooltip_text = "首炮起集火 %d 秒，16 秒后可再用。待发时再点撤销。九格占五格控制，合围与边境命令优先。" % (c.gate_duration() / 60)
 		marker.pressed.connect(c.command.bind(main, Court.FIRST_GATE + i))
 		markers.append(marker)
 		add_child(marker)
@@ -78,6 +79,10 @@ func setup(battle) -> void:
 	clues.toggle_mode = true
 	clues.text = "查看线索"
 	clues.toggled.connect(_toggle)
+	add_child(tactic)
+	tactic.visible = c.trained
+	UI.apply_button(tactic, 16)
+	tactic.pressed.connect(_change_style)
 	add_child(book)
 	book.hide()
 	book.add_theme_stylebox_override("panel", UI.card_style(GOLD))
@@ -92,6 +97,12 @@ func setup(battle) -> void:
 	rows[8].text = "君主与两禁卫消灭三叛军，叛军要破城。"
 	rows[9].text = "野心家存活且占两门，破城时独胜。"
 	_process(0)
+
+
+func _change_style() -> void:
+	if tactic.is_visible_in_tree() and not tactic.disabled and not main.is_simulation_frozen():
+		c.style = 1 - c.style
+		main._confirm_player_action(main.runtime.human_faction, int(FactionAIState.Controller.HUMAN), Court.Build.STYLES[c.style])
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -226,8 +237,8 @@ func _process(_delta: float) -> void:
 		status = "主炮已毁"
 	elif c.pending != Court.NONE:
 		status = "待发·" + c.target_label(c.pending)
-	elif age < Court.DURATION:
-		status = "%s %d秒" % [c.clue(me), ceili((Court.DURATION - age) / 60.0)]
+	elif age < c.player_duration(me):
+		status = "%s %d秒" % [c.clue(me), ceili((c.player_duration(me) - age) / 60.0)]
 	elif age < Court.RESET:
 		status = "集火冷却 %d秒" % ceili((Court.RESET - age) / 60.0)
 	var width := 166.0
@@ -262,6 +273,15 @@ func _process(_delta: float) -> void:
 	elif briefing.visible:
 		briefing.update_info(self, width, c.roles[me], c.owners.count(me), c.mission(me), status)
 		briefing.position = clues.position - Vector2(0, briefing.size.y)
+	if c.trained:
+		tactic.visible = clues.visible
+		tactic.disabled = rt.turrets[me].is_destroyed or main.is_simulation_frozen()
+		clues.text = "收起" if book.visible else "线索"
+		clues.size.x = floorf((clues.size.x - 5) * 0.44)
+		tactic.position = clues.position + Vector2(clues.size.x + 5, 0)
+		tactic.size = Vector2(floorf(clues.size.x * 1.26), clues.size.y)
+		tactic.text = Court.Build.STYLES[c.style] + " ⇄"
+		tactic.tooltip_text = "点击切换攻门射法，下一发起生效。\n铺射抢空门，夺格优先打敌方占格。\n本局专长 · " + Court.Build.title(rt.formal_config.training)
 	if book.visible:
 		for f in 7:
 			var live: bool = main._diplomacy_faction_alive(f)

@@ -1,6 +1,12 @@
 extends "res://scripts/Contest.gd"
 
 const Envoys = preload("res://scripts/CourtDiplomacy.gd")
+const Build = preload("res://scripts/CourtBuild.gd")
+var trained := false
+var style := 0
+var phase := [0, 0, 0, 0, 0, 0, 0]
+var gate_extra := 0
+var _mastery_checked := false
 const MODE := "court"
 const LORD := "君主"
 const GUARD := "禁卫"
@@ -22,6 +28,11 @@ var sieges := [0, 0, 0, 0, 0, 0, 0]
 
 func _init(config: Dictionary, state := {}) -> void:
 	super(config, state)
+	trained = config.has("training")
+	if trained:
+		style = state.get("style", config.training.style)
+		phase = state.get("phase", phase).duplicate()
+		gate_extra = Build.rank(config, Build.SKIRMISH) * MatchClock.TICKS_PER_SECOND
 	diplomacy = Envoys.new(state.get("envoys", {}))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(config.seed) ^ 0x723AF181
@@ -35,13 +46,23 @@ func _init(config: Dictionary, state := {}) -> void:
 
 
 func save() -> Dictionary:
-	return _with_pending({"targets": targets.duplicate(), "times": times.duplicate(), "sieges": sieges.duplicate(),
+	var data := _with_pending({"targets": targets.duplicate(), "times": times.duplicate(), "sieges": sieges.duplicate(),
 		"envoys": diplomacy.save()})
+	if trained:
+		data.style = style
+		data.phase = phase.duplicate()
+	return data
 
 
-static func valid_court(state, tick: int, human := -1) -> bool:
-	if not state is Dictionary or state.size() != 3 + int(state.has("envoys")) + int(state.has("pending")) or tick < 0:
+static func valid_court(state, tick: int, human := -1, trained_match := false) -> bool:
+	if not state is Dictionary or state.size() != 3 + int(state.has("envoys")) + int(state.has("pending")) + 2 * int(trained_match) or tick < 0:
 		return false
+	if trained_match:
+		if not state.get("style") is int or state.style not in [0, 1] or not state.get("phase") is Array or state.phase.size() != 7:
+			return false
+		for n in state.phase:
+			if not n is int or n < 0 or n >= 5:
+				return false
 	if state.has("envoys") and not Envoys.valid(state.envoys, tick, human):
 		return false
 	for key in ["targets", "times", "sieges"]:
@@ -277,9 +298,45 @@ func _choose(rt, f: int, tick: int) -> int:
 	return -1
 
 
+func bind_guns(rt) -> void:
+	for f in 7:
+		var gun = rt.turrets[f]
+		if not gun.shot.is_connected(_record_round):
+			gun.shot.connect(_record_round)
+
+
+func _record_round(gun, _origin, _heading, _weight, _wave) -> void:
+	var f: int = gun.faction_id
+	phase[f] = (phase[f] + 1) % 5
+
+
+func check_mastery(main) -> void:
+	if _mastery_checked:
+		return
+	var me: int = main.runtime.human_faction
+	if me not in owners and not main.runtime.diplomacy.supplied[me]:
+		return
+	_mastery_checked = true
+	if Build.unlock():
+		main._show_center_banner("专长点 +1", "下次部署可专精或混搭", Color("#94e8d6"), true)
+
+
+func gate_duration() -> int:
+	return DURATION + gate_extra
+
+
+func player_duration(f: int) -> int:
+	return gate_duration() if targets[f] >= FIRST_GATE else DURATION
+
+
 func aim(main) -> void:
 	var rt = main.runtime
 	var d = rt.diplomacy
+	if trained and main.match_tick == Build.BONUS_TICK and Build.rank(rt.formal_config, Build.ASSAULT) == 2 \
+			and main._diplomacy_faction_alive(rt.human_faction):
+		var received: int = rt.fire_system.add(rt.human_faction, 2)
+		if received > 0:
+			main._show_center_banner("强攻 · 补给抵达", "火力 +%d" % received, Color("#94e8d6"), true)
 	diplomacy.maintain(main)
 	_check_pending(main)
 	for f in 7:
@@ -302,14 +359,19 @@ func aim(main) -> void:
 		if f == rt.human_faction and pending != NONE:
 			t = pending
 			age = 0
-		if age < 0 or age >= DURATION or not _possible(rt, f, t):
+		var duration := gate_duration() if f == rt.human_faction and t >= FIRST_GATE else DURATION
+		if age < 0 or age >= duration or not _possible(rt, f, t):
 			continue
 		var field = rt.battlefield
 		var point: Vector2
 		if t >= FIRST_GATE:
-			var rect := Rect2(MapRules.COURT_GATES[t - FIRST_GATE])
-			var offset := Vector2(sin(age / 27.0), cos(age / 39.0)) * 1.1
-			point = field.to_global((rect.get_center() + offset) * field.cell_size)
+			var rect: Rect2i = MapRules.COURT_GATES[t - FIRST_GATE]
+			if trained:
+				var tactic := style if f == rt.human_faction else 0
+				point = Build.gate_point(field, gun.global_position, f, rect, tactic, phase[f])
+			else:
+				var offset := Vector2(sin(age / 27.0), cos(age / 39.0)) * 1.1
+				point = field.to_global((Rect2(rect).get_center() + offset) * field.cell_size)
 		else:
 			var enemy = rt.turrets[t]
 			if enemy.is_destroyed:

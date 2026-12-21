@@ -81,7 +81,7 @@ func _read(main, me: int) -> Dictionary:
 				risk = f
 			elif not d.terms[me].mutual and not d.supplied[me] and main.match_tick - empty_since.get(f, main.match_tick) >= DRY_TICKS \
 					and not rt.fire_system.is_stockpiling(f) and not d.holding.has(f) \
-					and rt.development.reserve.balance(me) >= Campaign.AID:
+					and rt.development.reserve.balance(me) >= Campaign.aid_cost(rt, me):
 				dry = f
 	if risk >= 0:
 		var motive := "忌惮我方扩张" if d.joint[risk].runaway else "我方兵力虚弱"

@@ -1156,7 +1156,7 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 		return {"ok": false, "error": str(check.get("error", "formal config"))}
 	var clean_config: Dictionary = check.get("config", {})
 	if clean_config.get("scenario") == "court":
-		if not preload("res://scripts/RoyalCourt.gd").valid_court(block.get("contest"), int(clean.get("match_tick", -1)), clean_config.human_faction):
+		if not preload("res://scripts/RoyalCourt.gd").valid_court(block.get("contest"), int(clean.get("match_tick", -1)), clean_config.human_faction, clean_config.has("training")):
 			return {"ok": false, "error": "invalid court"}
 	elif not preload("res://scripts/Contest.gd").valid(clean_config, block.get("contest"), int(clean.get("match_tick", -1))):
 		return {"ok": false, "error": "invalid contest"}

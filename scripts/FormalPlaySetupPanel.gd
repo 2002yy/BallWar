@@ -9,6 +9,10 @@ const ACCENT := Color(0.827, 0.698, 0.478)
 const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 const MapPreviewScript = preload("res://scripts/MapPreview.gd")
 const CALLSIGN_PATH := "user://commander.cfg"
+const Build = preload("res://scripts/CourtBuild.gd")
+var _training = preload("res://scripts/ui/CourtTraining.gd").new()
+var _training_button := Button.new()
+var _profile := Build.profile()
 var _commander_row := HBoxContainer.new()
 var _callsign := LineEdit.new()
 
@@ -131,6 +135,7 @@ func refit(view_size: Vector2) -> void:
 	_panel.custom_minimum_size = Vector2(panel_w, panel_h)
 	_panel.size = _panel.custom_minimum_size
 	_panel.position = ((view_size - _panel.size) * 0.5).floor()
+	_training.refit(view_size)
 
 
 func _on_map_selected(index: int) -> void:
@@ -504,6 +509,11 @@ func _sync_seats() -> void:
 	_grid_option.disabled = _grid_option.item_count == 1
 	if _scenario == "court":
 		map_id = MapRules.ROYAL_COURT
+	_training_button.visible = command and _scenario == "court"
+	if _training_button.visible:
+		var build: Dictionary = _profile.build
+		var free: int = _profile.budget - Build.spent(build)
+		_training_button.text = ("专长加点  +%d" % free if free else Build.title(build)) + "  /  " + Build.STYLES[build.style] + "  ▸"
 	_preview_title.text = MapRules.display_name(map_id)
 	if _scenario == "throne":
 		_preview_title.text = "中央王座   ·   双重城门"
@@ -542,7 +552,8 @@ func _sync_seats() -> void:
 	if _scenarios.visible:
 		_summary.text = role + ("   /   七方" if seven else "   /   六方争霸")
 	if FormalMatchConfigScript.can_preload(map_id, _mode()):
-		_summary.text += "   ·   装填 %d 火力" % FormalMatchConfigScript.OPENING_FIRE
+		var bonus := 1 if _training_button.visible and _profile.build.points[Build.ASSAULT] > 0 else 0
+		_summary.text += "   ·   装填 %d 火力" % (FormalMatchConfigScript.OPENING_FIRE + bonus)
 	if _seed_edit != null and int(_seed_edit.text) < 0 and _main.get("selected_palette_name") == "默认随机":
 		_summary.text += "    ·    负种子开局随机配色"
 
@@ -583,6 +594,14 @@ func _build() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size", 26)
 	_header.add_child(title)
+	_header.add_child(_training_button)
+	_training_button.name = "CourtTraining"
+	_training_button.custom_minimum_size.y = 38
+	_training_button.tooltip_text = "分配王城专长，选择攻门射法"
+	_training_button.pressed.connect(func():
+		_panel.hide()
+		_training.edit(_profile.build, _profile.budget)
+	)
 	_header.add_child(_commander_row)
 	var caption := Label.new()
 	caption.text = "指挥官"
@@ -882,6 +901,13 @@ func _build() -> void:
 	_overwrite_dialog.confirmed.connect(_on_overwrite_confirmed)
 	add_child(_overwrite_dialog)
 	_apply_neutral_style(panel)
+	NeutralThemeScript.apply_button(_training_button, 16, true)
+	_training_button.add_theme_color_override("font_color", Color("#9be6d6"))
+	add_child(_training)
+	_training.setup()
+	paint_action(_training.confirm)
+	_training.applied.connect(func(build): _profile.build = build; _sync_seats())
+	_training.hidden.connect(func(): _panel.show())
 	paint_action(_start)
 	refit(_logical_view_size())
 
@@ -1085,6 +1111,8 @@ func _on_start() -> void:
 		config["scenario"] = _scenario
 	if FormalMatchConfigScript.can_preload(map_id, mode):
 		config.opening_volley = true
+	if _scenario == "court":
+		config.training = _profile.build.duplicate(true)
 	config["fire_aggregation_weight"] = _aggregation_option.get_selected_id()
 	if _main._has_save_file(slot) and not _overwrite_confirmed:
 		_pending_config = config
@@ -1118,6 +1146,8 @@ func _start_with_config(config: Dictionary) -> void:
 		_status.text = "启动失败：配置不合法或对局初始化失败"
 		return
 	if config.has("callsign"):
+		if config.has("training"):
+			Build.store_build(config.training)
 		var prefs := ConfigFile.new()
 		prefs.set_value("player", "name", config.callsign)
 		if prefs.save(CALLSIGN_PATH) != OK:

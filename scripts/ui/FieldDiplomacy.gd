@@ -522,7 +522,7 @@ func _treaty_card(d: DiplomacyState, me: int, campaign: bool) -> void:
 	var captions := DiplomacyState.Terms.LABELS
 	var details := {"peace": "立即恢复交战，20 秒后可再议。\n土地不退，信用不扣。",
 		"renew": "延长 30 秒，双方获 10 秒保护。\n援助次数不重置。",
-		"mutual": "对方空仓自动花 8 储备补 8 火力。\n双方各一次，储备不足时等待。"}
+		"mutual": "盟友空仓时我方花 %d 储备补 8 火力。\n双方各一次，储备不足时等待。" % Campaign.aid_cost(main.runtime, me)}
 	for kind in treaty_buttons:
 		var btn: Button = treaty_buttons[kind]
 		btn.visible = kind == "peace" or left > 0
@@ -875,9 +875,10 @@ func refresh() -> void:
 				var reserve: int = main.runtime.development.reserve.balance(me)
 				var fs = main.runtime.fire_system
 				var pledged: bool = d.terms[me].mutual and d.ally[me] != focus_id
-				supply.disabled = pledged or d.supplied[me] or reserve < Campaign.AID or fs.inventory[focus_id] + Campaign.AID > fs.inventory_cap()
-				supply.text = "已承诺他方" if pledged else ("已增援" if d.supplied[me] else "增援  −8 储备")
-				supply.tooltip_text = "消耗 8 储备给盟友补充 8 火力，每份盟约限一次。我方储备 %d" % reserve
+				var cost := Campaign.aid_cost(main.runtime, me)
+				supply.disabled = pledged or d.supplied[me] or reserve < cost or fs.inventory[focus_id] + Campaign.AID > fs.inventory_cap()
+				supply.text = "已承诺他方" if pledged else ("已增援" if d.supplied[me] else "增援  −%d 储备" % cost)
+				supply.tooltip_text = "消耗 %d 储备给盟友补充 8 火力，每份盟约限一次。我方储备 %d" % [cost, reserve]
 				note.text = reason if not reason.is_empty() else "盟友消耗 8 储备 · 本次盟约限一次"
 				if not message.is_empty():
 					note.text = message

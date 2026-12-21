@@ -1123,11 +1123,14 @@ func _refresh_relief(f: int, d: DiplomacyState, lines: PackedStringArray) -> voi
 		lines.append("目标出局，两家各付援军至多 2 格接壤土地")
 	_aid_row.visible = d.has_ally(f) and not d.supplied[f]
 	if _aid_row.visible:
+		var aid_cost := Campaign.aid_cost(rt, f)
 		for id in d.faction_count:
 			var button := _aid_buttons[id]
 			button.visible = d.are_allies(f, id)
-			button.disabled = cold or rt.development.reserve.balance(f) < Campaign.AID or rt.fire_system.inventory[id] + Campaign.AID > rt.fire_system.inventory_cap()
-		lines.append("8 储备换盟友 8 火力 · 本次限一次")
+			button.text = "援助 %s · %d 储备" % [_faction_name(id), aid_cost]
+			button.tooltip_text = "花费 %d 储备为该盟友补充 8 火力，每份盟约限一次" % aid_cost
+			button.disabled = cold or rt.development.reserve.balance(f) < aid_cost or rt.fire_system.inventory[id] + Campaign.AID > rt.fire_system.inventory_cap()
+		lines.append("%d 储备换盟友 8 火力 · 本次限一次" % aid_cost)
 	elif d.supplied[f]:
 		lines.append("已送出 8 火力")
 

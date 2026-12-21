@@ -408,6 +408,7 @@ var game_elapsed_time: float = 0.0
 # G5-A1 authority tick: one unit per completed normal simulation step. It is
 # independent of the debug speed panel, wall clock, FPS and render frames.
 const Royal = preload("res://scripts/RoyalCourt.gd")
+const CourtBuild = preload("res://scripts/CourtBuild.gd")
 const Contest = preload("res://scripts/Contest.gd")
 var match_tick: int = 0
 # G5-D1: true while restoring, so imported history is not recorded twice.
@@ -3020,6 +3021,8 @@ func _settle_contest() -> void:
 			_show_center_banner("王座易主" if c.king >= 0 else "王座失守",
 				GameConfig.faction_name(c.king) + "开始守城" if c.king >= 0 else "重夺 9 格即可称王", Color("#ffd178"), true)
 	var result: Dictionary = c.verdict(runtime)
+	if c is Royal and c.trained:
+		c.check_mastery(self)
 	if result.ended:
 		_end_match(result)
 
@@ -5042,7 +5045,7 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 		runtime.contest = Royal.new(clean) if clean.scenario == Royal.MODE else Contest.new(clean)
 	_create_formal_panel()
 	_show_center_banner(
-		"首轮装填 · %d 火力" % FormalMatchConfigScript.OPENING_FIRE if clean.get("opening_volley", false) else FormalMatchConfigScript.play_mode_label(play_mode),
+		"首轮装填 · %d 火力" % (FormalMatchConfigScript.OPENING_FIRE + mini(1, CourtBuild.rank(clean, CourtBuild.ASSAULT))) if clean.get("opening_volley", false) else FormalMatchConfigScript.play_mode_label(play_mode),
 		_formal_banner_subtitle(clean),
 		GameConfig.faction_color(runtime.observed_faction).lightened(0.25),
 		true
@@ -5157,7 +5160,15 @@ func _apply_map_initial_setup() -> bool:
 		if runtime.fire_system == null:
 			return false
 		for faction_id in range(runtime.faction_count):
-			if not runtime.fire_system.grant_initial_inventory(faction_id, symmetric_fire):
+			var amount := symmetric_fire
+			if runtime.formal_config.has("training") and faction_id == runtime.human_faction:
+				amount += mini(1, CourtBuild.rank(runtime.formal_config, CourtBuild.ASSAULT))
+				if not runtime.development.apply_initial_resources(faction_id, {
+					"reserve": 6 * CourtBuild.rank(runtime.formal_config, CourtBuild.ECONOMY),
+					"materials": 5 * CourtBuild.rank(runtime.formal_config, CourtBuild.FORTRESS)
+				}):
+					return false
+			if not runtime.fire_system.grant_initial_inventory(faction_id, amount):
 				return false
 		runtime.map_initial_setup_applied = true
 		return true
@@ -5206,6 +5217,8 @@ func _create_formal_panel() -> void:
 	if runtime.contest != null and not runtime.contest.is_inside_tree():
 		runtime.contest.battle = self
 		game_layer.add_child(runtime.contest)
+		if runtime.contest is Royal and runtime.contest.trained:
+			runtime.contest.bind_guns(runtime)
 	for node_name in ["DevelopmentLabPanel", "PlayerCommandPanel"]:
 		var existing = game_layer.get_node_or_null(node_name)
 		if existing != null and is_instance_valid(existing):
@@ -6152,7 +6165,7 @@ func _restore_formal_state(data) -> bool:
 	runtime.formal_overwrite_confirmed = true
 	runtime.formal_save_written = true
 	if clean.get("scenario") == Royal.MODE:
-		if not Royal.valid_court(state.get("contest"), match_tick, clean.human_faction):
+		if not Royal.valid_court(state.get("contest"), match_tick, clean.human_faction, clean.has("training")):
 			return false
 	elif not Contest.valid(clean, state.get("contest"), match_tick):
 		return false

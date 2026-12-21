@@ -14,6 +14,7 @@ func _run() -> void:
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.CENTRAL_CITADEL, "command")).ok, "no hidden game on old map")
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.ROYAL_COURT, "spectate")).ok, "command only")
 	_deal()
+	await _training()
 	await _cabinet_layouts()
 	await _envoys()
 	for solo in [false, true]:
@@ -24,6 +25,78 @@ func _run() -> void:
 	await _dispose_main()
 	_t.report("RoyalCourtTest")
 	quit(0 if _t.failures.is_empty() else 1)
+
+
+func _training() -> void:
+	const Campaign = preload("res://scripts/AllianceCampaign.gd")
+	var cfg := _config(MapRules.ROYAL_COURT, "command", 2)
+	var chosen := {"points": [1, 0, 0, 1, 0], "style": 0}
+	cfg.training = chosen
+	_t.that(not FormalMatchConfigScript.validate(cfg).ok, "no training without opening")
+	cfg.opening_volley = true
+	for invalid in [[2, 0, 0, 1, 0], [0, 0, -1, 0, 0], [1], [false, 0, 0, 0, 0]]:
+		cfg.training = {"points": invalid, "style": 0}
+		_t.that(not FormalMatchConfigScript.validate(cfg).ok, "reject invalid allocation")
+	cfg.training = chosen
+	if not await _boot(MapRules.ROYAL_COURT, "command", 2) or not _main.start_formal_match(cfg):
+		_t.that(false, "training starts")
+		return
+	var rt = _main.runtime
+	var c = rt.contest
+	_t.eq(rt.fire_system.inventory[2], 7, "first rank only adds one")
+	_t.eq(rt.fire_system.inventory[1], 6, "no opponent bonus")
+	_t.eq(rt.fire_system.conservation_gap(2), 0, "opening accounted")
+	_t.eq(c.gate_duration(), 660, "skirmisher extends gate window")
+	_t.eq(c.player_duration(2), 600, "turret window unchanged")
+	await process_frame
+	var hud = _panel().get_node("Objective")
+	hud._process(0)
+	_t.that(hud.tactic.visible and not hud.tactic.get_global_rect().intersects(hud.clues.get_global_rect()), "style control clear")
+	_t.that(c.command(_main, 7), "order gate")
+	hud.tactic.pressed.emit()
+	_t.eq(c.style, 1, "switch to retake")
+	_t.eq(c.pending, 7, "style keeps queued order")
+	var bad: Dictionary = c.save()
+	bad.phase[2] = 5
+	_t.that(not Court.valid_court(bad, _main.match_tick, 2, true), "reject invalid cycle")
+	bad = c.save()
+	bad.style = 42
+	_t.that(not Court.valid_court(bad, _main.match_tick, 2, true), "reject invalid style")
+	_t.that(not Court.valid_court(c.save(), _main.match_tick, 2), "legacy config cannot carry trained state")
+	c.phase[2] = 3
+	await _roundtrip()
+	rt = _main.runtime
+	c = rt.contest
+	_t.eq(c.pending, 7, "restore gate")
+	_t.eq(c.phase[2], 3, "restore firing pattern")
+	_t.eq(c.style, 1, "restore changed style")
+	_t.eq(rt.fire_system.inventory[2], 7, "restore never grants twice")
+	_t.eq(rt.formal_config.training, chosen, "battle style leaves deployment alone")
+	_t.eq(c.gate_duration(), 660, "recover skill")
+	cfg.training = {"points": [2, 0, 0, 0, 0], "style": 1}
+	_t.that(_main.start_formal_match(cfg), "assault specialist")
+	rt = _main.runtime
+	_t.eq(rt.fire_system.inventory[2], 7, "second rank cannot stack first volley")
+	_main.match_tick = Court.Build.BONUS_TICK
+	rt.contest.aim(_main)
+	_t.eq(rt.fire_system.inventory[2], 9, "later resupply")
+	_t.eq(rt.fire_system.conservation_gap(2), 0, "resupply accounted")
+	cfg.training = {"points": [0, 1, 1, 0, 0], "style": 0}
+	_t.that(_main.start_formal_match(cfg), "economic hybrid")
+	rt = _main.runtime
+	_t.eq(rt.development.reserve_balance(2), 6, "reserve")
+	_t.eq(rt.development.material_balance(2), 5, "materials")
+	cfg.training = {"points": [0, 0, 1, 0, 1], "style": 0}
+	_t.that(_main.start_formal_match(cfg), "supply hybrid")
+	rt = _main.runtime
+	rt.diplomacy.activate_alliance(2, 1, _main.match_tick, GameConfig.DIPLOMACY_PROTECTION_TICKS, 4)
+	rt.contest._mastery_checked = true # Unit tests must not award profile progress.
+	_t.eq(Campaign.aid_cost(rt, 1), 8, "ally pays normal cost")
+	_t.that(Campaign.send_aid(_main, 2, 1, int(FactionAIState.Controller.HUMAN)), "six reserve can supply")
+	_t.eq(rt.development.reserve_balance(2), 0, "exact debit")
+	_t.eq(rt.fire_system.inventory[1], 14, "ally gets full eight")
+	_t.that(not Campaign.send_aid(_main, 2, 1, int(FactionAIState.Controller.HUMAN)), "quota intact")
+	await _dispose_main()
 
 
 func _cabinet_layouts() -> void:
