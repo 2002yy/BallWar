@@ -207,7 +207,8 @@ func _process(_delta: float) -> void:
 	# The inspection card can dock on either side. Give it input priority
 	# over the notebook and the floating gate buttons while choosing a target.
 	var orders = get_parent().field_orders
-	var inspecting: bool = orders.card.visible or orders.hint.visible
+	var detail: bool = get_parent()._faction_popup.visible
+	var inspecting: bool = detail or orders.card.visible or orders.hint.visible
 	z_index = -1 if inspecting else 0
 	_sync_markers(main.runtime.battlefield.court_art_enabled())
 	brief.visible = not inspecting and not _study
@@ -301,7 +302,7 @@ func _process(_delta: float) -> void:
 		if _study:
 			offset = 3.0 * field.cell_size * xf.x.length() / sqrt(2.0) + 12.0
 		marker.position = (p - Vector2(marker.size.x * 0.5, marker.size.y + offset)).round()
-		marker.visible = not orders.hint.visible and (not inspecting or not marker.get_global_rect().intersects(orders.card.get_global_rect()))
+		marker.visible = not detail and not orders.hint.visible and (not inspecting or not marker.get_global_rect().intersects(orders.card.get_global_rect()))
 	queue_redraw()
 
 

@@ -820,6 +820,7 @@ func _tighten_quick_button(btn: Button) -> void:
 func _build_faction_popup() -> void:
 	_faction_popup = PanelContainer.new()
 	_faction_popup.name = "FactionDetailPopup"
+	_faction_popup.z_index = 2
 	_faction_popup.visible = false
 	_faction_popup.mouse_filter = Control.MOUSE_FILTER_STOP
 	_faction_popup.custom_minimum_size = Vector2(272.0, 0.0)
@@ -1344,8 +1345,8 @@ func _refit_popup() -> void:
 	if _faction_popup == null or not is_instance_valid(_faction_popup) or not _faction_popup.visible:
 		return
 	var w: float = 300.0
-	_faction_popup.size = Vector2(w, 336.0)
 	_faction_popup.custom_minimum_size = Vector2(w, 0.0)
+	_faction_popup.reset_size()
 	var top: float = 92.0
 	_faction_popup.position = Vector2((_view_size.x - w) * 0.5, top)
 
@@ -1374,7 +1375,7 @@ func _refresh_popup() -> void:
 	var role: String = ""
 	if f == _ff():
 		role = " · 我方"
-	if f == int(runtime.observed_faction):
+	elif f == int(runtime.observed_faction):
 		role += " · 观察"
 	_popup_title.text = "%s · %s%s" % [_faction_name(f), _main.commander_name(f), role]
 	_popup_title.add_theme_color_override("font_color", GameConfig.faction_color(f).lightened(0.35))
