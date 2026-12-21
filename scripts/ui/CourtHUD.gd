@@ -8,6 +8,7 @@ const GOLD := Color("#ffda8b")
 const INK := Color("#101924")
 var main
 var c
+var gate_alert := Label.new()
 const Envoys = Court.Envoys
 var briefing := preload("res://scripts/ui/CourtBriefing.gd").new()
 var front := preload("res://scripts/ui/CourtFront.gd").new()
@@ -49,6 +50,16 @@ func setup(battle) -> void:
 		line.add_theme_color_override("font_outline_color", INK)
 		dispatch.add_child(line)
 	add_child(brief)
+	add_child(gate_alert)
+	gate_alert.mouse_filter = MOUSE_FILTER_IGNORE
+	gate_alert.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UI.apply_label(gate_alert, 16, Color("#ffcf9b"))
+	var background := StyleBoxFlat.new()
+	background.bg_color = Color("#341f1bee")
+	background.set_corner_radius_all(5)
+	background.set_content_margin_all(4)
+	gate_alert.add_theme_stylebox_override("normal", background)
+	gate_alert.hide()
 	brief.mouse_filter = MOUSE_FILTER_IGNORE
 	UI.apply_label(brief, 16, GOLD)
 	brief.add_theme_constant_override("outline_size", 5)
@@ -58,7 +69,7 @@ func setup(battle) -> void:
 		marker.focus_mode = Control.FOCUS_NONE
 		UI.apply_button(marker, 15)
 		marker.add_theme_stylebox_override("normal", UI.card_style(GOLD))
-		marker.tooltip_text = "每 16 秒可集火 10 秒。九格占五格控制，合围与边境命令优先。"
+		marker.tooltip_text = "首炮起集火 10 秒，16 秒后可再用。待发时再点撤销。九格占五格控制，合围与边境命令优先。"
 		marker.pressed.connect(c.command.bind(main, Court.FIRST_GATE + i))
 		markers.append(marker)
 		add_child(marker)
@@ -170,6 +181,25 @@ func _news(me: int, tick: int, width: float) -> void:
 	dispatch.visible = not book.visible
 
 
+func _gate_warning(me: int) -> void:
+	for holder in c.owners:
+		if holder <= 0 or c.owners.count(holder) < 2:
+			continue
+		# Never consult a rival's role. Losing a single gate can change the verdict.
+		if holder == me:
+			if c.roles[me] != Court.CLAIMANT:
+				break
+			gate_alert.text = "已控两门 · 守住并存活至破城即可独胜"
+		else:
+			gate_alert.text = "%s控两门 · 若是野心家，破城可独胜" % GameConfig.faction_name(holder)
+		gate_alert.reset_size()
+		var board: Rect2 = main._board_screen_rect()
+		gate_alert.position = Vector2(board.get_center().x - gate_alert.size.x / 2, board.position.y + 4).round()
+		gate_alert.show()
+		return
+	gate_alert.hide()
+
+
 func _process(_delta: float) -> void:
 	if not is_instance_valid(main) or not is_instance_valid(c) or main.runtime.contest != c or main.is_game_over:
 		hide()
@@ -188,10 +218,13 @@ func _process(_delta: float) -> void:
 	var me: int = rt.human_faction
 	var age: int = main.match_tick - c.times[me]
 	var status := "点门楼或敌炮"
+	_gate_warning(me)
 	if not main._diplomacy_faction_alive(me):
 		status = "观战 · 等待终局"
 	elif rt.turrets[me].is_destroyed:
 		status = "主炮已毁"
+	elif c.pending != Court.NONE:
+		status = "待发·" + c.target_label(c.pending)
 	elif age < Court.DURATION:
 		status = "%s %d秒" % [c.clue(me), ceili((Court.DURATION - age) / 60.0)]
 	elif age < Court.RESET:
@@ -258,6 +291,8 @@ func _process(_delta: float) -> void:
 		marker.disabled = inspecting or not c.ready(main, me)
 		marker.mouse_filter = MOUSE_FILTER_IGNORE if inspecting else MOUSE_FILTER_STOP
 		marker.text = Court.GATES[i] + " " + value
+		if c.pending == Court.FIRST_GATE + i:
+			marker.text += " · 撤销"
 		var tint: Color = (Color("#eef3f5") if _study else GOLD) if f < 0 else GameConfig.faction_color(f).lightened(0.48)
 		marker.add_theme_color_override("font_color", tint)
 		marker.add_theme_color_override("font_disabled_color", tint)

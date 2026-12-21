@@ -108,6 +108,31 @@ func _throne() -> void:
 	_t.eq(c.called, -Rules.CYCLE, "non-neighbor rejected")
 	c.call_focus(_main, 1)
 	_panel().get_node("Objective").order.pressed.emit()
+	_t.eq(c.pending, -1, "retarget before firing")
+	c.call_focus(_main)
+	_t.eq(c.pending, Rules.NONE, "repeat to cancel")
+	c.call_focus(_main, 1)
+	var invalid: Dictionary = c.save()
+	invalid.pending = 2
+	_t.that(not Rules.valid(_main.runtime.formal_config, invalid, _main.match_tick), "invalid queued flank")
+	await _roundtrip()
+	c = _main.runtime.contest
+	_t.that(c.pending == 1 and c.called == -Rules.CYCLE, "supply wait restored without cooldown")
+	var d = _main.runtime.diplomacy
+	var gun = _main.runtime.turrets[0]
+	d.orders[0] = {"gun": gun.get_instance_id(), "angle": 0.0, "weight": 1.0, "sector": true}
+	c.aim(_main)
+	c._on_focus_shot(gun, Vector2.ZERO, Vector2.RIGHT, 1, -1)
+	_t.that(c.pending == 1 and not d.orders[0].has("focus"), "border shot cannot consume queued focus")
+	d.orders.clear()
+	var fired := []
+	_main.runtime.turrets[0].shot.connect(func(_gun, _pos, _dir, _weight, _wave): fired.append(_main.match_tick))
+	_main.runtime.fire_system.add(0, 4)
+	for step in 60:
+		await physics_frame
+		if not fired.is_empty():
+			break
+	_t.that(not fired.is_empty() and c.called == fired[0] and c.pending == Rules.NONE, "first shot starts burst")
 	_t.eq(c.flank, 1, "flank shares cooldown with centre")
 	var called: int = c.called
 	for i in 8:
@@ -141,6 +166,11 @@ func _capitals(draw: bool) -> void:
 		await _roundtrip()
 		c = _main.runtime.contest
 		_t.eq(c.patron, deck, "restored identities")
+	else:
+		c.call_focus(_main)
+		_main.runtime.diplomacy.activate_alliance(2, foe, _main.match_tick, 900)
+		c.aim(_main)
+		_t.that(c.pending == Rules.NONE and c.called == -Rules.CYCLE, "new ally cancels queued attack for free")
 	_main.runtime.turrets[2].take_damage(999)
 	_t.that(not _main.is_game_over, "lost supporter keeps watching")
 	_main.runtime.turrets[foe].take_damage(999)

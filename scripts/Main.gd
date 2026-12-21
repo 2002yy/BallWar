@@ -1605,7 +1605,11 @@ func _install_lab_route_switchers() -> void:
 		switcher.name = "SwitchNextTurret"
 		switcher.flat = true
 		card.add_child(switcher)
-		switcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		if runtime.formal_mode and runtime.formal_config.get("play_mode") == FormalMatchConfigScript.PLAY_COMMAND:
+			switcher.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+			switcher.offset_top = -18
+		else:
+			switcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		switcher.tooltip_text = "切换下一批火力的发射位置；当前弹幕继续发射"
 		switcher.pressed.connect(_switch_next_turret.bind(faction_id, int(FactionAIState.Controller.HUMAN)))
 		_refresh_lab_route(faction_id)
@@ -1650,6 +1654,7 @@ func _refresh_lab_route(faction_id: int) -> void:
 	var count: int = runtime.turret_roster.live_ids(faction_id).size()
 	var allowed: bool = _actor_allowed(faction_id, int(FactionAIState.Controller.HUMAN))
 	switcher.disabled = count < 2 or not allowed
+	switcher.mouse_filter = Control.MOUSE_FILTER_IGNORE if switcher.disabled else Control.MOUSE_FILTER_STOP
 	switcher.tooltip_text = "切换下一发射炮台" if allowed else "AI 控制，无法切换"
 	var next := _next_lab_turret(faction_id)
 	for turret: Turret in runtime.combat_turrets.values():
@@ -3218,6 +3223,9 @@ func _on_scores_changed(counts: Dictionary) -> void:
 					label_text = "我方首都" if runtime.contest.patron[runtime.human_faction] == faction_id else "敌方首都"
 				elif runtime.contest.king == faction_id:
 					label_text = "守擂中"
+			if alive and faction_id == runtime.human_faction and runtime.multi_turret_lab \
+					and runtime.turret_roster.live_ids(faction_id).size() > 1:
+				label_text = "切换·" + _lab_turret_role(_next_lab_turret(faction_id), faction_id)
 			status_texts[faction_id] = label_text
 	RuntimeHudController.update_top_bar(
 		counts,

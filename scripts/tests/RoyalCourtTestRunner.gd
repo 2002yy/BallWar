@@ -78,7 +78,7 @@ func _cabinet_layouts() -> void:
 					_t.that(is_equal_approx(r.size.x, baseline * 1.2), "each remote cabinet enlarged by 20 percent")
 			_t.eq(left_count, 3, "three cabinets per side")
 			_t.that(not notice.intersects(panel), "campaign message beside console")
-		_check_front(hud, me)
+		await _check_front(hud, me)
 		var signals = _panel().command_signals
 		var foe: int = (me + 1) % 7
 		rt.diplomacy.activate_alliance(foe, (me + 2) % 7, _main.match_tick, 900, me)
@@ -119,7 +119,17 @@ func _check_front(hud, me: int) -> void:
 	hud._process(0)
 	front.gates[1].pressed.emit()
 	hud._process(0)
-	_t.eq(c.targets[me], Court.FIRST_GATE + 1, "right column focuses the requested gate")
+	_t.eq(c.pending, Court.FIRST_GATE + 1, "right column queues the requested gate")
+	_t.eq(c.targets[me], -1, "queued order stays private")
+	hud.markers[1].pressed.emit()
+	_t.eq(c.pending, Court.NONE, "cancel from battlefield")
+	front.gates[1].pressed.emit()
+	_main.runtime.fire_system.add(me, 4)
+	for step in 60:
+		await physics_frame
+		if c.pending == Court.NONE:
+			break
+	hud._process(0)
 	_t.that(front.gates[0].disabled and hud.markers[0].disabled, "both gate shortcuts share cooldown")
 	front.gates[0].pressed.emit()
 	_t.eq(c.targets[me], Court.FIRST_GATE + 1, "cooldown cannot be bypassed")
@@ -240,6 +250,15 @@ func _envoys() -> void:
 	_t.eq(c.diplomacy.words[2].proof, 0, "stray shot not treated as deliberate")
 	c._commit(4, 0, now)
 	_t.that(c.command(_main, 4), "attack a known assailant")
+	rt.turrets[4].receive_projectile_hit(2, 1, now)
+	_t.eq(c.diplomacy.words[2].trust, 0, "pending order earns no credit for a stray hit")
+	rt.fire_system.add(2, 3)
+	for step in 60:
+		await physics_frame
+		if c.pending == Court.NONE:
+			break
+	now = _main.match_tick
+	_t.eq(c.targets[2], 4, "fired at declared target")
 	for i in 2:
 		rt.turrets[4].receive_projectile_hit(2, 1, now)
 	_t.eq(c.diplomacy.words[2].trust, 1, "one public credit per promise")
@@ -409,14 +428,33 @@ func _battle(solo: bool) -> void:
 		if i < 2:
 			field.claim_cell(rect.position, heir)
 	_t.that(c.command(_main, 7), "gate command")
-	_t.that(not c.command(_main, 0), "shared cooldown")
+	_t.that(c.command(_main, 0) and c.sieges[me] == 0, "pending attack is not public siege evidence")
+	_t.that(c.command(_main, 7) and c.pending == 7, "retarget to gate")
 	for step in 4:
 		await physics_frame
 	_t.eq(c.owners.count(heir), 2, "holds two")
+	var hud = _panel().get_node("Objective")
+	hud._process(0)
+	_t.that(hud.gate_alert.visible, "dual control warning")
+	var notice: String = hud.gate_alert.text
+	if heir != me:
+		c.roles[heir] = Court.GUARD
+		hud._process(0)
+		_t.eq(hud.gate_alert.text, notice, "identical warning for a bluff")
+		c.roles[heir] = Court.CLAIMANT
+	field.claim_cell(MapRules.COURT_GATES[0].position, 0)
+	c.measure(field, rt.turret_roster.live_factions())
+	hud._process(0)
+	_t.that(not hud.gate_alert.visible, "losing one gate clears warning")
+	field.claim_cell(MapRules.COURT_GATES[0].position, heir)
+	c.measure(field, rt.turret_roster.live_factions())
 	_compare_art()
 	var bad: Dictionary = c.save()
+	bad.pending = me
+	_t.that(not Court.valid_court(bad, _main.match_tick, me), "reject queued self attack")
+	bad = c.save()
 	bad.times[me] = _main.match_tick + 1
-	_t.that(not Court.valid_court(bad, _main.match_tick), "future command rejected")
+	_t.that(not Court.valid_court(bad, _main.match_tick, me), "future command rejected")
 	if solo:
 		var offer: Dictionary = _main.propose_alliance(1, me, 2, 1, 6)
 		_t.that(offer.get("pending", false), "proposal to human")
@@ -429,7 +467,7 @@ func _battle(solo: bool) -> void:
 		rt = _main.runtime
 		c = rt.contest
 		_t.eq(c.roles, deck, "deal restored")
-		_t.eq(c.targets[me], 7, "command restored")
+		_t.that(c.pending == 7 and c.targets[me] == -1, "pending gate restored privately")
 		_t.eq(c.owners.count(heir), 2, "ownership derived from field")
 		rt.turrets[0].take_damage(999)
 	else:

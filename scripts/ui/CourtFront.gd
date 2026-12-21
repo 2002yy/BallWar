@@ -27,7 +27,7 @@ func setup(parent) -> void:
 	_surface.set_corner_radius_all(8)
 	for i in 3:
 		var button := _row(45 + i * GATE_HEIGHT, GATE_HEIGHT)
-		button.tooltip_text = "集火%s 10 秒，九格中占五格即可控制。" % Court.GATES[i]
+		button.tooltip_text = "首炮起集火%s 10 秒，待发时再点撤销。九格占五格即可控制。" % Court.GATES[i]
 		button.pressed.connect(_order.bind(i))
 		gates.append(button)
 	for f in 7:
@@ -144,12 +144,14 @@ func _draw() -> void:
 		var label := "点击集火"
 		if main.runtime.turrets[me].is_destroyed:
 			label = "主炮已毁"
+		elif c.pending != Court.NONE:
+			label = "可改令"
 		elif age < Court.RESET:
 			var remaining: int = (Court.DURATION if age < Court.DURATION else Court.RESET) - age
 			label = ("集火 %d秒" if age < Court.DURATION else "冷却 %d秒") % ceili(remaining / 60.0)
 		_text(label, 100, 29, 15, MINT if age >= Court.RESET else QUIET, false, true)
 		for i in 3:
-			_draw_gate(i, me, age < Court.DURATION and c.targets[me] == Court.FIRST_GATE + i)
+			_draw_gate(i, me, c.pending == Court.FIRST_GATE + i or (age < Court.DURATION and c.targets[me] == Court.FIRST_GATE + i))
 	draw_style_box(_surface, Rect2(0, ROSTER_Y, size.x, size.y - ROSTER_Y))
 	_text("各方动向", 15, ROSTER_Y + 29, 19, PAPER, true)
 	_text("点击交涉", 100, ROSTER_Y + 28, 15, MINT, false, true)
@@ -177,6 +179,9 @@ func _draw_gate(i: int, me: int, active: bool) -> void:
 	if owner >= 0:
 		detail = ("我方" if owner == me else GameConfig.faction_name(owner)) + "占领"
 		tint = GameConfig.faction_color(owner).lightened(0.48)
+	if hud.c.pending == Court.FIRST_GATE + i:
+		detail = "待发·撤销"
+		tint = MINT
 	_text(detail, 100, y + 6, 16, tint, false, true)
 
 

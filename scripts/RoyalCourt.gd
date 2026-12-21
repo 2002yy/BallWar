@@ -35,12 +35,12 @@ func _init(config: Dictionary, state := {}) -> void:
 
 
 func save() -> Dictionary:
-	return {"targets": targets.duplicate(), "times": times.duplicate(), "sieges": sieges.duplicate(),
-		"envoys": diplomacy.save()}
+	return _with_pending({"targets": targets.duplicate(), "times": times.duplicate(), "sieges": sieges.duplicate(),
+		"envoys": diplomacy.save()})
 
 
 static func valid_court(state, tick: int, human := -1) -> bool:
-	if not state is Dictionary or state.size() != (4 if state.has("envoys") else 3) or tick < 0:
+	if not state is Dictionary or state.size() != 3 + int(state.has("envoys")) + int(state.has("pending")) or tick < 0:
 		return false
 	if state.has("envoys") and not Envoys.valid(state.envoys, tick, human):
 		return false
@@ -50,6 +50,10 @@ static func valid_court(state, tick: int, human := -1) -> bool:
 		for n in state[key]:
 			if not n is int:
 				return false
+	if state.has("pending"):
+		if not state.pending is int or state.pending < 0 or state.pending >= 10 or human < 0 or human >= 7 \
+				or state.pending == human or tick - state.times[human] < RESET:
+			return false
 	for f in 7:
 		var t: int = state.targets[f]
 		var start: int = state.times[f]
@@ -153,7 +157,10 @@ func conflicts(f: int, partner: int, foe: int) -> bool:
 
 
 func clue(f: int) -> String:
-	var t: int = targets[f]
+	return target_label(targets[f])
+
+
+func target_label(t: int) -> String:
 	if t < 0:
 		return "尚无集火令"
 	if t == 0:
@@ -172,12 +179,16 @@ func _possible(rt, f: int, t: int) -> bool:
 		(not rt.turret_roster.live_ids(t).is_empty() and not rt.diplomacy.are_allies(f, t)))
 
 
+func _can_focus(main, f: int, target: int) -> bool:
+	return _possible(main.runtime, f, target)
+
+
 func command(main, target: int) -> bool:
 	var f: int = main.runtime.human_faction
 	if not ready(main, f) or not main._actor_allowed(f, int(FactionAIState.Controller.HUMAN)) \
 			or not _possible(main.runtime, f, target):
 		return false
-	_commit(f, target, main.match_tick)
+	pending = NONE if pending == target else target
 	return true
 
 
@@ -270,6 +281,7 @@ func aim(main) -> void:
 	var rt = main.runtime
 	var d = rt.diplomacy
 	diplomacy.maintain(main)
+	_check_pending(main)
 	for f in 7:
 		var gun = rt.turrets[f]
 		if gun.is_destroyed or d.orders.has(f):
@@ -287,6 +299,9 @@ func aim(main) -> void:
 						diplomacy.announce(f, choice, tick)
 		var age: int = tick - times[f]
 		var t: int = targets[f]
+		if f == rt.human_faction and pending != NONE:
+			t = pending
+			age = 0
 		if age < 0 or age >= DURATION or not _possible(rt, f, t):
 			continue
 		var field = rt.battlefield
@@ -301,4 +316,5 @@ func aim(main) -> void:
 				enemy = rt.turret_roster.next_live_turret(t)
 			point = enemy.global_position
 		d.orders[f] = {"gun": gun.get_instance_id(), "angle": gun.global_position.angle_to_point(point),
-			"weight": minf(1.0, age / 10.0), "sector": true, "focus": true}
+			"weight": 1.0 if f == rt.human_faction else minf(1.0, age / 10.0), "sector": true, "focus": true,
+			"queued_target": pending if f == rt.human_faction else NONE}

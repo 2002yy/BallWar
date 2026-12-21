@@ -59,6 +59,9 @@ var target_cell := Vector2i(-1, -1)
 var showing_sector := false
 var truce := Button.new()
 var enlist := Button.new()
+var revise := Button.new()
+var retarget := Button.new()
+var declined_count := 0
 var surround := Button.new()
 var prices := HBoxContainer.new()
 var send := Button.new()
@@ -131,6 +134,10 @@ func setup(command_panel) -> void:
 		_button(prices, btn, "", _price.bind(i))
 		btn.toggle_mode = true
 	_button(box, send, "", _send)
+	var replies := HBoxContainer.new()
+	box.add_child(replies)
+	_button(replies, revise, "调整报价", _revise)
+	_button(replies, retarget, "换合围目标", _retarget)
 	send.button_down.connect(func(): pressed_cells = cells.duplicate())
 	send.custom_minimum_size.y = 36
 	for action in [send, upgrade, request, attack]:
@@ -180,6 +187,7 @@ func _exit_tree() -> void:
 func close() -> void:
 	_disarm()
 	mode = Mode.CLOSED
+	declined_count = 0
 	negotiating = false
 	intent = ""
 	treaty_start = -1
@@ -639,6 +647,38 @@ func _price(value: int) -> void:
 	refresh()
 
 
+func _next_price() -> int:
+	if mode != Mode.RECEIPT or declined_count <= 0 or ally < 0:
+		return -1
+	for next in range(tier + 1, 3):
+		var terms: Dictionary = main.get_diplomacy_proposal_terms(panel._ff(), ally, next, foe)
+		if terms.ok and terms.cells.size() > declined_count:
+			return next
+	return -1
+
+
+func _retarget() -> void:
+	if not _available() or mode != Mode.RECEIPT or declined_count <= 0 or foe < 0:
+		return
+	declined_count = 0
+	message = ""
+	tier = 1
+	_pick(false)
+
+
+func _revise() -> void:
+	if not _available():
+		close()
+		return
+	var next := _next_price()
+	if next >= 0:
+		declined_count = 0
+		mode = Mode.QUOTE
+		_price(next)
+	else:
+		refresh()
+
+
 func _send() -> void:
 	if mode != Mode.QUOTE or not _available():
 		close()
@@ -652,12 +692,14 @@ func _send() -> void:
 		return
 	var actor := int(FactionAIState.Controller.HUMAN)
 	var result: Dictionary = main.propose_alliance(me, ally, actor, tier, foe)
+	declined_count = 0
 	if result.accepted:
 		main._confirm_player_action(me, actor, "合围" if foe >= 0 else "停火")
 		message = "盟约已生效 · 让出 %d 格" % result.cells
 	elif result.pending:
 		message = "提案已送达，等待对方回应"
 	elif result.has("evaluation"):
+		declined_count = fresh.cells.size()
 		message = "提议被拒绝 · " + str(result.evaluation.reason)
 	else:
 		message = panel._diplomacy_reason(result.reason, ally, me)
@@ -787,6 +829,8 @@ func refresh() -> void:
 		court_fire.disabled = not court.ready(main, me) or not main._diplomacy_faction_alive(focus_id)
 		var target := "辅助塔" if main.runtime.turrets[focus_id].is_destroyed else "主炮"
 		court_fire.text = "集火%s  ·  10 秒" % target if not court_fire.disabled else "集火令暂不可用"
+		if not court_fire.disabled and court.pending != Court.NONE:
+			court_fire.text = "撤销待发集火" if court.pending == focus_id else "改攻%s  ·  10 秒" % target
 	controls.visible = mode in [Mode.OWN, Mode.FRONT] or (friend and campaign)
 	# Hiding a pressed Button cancels the pending release, even if it is
 	# shown again during the same refresh. Only change visibility on transitions.
@@ -802,6 +846,10 @@ func refresh() -> void:
 	actions.visible = mode == Mode.INTEL and not friend
 	prices.visible = mode == Mode.QUOTE and campaign
 	send.visible = mode == Mode.QUOTE
+	revise.visible = campaign and _next_price() >= 0
+	retarget.visible = campaign and mode == Mode.RECEIPT and declined_count > 0 and foe >= 0 \
+		and main.get_diplomacy_proposal_terms(me, ally).ok
+	revise.get_parent().visible = revise.visible or retarget.visible
 	if mode == Mode.OWN:
 		_own_card(me)
 		if mode == Mode.CLOSED:
@@ -861,6 +909,11 @@ func refresh() -> void:
 				btn.disabled = not offer.ok
 	else:
 		note.text = message
+		if campaign and declined_count > 0:
+			if foe >= 0:
+				title.text = "邀%s合围%s" % [panel._faction_name(ally), panel._faction_name(foe)]
+			if not revise.visible:
+				note.text = message.replace("或加价", "").replace("，可提高让地", "")
 	if raid.visible:
 		_raid_card(d, me)
 		request.visible = not armed

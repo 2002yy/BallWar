@@ -15,6 +15,7 @@ const CAPITALS := "capitals"
 const HOLD := 30 * MatchClock.TICKS_PER_SECOND
 const BURST := 6 * MatchClock.TICKS_PER_SECOND
 const CYCLE := 20 * MatchClock.TICKS_PER_SECOND
+const NONE := -2 # -1 is a real order (centre / enemy capital).
 const KEEP := Rect2i(28, 28, 16, 16)
 const COURT := Rect2i(34, 34, 4, 4)
 
@@ -25,6 +26,7 @@ var held := 0
 var tiles := [0, 0, 0, 0, 0, 0]
 var flank := -1
 var called := -CYCLE
+var pending := NONE
 var settled := -1
 
 
@@ -55,10 +57,17 @@ func _init(config: Dictionary, state := {}) -> void:
 	held = state.get("held", 0)
 	called = state.get("called", -CYCLE)
 	flank = state.get("flank", -1)
+	pending = state.get("pending", NONE)
 
 
 func save() -> Dictionary:
-	return {"king": king, "held": held, "called": called, "flank": flank}
+	return _with_pending({"king": king, "held": held, "called": called, "flank": flank})
+
+
+func _with_pending(state: Dictionary) -> Dictionary:
+	if pending != NONE:
+		state.pending = pending
+	return state
 
 
 static func valid(config: Dictionary, state, tick: int) -> bool:
@@ -68,6 +77,12 @@ static func valid(config: Dictionary, state, tick: int) -> bool:
 		return false
 	for key in ["king", "held", "called", "flank"]:
 		if not state.get(key) is int:
+			return false
+	if state.has("pending"):
+		if not state.pending is int or tick - state.called < CYCLE:
+			return false
+		if state.pending != -1 and (config.scenario != THRONE or state.pending < 0 or state.pending >= 6 \
+				or posmod(state.pending - int(config.human_faction), 6) not in [1, 5]):
 			return false
 	if state.flank != -1 and (config.scenario != THRONE or state.called < 0 or state.flank < 0 or state.flank >= 6 \
 			or posmod(state.flank - int(config.human_faction), 6) not in [1, 5]):
@@ -96,8 +111,18 @@ func conflicts(f: int, partner: int, foe: int) -> bool:
 
 
 func can_flank(main, f: int, target: int) -> bool:
-	return mode == THRONE and posmod(target - f, 6) in [1, 5] and main._diplomacy_faction_alive(target) \
+	return mode == THRONE and target >= 0 and target < 6 and posmod(target - f, 6) in [1, 5] \
+		and main._diplomacy_faction_alive(target) and not main.runtime.turrets[target].is_destroyed \
 		and not main.runtime.diplomacy.are_allies(f, target)
+
+
+func _can_focus(main, f: int, target: int) -> bool:
+	if target != -1:
+		return can_flank(main, f, target)
+	if mode == THRONE:
+		return true
+	var enemy: int = 3 - patron[f]
+	return not main.runtime.turrets[enemy].is_destroyed and not main.runtime.diplomacy.are_allies(f, enemy)
 
 
 func call_focus(main, target := -1) -> void:
@@ -106,10 +131,41 @@ func call_focus(main, target := -1) -> void:
 			or not main._diplomacy_faction_alive(f) or not main._actor_allowed(f, int(FactionAIState.Controller.HUMAN)) \
 			or main.match_tick - called < CYCLE:
 		return
-	if target != -1 and not can_flank(main, f, target):
+	if main.runtime.turrets[f].is_destroyed or not _can_focus(main, f, target):
 		return
+	pending = NONE if pending == target else target
+
+
+func _commit(_f: int, target: int, tick: int) -> void:
 	flank = target
-	called = main.match_tick
+	called = tick
+
+
+# Only a successful launch under this order starts the timer. Supply shortages,
+# a full pool and higher-priority joint fire may delay it indefinitely.
+func _on_focus_shot(gun, _origin: Vector2, _heading: Vector2, _weight: int, _wave: int) -> void:
+	if pending == NONE or not is_instance_valid(battle) or battle.runtime.contest != self:
+		return
+	var f: int = battle.runtime.human_faction
+	var order: Dictionary = battle.runtime.diplomacy.orders.get(f, {})
+	if order.get("gun") != gun.get_instance_id() or order.get("queued_target", NONE) != pending:
+		return
+	_commit(f, pending, battle.match_tick)
+	pending = NONE
+
+
+func _check_pending(main) -> void:
+	if pending == NONE:
+		return
+	var f: int = main.runtime.human_faction
+	var gun = main.runtime.turrets[f]
+	if gun.is_destroyed or not _can_focus(main, f, pending):
+		pending = NONE
+		if not gun.is_destroyed:
+			main._show_center_banner("集火已撤销", "目标已失效，未消耗冷却", GameConfig.faction_color(f), true)
+	elif not gun.shot.is_connected(_on_focus_shot):
+		# On restore (or a change of representative), bind the current gun.
+		gun.shot.connect(_on_focus_shot)
 
 
 # Both humans and bots have the same short aiming window. No extra shots,
@@ -117,6 +173,7 @@ func call_focus(main, target := -1) -> void:
 func aim(main) -> void:
 	var rt = main.runtime
 	var d = rt.diplomacy
+	_check_pending(main)
 	for f in 6:
 		if d.orders.has(f) or not main._diplomacy_faction_alive(f):
 			continue
@@ -138,6 +195,9 @@ func aim(main) -> void:
 			age %= CYCLE
 		elif f != rt.human_faction:
 			continue
+		elif pending != NONE:
+			side = pending
+			age = 0
 		if age < 0 or age >= BURST:
 			continue
 		var point: Vector2
@@ -158,7 +218,8 @@ func aim(main) -> void:
 		if side >= 0:
 			spread = minf(spread, GameConfig.TURRET_HIT_RADIUS * 0.55 / maxf(1.0, gun.global_position.distance_to(point)))
 		d.orders[f] = {"gun": gun.get_instance_id(), "angle": angle + spread * sin(TAU * age / 100.0),
-			"weight": minf(1.0, age / 10.0), "sector": true, "focus": true}
+			"weight": 1.0 if f == rt.human_faction else minf(1.0, age / 10.0), "sector": true, "focus": true,
+			"queued_target": pending if f == rt.human_faction else NONE}
 
 
 func count_tiles(field) -> void:
