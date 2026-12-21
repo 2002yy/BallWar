@@ -7,6 +7,8 @@ const INK := Color("#192936")
 const HOT := Color("#fff4bf")
 const GOLD := Color("#ffb248")
 const MAX_TRANSIENTS := 112
+const PEG_LIFE := 0.14
+const PLAYER_PEG_LIFE := 0.21
 var main
 var board
 var clock := 0.0
@@ -175,7 +177,7 @@ func _draw_flash(control) -> void:
 func _peg(f: int, point: Vector2) -> void:
 	if not Art.low_effect():
 		var local := _local_cabinet(f)
-		_add(&"peg", point, f, 0.21 if local else 0.14, null, 1 if local else 0)
+		_add(&"peg", point, f, PLAYER_PEG_LIFE if local else PEG_LIFE, null, 1 if local else 0)
 
 
 func _local_cabinet(f: int) -> bool:
@@ -557,6 +559,11 @@ func _chamber(e: Dictionary, t: float, col: Color) -> void:
 	var ch = main.runtime.chambers.get(e.f)
 	if not is_instance_valid(ch):
 		return
+	# F7 can switch styles mid-flash, even on a paused simulation tick.
+	if e.kind == &"peg" and not _local_cabinet(e.f):
+		t = e.age / PEG_LIFE
+		if t >= 1.0:
+			return
 	var tr: Transform2D = get_global_transform_with_canvas().affine_inverse() * ch.get_global_transform_with_canvas()
 	draw_set_transform_matrix(tr)
 	var size: Vector2 = ch.chamber_size
