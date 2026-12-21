@@ -95,7 +95,7 @@ func refresh(available: bool) -> void:
 		button.mouse_default_cursor_shape = CURSOR_ARROW if button.disabled else CURSOR_POINTING_HAND
 		var gun = main.runtime.turrets[f]
 		var info := "出局" if button.disabled else "查看炮塔与外交"
-		button.tooltip_text = "%s · %s\n主炮耐久 %d / %d" % [GameConfig.faction_name(f), info, maxi(0, gun.health), gun.max_health]
+		button.tooltip_text = "%s · %s · %s\n主炮耐久 %d / %d" % [GameConfig.faction_name(f), main.commander_name(f), info, maxi(0, gun.health), gun.max_health]
 		var portrait: Node2D = button.get_child(0)
 		var state := [gun.health, gun.max_health, gun.upgrade_level]
 		if portrait.get_meta("state", []) != state:
@@ -226,6 +226,10 @@ func _draw_faction(f: int, me: int, tick: int, mail: Dictionary) -> void:
 			relation = "盟友"
 		elif d.goal(me) == f:
 			relation = "合围目标"
+	var named: String = faction + " " + hud.main.commander_name(f)
+	var available := size.x - 78.0 - maxf(clue.length() * 15.0, relation.length() * 14.0)
+	if hud.briefing.title.get_string_size(named, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x <= available:
+		faction = named
 	_text(faction, 52, y + 25, 16, tint, true)
 	if not relation.is_empty():
 		_text(relation, 100, y + 40, 14, ALERT if relation.ends_with("目标") else MINT, false, true)

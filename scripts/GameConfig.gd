@@ -155,7 +155,7 @@ static var _palette_colors: Array = [
 	Color("#D3B55D"), # yellow
 ]
 static var _palette_names: Array = ["蓝方", "红方", "绿方", "黄方"]
-static var _palette_nicknames: Array = ["小蓝", "小红", "小绿", "小黄"]
+static var _palette_nicknames: Array = ["沧澜", "赤霄", "青岚", "鎏金"]
 
 static func get_turret_max_health(grid_size: int) -> int:
 	match grid_size:
@@ -430,7 +430,7 @@ static func palette_data(name: String) -> Dictionary:
 				Color(1.00, 0.84, 0.10),
 			]
 			names = ["冰方", "玫方", "荧方", "金方"]
-			nicknames = ["小冰", "小玫", "小荧", "小金"]
+			nicknames = ["霜刃", "夜玫", "流萤", "金曜"]
 		"糖果":
 			colors = [
 				Color(0.33, 0.73, 1.00),
@@ -439,7 +439,7 @@ static func palette_data(name: String) -> Dictionary:
 				Color(1.00, 0.77, 0.38),
 			]
 			names = ["莓方", "桃方", "糖方", "蜜方"]
-			nicknames = ["小莓", "小桃", "小糖", "小蜜"]
+			nicknames = ["绛雪", "桃夭", "星糖", "琥珀"]
 		"暗夜":
 			colors = [
 				Color(0.26, 0.43, 0.95),
@@ -448,7 +448,7 @@ static func palette_data(name: String) -> Dictionary:
 				Color(0.82, 0.64, 0.18),
 			]
 			names = ["靛方", "赤方", "森方", "铜方"]
-			nicknames = ["小靛", "小赤", "小森", "小铜"]
+			nicknames = ["惊澜", "赤隼", "林鸮", "铜雀"]
 		"薄荷":
 			colors = [
 				Color(0.23, 0.73, 0.95),
@@ -457,7 +457,7 @@ static func palette_data(name: String) -> Dictionary:
 				Color(0.96, 0.83, 0.41),
 			]
 			names = ["海方", "莓方", "荷方", "杏方"]
-			nicknames = ["小海", "小莓", "小荷", "小杏"]
+			nicknames = ["远帆", "绯月", "听荷", "杏雨"]
 		_:
 			normalized = "经典"
 			colors = [
@@ -467,7 +467,7 @@ static func palette_data(name: String) -> Dictionary:
 				Color("#D3B55D"),
 			]
 			names = ["蓝方", "红方", "绿方", "黄方"]
-			nicknames = ["小蓝", "小红", "小绿", "小黄"]
+			nicknames = ["沧澜", "赤霄", "青岚", "鎏金"]
 	return {"name": normalized, "colors": colors, "names": names, "nicknames": nicknames}
 
 static func get_palette_name() -> String:
@@ -483,7 +483,7 @@ const EXTRA_FACTION_COLORS: Array = [
 	Color("#C583A9"), # pink
 ]
 const EXTRA_FACTION_NAMES: Array = ["\u7d2b\u65b9", "\u9752\u65b9", "\u6a59\u65b9", "\u7c89\u65b9"]
-const EXTRA_FACTION_NICKNAMES: Array = ["\u5c0f\u7d2b", "\u5c0f\u9752", "\u5c0f\u6a59", "\u5c0f\u7c89"]
+const EXTRA_FACTION_NICKNAMES: Array = ["紫电", "青锋", "逐日", "绯羽"]
 
 static func faction_color(id: int) -> Color:
 	if id >= 0 and id < _palette_colors.size():

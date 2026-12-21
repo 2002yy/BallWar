@@ -127,7 +127,7 @@ static func reason(main, side: int, enemy: int, cell: Vector2i) -> String:
 		var left: int = order.start + INTERVAL - main.match_tick
 		if left > 0:
 			return "%.1f 秒后可再次下令" % (left / 60.0)
-	if not rt.fire_system.has_inventory(side):
+	if rt.fire_system.assignable(side) <= 0:
 		return "没有可用火力，请检查生产或蓄力"
 	return ""
 
@@ -148,6 +148,9 @@ static func update(main) -> void:
 	var order := d.sector
 	if order.is_empty():
 		return
+	# Keep the full attack window for an order placed during initial loading.
+	if rt.fire_system.opening_ticks_left > 0:
+		order.start = main.match_tick
 	var elapsed: int = main.match_tick - order.start
 	if elapsed >= INTERVAL:
 		d.sector = {}

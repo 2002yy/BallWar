@@ -101,6 +101,7 @@ var court_font: Font
 var _last_paint: Dictionary
 var _restyle_paused := false
 var name_label
+var commander_name := ""
 # V03.3：76px 待发数字退役，改由渲染层在铭牌右侧画固定格计数器。
 # 这里只保留"该显示什么"这件事本身（仍是权威文案），不再持有 Label 节点。
 var pending_display: String = "0"
@@ -870,7 +871,7 @@ func _update_label() -> void:
 	if name_label == null:
 		return
 
-	name_label.text = GameConfig.faction_nickname(faction_id)
+	name_label.text = commander_name.left(2) if not commander_name.is_empty() else GameConfig.faction_nickname(faction_id)
 	name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.62))
 
 	if is_damaged:

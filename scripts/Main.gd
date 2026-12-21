@@ -757,7 +757,7 @@ func _process(delta: float) -> void:
 	hud_meta_update_timer -= delta
 	if hud_meta_update_timer <= 0.0:
 		hud_meta_update_timer = HUD_META_UPDATE_INTERVAL
-		RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count, _faction_display_names())
+		_update_battle_meta()
 
 	UIAnimationController.animate_battle_titles(
 		ui_time,
@@ -2067,7 +2067,7 @@ func _request_fire_flood(faction_id: int, actor: int = 0) -> Dictionary:
 		_confirm_player_action(faction_id, actor, "泄洪")
 		# The war-review record for the reserve phase is emitted by FireSystem's
 		# event sink at cast time; fired/cancel phases are recorded the same way.
-		_show_center_banner("火力泄洪", "%s 释放 %d 发" % [GameConfig.faction_nickname(faction_id), amount], GameConfig.faction_color(faction_id), true)
+		_show_center_banner("火力泄洪", "%s 释放 %d 发" % [commander_name(faction_id), amount], GameConfig.faction_color(faction_id), true)
 		_refresh_add_ball_button(faction_id)
 	return result
 
@@ -3242,11 +3242,27 @@ func _on_scores_changed(counts: Dictionary) -> void:
 		int(runtime.human_faction) if runtime.formal_mode else -1,
 		int(runtime.observed_faction) if runtime.formal_mode else -1
 	)
-	RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count, _faction_display_names())
+	_update_battle_meta()
+
+
+func _update_battle_meta() -> void:
+	var clock = _hud_ref("timer_label")
+	RuntimeHudController.update_meta(clock, _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count, _faction_display_names())
+	if is_instance_valid(clock) and runtime.fire_system != null and runtime.fire_system.opening_ticks_left > 0:
+		clock.text = "首轮 %d秒" % ceili(float(runtime.fire_system.opening_ticks_left) / MatchClock.TICKS_PER_SECOND)
 
 
 func _faction_display_names(nickname: bool = false) -> Dictionary:
-	return MapRules.faction_display_names(runtime.map_id, runtime.faction_count, nickname)
+	var names := MapRules.faction_display_names(runtime.map_id, runtime.faction_count, nickname)
+	if nickname and MapRules.faction_setup(runtime.map_id).is_empty():
+		for f in names:
+			names[f] = commander_name(f)
+	return names
+
+
+func commander_name(f: int) -> String:
+	return FormalMatchConfigScript.commander_name(GameConfig.faction_nickname(f), f,
+		runtime.human_faction, runtime.formal_config.get("callsign", ""))
 
 func _show_center_banner(title_text: String, sub_text: String, accent: Color, auto_hide: bool) -> void:
 	_set_hud_ref(
@@ -4156,8 +4172,8 @@ func _resolve_diplomacy_proposal(proposer: int, target: int, accept: bool, respo
 	_show_center_banner(
 		"合围盟约" if foe >= 0 else "外交结盟",
 		("%s 与 %s 合围 %s · 60 秒" % [_v07_short_faction_name(proposer), _v07_short_faction_name(target), _v07_short_faction_name(foe)]) if foe >= 0 else "%s 与 %s 结盟；%s 获得 %d 格土地补偿" % [
-			GameConfig.faction_nickname(proposer), GameConfig.faction_nickname(target),
-			GameConfig.faction_nickname(target), transferred,
+			commander_name(proposer), commander_name(target),
+			commander_name(target), transferred,
 		],
 		GameConfig.faction_color(proposer).lightened(0.25),
 		true
@@ -4198,7 +4214,7 @@ func betray_alliance(faction_id: int, actor: int = 0) -> Dictionary:
 	_show_center_banner(
 		"外交背叛",
 		"%s 背叛了 %s！盟约解除，土地不退" % [
-			GameConfig.faction_nickname(faction_id), GameConfig.faction_nickname(partner),
+			commander_name(faction_id), commander_name(partner),
 		],
 		Color(1.0, 0.52, 0.32),
 		true
@@ -5026,7 +5042,7 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 		runtime.contest = Royal.new(clean) if clean.scenario == Royal.MODE else Contest.new(clean)
 	_create_formal_panel()
 	_show_center_banner(
-		FormalMatchConfigScript.play_mode_label(str(clean.get("play_mode", ""))),
+		"首轮装填 · %d 火力" % FormalMatchConfigScript.OPENING_FIRE if clean.get("opening_volley", false) else FormalMatchConfigScript.play_mode_label(play_mode),
 		_formal_banner_subtitle(clean),
 		GameConfig.faction_color(runtime.observed_faction).lightened(0.25),
 		true
@@ -5072,7 +5088,7 @@ func _formal_banner_subtitle(config: Dictionary) -> String:
 		return "%d 阵营自主战争 · 观察对象 %s" % [subtitle_factions, observed_name]
 	if play_mode == FormalMatchConfigScript.PLAY_COMMAND:
 		var human_name: String = MapRules.faction_display_name(subtitle_map, int(config.get("human_faction", 0))) \
-			if subtitle_custom else FormalMatchConfigScript.faction_name(int(config.get("human_faction", 0)))
+			if subtitle_custom else config.get("callsign", FormalMatchConfigScript.faction_name(int(config.get("human_faction", 0))))
 		return "你控制 %s；其余 %d 个阵营由 AI 指挥" % [human_name, maxi(0, subtitle_factions - 1)]
 	return "战争实验室 · 自定义控制者与性格"
 
@@ -5128,6 +5144,9 @@ func _apply_map_initial_setup() -> bool:
 		return true
 	var entries: Array = MapRules.faction_setup(runtime.map_id)
 	var symmetric_fire: int = MapRules.initial_fire_inventory(runtime.map_id)
+	if runtime.formal_config.get("opening_volley", false):
+		symmetric_fire = FormalMatchConfigScript.OPENING_FIRE
+		runtime.fire_system.opening_ticks_left = FormalMatchConfigScript.OPENING_TICKS
 	if entries.is_empty() and symmetric_fire <= 0:
 		runtime.map_initial_setup_applied = true
 		return true
@@ -5179,6 +5198,10 @@ func _apply_map_initial_setup() -> bool:
 func _create_formal_panel() -> void:
 	if game_layer == null:
 		return
+	for f in runtime.chambers:
+		var chamber: ControlChamber = runtime.chambers[f]
+		chamber.commander_name = commander_name(f)
+		chamber._update_label()
 	_sync_player_view()
 	if runtime.contest != null and not runtime.contest.is_inside_tree():
 		runtime.contest.battle = self
@@ -6235,6 +6258,8 @@ func _restore_fire_system(block) -> bool:
 		runtime.fire_system.set_faction_count(runtime.faction_count)
 	if not runtime.fire_system.import_state(block, runtime.faction_count):
 		return false
+	if runtime.formal_config.get("opening_volley", false):
+		runtime.fire_system.opening_ticks_left = maxi(0, FormalMatchConfigScript.OPENING_TICKS - match_tick)
 	runtime.fire_system.event_sink = Callable(self, "_on_fire_flood_event")
 	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
 		runtime.bullet_pool.fire_system = runtime.fire_system

@@ -8,6 +8,9 @@ class_name FormalPlaySetupPanel
 const ACCENT := Color(0.827, 0.698, 0.478)
 const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 const MapPreviewScript = preload("res://scripts/MapPreview.gd")
+const CALLSIGN_PATH := "user://commander.cfg"
+var _commander_row := HBoxContainer.new()
+var _callsign := LineEdit.new()
 
 var _main = null
 var _palette: Dictionary = {}
@@ -481,6 +484,10 @@ func _sync_seats() -> void:
 	var count := MapRules.faction_count(map_id)
 	var command := _mode() == FormalMatchConfigScript.PLAY_COMMAND
 	var me := _faction_option.selected if command else -1
+	_commander_row.visible = command
+	var personal := _callsign.text.strip_edges() if command else ""
+	if command and personal.is_empty():
+		personal = FormalMatchConfigScript.DEFAULT_CALLSIGN
 	_start.text = ["开始观战", "开始指挥", "运行实验"][_mode_option.selected] + "   ▶"
 	var seven := map_id == MapRules.CENTRAL_CITADEL
 	_scenarios.visible = command and (map_id == MapRules.HEXAGON_6 or seven)
@@ -525,12 +532,17 @@ func _sync_seats() -> void:
 			btn.text += " · 首都" if i in [0, 3] else " · 暗卫"
 		if _scenario == "court":
 			btn.text += " · 君主" if i == 0 else " · 暗位"
-		btn.tooltip_text = _faction_option_label(map_id, i)
+		var nickname := FormalMatchConfigScript.commander_name(_seat_name(i, true), i, me, personal)
+		if _scenario not in ["capitals", "court"] and MapRules.faction_setup(map_id).is_empty():
+			btn.text += " · " + nickname.left(2)
+		btn.tooltip_text = _seat_name(i) + " · 指挥官 " + nickname
 	var role := _seats[me].text if command else _mode_option.get_item_text(_mode_option.selected)
 	_summary.add_theme_color_override("font_color", _map_preview.preview_color(me).lightened(0.5) if command else ACCENT)
 	_summary.text = "%s    /    %s    /    %d 方    ·    %s" % [role, MapRules.display_name(map_id), count, "动态战争" if _map_option.disabled else "标准战争"]
 	if _scenarios.visible:
 		_summary.text = role + ("   /   七方" if seven else "   /   六方争霸")
+	if FormalMatchConfigScript.can_preload(map_id, _mode()):
+		_summary.text += "   ·   装填 %d 火力" % FormalMatchConfigScript.OPENING_FIRE
 	if _seed_edit != null and int(_seed_edit.text) < 0 and _main.get("selected_palette_name") == "默认随机":
 		_summary.text += "    ·    负种子开局随机配色"
 
@@ -571,6 +583,30 @@ func _build() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size", 26)
 	_header.add_child(title)
+	_header.add_child(_commander_row)
+	var caption := Label.new()
+	caption.text = "指挥官"
+	caption.add_theme_font_size_override("font_size", 16)
+	_commander_row.add_child(caption)
+	_callsign.name = "CommanderName"
+	_callsign.max_length = 4
+	_callsign.custom_minimum_size = Vector2(116, 36)
+	_callsign.add_theme_stylebox_override("normal", NeutralThemeScript.card_style())
+	_callsign.add_theme_stylebox_override("focus", NeutralThemeScript.card_style(ACCENT))
+	_callsign.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_callsign.tooltip_text = "点击改名 · 1 至 4 个汉字、字母或数字。弹珠仓显示前两字，开战后记住。"
+	_callsign.placeholder_text = FormalMatchConfigScript.DEFAULT_CALLSIGN
+	var prefs := ConfigFile.new()
+	if prefs.load(CALLSIGN_PATH) == OK:
+		var saved = prefs.get_value("player", "name", "")
+		if FormalMatchConfigScript.valid_callsign(saved):
+			_callsign.text = saved
+	if _callsign.text.is_empty():
+		_callsign.text = FormalMatchConfigScript.DEFAULT_CALLSIGN
+	_callsign.select_all_on_focus = true
+	_callsign.text_changed.connect(func(_text): _sync_seats())
+	_commander_row.add_child(_callsign)
+	_header.add_theme_constant_override("separation", 18)
 	_modes = HBoxContainer.new()
 	_header.add_child(_modes)
 	for i in [1, 0, 2]:
@@ -812,6 +848,7 @@ func _build() -> void:
 	back.pressed.connect(func(): _main._close_formal_setup())
 	actions.add_child(back)
 	_summary = Label.new()
+	_summary.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_summary.add_theme_font_size_override("font_size", 15)
 	_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions.add_child(_summary)
@@ -1046,6 +1083,8 @@ func _on_start() -> void:
 		config = FormalMatchConfigScript.choose_lab_event(config, _event_option.get_selected_metadata())
 	if _scenario != "":
 		config["scenario"] = _scenario
+	if FormalMatchConfigScript.can_preload(map_id, mode):
+		config.opening_volley = true
 	config["fire_aggregation_weight"] = _aggregation_option.get_selected_id()
 	if _main._has_save_file(slot) and not _overwrite_confirmed:
 		_pending_config = config
@@ -1066,7 +1105,22 @@ func _on_overwrite_confirmed() -> void:
 
 func _start_with_config(config: Dictionary) -> void:
 	var drill := config.erase("drill")
+	if config.play_mode == FormalMatchConfigScript.PLAY_COMMAND:
+		var chosen := _callsign.text.strip_edges()
+		if chosen.is_empty():
+			chosen = FormalMatchConfigScript.DEFAULT_CALLSIGN
+		if not FormalMatchConfigScript.valid_callsign(chosen):
+			_status.text = "指挥官名限 1 至 4 个汉字、字母或数字"
+			_callsign.grab_focus()
+			return
+		config.callsign = chosen
 	if not _main._start_formal_from_setup(config):
 		_status.text = "启动失败：配置不合法或对局初始化失败"
-	elif drill:
+		return
+	if config.has("callsign"):
+		var prefs := ConfigFile.new()
+		prefs.set_value("player", "name", config.callsign)
+		if prefs.save(CALLSIGN_PATH) != OK:
+			push_warning("指挥官名仅在本局生效")
+	if drill:
 		_main._start_flank_drill()

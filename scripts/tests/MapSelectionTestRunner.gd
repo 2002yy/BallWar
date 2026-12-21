@@ -88,6 +88,12 @@ func _test_setup_panel(t: TestAssert) -> void:
 		for side in 8:
 			names[GameConfig.faction_name(side)] = true
 		t.eq(names.size(), 8, "distinct diplomacy names " + preset)
+		var commanders := {}
+		for side in 8:
+			var label := GameConfig.faction_nickname(side)
+			commanders[label] = true
+			t.that(label.length() == 2 and not label.begins_with("小"), "compact commander name")
+		t.eq(commanders.size(), 8, "different names for each commander " + preset)
 	GameConfig.set_palette_by_name(current)
 	_main.selected_palette_name = "经典"
 	panel._refresh_palette("20505")

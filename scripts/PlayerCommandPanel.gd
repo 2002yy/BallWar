@@ -1376,7 +1376,7 @@ func _refresh_popup() -> void:
 		role = " · 我方"
 	if f == int(runtime.observed_faction):
 		role += " · 观察"
-	_popup_title.text = "%s%s" % [_faction_name(f), role]
+	_popup_title.text = "%s · %s%s" % [_faction_name(f), _main.commander_name(f), role]
 	_popup_title.add_theme_color_override("font_color", GameConfig.faction_color(f).lightened(0.35))
 	var lines: Array[String] = []
 	lines.append("控制：%s · 领土：%d%%（%d/%d）" % [controller, int(round(pct)), shares, total])
@@ -1469,7 +1469,7 @@ func _refresh_command_controls() -> void:
 	var frozen: bool = _main.is_game_over or _main._restore_barrier_active
 	var chamber = rt.chambers.get(f)
 	var balls: int = chamber.balls.size() if chamber != null and is_instance_valid(chamber) else 0
-	_identity_label.text = "◇ %s · 我的阵营" % _faction_name(f)
+	_identity_label.text = "◇ %s · %s · 我的阵营" % [_faction_name(f), _main.commander_name(f)]
 	_identity_label.add_theme_color_override("font_color", GameConfig.faction_color(f).lightened(0.55))
 	_update_battery(f)
 	_resource_labels["fire"].text = str(_main.get_faction_fire_inventory(f))

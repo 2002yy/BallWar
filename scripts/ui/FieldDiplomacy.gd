@@ -560,7 +560,10 @@ func _front_card(me: int) -> void:
 	title.text = "进攻%s边境" % panel._faction_name(focus_id)
 	title.add_theme_color_override("font_color", GOLD)
 	stats.text = "锁定此方向 4 秒    每 12 秒可下令"
-	warning.text = "可用火力 %d  ·  合围集火优先" % main.runtime.fire_system.available(me)
+	var fs = main.runtime.fire_system
+	warning.text = "可用火力 %d  ·  合围集火优先" % fs.assignable(me)
+	if fs.opening_ticks_left > 0:
+		warning.text = "首轮火力 %d  ·  装填后进攻" % fs.assignable(me)
 	warning.add_theme_color_override("font_color", UI.TEXT)
 	var reason := Orders.reason(main, me, focus_id, target_cell)
 	note.text = reason if not reason.is_empty() else "按原射速消耗火力，不保证命中"
@@ -799,7 +802,7 @@ func refresh() -> void:
 		hint.reset_size()
 		hint.position = Vector2(10, 100) if main.runtime.contest is Court else ((size - hint.size) * 0.5).floor()
 		return
-	title.text = panel._faction_name(focus_id) + "   /   战场情报"
+	title.text = "%s · %s   /   战场情报" % [panel._faction_name(focus_id), main.commander_name(focus_id)]
 	title.add_theme_color_override("font_color", GameConfig.faction_color(focus_id).lightened(0.56))
 	if mode in [Mode.INTEL, Mode.RECEIPT]:
 		_threat(me, focus_id)

@@ -198,7 +198,7 @@ func _test_oct_entry_runtime_and_save(t: TestAssert) -> void:
 	var faction6_color: Color = GameConfig.faction_color(6)
 	var faction4_color: Color = GameConfig.faction_color(4)
 	t.that(faction7_color != faction6_color and faction7_color != faction4_color, "M1-2 faction 7 pink is distinct from orange/purple")
-	t.eq(GameConfig.faction_nickname(7), "\u5c0f\u7c89", "M1-2 faction 7 has the pink nickname")
+	t.eq(GameConfig.faction_nickname(7), "绯羽", "M1-2 faction 7 has the pink callsign")
 	t.eq(runtime.turrets.size(), 8, "M1-2 eight primary turrets created")
 	t.eq(runtime.chambers.size(), 8, "M1-2 eight control chambers created")
 	t.eq(runtime.combat_turrets.size(), 8, "M1-2 eight combat entities created")

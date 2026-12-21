@@ -15,6 +15,7 @@ func _run() -> void:
 	_t = TestAssert.new()
 	_deal()
 	variant = Rules.THRONE
+	await _opening()
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.HEXAGON_6, "command")).ok, "no throne on open map")
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.THRONE, "spectate")).ok, "no observer scenario")
 	var ready := await _boot(MapRules.THRONE, "command")
@@ -34,6 +35,54 @@ func _run() -> void:
 	await _dispose_main()
 	_t.report("ContestTest")
 	quit(0 if _t.failures.is_empty() else 1)
+
+
+func _opening() -> void:
+	var cfg := _config(MapRules.THRONE, "command")
+	_t.that(not FormalMatchConfigScript.validate(cfg).config.has("opening_volley"), "old games keep original economy")
+	cfg.opening_volley = 99
+	_t.that(not FormalMatchConfigScript.validate(cfg).ok, "cannot choose a fire amount")
+	cfg.opening_volley = true
+	for bad in ["甲乙丙丁戊", "A\nB", "", 7, "[b]"]:
+		cfg.callsign = bad
+		_t.that(not FormalMatchConfigScript.validate(cfg).ok, "invalid callsign")
+	for map_id in [MapRules.CLASSIC_PLAINS, MapRules.BRIDGEHEADS, MapRules.OCTAGON_8, MapRules.CENTRAL_CITADEL, MapRules.FOUR_NATIONS]:
+		_t.that(not FormalMatchConfigScript.can_preload(map_id, "command"), "keep existing opening " + map_id)
+	_t.that(not FormalMatchConfigScript.can_preload(MapRules.HEXAGON_6, "lab"), "lab unchanged")
+	_t.that(FormalMatchConfigScript.can_preload(MapRules.HEXAGON_6, "spectate"), "same spectate opening")
+	if not await _boot(MapRules.THRONE, "command"):
+		_t.that(false, "boot opening scenario")
+		return
+	cfg.callsign = "赤霄北辰"
+	_t.that(_main.start_formal_match(cfg), "loaded scenario starts")
+	var fs = _main.runtime.fire_system
+	for f in 6:
+		_t.eq(fs.inventory[f], FormalMatchConfigScript.OPENING_FIRE, "equal fire for every seat")
+		_t.eq(fs.accepted_total[f], 0, "no production credit")
+		_t.eq(fs.conservation_gap(f), 0, "balanced fire ledger")
+		_t.eq(fs.available(f), 0, "time to aim")
+	_t.eq(_main.commander_name(1), "长风", "no duplicate short names")
+	_main.runtime.contest.call_focus(_main)
+	_main.set_fire_policy(0, int(FactionAIState.Controller.HUMAN), true)
+	await _roundtrip()
+	fs = _main.runtime.fire_system
+	_t.eq(_main.commander_name(0), cfg.callsign, "restore full name")
+	_t.eq(_main.runtime.chambers[0].name_label.text, "赤霄", "compact name restored")
+	_t.eq(fs.opening_ticks_left, FormalMatchConfigScript.OPENING_TICKS - _main.match_tick, "resume clock")
+	_t.eq(fs.inventory[0], FormalMatchConfigScript.OPENING_FIRE, "no duplicate grant")
+	for step in 140:
+		await physics_frame
+	_t.eq(fs.inventory[0], FormalMatchConfigScript.OPENING_FIRE, "stockpile holds initial rounds")
+	_t.eq(_main.runtime.contest.pending, -1, "queued aim survives stockpile")
+	_t.that(fs.drawn_total[1] > 0, "AI fires after countdown")
+	_main.set_fire_policy(0, int(FactionAIState.Controller.HUMAN), false)
+	for step in 25:
+		await physics_frame
+	_t.that(_main.runtime.contest.called >= FormalMatchConfigScript.OPENING_TICKS and fs.drawn_total[0] > 0, "release and focus")
+	var spent: int = fs.inventory[0]
+	await _roundtrip()
+	_t.eq(_main.runtime.fire_system.opening_ticks_left, 0, "no second countdown")
+	_t.eq(_main.runtime.fire_system.inventory[0], spent, "no reloading spent rounds")
 
 
 func _deal() -> void:
