@@ -95,7 +95,7 @@ static func court_cabinets(slots: Dictionary, me: int, view: Vector2) -> Diction
 	for id in slots:
 		var r: Rect2 = slots[id]
 		if id == me:
-			result[id] = Rect2(Vector2(roundf(center - hero.x * 0.5), 80), hero)
+			result[id] = Rect2(Vector2(roundf(center - hero.x * 0.5), 126), hero)
 		else:
 			var row := roundi(3.0 * (r.position.y - top) / (local.position.y - top))
 			var x := left if is_equal_approx(r.position.x, local.position.x) else r.position.x

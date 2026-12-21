@@ -15,6 +15,60 @@ var _icons := []
 var _panels := {}
 var _tabs := {}
 var _back := StyleBoxFlat.new()
+var _main
+var _me := -1
+var _column := false
+var _receipt := ""
+var _receipt_until := -1
+var _deposited := 0
+var _shot_at := -100
+
+
+func bind(main) -> void:
+	_main = main
+	_me = main.runtime.human_faction
+	var local = main.runtime.chambers[_me]
+	local.peg_contact.connect(_on_peg)
+	local.gate_hit.connect(_on_gate)
+	local.gate_multiplier_applied.connect(_on_multiplier)
+	main.presentation_events.released.connect(_on_deposit)
+	if main.runtime.fire_system != null:
+		main.runtime.fire_system.flood_shot.connect(_on_shot)
+	var gun = main.runtime.turret_roster.entity(_me + 1)
+	if is_instance_valid(gun):
+		gun.shot.connect(_on_shot)
+
+
+func _on_peg(_id: int, _point: Vector2) -> void:
+	if _column and is_visible_in_tree() and is_instance_valid(_main.audio_manager):
+		_main.audio_manager.play("peg")
+
+
+func _on_gate(_id: int, kind: String, _pending: int, award: int, _ball: int) -> void:
+	if award > 0:
+		_deposited = 0
+		_receipt = ("建材 +%d" if kind == "materials" else "储备 +%d") % award
+		_receipt_until = _main.match_tick + MatchClock.TICKS_PER_SECOND
+
+
+func _on_multiplier(_id: int, factor: int, pending: int) -> void:
+	_deposited = 0
+	_receipt = "×%d  待发 %d" % [factor, pending]
+	_receipt_until = _main.match_tick + MatchClock.TICKS_PER_SECOND
+
+
+func _on_deposit(id: int, accepted: int) -> void:
+	if id == _me and accepted > 0:
+		_deposited = accepted
+		_receipt = "火力入库 +%d" % accepted
+		_receipt_until = _main.match_tick + MatchClock.TICKS_PER_SECOND
+
+
+func _on_shot(gun, _origin: Vector2, _heading: Vector2, _weight: int, _wave: int) -> void:
+	if gun == _main.runtime.turret_roster.entity(_me + 1):
+		_shot_at = _main.match_tick
+		if _column and is_visible_in_tree() and is_instance_valid(_main.audio_manager):
+			_main.audio_manager.play("cannon")
 
 
 func _init() -> void:
@@ -104,6 +158,7 @@ func set_study(enabled: bool, hud) -> void:
 
 
 func update_info(hud, width: float, role: String, gates: int, mission: String, status: String) -> void:
+	_column = false
 	var news := []
 	if hud.public_line.visible:
 		news.append([hud.public_line.text, Color("#a4c9ea")])
@@ -133,6 +188,9 @@ func _line(text: String, x: float, baseline: float, point: int, color: Color, st
 func _draw() -> void:
 	if _state.is_empty():
 		return
+	if _column:
+		_draw_column()
+		return
 	draw_style_box(_back, Rect2(-10, -13, size.x + 16, size.y + 60))
 	var role: String = _state[0]
 	var news: Array = _state[4]
@@ -151,3 +209,105 @@ func _draw() -> void:
 	_line("%d 门" % _state[1], size.x - 34, y + 33, 15, QUIET)
 	_line(_state[2], 0, y + 65, 17 if narrow else 18, PAPER, true)
 	_line(_state[3], 0, y + 92, 15 if narrow else 16, MINT)
+
+
+# Only public eliminations count toward the loyalists' objective.
+func _objective(hud, role: String) -> Array:
+	if role == Court.CLAIMANT:
+		var held: int = hud.c.owners.count(_me)
+		return ["已占 %d 门" % held, minf(1.0, held / 2.0)]
+	if role == Court.REBEL:
+		var keep = _main.runtime.turret_roster.entity(1)
+		var hp: int = maxi(0, keep.health) if is_instance_valid(keep) else 0
+		var cap: int = maxi(1, keep.max_health) if is_instance_valid(keep) else 1
+		return ["王城耐久 %d%%" % ceili(100.0 * hp / cap), float(hp) / cap]
+	var fallen := 0
+	for f in range(1, 7):
+		if not _main._diplomacy_faction_alive(f) and hud.c.visible_role(f, _me, false) == Court.REBEL:
+			fallen += 1
+	return ["叛军出局 %d/3" % fallen, fallen / 3.0]
+
+
+func update_column(hud, extent: Vector2, me: int, status: String) -> void:
+	var rt = _main.runtime
+	var tick: int = _main.match_tick
+	var role: String = hud.c.roles[me]
+	var ch = rt.chambers[me]
+	var notice: String = _receipt if tick < _receipt_until else "待发 %d" % ch.pending_count
+	if ch.is_damaged:
+		notice = "仓室损坏"
+	elif ch.jammed_time_left > 0:
+		notice = "仓室短路"
+	elif tick < _receipt_until and _deposited > 0 and _shot_at >= _receipt_until - MatchClock.TICKS_PER_SECOND:
+		notice = "入库 %d · 开火" % _deposited
+	elif tick >= _receipt_until and tick - _shot_at < 24:
+		notice = "主炮开火"
+	var news := []
+	if hud.private_line.visible:
+		news.append([hud.private_line.text, MINT])
+	if hud.c.diplomacy.speaking(me, tick):
+		news.append([hud.pledge.text, Color("#ffc590")])
+	if hud.public_line.visible:
+		# On the shortest desktop, keep the recipient, target and countdown
+		# on two lines. The public declaration can fit on one line.
+		var claim: String = hud.public_line.text
+		if news.size() == 2 and extent.y < 630:
+			claim = claim.replace("宣言\n", " · ")
+		news.append([claim, Color("#a4c9ea")])
+	var pulse := 0
+	if _main.battle_fx_enabled and not hud.ArtStyle.low_effect():
+		pulse = clampi(12 - (tick - _shot_at), 0, 12)
+	var next := [role, rt.development.mode(me), hud.c.mission(me), status, news, _objective(hud, role),
+		_main.get_faction_fire_inventory(me), notice, pulse, tick < _receipt_until]
+	if _column and _state == next and size == extent:
+		return
+	_column = true
+	_state = next
+	size = extent
+	queue_redraw()
+
+
+func _draw_column() -> void:
+	var narrow := size.x < 145
+	var role: String = _state[0]
+	var mode: int = _state[1]
+	var messages: Array = _state[4]
+	var ink := GameConfig.faction_color(_me).lightened(0.44)
+	var pad := 8.0 if narrow else 12.0
+	var span := size.x - 2 * pad
+	var badge := 32.0 if narrow else 37.0
+	draw_texture_rect(_icons[ROLES.find(role)], Rect2(pad, 27 - badge / 2, badge, badge), false)
+	_line(role, pad + badge + 7, 26, 22 if narrow else 24, PAPER, true, pad)
+	_line("%s · 我方" % GameConfig.faction_name(_me), pad + badge + 7, 45, 14, ink, false, pad)
+
+	# The live cabinet and peg effects occupy y=57..309 below this transparent HUD.
+	var flash: float = _state[8] / 12.0
+	if flash > 0:
+		draw_rect(Rect2(pad - 3, 317, span + 6, 26), Color("#ff9b57", 0.24 * flash))
+	draw_texture_rect(_icons[4 + mode], Rect2(pad, 321, 16, 16), false)
+	_line(["生产", "储备", "建设"][mode], pad + 20, 335, 15, QUIET)
+	var ammo := "%d 火力" % _state[6]
+	var point := 15 if narrow else 17
+	var x := maxf(pad + 53, size.x - pad - title.get_string_size(ammo, HORIZONTAL_ALIGNMENT_LEFT, -1, point).x)
+	_line(ammo, x, 335, point, PAPER.lerp(Color("#ffbd82"), flash), true, pad)
+	_line(_state[7], pad, 358, 16, Color("#ffbe85") if _state[9] else ink, true, pad)
+	draw_line(Vector2(pad, 370), Vector2(size.x - pad, 370), RULE, 1)
+	_line(_state[2], pad, 395, 17 if narrow else 19, PAPER, true, pad)
+	_line(_state[5][0], pad, 416, 15, QUIET, false, pad)
+	draw_rect(Rect2(pad, 424, span, 4), RULE)
+	var progress: float = _state[5][1]
+	if progress > 0:
+		draw_rect(Rect2(pad, 424, span * progress, 4), Color("#ff9878") if role == Court.REBEL else ink)
+	_line(_state[3], pad, 450, 15, MINT, false, pad)
+	var y := size.y - 146
+	if messages.is_empty():
+		_line("点己炮护驾", pad, y + 43, 15, QUIET, false, pad)
+		_line("点敌炮讨伐、密约", pad, y + 66, 15, QUIET, false, pad)
+	if messages.size() == 3 and size.y >= 630:
+		y -= 20
+	for message in messages:
+		var lines: PackedStringArray = message[0].split("\n", true, 1)
+		_line(lines[0], pad, y + 15, 14, message[1], false, pad)
+		if lines.size() == 2:
+			_line(lines[1], pad, y + 33, 15, PAPER, false, pad)
+		y += 39

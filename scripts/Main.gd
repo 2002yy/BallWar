@@ -267,9 +267,12 @@ func _fit_court_cabinets(xf: Transform2D) -> void:
 	var docked := not cabinets.is_empty()
 	if not docked:
 		layout.erase("court_cabinets")
+		layout.erase("court_column")
 		cabinets = slots
 	else:
 		layout["court_cabinets"] = cabinets
+		var own: Rect2 = cabinets[runtime.human_faction]
+		layout["court_column"] = Rect2(5, 69, roundf(own.get_center().x * 2) - 10, _view_size.y - 117)
 	var inverse := xf.affine_inverse()
 	for id in cabinets:
 		var rect: Rect2 = cabinets[id]
@@ -1672,6 +1675,9 @@ func _create_control_chambers() -> void:
 			["gate_multiplier_applied", "_on_gate_multiplier_sfx"],
 		]:
 			var signal_name: String = String(pair[0])
+			# The court reports actual deposits below, including partial fills.
+			if runtime.map_id == MapRules.ROYAL_COURT and signal_name == "release_requested":
+				continue
 			if not ch.has_signal(signal_name):
 				continue
 			var callback: Callable = Callable(self, String(pair[1]))
@@ -1966,6 +1972,8 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> bool:
 		# handed over is now the faction inventory, and the next round is gated by
 		# a short submission cooldown instead.
 		chamber.commit_submission(accepted)
+		if runtime.map_id == MapRules.ROYAL_COURT:
+			_on_release_sfx(faction_id, accepted)
 		_refresh_add_ball_button(faction_id)
 		return true
 	return false

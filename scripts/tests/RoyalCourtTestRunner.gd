@@ -55,12 +55,13 @@ func _cabinet_layouts() -> void:
 				var xf: Transform2D = ch.get_global_transform_with_canvas()
 				_t.that(r.is_equal_approx(Rect2(xf.origin, ch.chamber_size * xf.get_scale())), "hit and effect geometry matches drawn cabinet")
 				_t.that(r.end.x <= right and not r.intersects(notice), "clear of details and siege notice at %s, edge %.1f limit %.1f" % [size, r.end.x, right])
-				_t.that(not r.intersects(hud.clues.get_rect()) and not r.intersects(hud.briefing.get_rect()), "clear of role and clues")
+				_t.that(not r.intersects(hud.clues.get_rect()), "cabinet clears clues")
+				_t.eq(r.intersects(hud.briefing.get_rect()), f == me, "only local cabinet inside column")
 				for other in rects:
 					if other > f:
 						_t.that(not r.intersects(rects[other]), "distinct cabinet slots")
 				if f == me:
-					_t.that(ch == own and is_equal_approx(r.size.y, 252) and r.end.y <= 334, "classic-size local cabinet above dispatches")
+					_t.that(ch == own and is_equal_approx(r.size.y, 252) and hud.briefing.get_rect().encloses(r), "full-size local cabinet inside column")
 				else:
 					left_count += int(r.get_center().x < board.get_center().x)
 					var baseline: float = _main._board_layout.chamber_size.x * _main._board_transform().get_scale().x
@@ -76,12 +77,67 @@ func _cabinet_layouts() -> void:
 		_t.that(not signals.release_fire.get_rect().intersects(hud.clues.get_rect()), "resume fire clears notebook")
 		for r in _main._chamber_screen_rects():
 			_t.that(not r.intersects(signals.alert.get_rect()) and not r.intersects(signals.release_fire.get_rect()), "signals clear both rails")
+		if me == 2:
+			_check_feedback(hud, own, me)
 		rt.battlefield.toggle_court_art()
 		hud._process(0)
 		_t.that(not rt.current_layout.has("court_cabinets"), "original layout restored")
+		_t.that(not _main.audio_manager.court_mix, "F7 restores the original sound mix")
 		for f in rt.chambers:
 			_t.eq(rt.chambers[f].position, _main._board_layout.chamber_positions[f], "original slot restored")
 			_t.eq(rt.chambers[f].scale, Vector2.ONE * _main.chamber_scale, "original scale restored")
+
+
+func _check_feedback(hud, own, me: int) -> void:
+	var rt = _main.runtime
+	var audio = _main.audio_manager
+	var br = hud.briefing
+	var then: Rect2 = br.get_rect()
+	hud.clues.button_pressed = true
+	hud._process(0)
+	_t.that(hud.book.visible and br.visible and not then.intersects(hud.book.get_rect()), "notebook leaves the identity column in place")
+	hud.clues.button_pressed = false
+	_panel().field_orders.inspect_gun(0)
+	hud._process(0)
+	_t.that(_panel().field_orders.card.visible and br.visible and br.get_rect() == then, "inspecting a rival preserves role and mission")
+	_panel().field_orders.close()
+	audio.set_enabled(true)
+	audio.apply_volumes(1, 1, 0)
+	var before: int = audio.play_counts().peg
+	rt.chambers[1].peg_contact.emit(1, Vector2.ZERO)
+	_t.eq(audio.play_counts().peg, before, "remote peg stays silent")
+	own.peg_contact.emit(me, Vector2.ZERO)
+	_t.eq(audio.play_counts().peg, before + 1, "local peg plays")
+	audio._last_play_ms.peg = Time.get_ticks_msec() - 200
+	own.peg_contact.emit(me, Vector2.ZERO)
+	_t.eq(audio._peg_step, 1, "successive taps step up")
+	own.peg_contact.emit(me, Vector2.ZERO)
+	_t.eq(audio.play_counts().peg, before + 2, "dense contacts coalesce")
+	audio.apply_volumes(1, 0, 0)
+	audio._last_play_ms.peg = -1000
+	own.peg_contact.emit(me, Vector2.ZERO)
+	_t.eq(audio.play_counts().peg, before + 2, "muted contacts do not start a voice")
+	audio.apply_volumes(1, 1, 0)
+	own._on_left_gate(own.balls[0])
+	_t.that(br._receipt.contains("×") and br._receipt.ends_with(str(own.pending_count)), "multiplier reports the actual result")
+	var shot: int = br._shot_at
+	var loads: int = audio.play_counts().load
+	var fs = rt.fire_system
+	fs.add(me, fs.inventory_cap() - fs.inventory[me] - 1)
+	var pending: int = own.pending_count
+	own._on_right_gate(own.balls[0])
+	_t.eq(br._deposited, 1, "only accepted fire appears in the receipt")
+	_t.eq(own.pending_count, pending - 1, "overflow remains in the chamber")
+	_t.eq(audio.play_counts().load, loads + 1, "one load sound")
+	_t.eq(br._shot_at, shot, "deposit while holding never implies a shot")
+	own.submit_cd_left = 0
+	audio._last_play_ms.load = -1000
+	br._receipt_until = -1
+	own._on_right_gate(own.balls[0])
+	_t.eq(br._receipt_until, -1, "full inventory cannot produce a new receipt")
+	_t.eq(audio.play_counts().load, loads + 1, "rejected load stays silent")
+	_t.eq(audio.play_counts().cannon, 0, "no phantom gun sound")
+	audio.set_enabled(false)
 
 
 func _envoys() -> void:

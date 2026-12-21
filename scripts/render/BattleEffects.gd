@@ -174,7 +174,12 @@ func _draw_flash(control) -> void:
 
 func _peg(f: int, point: Vector2) -> void:
 	if not Art.low_effect():
-		_add(&"peg", point, f, 0.14, null, 0)
+		var local := _local_cabinet(f)
+		_add(&"peg", point, f, 0.21 if local else 0.14, null, 1 if local else 0)
+
+
+func _local_cabinet(f: int) -> bool:
+	return f == main.runtime.human_faction and main.runtime.current_layout.has("court_cabinets")
 
 
 func _gate(f: int, kind: String, pending: int, award: int, _ball: int) -> void:
@@ -559,7 +564,11 @@ func _chamber(e: Dictionary, t: float, col: Color) -> void:
 	var fade := 1.0 - t
 	match e.kind:
 		&"peg":
-			draw_arc(p, 5.0 + 6.0 * t, 0.1, 5.9, 14, Color(HOT, fade), 1.8)
+			if _local_cabinet(e.f):
+				draw_circle(p, 6.0 * fade, Color("#ebfff9", fade * 0.92), true, -1, true)
+				draw_arc(p, 5 + 9 * t, 0, TAU, 24, Color("#a8ffed", fade), 2.1, true)
+			else:
+				draw_arc(p, 5.0 + 6.0 * t, 0.1, 5.9, 14, Color(HOT, fade), 1.8)
 		&"gate":
 			var rect: Rect2 = e.data[0]
 			var tint: Color = e.data[1]
@@ -574,8 +583,18 @@ func _chamber(e: Dictionary, t: float, col: Color) -> void:
 			var supply: bool = e.kind == &"supply"
 			var tint := col if supply else GOLD
 			var y := lerpf(size.y - ch.gate_height, 10.0, sqrt(t))
+			if _local_cabinet(e.f) and not Art.low_effect():
+				# A multiplier fills the counter. Accepted fire travels down
+				# to the inventory readout, including during a hold-fire order.
+				tint = Color("#ffac70") if supply else Color("#8afce3")
+				if supply:
+					y = lerpf(size.y - ch.gate_height, size.y, t)
+				var amount := clampf(log(1.0 + int(e.data)) / log(32.0), 0.0, 1.0)
+				for edge in [4.0, size.x - 4.0]:
+					draw_circle(Vector2(edge, y), 5 + 4 * amount, Color(tint, 0.32 * fade), true, -1, true)
+					draw_circle(Vector2(edge, y), 2 + amount, Color(1, 1, 1, fade), true, -1, true)
 			for x in [4.0, size.x - 4.0]:
-				draw_line(Vector2(x, y), Vector2(x, y + 24), Color(tint, 0.9 * fade), 3.5)
+				draw_line(Vector2(x, y), Vector2(x, minf(y + 24, size.y)), Color(tint, 0.9 * fade), 3.5)
 			var n := mini(12, int(e.data))
 			for i in n:
 				draw_rect(Rect2(10 + i * 5, 19, 3, 4), Color(tint, fade))

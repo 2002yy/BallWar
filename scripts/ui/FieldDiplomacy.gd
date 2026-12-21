@@ -892,6 +892,8 @@ func _place() -> void:
 		end.x = minf(end.x, panel._command_panel.position.x - card.size.x - 10)
 	# Keep the live dispatch strip clear, including during both confirmation clicks.
 	var start := Vector2(10, 164 if discuss.visible and end.y >= 164 else 96)
+	if main.runtime.current_layout.has("court_column"):
+		start.x = minf(end.x, main.runtime.current_layout.court_column.end.x + 8)
 	end = end.max(start)
 	var best := INF
 	var field = main.runtime.battlefield

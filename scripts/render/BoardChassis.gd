@@ -119,6 +119,11 @@ func _draw() -> void:
 		return
 	if ArtStyle.miniature_enabled():
 		_draw_miniature()
+		if _layout.has("court_column"):
+			var paper := StyleBoxFlat.new()
+			paper.bg_color = Color("#101e29")
+			paper.set_corner_radius_all(7)
+			draw_style_box(paper, _layout.court_column)
 		return
 	_draw_legacy()
 

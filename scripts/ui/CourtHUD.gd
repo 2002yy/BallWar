@@ -30,6 +30,7 @@ func setup(battle) -> void:
 	c = main.runtime.contest
 	mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(briefing)
+	briefing.bind(main)
 	add_child(dispatch)
 	dispatch.mouse_filter = MOUSE_FILTER_IGNORE
 	dispatch.add_theme_constant_override("separation", 10)
@@ -201,19 +202,28 @@ func _process(_delta: float) -> void:
 	brief.add_theme_font_size_override("font_size", 15 if width < 140 else 17)
 	brief.position = Vector2(10, main._view_size.y - 222)
 	brief.text = "%s  ·  %d 门\n%s\n%s" % [c.roles[me], c.owners.count(me), c.mission(me), status]
-	if inspecting:
-		dispatch.hide()
-	else:
+	var column: Rect2 = rt.current_layout.get("court_column", Rect2())
+	var docked := _study and column.has_area()
+	# Resizing can fit or remove the column without an F7 toggle.
+	if is_instance_valid(main.audio_manager):
+		main.audio_manager.court_mix = docked
+	if not inspecting or docked:
 		_news(me, main.match_tick, width)
-	briefing.visible = _study and not inspecting and not book.visible
+	else:
+		dispatch.hide()
+	briefing.visible = docked or (_study and not inspecting and not book.visible)
 	if _study:
 		dispatch.hide()
-		if briefing.visible:
-			briefing.update_info(self, width, c.roles[me], c.owners.count(me), c.mission(me), status)
 	clues.position = brief.position + Vector2(0, 90)
-	if briefing.visible:
-		briefing.position = clues.position - Vector2(0, briefing.size.y)
 	clues.size = Vector2(maxf(102, width), 38)
+	if docked:
+		briefing.position = column.position
+		briefing.update_column(self, column.size, me, status)
+		clues.position = Vector2(column.position.x + 7, column.end.y - 45)
+		clues.size = Vector2(column.size.x - 14, 38)
+	elif briefing.visible:
+		briefing.update_info(self, width, c.roles[me], c.owners.count(me), c.mission(me), status)
+		briefing.position = clues.position - Vector2(0, briefing.size.y)
 	if book.visible:
 		for f in 7:
 			var live: bool = main._diplomacy_faction_alive(f)
@@ -227,7 +237,7 @@ func _process(_delta: float) -> void:
 				"" if live else "亡·", ident, claim, action, c.sieges[f]]
 			rows[f + 1].add_theme_color_override("font_color", GameConfig.faction_color(f).lightened(0.52))
 		book.reset_size()
-		book.position = Vector2(10, clues.position.y - book.size.y - 8)
+		book.position = Vector2(column.end.x + 8 if docked else 10.0, clues.position.y - book.size.y - 8)
 	var field = rt.battlefield
 	var xf: Transform2D = get_global_transform_with_canvas().affine_inverse() * field.get_global_transform_with_canvas()
 	for i in 3:

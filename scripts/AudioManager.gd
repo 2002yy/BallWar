@@ -36,6 +36,9 @@ const KIND_BY_EVENT := {
 # Per-kind minimum spacing in milliseconds. Dense bursts collapse into one sound
 # instead of turning into noise, and the CPU cost stays flat.
 const MIN_INTERVAL_MS := {
+	"peg": 130,
+	"load": 160,
+	"cannon": 110,
 	"command": 120,
 	"release": 95,
 	"hit": 130,
@@ -49,6 +52,9 @@ const MIN_INTERVAL_MS := {
 # rather than as impacts. Repeat-fire events get pushed down hardest because
 # they are the ones that overlap.
 const KIND_TRIM_DB := {
+	"peg": -14.0,
+	"load": -15.0,
+	"cannon": -7.0,
 	"command": -7.0,
 	"release": -9.0,
 	"hit": -7.0,
@@ -68,6 +74,9 @@ const PITCH_JITTER := 0.05
 const SFX_LOWPASS_HZ := 5200.0
 
 const SFX_PATHS := {
+	"peg": "res://assets/sfx/chamber/chamber_gate_bong_01.ogg",
+	"load": "res://assets/sfx/bullets/bullet_fire_light_02.ogg",
+	"cannon": "res://assets/sfx/bullets/bullet_fire_light_01.ogg",
 	"command": "res://assets/sfx/chamber/chamber_gate_pluck_01.ogg",
 	"release": "res://assets/sfx/bullets/bullet_fire_retro_01.ogg",
 	"hit": "res://assets/sfx/chamber/chamber_gate_bong_01.ogg",
@@ -77,6 +86,7 @@ const SFX_PATHS := {
 }
 
 var local_player := -1
+var court_mix := false
 var master_volume: float = 0.7
 var sfx_volume: float = 0.55
 var music_volume: float = 0.6  # must match PlayerSettingsStore defaults
@@ -91,6 +101,8 @@ var _enabled: bool = true
 # Bullet's hit-check jitter depends on, i.e. audio would change the match.
 var _rng := RandomNumberGenerator.new()
 var _events = null
+var _peg_step := 0
+const PEG_PITCH := [0.94, 1.055, 1.184, 1.408, 1.58]
 
 
 func _ready() -> void:
@@ -180,12 +192,15 @@ func start_battle() -> void:
 
 func leave_battle() -> void:
 	local_player = -1
+	court_mix = false
 	_stop_sfx()
 	if music != null and music.cue != MatchMusic.Cue.COUNCIL:
 		music.select(MatchMusic.Cue.SILENCE)
 
 
 func _stop_sfx() -> void:
+	_last_play_ms.erase("peg")
+	_peg_step = 0
 	for player in _pool:
 		if player != null and player.playing:
 			player.stop()
@@ -225,6 +240,9 @@ func _on_shot(_turret, _origin: Vector2, _heading: Vector2, _weight: int, wave: 
 func _on_released(_faction_id = null, _count = null) -> void:
 	if music != null and int(_count) >= 12:
 		music.accent(6.0)
+	if court_mix:
+		play("load", _faction_id != local_player)
+		return
 	_play_event("released", _faction_id)
 
 
@@ -245,6 +263,8 @@ func _on_ball_landed(_faction_id = null, _ball_count = null) -> void:
 
 
 func _on_multiplier_applied(_faction_id = null, _multiplier = null, _pending = null) -> void:
+	if court_mix and _faction_id != local_player:
+		return
 	_play_event("multiplier_applied")
 
 
@@ -303,7 +323,15 @@ func play(kind: String, remote: bool = false) -> bool:
 	_next_player = (_next_player + 1) % _pool.size()
 	player.stream = _streams[kind]
 	player.volume_db = float(KIND_TRIM_DB.get(kind, 0.0)) - (5.0 if remote else 0.0)
-	player.pitch_scale = (0.76 if kind == "command" else 1.0) + _rng.randf_range(-PITCH_JITTER, PITCH_JITTER)
+	if kind == "peg":
+		_peg_step = 0 if now - last > 650 else mini(_peg_step + 1, PEG_PITCH.size() - 1)
+		player.pitch_scale = PEG_PITCH[_peg_step]
+	elif kind == "cannon" or kind == "load":
+		player.pitch_scale = 0.83 if kind == "cannon" else 0.88
+	elif kind == "multiplier" and court_mix:
+		player.pitch_scale = 0.85
+	else:
+		player.pitch_scale = (0.76 if kind == "command" else 1.0) + _rng.randf_range(-PITCH_JITTER, PITCH_JITTER)
 	player.play()
 	_played_counts[kind] = int(_played_counts.get(kind, 0)) + 1
 	return true
