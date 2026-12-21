@@ -181,6 +181,10 @@ func _draw_gate(i: int, me: int, active: bool) -> void:
 	if owner >= 0:
 		detail = ("我方" if owner == me else GameConfig.faction_name(owner)) + "占领"
 		tint = GameConfig.faction_color(owner).lightened(0.48)
+	var left: int = hud.c.retake_left(i, hud.main.match_tick)
+	if left > 0:
+		detail = "反攻 %d秒" % left
+		tint = Color("#ffce93")
 	if hud.c.pending == Court.FIRST_GATE + i:
 		detail = "待发·撤销"
 		tint = MINT

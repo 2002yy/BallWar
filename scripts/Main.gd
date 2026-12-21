@@ -6165,7 +6165,7 @@ func _restore_formal_state(data) -> bool:
 	runtime.formal_overwrite_confirmed = true
 	runtime.formal_save_written = true
 	if clean.get("scenario") == Royal.MODE:
-		if not Royal.valid_court(state.get("contest"), match_tick, clean.human_faction, clean.has("training"), clean.has("stratagem")):
+		if not Royal.valid_court(state.get("contest"), match_tick, clean.human_faction, clean.has("training"), clean.get("stratagem", -1)):
 			return false
 	elif not Contest.valid(clean, state.get("contest"), match_tick):
 		return false

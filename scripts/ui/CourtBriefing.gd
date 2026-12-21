@@ -255,10 +255,13 @@ func update_column(hud, extent: Vector2, me: int, status: String) -> void:
 			claim = claim.replace("宣言\n", " · ")
 		news.append([claim, Color("#a4c9ea")])
 	var pulse := 0
+	var hint: String = hud.c.card_hint(rt, tick) if hud.c.card >= 0 else ""
+	if hud.c.card in Court.Cards.TRIAL and news.size() < 2 and not news.is_empty():
+		news.push_front([Court.Cards.CARDS[hud.c.card][0] + "\n" + hint, MINT])
 	if _main.battle_fx_enabled and not hud.ArtStyle.low_effect():
 		pulse = clampi(12 - (tick - _shot_at), 0, 12)
 	var next := [role, rt.development.mode(me), hud.c.mission(me), status, news, _objective(hud, role),
-		_main.get_faction_fire_inventory(me), notice, pulse, tick < _receipt_until, hud.c.card, hud.c.spent]
+		_main.get_faction_fire_inventory(me), notice, pulse, tick < _receipt_until, hud.c.card, hud.c.spent, hint]
 	if _column and _state == next and size == extent:
 		return
 	_column = true
@@ -303,7 +306,7 @@ func _draw_column() -> void:
 	if messages.is_empty() and _state[10] >= 0:
 		var info: Array = Court.Cards.CARDS[_state[10]]
 		_line(("已用 " if _state[11] else "锦囊 ") + info[0], pad, y + 43, 16, MINT, true, pad)
-		_line(info[2] if _state[11] else Court.Cards.HINTS[_state[10]], pad, y + 66, 15, QUIET, false, pad)
+		_line(_state[12], pad, y + 66, 15, QUIET, false, pad)
 	elif messages.is_empty():
 		_line("点己炮护驾", pad, y + 43, 15, QUIET, false, pad)
 		_line("点敌炮讨伐、密约", pad, y + 66, 15, QUIET, false, pad)

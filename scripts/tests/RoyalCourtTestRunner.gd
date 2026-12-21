@@ -16,6 +16,7 @@ func _run() -> void:
 	_deal()
 	await _training()
 	await _cards()
+	await _trials()
 	await _cabinet_layouts()
 	await _envoys()
 	for solo in [false, true]:
@@ -125,7 +126,7 @@ func _cards() -> void:
 	for bad in [-1, 10, true, 5.0, Cards.LAST_CELL]:
 		cfg.stratagem = bad
 		_t.that(not FormalMatchConfigScript.validate(cfg).ok, "reject invalid or undealt card")
-	for id in Cards.CARDS.size():
+	for id in seeds.size():
 		cfg.seed = seeds[id]
 		cfg.stratagem = id
 		if not _main.start_formal_match(cfg):
@@ -209,11 +210,127 @@ func _cards() -> void:
 			var state: Dictionary = c.save()
 			_t.that(not Court.valid_court(state, 0, 2, true), "legacy save cannot inject card")
 			state.spent = 1
-			_t.that(not Court.valid_court(state, 0, 2, true, true), "strict use flag")
+			_t.that(not Court.valid_court(state, 0, 2, true, id), "strict use flag")
 			state.erase("spent")
-			_t.that(not Court.valid_court(state, 0, 2, true, true), "use flag required")
+			_t.that(not Court.valid_court(state, 0, 2, true, id), "use flag required")
 			await _roundtrip()
 			_t.that(_main.runtime.contest.spent and _main.runtime.contest.card == id, "disk preserves spent card")
+	await _dispose_main()
+
+
+func _trials() -> void:
+	const Cards = Court.Cards
+	if not await _boot(MapRules.ROYAL_COURT, "command", 2):
+		_t.that(false, "trial boot")
+		return
+	var cfg := _config(MapRules.ROYAL_COURT, "command", 2)
+	cfg.opening_volley = true
+	cfg.training = {"points": [0, 0, 1, 0, 1], "style": 0}
+	cfg.trial_cards = true
+	_t.that(not FormalMatchConfigScript.validate(cfg).ok, "no trial flag without a choice")
+	cfg.stratagem = Cards.deal(cfg.seed)[0]
+	_t.that(not FormalMatchConfigScript.validate(cfg).ok, "no ordinary card in trial slot")
+	cfg.stratagem = Cards.COUNTER
+	_t.that(_main.start_formal_match(cfg), "counter starts")
+	var rt = _main.runtime
+	var c = rt.contest
+	c._mastery_checked = true
+	var start: Vector2i = MapRules.COURT_GATES[0].position
+	while _main.match_tick < Cards.HOLD + 2:
+		await physics_frame
+	var loss: int = _main.match_tick
+	c.windows.fill(0)
+	for i in 5:
+		rt.battlefield.claim_cell(start + Vector2i(i % 3, i / 3), 2)
+	for i in range(5, 9):
+		rt.battlefield.claim_cell(start + Vector2i(i % 3, i / 3), 1)
+	c.verdict(rt)
+	Cards.activate(c.card, c, rt, 0)
+	rt.battlefield.claim_cell(start, 1)
+	c.verdict(rt)
+	Cards.activate(c.card, c, rt, Cards.HOLD - 1)
+	_t.eq(c.windows[0], 0, "brief ownership does not arm")
+	rt.battlefield.claim_cell(start, 2)
+	c.verdict(rt)
+	Cards.activate(c.card, c, rt, loss - Cards.HOLD)
+	rt.battlefield.claim_cell(start, 1)
+	c.verdict(rt)
+	c.settle_training(_main, false)
+	_t.eq(c.retake_left(0, loss), 20, "full retake window")
+	var bad: Dictionary = c.save()
+	bad.windows[0] = -loss - 2
+	_t.that(not Court.valid_court(bad, loss, 2, true, Cards.COUNTER), "future loss invalid")
+	await _roundtrip()
+	rt = _main.runtime
+	c = rt.contest
+	c._mastery_checked = true
+	_t.eq(c.windows[0], -loss - 1, "restore does not restart window")
+	c.pending = c.FIRST_GATE
+	c.settle_training(_main, false)
+	_t.that(not c.spent, "pending fire cannot retake")
+	c.pending = c.NONE
+	var expired = Court.new(cfg, c.save())
+	expired.verdict(rt)
+	expired._commit(2, c.FIRST_GATE, loss + Cards.RETAKE + 1)
+	_t.that(not Cards.activate(expired.card, expired, rt, loss + Cards.RETAKE + 1), "late shot cannot retake")
+	expired.free()
+	_t.eq(c.retake_left(0, loss + Cards.RETAKE - 1), 1, "last second visible")
+	await physics_frame
+	await physics_frame
+	c._commit(2, c.FIRST_GATE, _main.match_tick)
+	c.settle_training(_main, false)
+	_t.that(c.spent and c.gained == 2 and c.progress[0][2] == 6, "first shot retakes")
+	await _roundtrip()
+	_t.eq(_main.runtime.contest.gained, 2, "spent counter restored")
+	cfg.stratagem = Cards.BOND
+	_t.that(_main.start_formal_match(cfg), "bond starts")
+	rt = _main.runtime
+	c = rt.contest
+	c._mastery_checked = true
+	var d = rt.diplomacy
+	d.activate_alliance(2, 1, 0, GameConfig.DIPLOMACY_PROTECTION_TICKS, 4)
+	d.supplied[2] = true
+	_main.match_tick = Cards.LOYALTY - 1
+	c.settle_training(_main, false)
+	_t.that(not c.spent, "no early payment")
+	d.break_alliance(2, _main.match_tick, true, 0)
+	d.activate_alliance(2, 3, _main.match_tick, GameConfig.DIPLOMACY_PROTECTION_TICKS, 4)
+	_main.match_tick += 1
+	c.settle_training(_main, false)
+	_t.that(not c.spent and not d.supplied[2], "a new ally resets progress")
+	_main.match_tick += Cards.LOYALTY
+	d.joint[2].damage = 1
+	c.settle_training(_main, false)
+	_t.that(not c.spent, "one sided action is insufficient")
+	d.joint[3].damage = 1
+	c.settle_training(_main, false)
+	c.settle_training(_main, false)
+	_t.that(c.spent and rt.fire_system.inventory[2] == 9 and rt.fire_system.inventory[3] == 9, "both paid once")
+	_t.eq(rt.fire_system.inventory[1], 6, "former ally unpaid")
+	cfg.stratagem = Cards.LURE
+	_t.that(_main.start_formal_match(cfg), "lure starts")
+	rt = _main.runtime
+	c = rt.contest
+	_t.that(c.declare(_main, Court.Envoys.PROTECT) and not c.spent, "guarding is not an accusation")
+	_t.that(_main.start_formal_match(cfg), "new declaration scenario")
+	rt = _main.runtime
+	c = rt.contest
+	var declared: int = _main.match_tick
+	_t.that(c.declare(_main, 5) and c.spent, "first accusation spends the card")
+	_t.eq(c.diplomacy.suggested(c, rt, 0, _main.match_tick), 5, "a neutral listener can be persuaded")
+	await _roundtrip()
+	rt = _main.runtime
+	c = rt.contest
+	_t.eq(c.lure_at, declared, "declaration clock restored")
+	c._commit(2, 4, _main.match_tick)
+	for i in 2:
+		rt.turrets[4].receive_projectile_hit(2, 1, _main.match_tick)
+	_t.eq(c.diplomacy.words[2].trust, -1, "off-target focus loses trust only once")
+	_t.eq(c.diplomacy.evidence(2), "转火失信", "public evidence")
+	_t.that(not c.luring(2, _main.match_tick), "no persuasion after exposure")
+	_t.that(not Court.Envoys.valid(c.diplomacy.save(), _main.match_tick, 2), "ordinary play rejects forged evidence")
+	await _roundtrip()
+	_t.eq(_main.runtime.contest.diplomacy.words[2].proof, -2, "evidence persists")
 	await _dispose_main()
 
 

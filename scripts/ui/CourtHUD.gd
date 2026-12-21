@@ -286,6 +286,8 @@ func _process(_delta: float) -> void:
 		if c.card >= 0:
 			var info: Array = Court.Cards.CARDS[c.card]
 			rows[10].text = "%s  %s  ·  %s  →  %s" % ["已用" if c.spent else "锦囊", info[0], info[1], info[2]]
+			if c.card in Court.Cards.TRIAL:
+				rows[10].text = "%s  ·  %s  /  %s" % [info[0], c.card_hint(rt, main.match_tick), info[3]]
 			rows[10].add_theme_color_override("font_color", Color("#9be6d6"))
 		for f in 7:
 			var live: bool = main._diplomacy_faction_alive(f)
@@ -316,9 +318,14 @@ func _process(_delta: float) -> void:
 		marker.disabled = inspecting or not c.ready(main, me)
 		marker.mouse_filter = MOUSE_FILTER_IGNORE if inspecting else MOUSE_FILTER_STOP
 		marker.text = Court.GATES[i] + " " + value
+		var retake: int = c.retake_left(i, main.match_tick)
+		if retake > 0:
+			marker.text = "%s 反攻%d秒" % [Court.GATES[i], retake]
 		if c.pending == Court.FIRST_GATE + i:
 			marker.text += " · 撤销"
 		var tint: Color = (Color("#eef3f5") if _study else GOLD) if f < 0 else GameConfig.faction_color(f).lightened(0.48)
+		if retake > 0:
+			tint = Color("#ffce93")
 		marker.add_theme_color_override("font_color", tint)
 		marker.add_theme_color_override("font_disabled_color", tint)
 		marker.reset_size()

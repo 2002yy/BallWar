@@ -11,6 +11,13 @@ const CROSSING := 6
 const COMEBACK := 7
 const RELAY := 8
 const CONVOY := 9
+const COUNTER := 10
+const BOND := 11
+const LURE := 12
+const TRIAL: Array[int] = [COUNTER, BOND, LURE]
+const HOLD := 3 * MatchClock.TICKS_PER_SECOND
+const RETAKE := 20 * MatchClock.TICKS_PER_SECOND
+const LOYALTY := 45 * MatchClock.TICKS_PER_SECOND
 const CARDS := [
 	["破门楔", "你在同一门楼占到 4 格", "再夺 1 格", "优先补中立格，避开盟友"],
 	["破阵炮", "向敌方炮塔发出集火令", "火力 +3", "集火首炮打响后补弹"],
@@ -22,9 +29,46 @@ const CARDS := [
 	["逆风征召", "敌方控门且你未控门", "火力 +4", "抢回门楼或转攻对方主炮"],
 	["接力旗", "与另一方结盟", "双方火力各 +2", "双方都有空位时同时补弹"],
 	["互保粮道", "你成功驰援盟友", "火力 +5", "盟友收到补给，你获得援军"],
+	["回马枪", "守门 3 秒后失守", "反攻最多夺 2 格", "20 秒内向原门打出集火首炮"],
+	["同舟", "结盟满 45 秒且有合作", "双方火力各 +3", "你驰援过，或双方都打伤合围目标"],
+	["借刀", "点敌炮，公开讨伐", "更易引来一方助攻", "32 秒内集火打中别家会失信"],
 ]
 const HINTS := ["同一门占四格", "集火敌炮", "耐久降至七成", "主炮被集火", "控制一座门楼",
-	"开战满 24 秒", "集火零占格门楼", "无门且敌控门", "与他方结盟", "驰援盟友"]
+	"开战满 24 秒", "集火零占格门楼", "无门且敌控门", "与他方结盟", "驰援盟友",
+	"守门满 3 秒", "先与他方结盟", "点敌炮讨伐"]
+
+
+static func cooperating(d, me: int, ally: int) -> bool:
+	return d.supplied[me] or (d.goal(me) >= 0 and d.goal(me) == d.goal(ally) \
+		and d.joint[me].damage > 0 and d.joint[ally].damage > 0)
+
+
+# Positive entries mark uninterrupted control, negative entries a retake
+# window. Offset by one so tick zero is distinct from an idle gate.
+static func _retake(c, rt, me: int, tick: int) -> bool:
+	for gate in 3:
+		var mark: int = c.windows[gate]
+		if c.owners[gate] == me:
+			if mark <= 0:
+				c.windows[gate] = tick + 1
+			continue
+		if mark > 0:
+			c.windows[gate] = -tick - 1 if tick + 1 - mark >= HOLD else 0
+			continue
+		if mark == 0:
+			continue
+		var loss := -mark - 1
+		var shot: int = c.times[me]
+		if c.targets[me] == c.FIRST_GATE + gate and shot > loss and shot <= loss + RETAKE and tick - shot in [0, 1]:
+			for i in 2:
+				c.gained += int(_claim(rt, gate, me))
+			if c.gained > 0:
+				c.windows.fill(0)
+				c.measure(rt.battlefield, rt.turret_roster.live_factions())
+				return true
+		if tick > loss + RETAKE:
+			c.windows[gate] = 0
+	return false
 
 
 static func deal(match_seed: int) -> Array[int]:
@@ -107,4 +151,11 @@ static func activate(card: int, c, rt, tick: int) -> bool:
 			return ally >= 0 and not rt.turrets[ally].is_destroyed and _fire(rt, me, 2, ally)
 		CONVOY:
 			return d.supplied[me] and _fire(rt, me, 5)
+		COUNTER:
+			return _retake(c, rt, me, tick)
+		BOND:
+			var partner: int = d.ally_of(me)
+			return partner >= 0 and not rt.turrets[partner].is_destroyed \
+				and tick - d.alliance_started_tick[me] >= LOYALTY and cooperating(d, me, partner) \
+				and _fire(rt, me, 3, partner)
 	return false

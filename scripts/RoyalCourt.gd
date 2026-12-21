@@ -5,6 +5,11 @@ const Build = preload("res://scripts/CourtBuild.gd")
 const Cards = preload("res://scripts/CourtCards.gd")
 var card := -1
 var spent := false
+var windows := [0, 0, 0]
+var gained := 0
+var lure_at := -1
+var responder := -1
+var _receipt := []
 var trained := false
 var style := 0
 var phase := [0, 0, 0, 0, 0, 0, 0]
@@ -35,6 +40,12 @@ func _init(config: Dictionary, state := {}) -> void:
 	if trained:
 		card = config.get("stratagem", -1)
 		spent = state.get("spent", false)
+		if card == Cards.COUNTER:
+			windows = state.get("windows", windows).duplicate()
+			gained = state.get("gained", 0)
+		elif card == Cards.LURE:
+			lure_at = state.get("lure_at", -1)
+			responder = state.get("responder", -1)
 		style = state.get("style", config.training.style)
 		phase = state.get("phase", phase).duplicate()
 		gate_extra = Build.rank(config, Build.SKIRMISH) * MatchClock.TICKS_PER_SECOND
@@ -58,22 +69,45 @@ func save() -> Dictionary:
 		data.phase = phase.duplicate()
 		if card >= 0:
 			data.spent = spent
+		if card == Cards.COUNTER:
+			data.windows = windows.duplicate()
+			data.gained = gained
+		elif card == Cards.LURE:
+			data.lure_at = lure_at
+			data.responder = responder
 	return data
 
 
-static func valid_court(state, tick: int, human := -1, trained_match := false, has_card := false) -> bool:
-	if not state is Dictionary or state.size() != 3 + int(state.has("envoys")) + int(state.has("pending")) + 2 * int(trained_match) + int(has_card) or tick < 0:
+static func valid_court(state, tick: int, human := -1, trained_match := false, card_id := -1) -> bool:
+	var extra := int(card_id >= 0) + 2 * int(card_id in [Cards.COUNTER, Cards.LURE])
+	if not state is Dictionary or state.size() != 3 + int(state.has("envoys")) + int(state.has("pending")) + 2 * int(trained_match) + extra or tick < 0:
 		return false
-	if has_card and (not trained_match or not state.get("spent") is bool):
+	if card_id >= 0 and (not trained_match or not state.get("spent") is bool):
 		return false
+	if card_id == Cards.COUNTER:
+		if not state.get("windows") is Array or state.windows.size() != 3 or not state.get("gained") is int \
+				or state.gained not in [0, 1, 2] or state.spent != (state.gained > 0):
+			return false
+		for mark in state.windows:
+			if not mark is int or mark < -tick - 1 or mark > tick + 1 or (state.spent and mark != 0):
+				return false
+	if card_id == Cards.LURE:
+		if not state.get("lure_at") is int or state.lure_at < -1 or state.lure_at > tick or state.spent != (state.lure_at >= 0) \
+				or not state.get("responder") is int or state.responder < -1 or state.responder >= 7 or state.responder == human \
+				or (not state.spent and state.responder >= 0) or not state.has("envoys") or human < 0 or human >= 7:
+			return false
 	if trained_match:
 		if not state.get("style") is int or state.style not in [0, 1] or not state.get("phase") is Array or state.phase.size() != 7:
 			return false
 		for n in state.phase:
 			if not n is int or n < 0 or n >= 5:
 				return false
-	if state.has("envoys") and not Envoys.valid(state.envoys, tick, human):
+	if state.has("envoys") and not Envoys.valid(state.envoys, tick, human, state.lure_at if card_id == Cards.LURE else -1):
 		return false
+	if card_id == Cards.LURE and state.spent:
+		var call: Dictionary = state.envoys.words[human]
+		if call.at < state.lure_at or (call.at == state.lure_at and call.target in [Envoys.PROTECT, state.responder]):
+			return false
 	for key in ["targets", "times", "sieges"]:
 		if not state.get(key) is Array or state[key].size() != 7:
 			return false
@@ -233,7 +267,53 @@ func declare(main, target: int) -> bool:
 	var me: int = main.runtime.human_faction
 	if not _can_speak(main) or (target != Envoys.PROTECT and not _possible(main.runtime, me, target)):
 		return false
-	return diplomacy.announce(me, target, main.match_tick)
+	if not diplomacy.announce(me, target, main.match_tick):
+		return false
+	if card == Cards.LURE and not spent and target != Envoys.PROTECT:
+		spent = true
+		lure_at = main.match_tick
+		main._show_center_banner("借刀 · " + diplomacy.statement(me), "32 秒内集火打中别家会失信", Color("#ffce93"), true)
+	return true
+
+
+func luring(me: int, tick: int) -> bool:
+	return card == Cards.LURE and lure_at >= 0 and responder < 0 and diplomacy.words[me].at == lure_at \
+		and diplomacy.words[me].proof >= 0 and diplomacy.speaking(me, tick)
+
+
+func retake_left(gate: int, tick: int) -> int:
+	if card != Cards.COUNTER or spent or windows[gate] >= 0:
+		return 0
+	return maxi(0, ceili((Cards.RETAKE - windows[gate] - 1 - tick) / 60.0))
+
+
+func card_hint(rt, tick: int) -> String:
+	var me: int = rt.human_faction
+	if card == Cards.LURE and spent:
+		if diplomacy.words[me].at == lure_at and diplomacy.words[me].proof == -2:
+			return "转火失信"
+		if responder >= 0:
+			return GameConfig.faction_name(responder) + "响应"
+		return "等待响应" if luring(me, tick) else "无人响应"
+	if spent:
+		return "夺回 %d 格" % gained if card == Cards.COUNTER else Cards.CARDS[card][2]
+	if card == Cards.COUNTER:
+		for gate in 3:
+			var left := retake_left(gate, tick)
+			if left > 0:
+				return "反攻%s %d秒" % [GATES[gate], left]
+		for mark in windows:
+			if mark > 0 and tick + 1 - mark >= Cards.HOLD:
+				return "失门可反攻"
+	if card == Cards.BOND and rt.diplomacy != null:
+		var d = rt.diplomacy
+		var ally: int = d.ally_of(me)
+		if ally >= 0:
+			var left := maxi(0, ceili((Cards.LOYALTY - tick + d.alliance_started_tick[me]) / 60.0))
+			if not Cards.cooperating(d, me, ally):
+				return "需驰援或合击"
+			return "守约还需 %d秒" % left if left else "等待弹仓空位"
+	return Cards.HINTS[card]
 
 
 func secret_choices(main, partner: int) -> Array[int]:
@@ -320,6 +400,12 @@ func _record_round(gun, _origin, _heading, _weight, _wave) -> void:
 
 
 func settle_training(main, ended: bool) -> void:
+	# A roulette can start on the same tick as a loyalty reward. Hold the
+	# receipt only. The reward and its spent flag still settle immediately.
+	if not _receipt.is_empty() and not ended and main.match_tick > _receipt[0] \
+			and (main.runtime.event_controller == null or not main.runtime.event_controller.is_presenting_event):
+		main._show_center_banner(_receipt[1], _receipt[2], Color("#9be6d6"), true)
+		_receipt.clear()
 	var triggered := not ended and card >= 0 and not spent and Cards.activate(card, self, main.runtime, main.match_tick)
 	if triggered:
 		spent = true
@@ -327,7 +413,11 @@ func settle_training(main, ended: bool) -> void:
 	if triggered:
 		var info: Array = Cards.CARDS[card]
 		var bonus := "  ·  专长点 +1" if mastered else ""
-		main._show_center_banner("锦囊 · " + info[0], info[2] + bonus, Color("#9be6d6"), true)
+		var detail := card_hint(main.runtime, main.match_tick) + bonus
+		if card in Cards.TRIAL:
+			_receipt = [main.match_tick, "锦囊 · " + info[0], detail]
+		else:
+			main._show_center_banner("锦囊 · " + info[0], detail, Color("#9be6d6"), true)
 	elif mastered:
 		main._show_center_banner("专长点 +1", "下次部署可专精或混搭", Color("#94e8d6"), true)
 
@@ -369,6 +459,10 @@ func aim(main) -> void:
 			var choice := _choose(rt, f, tick)
 			if choice >= 0:
 				_commit(f, choice, tick)
+				var me: int = rt.human_faction
+				if luring(me, tick) and diplomacy.last_speaker == me:
+					responder = f
+					_receipt = [tick, "借刀 · " + GameConfig.faction_name(f) + "响应", diplomacy.statement(me)]
 				# Only speak about public decisions. An envoy's reply stays private.
 				if diplomacy.letter(f, rt.human_faction, tick).is_empty() and (tick / RESET + f) % 3 == 0:
 					if choice >= FIRST_GATE or (choice == 0 and (tick / RESET + f) % 2 == 0):

@@ -1161,6 +1161,8 @@ func _on_start() -> void:
 		config.training = _profile.build.duplicate(true)
 		if _card >= 0 and _card_seed == int(seed_text):
 			config.stratagem = _card
+			if _card in Cards.TRIAL:
+				config.trial_cards = true
 	config["fire_aggregation_weight"] = _aggregation_option.get_selected_id()
 	if _main._has_save_file(slot) and not _overwrite_confirmed:
 		_pending_config = config

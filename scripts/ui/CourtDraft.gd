@@ -14,6 +14,10 @@ var confirm := Button.new()
 var hand: Array[int] = []
 var pick := -1
 var reveal: Tween
+var tabs: Array[Button] = []
+var regular: Array[int] = []
+var trial := false
+var current_card := -1
 
 
 func setup() -> void:
@@ -47,6 +51,15 @@ func setup() -> void:
 	cancel.text = "返回"
 	cancel.pressed.connect(hide)
 	confirm.pressed.connect(func(): equipped.emit(pick); hide())
+	for i in 2:
+		var tab := Button.new()
+		tab.text = ["常规抽取", "新牌试玩"][i]
+		tab.toggle_mode = true
+		tab.mouse_default_cursor_shape = CURSOR_POINTING_HAND
+		tab.pressed.connect(_switch.bind(i == 1))
+		board.add_child(tab)
+		UI.apply_button(tab, 17)
+		tabs.append(tab)
 	hide()
 
 
@@ -64,12 +77,31 @@ func refit(view: Vector2) -> void:
 	cancel.size = Vector2(108, 50)
 	confirm.position = Vector2(width - 262, 566)
 	confirm.size = Vector2(230, 50)
+	for i in 2:
+		tabs[i].position = Vector2(width - 306 + i * 142, 30)
+		tabs[i].size = Vector2(132, 46)
 	board.queue_redraw()
 
 
 func edit(match_seed: int, current: int) -> void:
-	hand = Cards.deal(match_seed)
-	pick = current if current in hand else -1
+	regular = Cards.deal(match_seed)
+	current_card = current
+	_switch(current in Cards.TRIAL or (current < 0 and OS.get_environment("BALLWAR_TRIAL_CARDS") == "1"))
+
+
+func _switch(use_trial: bool) -> void:
+	if visible and trial == use_trial:
+		tabs[int(trial)].set_pressed_no_signal(true)
+		return
+	trial = use_trial
+	for i in 2:
+		var lit := i == int(trial)
+		tabs[i].set_pressed_no_signal(lit)
+		var frame := UI.card_style(Training.MINT if lit else UI.BORDER)
+		frame.bg_color = Color("#1d4148") if lit else Color("#162637")
+		tabs[i].add_theme_stylebox_override("pressed" if lit else "normal", frame)
+	hand = Cards.TRIAL if trial else regular
+	pick = current_card if current_card in hand else -1
 	if reveal:
 		reveal.kill()
 	show()
@@ -107,12 +139,12 @@ func _draw_page() -> void:
 	board.draw_texture_rect_region(Training.ATLAS, Rect2(0, 0, w, HEIGHT), Rect2(0, 256, 1280, 640))
 	_line(board, "王城锦囊", 32, 47, 30, UI.TEXT, false)
 	_line(board, "免费三选一    /    达成条件后自动使用一次", 32, 79, 17, Training.MUTED, false)
-	_line(board, "七方王城     ·     战前部署", w - 146, 47, 17, Training.MINT)
 	board.draw_rect(Rect2(0, 550, w, 96), Color("#0d1b2a"))
 	board.draw_line(Vector2(32, 550), Vector2(w - 32, 550), UI.BORDER)
 	var hint := "点选一张锦囊，开战前可更换" if pick < 0 else "再次点击已选锦囊可取消携带"
 	_line(board, hint, 170, 586, 18, UI.TEXT, false)
-	_line(board, "五个流派共十张牌，每次抽取三个流派。同一种子牌面不变", 170, 612, 16, Training.MUTED, false)
+	var rules := "新牌固定展示，与常规锦囊共用一个携带位" if trial else "五个流派共十张牌，每次抽取三个流派。同一种子牌面不变"
+	_line(board, rules, 170, 612, 16, Training.MUTED, false)
 
 
 func _draw_card(b: Button, slot: int) -> void:
@@ -120,8 +152,8 @@ func _draw_card(b: Button, slot: int) -> void:
 		return
 	var id := hand[slot]
 	var info: Array = Cards.CARDS[id]
-	var school := id / 2
-	var ink: Color = Training.TINT[school]
+	var tile: int = [7, 9, 8][slot] if trial else id
+	var ink: Color = [Training.TINT[3], Training.TINT[4], Training.TINT[2]][slot] if trial else Training.TINT[id / 2]
 	var chosen := pick == id
 	var lit := chosen or b.is_hovered() or b.has_focus()
 	var mid := b.size.x * 0.5
@@ -138,8 +170,9 @@ func _draw_card(b: Button, slot: int) -> void:
 	b.draw_arc(center, 73, 0, TAU, 96, Color(ink, 0.36), 1.5, true)
 	b.draw_circle(center, 64, Color("#0e1a29"))
 	b.draw_circle(center, 64, Color(ink, 0.7), false, 2.0, true)
-	b.draw_texture_rect_region(Training.ATLAS, Rect2(center - Vector2(58, 58), Vector2(116, 116)), Rect2(id * 128, 0, 128, 128))
-	_line(b, Training.Build.SCHOOLS[school], 22, 36, 18, ink, false)
+	b.draw_texture_rect_region(Training.ATLAS, Rect2(center - Vector2(58, 58), Vector2(116, 116)), Rect2(tile * 128, 0, 128, 128))
+	var label: String = ["反击", "外交", "谋略"][slot] if trial else Training.Build.SCHOOLS[id / 2]
+	_line(b, label, 22, 36, 18, ink, false)
 	_line(b, info[0], mid, 232, 28, UI.TEXT)
 	b.draw_line(Vector2(32, 255), Vector2(b.size.x - 32, 255), Color(ink, 0.35))
 	_line(b, info[1], mid, 292, 18, UI.TEXT)

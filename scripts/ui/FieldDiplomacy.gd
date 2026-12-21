@@ -815,6 +815,7 @@ func refresh() -> void:
 		protect.text = "召集护驾" if me == 0 else "护驾"
 		protect.disabled = talking
 		denounce.visible = mode == Mode.INTEL and not friend
+		denounce.text = "借刀讨伐" if court.card == Court.Cards.LURE and not court.spent else "讨伐"
 		denounce.disabled = talking
 		whisper.visible = mode == Mode.INTEL
 		whisper.disabled = court.secret_choices(main, focus_id).is_empty()
