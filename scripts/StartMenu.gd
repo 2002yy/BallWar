@@ -1008,6 +1008,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func _handle_back() -> bool:
 	if not visible:
 		if is_instance_valid(_owner) and is_instance_valid(_owner.get("_formal_setup_panel")):
+			if _owner._formal_setup_panel.close_subpage():
+				return true
 			_owner._close_formal_setup()
 			return true
 		return false

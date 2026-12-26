@@ -70,6 +70,8 @@ static func try_offer(main, f: int, snap) -> void:
 			if rt.contest != null and rt.contest.conflicts(f, b, id):
 				continue
 			var power := int(snap.faction(id).territory_cells)
+			if rt.contest != null and rt.contest.mode == "court":
+				power += roundi(own * rt.contest.campaign_priority(f, b, id, tick))
 			if rt.contest != null and (rt.contest.king == id or (rt.contest.mode == "capitals" and id == 3 - rt.contest.patron[f])):
 				power += own
 			# Counter an attack on either potential signatory. Prefer a new
@@ -216,6 +218,11 @@ static func join(main, f: int, a: int, h: int, foe: int, actor: int) -> bool:
 	return true
 
 
+static func aid_cost(rt, f: int) -> int:
+	const Build = preload("res://scripts/CourtBuild.gd")
+	return AID - 2 * Build.rank(rt.formal_config, Build.ENVOY) if rt.human_faction == f else AID
+
+
 static func send_aid(main, f: int, target: int, actor: int) -> bool:
 	var rt = main.runtime
 	var d: DiplomacyState = rt.diplomacy
@@ -226,7 +233,7 @@ static func send_aid(main, f: int, target: int, actor: int) -> bool:
 	if d.terms[f].mutual and d.ally[f] != target:
 		return false
 	var fs = rt.fire_system
-	if fs.inventory[target] + AID > fs.inventory_cap() or not rt.development.reserve.spend(f, AID):
+	if fs.inventory[target] + AID > fs.inventory_cap() or not rt.development.reserve.spend(f, aid_cost(rt, f)):
 		return false
 	# Synchronous debit and credit. FireSystem.add accounts for accepted fire.
 	fs.add(target, AID)

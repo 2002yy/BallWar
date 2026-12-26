@@ -7,6 +7,8 @@ const INK := Color("#192936")
 const HOT := Color("#fff4bf")
 const GOLD := Color("#ffb248")
 const MAX_TRANSIENTS := 112
+const PEG_LIFE := 0.14
+const PLAYER_PEG_LIFE := 0.21
 var main
 var board
 var clock := 0.0
@@ -174,7 +176,12 @@ func _draw_flash(control) -> void:
 
 func _peg(f: int, point: Vector2) -> void:
 	if not Art.low_effect():
-		_add(&"peg", point, f, 0.14, null, 0)
+		var local := _local_cabinet(f)
+		_add(&"peg", point, f, PLAYER_PEG_LIFE if local else PEG_LIFE, null, 1 if local else 0)
+
+
+func _local_cabinet(f: int) -> bool:
+	return f == main.runtime.human_faction and main.runtime.current_layout.has("court_cabinets")
 
 
 func _gate(f: int, kind: String, pending: int, award: int, _ball: int) -> void:
@@ -426,7 +433,33 @@ func _scatter_armor(p: Vector2, t: float, angle: float, wreck: bool, tint: Color
 		draw_line(center, center + axis * half, Color(HOT, alpha), 1.5, true)
 
 
+# The event carries the actual clipped spawn point and direction. A fast
+# hot core fades first, followed by the two expanding vents and powder.
+func _court_muzzle(p: Vector2, dir: Vector2, weight: int, salvo: bool, t: float, col: Color) -> void:
+	var k := (1.24 if salvo else 0.92) + clampf((weight - 1) * 0.07, 0.0, 0.32)
+	var side := dir.orthogonal()
+	var flare := maxf(0.0, 1.0 - t * 2.8)
+	var fade := (1.0 - t) * (1.0 - t)
+	if flare > 0:
+		var core := p + dir * 4
+		draw_circle(core, k * 15.0 * flare, Color("#ffb66e", 0.28 * flare), true, -1, true)
+		var tip := p + dir * (12.0 + 15.0 * flare) * k
+		var wing := side * (4.0 + 4.0 * flare) * k
+		draw_colored_polygon(PackedVector2Array([p - dir * 4, core + wing, tip, core - wing]),
+			Color("#ff9040", flare))
+		draw_line(p - dir * 3, p.lerp(tip, 0.76), Color("#fff9dc", flare), 5.0 * k, true)
+	for signum in [-1, 1]:
+		var axis: Vector2 = (dir * 0.66 + side * float(signum)).normalized()
+		var q := p + axis * (6.0 + t * 19.0) * k
+		draw_circle(q, k * (3.0 + t * 6.0), Color(col.lightened(0.72), 0.43 * fade), true, -1, true)
+		draw_line(q, q + axis * 7.0 * k, Color(HOT, fade), 1.8, true)
+		particles += 1
+
+
 func _muzzle(p: Vector2, dir: Vector2, weight: int, salvo: bool, t: float, col: Color) -> void:
+	if board is Battlefield and board.court_art_enabled() and not Art.low_effect():
+		_court_muzzle(p, dir, weight, salvo, t, col)
+		return
 	var k := (1.6 if salvo else 0.86) + (weight - 1) * 0.17
 	var side := dir.orthogonal()
 	var flash := maxf(0.0, 1.0 - t * 2.25)
@@ -470,6 +503,11 @@ func _impact(p: Vector2, t: float, radius: float, kind: StringName, col: Color) 
 			_plume(p, t * 1.25, alpha, 1.65)
 	if t < 0.24:
 		draw_circle(p, (0.24 - t) * radius * 1.9, Color(HOT, 0.88 - t * 3.4))
+	if not big and board is Battlefield and board.court_art_enabled() and not Art.low_effect():
+		var ripple := 18.0 + reach * 0.52
+		for i in 3:
+			var start := i * TAU / 3.0 + t
+			draw_arc(p, ripple, start, start + 1.4, 14, Color("#ffdfbd", alpha * alpha), 1.0 + alpha * 2.0, true)
 	var n := 4 if Art.low_effect() else (19 if big else 6)
 	for i in n:
 		var d := Vector2.from_angle(i * 2.4 + p.x)
@@ -521,6 +559,11 @@ func _chamber(e: Dictionary, t: float, col: Color) -> void:
 	var ch = main.runtime.chambers.get(e.f)
 	if not is_instance_valid(ch):
 		return
+	# F7 can switch styles mid-flash, even on a paused simulation tick.
+	if e.kind == &"peg" and not _local_cabinet(e.f):
+		t = e.age / PEG_LIFE
+		if t >= 1.0:
+			return
 	var tr: Transform2D = get_global_transform_with_canvas().affine_inverse() * ch.get_global_transform_with_canvas()
 	draw_set_transform_matrix(tr)
 	var size: Vector2 = ch.chamber_size
@@ -528,7 +571,11 @@ func _chamber(e: Dictionary, t: float, col: Color) -> void:
 	var fade := 1.0 - t
 	match e.kind:
 		&"peg":
-			draw_arc(p, 5.0 + 6.0 * t, 0.1, 5.9, 14, Color(HOT, fade), 1.8)
+			if _local_cabinet(e.f):
+				draw_circle(p, 6.0 * fade, Color("#ebfff9", fade * 0.92), true, -1, true)
+				draw_arc(p, 5 + 9 * t, 0, TAU, 24, Color("#a8ffed", fade), 2.1, true)
+			else:
+				draw_arc(p, 5.0 + 6.0 * t, 0.1, 5.9, 14, Color(HOT, fade), 1.8)
 		&"gate":
 			var rect: Rect2 = e.data[0]
 			var tint: Color = e.data[1]
@@ -543,8 +590,18 @@ func _chamber(e: Dictionary, t: float, col: Color) -> void:
 			var supply: bool = e.kind == &"supply"
 			var tint := col if supply else GOLD
 			var y := lerpf(size.y - ch.gate_height, 10.0, sqrt(t))
+			if _local_cabinet(e.f) and not Art.low_effect():
+				# A multiplier fills the counter. Accepted fire travels down
+				# to the inventory readout, including during a hold-fire order.
+				tint = Color("#ffac70") if supply else Color("#8afce3")
+				if supply:
+					y = lerpf(size.y - ch.gate_height, size.y, t)
+				var amount := clampf(log(1.0 + int(e.data)) / log(32.0), 0.0, 1.0)
+				for edge in [4.0, size.x - 4.0]:
+					draw_circle(Vector2(edge, y), 5 + 4 * amount, Color(tint, 0.32 * fade), true, -1, true)
+					draw_circle(Vector2(edge, y), 2 + amount, Color(1, 1, 1, fade), true, -1, true)
 			for x in [4.0, size.x - 4.0]:
-				draw_line(Vector2(x, y), Vector2(x, y + 24), Color(tint, 0.9 * fade), 3.5)
+				draw_line(Vector2(x, y), Vector2(x, minf(y + 24, size.y)), Color(tint, 0.9 * fade), 3.5)
 			var n := mini(12, int(e.data))
 			for i in n:
 				draw_rect(Rect2(10 + i * 5, 19, 3, 4), Color(tint, fade))

@@ -1,6 +1,26 @@
 extends "res://scripts/Contest.gd"
 
 const Envoys = preload("res://scripts/CourtDiplomacy.gd")
+const Offers = preload("res://scripts/CourtOffers.gd")
+const Volley = preload("res://scripts/CourtVolley.gd")
+const Siege = preload("res://scripts/CourtSiege.gd")
+var siege := Siege.new()
+var volley := Volley.new()
+var offers
+const Build = preload("res://scripts/CourtBuild.gd")
+const Cards = preload("res://scripts/CourtCards.gd")
+var card := -1
+var spent := false
+var windows := [0, 0, 0]
+var gained := 0
+var lure_at := -1
+var responder := -1
+var _receipt := []
+var trained := false
+var style := 0
+var phase := [0, 0, 0, 0, 0, 0, 0]
+var gate_extra := 0
+var _mastery_checked := false
 const MODE := "court"
 const LORD := "君主"
 const GUARD := "禁卫"
@@ -10,6 +30,10 @@ const GATES := ["甲门", "乙门", "丙门"]
 const FIRST_GATE := 7
 const DURATION := 10 * MatchClock.TICKS_PER_SECOND
 const RESET := 16 * MatchClock.TICKS_PER_SECOND
+const INTRO := 0
+const STANDARD := 1
+const STRATEGIC := 2
+var ai_level := STANDARD
 
 var diplomacy
 var roles := [LORD]
@@ -22,6 +46,26 @@ var sieges := [0, 0, 0, 0, 0, 0, 0]
 
 func _init(config: Dictionary, state := {}) -> void:
 	super(config, state)
+	ai_level = config.get("court_ai", STANDARD)
+	offers = Offers.new(state.get("offers", {}))
+	volley.launch = state.get("rally", -1)
+	siege.state = state.get("siege", {}).duplicate(true)
+	if not siege.state.is_empty():
+		volley.signature = siege.state.stamp
+		volley.paired = siege.state.paired
+	trained = config.has("training")
+	if trained:
+		card = config.get("stratagem", -1)
+		spent = state.get("spent", false)
+		if card == Cards.COUNTER:
+			windows = state.get("windows", windows).duplicate()
+			gained = state.get("gained", 0)
+		elif card == Cards.LURE:
+			lure_at = state.get("lure_at", -1)
+			responder = state.get("responder", -1)
+		style = state.get("style", config.training.style)
+		phase = state.get("phase", phase).duplicate()
+		gate_extra = Build.rank(config, Build.SKIRMISH) * MatchClock.TICKS_PER_SECOND
 	diplomacy = Envoys.new(state.get("envoys", {}))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(config.seed) ^ 0x723AF181
@@ -35,21 +79,84 @@ func _init(config: Dictionary, state := {}) -> void:
 
 
 func save() -> Dictionary:
-	return {"targets": targets.duplicate(), "times": times.duplicate(), "sieges": sieges.duplicate(),
-		"envoys": diplomacy.save()}
+	var data := _with_pending({"targets": targets.duplicate(), "times": times.duplicate(), "sieges": sieges.duplicate(),
+		"envoys": diplomacy.save()})
+	if not offers.bids.is_empty():
+		data.offers = {"at": offers.at, "bids": offers.bids.duplicate(true)}
+	if not siege.state.is_empty() and diplomacy.pact.get("status") == Envoys.AGREED and diplomacy.pact.at == siege.state.stamp:
+		data.siege = siege.state.duplicate(true)
+	if volley.launch >= 0 and pending != NONE and diplomacy.pact.get("status") == Envoys.AGREED:
+		data.rally = volley.launch
+	if trained:
+		data.style = style
+		data.phase = phase.duplicate()
+		if card >= 0:
+			data.spent = spent
+		if card == Cards.COUNTER:
+			data.windows = windows.duplicate()
+			data.gained = gained
+		elif card == Cards.LURE:
+			data.lure_at = lure_at
+			data.responder = responder
+	return data
 
 
-static func valid_court(state, tick: int, human := -1) -> bool:
-	if not state is Dictionary or state.size() != (4 if state.has("envoys") else 3) or tick < 0:
+static func valid_court(state, tick: int, human := -1, trained_match := false, card_id := -1, ai := STANDARD) -> bool:
+	var extra := int(card_id >= 0) + 2 * int(card_id in [Cards.COUNTER, Cards.LURE])
+	if state is Dictionary and state.has("siege"):
+		extra += 1
+	if not state is Dictionary or state.size() != 3 + int(state.has("envoys")) + int(state.has("pending")) + int(state.has("offers")) + int(state.has("rally")) + 2 * int(trained_match) + extra or tick < 0:
 		return false
-	if state.has("envoys") and not Envoys.valid(state.envoys, tick, human):
+	if state.has("offers") and (ai != STRATEGIC or not Offers.valid(state.offers, tick, human)):
 		return false
+	if card_id >= 0 and (not trained_match or not state.get("spent") is bool):
+		return false
+	if card_id == Cards.COUNTER:
+		if not state.get("windows") is Array or state.windows.size() != 3 or not state.get("gained") is int \
+				or state.gained not in [0, 1, 2] or state.spent != (state.gained > 0):
+			return false
+		for mark in state.windows:
+			if not mark is int or mark < -tick - 1 or mark > tick + 1 or (state.spent and mark != 0):
+				return false
+	if card_id == Cards.LURE:
+		if not state.get("lure_at") is int or state.lure_at < -1 or state.lure_at > tick or state.spent != (state.lure_at >= 0) \
+				or not state.get("responder") is int or state.responder < -1 or state.responder >= 7 or state.responder == human \
+				or (not state.spent and state.responder >= 0) or not state.has("envoys") or human < 0 or human >= 7:
+			return false
+	if trained_match:
+		if not state.get("style") is int or state.style not in [0, 1] or not state.get("phase") is Array or state.phase.size() != 7:
+			return false
+		for n in state.phase:
+			if not n is int or n < 0 or n >= 5:
+				return false
+	if state.has("envoys") and not Envoys.valid(state.envoys, tick, human, state.lure_at if card_id == Cards.LURE else -1):
+		return false
+	if state.has("envoys") and state.envoys.pact.has("funded") and ai != STRATEGIC:
+		return false
+	if state.has("siege") and (ai != STRATEGIC or not state.has("envoys") or not Siege.valid(state.siege, state.envoys.pact, tick, human)):
+		return false
+	if state.has("rally"):
+		if ai != STRATEGIC or not state.rally is int or not state.has("pending") or not state.has("envoys") or state.has("offers"):
+			return false
+		var p: Dictionary = state.envoys.pact
+		if p.get("status") != Envoys.AGREED or p.foe != state.pending or state.rally < p.at + Volley.AIM \
+				or state.rally > tick + RESET or tick >= state.rally + Volley.GRACE or tick >= p.at + Envoys.TERM \
+				or state.rally >= p.at + Envoys.TERM - Volley.SECOND:
+			return false
+	if card_id == Cards.LURE and state.spent:
+		var call: Dictionary = state.envoys.words[human]
+		if call.at < state.lure_at or (call.at == state.lure_at and call.target in [Envoys.PROTECT, state.responder]):
+			return false
 	for key in ["targets", "times", "sieges"]:
 		if not state.get(key) is Array or state[key].size() != 7:
 			return false
 		for n in state[key]:
 			if not n is int:
 				return false
+	if state.has("pending"):
+		if not state.pending is int or state.pending < 0 or state.pending >= 10 or human < 0 or human >= 7 \
+				or state.pending == human or tick - state.times[human] < RESET:
+			return false
 	for f in 7:
 		var t: int = state.targets[f]
 		var start: int = state.times[f]
@@ -141,7 +248,9 @@ func decide(fallen: bool, live: Array) -> Dictionary:
 func verdict(rt) -> Dictionary:
 	var live: Array = rt.turret_roster.live_factions()
 	measure(rt.battlefield, live)
-	return decide(rt.turrets[0].is_destroyed, live)
+	# The faction representative switches to a surviving auxiliary on death.
+	# Only the original keep decides a siege, as in CourtBriefing.
+	return decide(rt.turret_roster.entity(1).is_destroyed, live)
 
 
 func protects(f: int) -> bool:
@@ -149,11 +258,28 @@ func protects(f: int) -> bool:
 
 
 func conflicts(f: int, partner: int, foe: int) -> bool:
+	# A signatory won't accept a new alliance with the promised target,
+	# or a campaign against the sender while their letter is in force.
+	if ai_level == STRATEGIC and is_instance_valid(battle) and not diplomacy.pact.is_empty() and diplomacy.pact.partner == f:
+		var me: int = battle.runtime.human_faction
+		var mail: Dictionary = diplomacy.letter(f, me, battle.match_tick)
+		if not mail.is_empty() and mail.status == Envoys.AGREED:
+			if partner == mail.foe or (foe >= 0 and foe != mail.foe):
+				return true
+			if partner == me and foe == mail.foe:
+				return false
+	# Evidence, not faction membership. Even a pretender can earn this truce.
+	if ai_level == STRATEGIC and roles[f] == REBEL and foe > 0 and foe < FIRST_GATE \
+			and sieges[foe] >= 2 and owners.count(foe) < 2 and targets[foe] != f:
+		return true
 	return (foe == 0 and protects(f)) or (partner == 0 and not protects(f))
 
 
 func clue(f: int) -> String:
-	var t: int = targets[f]
+	return target_label(targets[f])
+
+
+func target_label(t: int) -> String:
 	if t < 0:
 		return "尚无集火令"
 	if t == 0:
@@ -172,12 +298,26 @@ func _possible(rt, f: int, t: int) -> bool:
 		(not rt.turret_roster.live_ids(t).is_empty() and not rt.diplomacy.are_allies(f, t)))
 
 
+func _can_focus(main, f: int, target: int) -> bool:
+	return _possible(main.runtime, f, target)
+
+
 func command(main, target: int) -> bool:
 	var f: int = main.runtime.human_faction
 	if not ready(main, f) or not main._actor_allowed(f, int(FactionAIState.Controller.HUMAN)) \
 			or not _possible(main.runtime, f, target):
 		return false
-	_commit(f, target, main.match_tick)
+	if ai_level == STRATEGIC and pending != NONE:
+		var mail: Dictionary = diplomacy.letter(f, f, main.match_tick)
+		if not mail.is_empty() and mail.status == Envoys.AGREED and mail.foe == pending and mail.get("funded", 0) > 0:
+			diplomacy.pact.status = Envoys.BROKEN
+			diplomacy.pact.at = main.match_tick
+			diplomacy.private_trust[mail.partner] = maxi(-2, diplomacy.private_trust[mail.partner] - 2)
+			main._show_center_banner("撤令失信", "与" + GameConfig.faction_name(mail.partner) + "的密约破裂", Color("#ff967d"), true)
+	pending = NONE if pending == target else target
+	volley.launch = -1
+	if pending != NONE:
+		volley.schedule(self, main)
 	return true
 
 
@@ -192,7 +332,53 @@ func declare(main, target: int) -> bool:
 	var me: int = main.runtime.human_faction
 	if not _can_speak(main) or (target != Envoys.PROTECT and not _possible(main.runtime, me, target)):
 		return false
-	return diplomacy.announce(me, target, main.match_tick)
+	if not diplomacy.announce(me, target, main.match_tick):
+		return false
+	if card == Cards.LURE and not spent and target != Envoys.PROTECT:
+		spent = true
+		lure_at = main.match_tick
+		main._show_center_banner("借刀 · " + diplomacy.statement(me), "32 秒内集火打中别家会失信", Color("#ffce93"), true)
+	return true
+
+
+func luring(me: int, tick: int) -> bool:
+	return card == Cards.LURE and lure_at >= 0 and responder < 0 and diplomacy.words[me].at == lure_at \
+		and diplomacy.words[me].proof >= 0 and diplomacy.speaking(me, tick)
+
+
+func retake_left(gate: int, tick: int) -> int:
+	if card != Cards.COUNTER or spent or windows[gate] >= 0:
+		return 0
+	return maxi(0, ceili((Cards.RETAKE - windows[gate] - 1 - tick) / 60.0))
+
+
+func card_hint(rt, tick: int) -> String:
+	var me: int = rt.human_faction
+	if card == Cards.LURE and spent:
+		if diplomacy.words[me].at == lure_at and diplomacy.words[me].proof == -2:
+			return "转火失信"
+		if responder >= 0:
+			return GameConfig.faction_name(responder) + "响应"
+		return "等待响应" if luring(me, tick) else "无人响应"
+	if spent:
+		return "夺回 %d 格" % gained if card == Cards.COUNTER else Cards.CARDS[card][2]
+	if card == Cards.COUNTER:
+		for gate in 3:
+			var left := retake_left(gate, tick)
+			if left > 0:
+				return "反攻%s %d秒" % [GATES[gate], left]
+		for mark in windows:
+			if mark > 0 and tick + 1 - mark >= Cards.HOLD:
+				return "失门可反攻"
+	if card == Cards.BOND and rt.diplomacy != null:
+		var d = rt.diplomacy
+		var ally: int = d.ally_of(me)
+		if ally >= 0:
+			var left := maxi(0, ceili((Cards.LOYALTY - tick + d.alliance_started_tick[me]) / 60.0))
+			if not Cards.cooperating(d, me, ally):
+				return "需驰援或合击"
+			return "守约还需 %d秒" % left if left else "等待弹仓空位"
+	return Cards.HINTS[card]
 
 
 func secret_choices(main, partner: int) -> Array[int]:
@@ -209,22 +395,204 @@ func secret_choices(main, partner: int) -> Array[int]:
 
 
 func invite(main, partner: int, foe: int) -> bool:
-	if foe not in secret_choices(main, partner):
+	if ai_level == STRATEGIC or foe not in secret_choices(main, partner):
 		return false
 	diplomacy.offer(self, main.runtime.human_faction, partner, foe, main.match_tick)
 	return true
 
 
+# A quote is transient. Only the normal correspondence and the changes to
+# land / inventories survive a save. Never infer the sender's hidden role.
+func bargain(main, partner: int, foe: int, counter := false) -> Dictionary:
+	if ai_level != STRATEGIC or partner < 0 or partner >= 7 or foe not in secret_choices(main, partner):
+		return {}
+	var rt = main.runtime
+	var me: int = rt.human_faction
+	var no: String = diplomacy.objection(self, me, partner, main.match_tick)
+	var goal: int = rt.diplomacy.goal(partner)
+	if goal == me or rt.diplomacy.goal(me) == partner:
+		no = "双方正在合围对方，等合围结束再谈。"
+	elif goal >= 0 and goal != foe:
+		no = "已有合围约定，只能一起打" + GameConfig.faction_name(goal) + "。"
+	var broker: bool = roles[partner] == CLAIMANT
+	var keep = rt.turret_roster.entity(1)
+	if broker and foe == 0 and owners.count(partner) < 2:
+		if keep.health * 3 <= keep.max_health:
+			no = "城快破了，我还要争门。"
+	elif conflicts(partner, me, foe):
+		no = "这笔买卖对我不利，换个目标。"
+	if not no.is_empty():
+		return {"reason": no}
+	var q := {"partner": partner, "foe": foe, "gate": -1, "cells": [], "aid": 0, "risk": false, "counter": false, "alternative": -1}
+	var trader: bool = rt.ai_state.personality[partner] == FactionAIState.Personality.ECONOMY
+	var trust: int = diplomacy.words[me].trust + diplomacy.private_trust[partner]
+	if not broker and (not trader or trust > 0 or goal == foe):
+		return q
+	if me == 0 and me in owners:
+		# A prospective second gate is only negotiable with a proven friend.
+		if owners.count(partner) == 0 or trust > 0:
+			q.alternative = owners.find(me)
+			if counter:
+				q.counter = true
+				q.aid = 12
+				return q
+		# Five of the player's own squares suffice. Never take a third party's land.
+		q.gate = owners.find(me)
+		q.risk = owners.count(partner) == 1
+		var rect: Rect2i = MapRules.COURT_GATES[q.gate]
+		for x in range(rect.position.x, rect.end.x):
+			for y in range(rect.position.y, rect.end.y):
+				var cell := Vector2i(x, y)
+				if rt.battlefield.owner_at(cell) == me:
+					q.cells.append(cell)
+				if q.cells.size() == 5:
+					return q
+		return {}
+	q.aid = 4 if trust > 0 or goal == foe else 8
+	return q
+
+
+func bargain_block(rt, q: Dictionary) -> String:
+	if q.is_empty() or q.has("reason"):
+		return q.get("reason", "局势已变，请重新询价。")
+	if q.aid > 0:
+		if rt.development.reserve_balance(rt.human_faction) < q.aid:
+			return "储备不足，切到「储备」再来谈。"
+		if rt.fire_system.inventory[q.partner] + q.aid > rt.fire_system.inventory_cap():
+			return "对方弹仓已满，稍后再谈。"
+	return ""
+
+
+func accept_bargain(main, shown: Dictionary) -> bool:
+	if not shown.has("partner") or not shown.has("foe"):
+		return false
+	var q := bargain(main, shown.partner, shown.foe, shown.get("counter", false))
+	var rt = main.runtime
+	if q != shown or not bargain_block(rt, q).is_empty():
+		return false
+	var me: int = rt.human_faction
+	if q.gate >= 0:
+		if rt.battlefield.transfer_cells(q.cells, me, q.partner) != 5:
+			return false
+		measure(rt.battlefield, rt.turret_roster.live_factions())
+	elif q.aid > 0:
+		if not rt.development.spend_reserve(me, q.aid):
+			return false
+		rt.fire_system.add(q.partner, q.aid)
+	diplomacy.reply(q.partner, q.foe, main.match_tick, false)
+	offers.bids.clear()
+	# If ready, redirect the very salvo just funded. A cooling gun still
+	# has to wait for its regular order window, even after a payment.
+	if ready(main, q.partner):
+		_commit(q.partner, q.foe, main.match_tick)
+	if q.aid > 0 and is_instance_valid(main.battle_fx):
+		main.battle_fx.aid_transfer(me, q.partner)
+	return true
+
+
 func _commit(f: int, target: int, tick: int) -> void:
+	if diplomacy.pact.has("funded") and is_instance_valid(battle) and f == battle.runtime.human_faction:
+		diplomacy.pact.erase("funded")
 	targets[f] = target
 	times[f] = tick
 	if target == 0:
 		sieges[f] += 1
 
 
-# Bot decisions use only the actor's own objective and public orders / territory.
+# Never inspect another seat's role. Use the same evidence a player sees.
+func _attacking(side: int, target: int, tick: int) -> bool:
+	return targets[side] == target and tick >= times[side] and tick - times[side] < DURATION
+
+
+# Only affects the AI's opening offer, never an existing treaty or its price.
+func campaign_priority(f: int, partner: int, foe: int, tick: int) -> float:
+	if ai_level != STRATEGIC:
+		return 0.0
+	if protects(f):
+		if _attacking(partner, 0, tick):
+			return -0.6
+		if _attacking(foe, 0, tick):
+			return 0.65 if partner == 0 else 0.45
+		return 0.0
+	if foe == 0:
+		return 0.7 if _attacking(partner, 0, tick) else 0.25
+	return 0.0
+
+
+func _rescue_target(rt, f: int, tick: int) -> int:
+	var best := -1
+	var score := 0
+	for side in range(1, 7):
+		if not _possible(rt, f, side):
+			continue
+		var volley: bool = _attacking(side, 0, tick) or rt.diplomacy.goal(side) == 0
+		if not volley and sieges[side] == 0:
+			continue
+		var pressure := 10 * int(volley) + mini(3, sieges[side])
+		pressure += 4 * int(_attacking(0, side, tick))
+		pressure += 2 * int(rt.turrets[side].health * 3 <= rt.turrets[side].max_health)
+		if pressure > score:
+			best = side
+			score = pressure
+	return best
+
+
+func _strategic_target(rt, f: int, tick: int) -> int:
+	var keep = rt.turret_roster.entity(1)
+	var urgent: bool = keep.health * 3 <= keep.max_health
+	if roles[f] in [LORD, GUARD]:
+		return _rescue_target(rt, f, tick)
+	if roles[f] == CLAIMANT:
+		# Withhold the killing blow until the two-gate victory is feasible.
+		if owners.count(f) >= 2:
+			return 0 if _possible(rt, f, 0) else -1
+		var attacker := _rescue_target(rt, f, tick)
+		if attacker >= 0 and (urgent or (owners.count(f) == 0 and targets[f] < 0)):
+			return attacker
+		var gate := -1
+		var best := -1
+		for i in 3:
+			if owners[i] == f:
+				continue
+			var cells := int(progress[i][f]) if progress[i].size() == 7 else 0
+			var score := 3 * cells + int(i == (f - 1) / 2) + int(owners[i] < 0)
+			if score > best:
+				best = score
+				gate = FIRST_GATE + i
+		return gate
+	# Deny a possible theft before joining the siege. A second public
+	# attacker creates a chance to silence their pursuer instead.
+	for gate in 3:
+		var holder: int = owners[gate]
+		if holder > 0 and holder != f and owners.count(holder) >= 2:
+			return FIRST_GATE + gate
+	if not _possible(rt, f, 0):
+		return -1
+	if not urgent:
+		for ally in range(1, 7):
+			if ally == f or not _attacking(ally, 0, tick) or rt.turrets[ally].is_destroyed:
+				continue
+			for side in range(1, 7):
+				if _attacking(side, ally, tick) and _possible(rt, f, side) and not conflicts(f, ally, side):
+					return side
+	return 0
+
+
+func order_interval() -> int:
+	return RESET * 2 if ai_level == INTRO else RESET
+
+
 func _choose(rt, f: int, tick: int) -> int:
 	var advice: int = diplomacy.suggested(self, rt, f, tick)
+	if ai_level == STRATEGIC:
+		var mail: Dictionary = diplomacy.letter(f, rt.human_faction, tick)
+		if advice >= 0 and not mail.is_empty() and mail.status == Envoys.AGREED and mail.foe == advice:
+			return advice
+		var plan := _strategic_target(rt, f, tick)
+		if plan >= 0:
+			if plan != advice:
+				diplomacy.last_speaker = -1
+			return plan
 	if advice >= 0:
 		return advice
 	var danger := -1
@@ -266,19 +634,90 @@ func _choose(rt, f: int, tick: int) -> int:
 	return -1
 
 
+func bind_guns(rt) -> void:
+	for f in 7:
+		var gun = rt.turrets[f]
+		if not gun.shot.is_connected(_record_round):
+			gun.shot.connect(_record_round)
+
+
+func _record_round(gun, _origin, heading, _weight, _wave) -> void:
+	var f: int = gun.faction_id
+	if trained:
+		phase[f] = (phase[f] + 1) % 5
+	if ai_level == STRATEGIC:
+		volley.observe(self, gun, heading)
+
+
+func settle_training(main, ended: bool) -> void:
+	# A roulette can start on the same tick as a loyalty reward. Hold the
+	# receipt only. The reward and its spent flag still settle immediately.
+	if not _receipt.is_empty() and not ended and main.match_tick > _receipt[0] \
+			and (main.runtime.event_controller == null or not main.runtime.event_controller.is_presenting_event):
+		main._show_center_banner(_receipt[1], _receipt[2], Color("#9be6d6"), true)
+		_receipt.clear()
+	var triggered := not ended and card >= 0 and not spent and Cards.activate(card, self, main.runtime, main.match_tick)
+	if triggered:
+		spent = true
+	var mastered := check_mastery(main)
+	if triggered:
+		var info: Array = Cards.CARDS[card]
+		var bonus := "  ·  专长点 +1" if mastered else ""
+		var detail := card_hint(main.runtime, main.match_tick) + bonus
+		if card in Cards.TRIAL:
+			_receipt = [main.match_tick, "锦囊 · " + info[0], detail]
+		else:
+			main._show_center_banner("锦囊 · " + info[0], detail, Color("#9be6d6"), true)
+	elif mastered:
+		main._show_center_banner("专长点 +1", "下次部署可专精或混搭", Color("#94e8d6"), true)
+
+
+func check_mastery(main) -> bool:
+	if _mastery_checked:
+		return false
+	var me: int = main.runtime.human_faction
+	if me not in owners and not main.runtime.diplomacy.supplied[me]:
+		return false
+	_mastery_checked = true
+	return Build.unlock()
+
+
+func gate_duration() -> int:
+	return DURATION + gate_extra
+
+
+func player_duration(f: int) -> int:
+	return gate_duration() if targets[f] >= FIRST_GATE else DURATION
+
+
 func aim(main) -> void:
 	var rt = main.runtime
 	var d = rt.diplomacy
+	if trained and main.match_tick == Build.BONUS_TICK and Build.rank(rt.formal_config, Build.ASSAULT) == 2 \
+			and main._diplomacy_faction_alive(rt.human_faction):
+		var received: int = rt.fire_system.add(rt.human_faction, 2)
+		if received > 0:
+			main._show_center_banner("强攻 · 补给抵达", "火力 +%d" % received, Color("#94e8d6"), true)
 	diplomacy.maintain(main)
+	if ai_level == STRATEGIC:
+		offers.update(self, main)
+		siege.sync(self, main)
+	_check_pending(main)
+	if ai_level == STRATEGIC:
+		volley.prepare(self, main)
 	for f in 7:
 		var gun = rt.turrets[f]
 		if gun.is_destroyed or d.orders.has(f):
 			continue
 		var tick: int = main.match_tick
-		if rt.ai_state.is_ai(f) and tick - times[f] >= RESET and tick >= 600 + (f * 137 + int(rt.formal_config.seed) % 300) % 600:
+		if rt.ai_state.is_ai(f) and tick - times[f] >= order_interval() and tick >= 600 + (f * 137 + int(rt.formal_config.seed) % 300) % 600:
 			var choice := _choose(rt, f, tick)
 			if choice >= 0:
 				_commit(f, choice, tick)
+				var me: int = rt.human_faction
+				if luring(me, tick) and diplomacy.last_speaker == me:
+					responder = f
+					_receipt = [tick, "借刀 · " + GameConfig.faction_name(f) + "响应", diplomacy.statement(me)]
 				# Only speak about public decisions. An envoy's reply stays private.
 				if diplomacy.letter(f, rt.human_faction, tick).is_empty() and (tick / RESET + f) % 3 == 0:
 					if choice >= FIRST_GATE or (choice == 0 and (tick / RESET + f) % 2 == 0):
@@ -287,18 +726,30 @@ func aim(main) -> void:
 						diplomacy.announce(f, choice, tick)
 		var age: int = tick - times[f]
 		var t: int = targets[f]
-		if age < 0 or age >= DURATION or not _possible(rt, f, t):
+		if f == rt.human_faction and pending != NONE:
+			t = pending
+			age = 0
+		var duration := gate_duration() if f == rt.human_faction and t >= FIRST_GATE else DURATION
+		if age < 0 or age >= duration or not _possible(rt, f, t):
 			continue
 		var field = rt.battlefield
 		var point: Vector2
 		if t >= FIRST_GATE:
-			var rect := Rect2(MapRules.COURT_GATES[t - FIRST_GATE])
-			var offset := Vector2(sin(age / 27.0), cos(age / 39.0)) * 1.1
-			point = field.to_global((rect.get_center() + offset) * field.cell_size)
+			var rect: Rect2i = MapRules.COURT_GATES[t - FIRST_GATE]
+			if trained:
+				var tactic := style if f == rt.human_faction else 0
+				point = Build.gate_point(field, gun.global_position, f, rect, tactic, phase[f])
+			else:
+				var offset := Vector2(sin(age / 27.0), cos(age / 39.0)) * 1.1
+				point = field.to_global((Rect2(rect).get_center() + offset) * field.cell_size)
 		else:
 			var enemy = rt.turrets[t]
 			if enemy.is_destroyed:
 				enemy = rt.turret_roster.next_live_turret(t)
 			point = enemy.global_position
+			if d.court_siege != null:
+				point = siege.aim_point(rt, f, t, point)
+		var aligned: bool = volley.released >= 0 and tick - volley.released < 10 and diplomacy.pact.get("partner") == f
 		d.orders[f] = {"gun": gun.get_instance_id(), "angle": gun.global_position.angle_to_point(point),
-			"weight": minf(1.0, age / 10.0), "sector": true, "focus": true}
+			"weight": 1.0 if f == rt.human_faction or aligned else minf(1.0, age / 10.0), "sector": true, "focus": true,
+			"queued_target": pending if f == rt.human_faction else NONE}

@@ -2,6 +2,8 @@
 
 Role: test matrix and run guidance / 测试矩阵与运行建议
 
+Windows 包的[看图试玩](../tools/playtest/README.md)记录玩家预期、实际操作和结算。[试玩问题跟踪](ADJACENT_FINDINGS.md)区分已复现问题和待核实观察。
+
 ## Correctness Baseline / 正确性基线
 
 The [Godot Headless Tests workflow](../.github/workflows/test.yml) is authoritative. At main@61b80a5 it lists 15 correctness runners (Godot 4.7.1); this table describes that snapshot, not a fixed release requirement.

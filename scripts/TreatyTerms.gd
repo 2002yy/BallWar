@@ -147,7 +147,7 @@ static func deliver(main, f: int) -> void:
 		return
 	if rt.fire_system.inventory[other] != 0 or rt.fire_system.is_stockpiling(other) or d.holding.has(other):
 		return
-	if rt.development.reserve.balance(f) < Campaign.AID:
+	if rt.development.reserve.balance(f) < Campaign.aid_cost(rt, f):
 		return
 	# The original transfer path still owns the debit, quota, goodwill and ledger.
 	var actor := AI if rt.ai_state.is_ai(f) else HUMAN

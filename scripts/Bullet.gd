@@ -23,6 +23,8 @@ var gravity_immune: bool = false
 # points; `remaining_fire` drops by 1 per captured hostile/neutral cell.
 var fire_weight: int = 1
 var remaining_fire: int = 1
+# Transient presentation only, cleared on both sides of pool reuse.
+var capture_feedback := Callable()
 # A volley belongs to one treaty, even if a new one names the same foe.
 var siege_start := -1:
 	set(value):
@@ -82,6 +84,7 @@ func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, n
 	gravity_immune = false
 	fire_weight = 1
 	remaining_fire = 1
+	capture_feedback = Callable()
 	siege_start = -1
 	diplomacy = null
 	local_gravity = null
@@ -128,6 +131,7 @@ func activate() -> void:
 func deactivate() -> void:
 	var previous_segments: int = get_trail_segment_count()
 	is_active = false
+	capture_feedback = Callable()
 	spawn_serial = 0
 	visible = false
 	set_process(false)
@@ -273,6 +277,9 @@ func step_tick(delta: float) -> void:
 	# movement keeps checking for further walls and the boundary. A boundary hit
 	# with no earlier wall keeps the historical discrete clamp/projection bounce.
 	var terrain = battlefield.fortress
+	var breach = diplomacy.court_siege if diplomacy is DiplomacyState else null
+	if breach != null and not breach.pierces(faction_id, spawn_serial, diplomacy.combat_tick):
+		breach = null
 	var map_shape: String = ""
 	if battlefield != null and battlefield.get("shape_id") != null:
 		map_shape = str(battlefield.get("shape_id"))
@@ -311,7 +318,11 @@ func step_tick(delta: float) -> void:
 				# F3 explicit sink: all remaining fire is spent on the breakable
 				# wall as damage; the shell is consumed. This also applies when a
 				# permanent wall earlier in the same tick redirected the shell.
-				terrain.damage_wall(wall_id, GameConfig.BULLET_DAMAGE * maxi(1, remaining_fire))
+				var damage := GameConfig.BULLET_DAMAGE * maxi(1, remaining_fire)
+				if breach != null:
+					breach.strike(terrain, wall_id, faction_id, damage, diplomacy.combat_tick)
+				else:
+					terrain.damage_wall(wall_id, damage)
 				remaining_fire = 0
 				_despawn()
 				return
@@ -321,6 +332,9 @@ func step_tick(delta: float) -> void:
 				resolved = true
 				break
 			siege_start = -1
+			if breach != null:
+				breach.deflect(spawn_serial)
+				breach = null
 			wall_reflections += 1
 			var flip := Vector2(-1.0 if wall_normal.x != 0.0 else 1.0, -1.0 if wall_normal.y != 0.0 else 1.0)
 			step_dir = (step_dir * flip).normalized()
@@ -332,6 +346,9 @@ func step_tick(delta: float) -> void:
 			continue
 		if boundary_t <= 1.0:
 			siege_start = -1
+			if breach != null:
+				breach.deflect(spawn_serial)
+				breach = null
 			var boundary_result: Dictionary = _apply_boundary_bounce(move_end, step_dir, map_shape, map_size)
 			local_position = boundary_result.get("position", move_end)
 			direction = boundary_result.get("direction", step_dir)
@@ -358,7 +375,7 @@ func step_tick(delta: float) -> void:
 		return
 
 	last_cell = cell
-	if siege_start >= 0:
+	if siege_start >= 0 or breach != null:
 		return
 	# D1 ally immunity: a shell passes through allied territory without
 	# capturing and without spending fire. Third-party/own rules are unchanged.
@@ -368,6 +385,8 @@ func step_tick(delta: float) -> void:
 			return
 	var result = battlefield.apply_bullet(cell, faction_id)
 	if result == "HIT_ENEMY_CELL" or result == "HIT_NEUTRAL_CELL":
+		if capture_feedback.is_valid():
+			capture_feedback.call(cell, faction_id)
 		# F3: each successful capture consumes 1 logical fire; remaining fire
 		# keeps the shell flying to the next cells. W=1 despawns as before.
 		remaining_fire -= 1
@@ -538,7 +557,11 @@ func _try_hit_enemy_turret() -> bool:
 				if joint:
 					damage = DiplomacyState.Joint.hit(diplomacy, faction_id, turret.faction_id, int(target_id),
 						diplomacy.combat_tick, direction, damage, turret.health)
+				var siege = diplomacy.court_siege if diplomacy is DiplomacyState and turret is Turret and turret.faction_id == 0 and int(target_id) == 1 else null
+				var hp: int = turret.health if siege != null else 0
 				consumed = bool(turret.receive_projectile_hit(faction_id, damage, tick))
+				if siege != null:
+					siege.core_hit(faction_id, spawn_serial, diplomacy.combat_tick, hp - turret.health)
 				if joint:
 					diplomacy.lethal_attacker = -1
 			else:

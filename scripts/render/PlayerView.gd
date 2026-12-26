@@ -74,6 +74,35 @@ static func orient_slots(layout: Dictionary, rt) -> void:
 			layout[key][id] = original[slots[id]]
 
 
+# The oriented seven-seat layout always leaves the local gun in slot four
+# on the left. Move just that cabinet into the briefing column. The other
+# slots keep their clockwise order and the arena keeps its original fit.
+static func court_cabinets(slots: Dictionary, me: int, view: Vector2) -> Dictionary:
+	if slots.size() != 7 or not slots.has(me):
+		return {}
+	var local: Rect2 = slots[me]
+	var rail := local.size * 1.20
+	var left := local.end.x - rail.x
+	var top := INF
+	for r in slots.values():
+		top = minf(top, r.position.y)
+	var step := (local.end.y - top - rail.y) * 0.5
+	if left < 120 or step < rail.y + 4 or local.end.y > view.y - 110:
+		return {}
+	var hero := local.size * (252.0 / local.size.y)
+	var center := minf(93, left * 0.5)
+	var result := {}
+	for id in slots:
+		var r: Rect2 = slots[id]
+		if id == me:
+			result[id] = Rect2(Vector2(roundf(center - hero.x * 0.5), 126), hero)
+		else:
+			var row := roundi(3.0 * (r.position.y - top) / (local.position.y - top))
+			var x := left if is_equal_approx(r.position.x, local.position.x) else r.position.x
+			result[id] = Rect2(Vector2(x, top + step * row), rail)
+	return result
+
+
 func bind(rt, player: int, rotation_angle: float, motion: bool) -> void:
 	faction = player
 	angle = rotation_angle
@@ -109,9 +138,11 @@ func _process(delta: float) -> void:
 		warning = 1.0
 	_last_hp = gun.health
 	_clock += delta
-	if _clock < 1.0 / 30.0:
+	# Match the trial carriage on every turn so F7 cannot shift the aim pip.
+	var turning: bool = _bearing != gun.rotation and gun.battlefield is Battlefield and gun.battlefield.court_art_enabled()
+	if not turning and _clock < 1.0 / 30.0:
 		return
-	if pulse <= 0.0 and warning <= 0.0 and absf(angle_difference(_bearing, gun.rotation)) < 0.02:
+	if not turning and pulse <= 0.0 and warning <= 0.0 and absf(angle_difference(_bearing, gun.rotation)) < 0.02:
 		_clock = 0.0
 		return
 	_bearing = gun.rotation
@@ -125,7 +156,9 @@ func _draw() -> void:
 	if not _active or not is_instance_valid(gun) or gun.is_destroyed:
 		return
 	var animated := _motion and not Art.low_effect()
-	var tint := GOLD.lerp(ALERT, warning)
+	var field: Battlefield = gun.battlefield
+	var study := field.court_art_enabled()
+	var tint := (Color("#d8fff8") if study else GOLD).lerp(ALERT, warning)
 	var center: Vector2 = gun.global_position
 	draw_set_transform(center, -angle)
 	# Interrupted arcs and a hollow diamond express selection, not rank.
@@ -145,12 +178,17 @@ func _draw() -> void:
 	var chevron := PackedVector2Array([tip - heading * 7.0 + wing, tip, tip - heading * 7.0 - wing])
 	draw_polyline(chevron, INK, 5.5, true)
 	draw_polyline(chevron, tint, 2.8, true)
-	var field: Battlefield = gun.battlefield
 	var relative := (center - field.position - Vector2.ONE * field.map_pixel_size() * 0.5).rotated(angle)
 	var tag := Vector2(-62 if relative.x > 80.0 else 62, 0)
-	var rect := Rect2(tag - Vector2(30, 12), Vector2(60, 24))
+	var half := Vector2(30, 12)
+	if study and faction == 0 and not gun.is_auxiliary:
+		# Fit between the bottom of the health bar and the southern gates.
+		tag = Vector2(0, 47)
+		half.y = 10
+	var rect := Rect2(tag - half, half * 2)
 	draw_rect(rect, Color(INK, 0.94))
-	draw_rect(rect, tint, false, 1.2)
+	if not study:
+		draw_rect(rect, tint, false, 1.2)
 	var diamond := tag - Vector2(19, 0)
 	draw_polyline(PackedVector2Array([diamond + Vector2.UP * 4, diamond + Vector2.RIGHT * 4,
 		diamond + Vector2.DOWN * 4, diamond + Vector2.LEFT * 4, diamond + Vector2.UP * 4]), tint, 1.7, true)

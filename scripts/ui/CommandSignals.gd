@@ -81,7 +81,7 @@ func _read(main, me: int) -> Dictionary:
 				risk = f
 			elif not d.terms[me].mutual and not d.supplied[me] and main.match_tick - empty_since.get(f, main.match_tick) >= DRY_TICKS \
 					and not rt.fire_system.is_stockpiling(f) and not d.holding.has(f) \
-					and rt.development.reserve.balance(me) >= Campaign.AID:
+					and rt.development.reserve.balance(me) >= Campaign.aid_cost(rt, me):
 				dry = f
 	if risk >= 0:
 		var motive := "忌惮我方扩张" if d.joint[risk].runaway else "我方兵力虚弱"
@@ -106,13 +106,13 @@ func _read(main, me: int) -> Dictionary:
 	return {}
 
 
-func _style(button: Button, tint: Color, width: float, y: float) -> void:
-	button.position = Vector2(9, y)
+func _style(button: Button, tint: Color, width: float, y: float, rail: Rect2) -> void:
+	button.position = Vector2(rail.position.x, panel._main._view_size.y - 116) if rail.has_area() else Vector2(9, y)
 	button.add_theme_font_size_override("font_size", 15 if width < 175 else 17)
 	button.add_theme_color_override("font_color", tint)
 	for state in ["normal", "hover", "pressed"]:
 		button.get_theme_stylebox(state).border_color = tint.darkened(0.33 if state == "normal" else 0.05)
-	button.size = Vector2(width, 72)
+	button.size = Vector2(rail.size.x, 64) if rail.has_area() else Vector2(width, 72)
 
 
 func refresh() -> void:
@@ -127,11 +127,26 @@ func refresh() -> void:
 	var main = panel._main
 	var me: int = panel._ff()
 	report = _read(main, me)
-	var left := 264.0
-	for rect in main._chamber_screen_rects():
-		left = minf(left, rect.position.x)
-	var width := floorf(left - 18)
-	visible = width >= 82 and (not report.is_empty() or main.is_faction_stockpiling(me))
+	var cabinets: Dictionary = main.runtime.current_layout.get("court_cabinets", {})
+	var docked := not cabinets.is_empty()
+	var left := Rect2()
+	var right := Rect2()
+	var width := 246.0
+	if docked:
+		# Fit below each rail, between the clue and details buttons.
+		var center: float = main._board_screen_rect().get_center().x
+		for id in cabinets:
+			if id != me:
+				var rect: Rect2 = cabinets[id]
+				if rect.get_center().x < center:
+					left = rect
+				else:
+					right = rect
+		width = left.size.x
+	else:
+		for rect in main._chamber_screen_rects():
+			width = minf(width, floorf(rect.position.x - 18))
+	visible = (docked or width >= 82) and (not report.is_empty() or main.is_faction_stockpiling(me))
 	if not visible:
 		return
 	alert.visible = not report.is_empty()
@@ -139,21 +154,26 @@ func refresh() -> void:
 		var detail: String = report.hint
 		if report.kind == "siege" and width >= 205 and sources.size() <= 3:
 			detail = report.attackers
-		alert.text = report.title + "\n" + detail + ("   ›" if width >= 175 else "")
-		if width < 116:
+		if docked:
+			var short := {"risk": "动摇", "aid": "缺弹", "siege": "围攻", "renew": "续约"}
+			var who: String = "%d方" % sources.size() if report.kind == "siege" else panel._faction_name(report.id)
+			alert.text = who + "\n" + short[report.kind]
+		elif width < 116:
 			var compact := {"risk": "盟友动摇", "aid": "盟友缺弹", "siege": "%d 方围攻" % sources.size(), "renew": "愿意续约"}
 			alert.text = panel._faction_name(report.id) + "\n" + compact[report.kind]
+		else:
+			alert.text = report.title + "\n" + detail + ("   ›" if width >= 175 else "")
 		alert.tooltip_text = report.hint + "\n查看" + panel._faction_name(report.id) + "战场情报"
 		if report.kind == "siege":
 			alert.tooltip_text += "\n参与合围  " + report.attackers + "\n" + report.hint
-		_style(alert, report.color, width, 285)
+		_style(alert, report.color, width, 285, right)
 	release_fire.visible = main.is_faction_stockpiling(me)
 	if release_fire.visible:
 		var ammo: int = main.get_faction_fire_inventory(me)
 		var ready: bool = main.runtime.diplomacy.orders.get(me, {}).get("siege_start", -1) >= 0
-		release_fire.text = ("%d 发\n恢复开火" if width < 116 else "库存 %d\n恢复开火") % ammo
+		release_fire.text = "恢复\n开火" if docked else ("%d 发\n恢复开火" if width < 116 else "库存 %d\n恢复开火") % ammo
 		release_fire.tooltip_text = "解除全军保留，合围自动蓄火仍按齐射节奏进行"
-		_style(release_fire, MINT if ready else GOLD, width, 368)
+		_style(release_fire, MINT if ready else GOLD, width, 368, left)
 
 
 func _draw() -> void:

@@ -122,6 +122,16 @@ func _kill_faction(fid: int) -> void:
 			turret.take_damage(99999)
 
 
+func _click_card(faction: int) -> void:
+	var card: Control = _main._ui_runtime_ref("top_bar_segments", {})[faction]
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = card.get_global_rect().get_center()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = down
+		root.push_input(event, true)
+
+
 func _test_command_flow() -> void:
 	var ok: bool = await _boot(MapRules.CLASSIC_PLAINS, "command", 0)
 	_t.that(ok, "V07-1 command match starts")
@@ -321,7 +331,7 @@ func _test_command_flow() -> void:
 
 	# Enemy detail via top card click: read-only + observe does not change control.
 	var controllers_before: Array = runtime.ai_state.controller_kind.duplicate()
-	_main._on_hud_faction_card_clicked(1)
+	_click_card(1)
 	_t.that(panel._faction_popup.visible, "card click opens faction detail popup")
 	_t.that(panel._popup_title.text.contains("红方"), "faction popup shows clicked faction name")
 	_t.that(panel._popup_body.text.contains("仅查看信息"), "enemy popup marks read-only details")
@@ -403,7 +413,7 @@ func _test_compact_and_spectate() -> void:
 	_t.that(not bool(_main._hud_ref("fps_label").visible), "spectate hides FPS by default")
 	_t.that(not bool(_main._hud_ref("event_log_label").visible), "spectate hides full event log by default")
 	var controllers_before: Array = _main.runtime.ai_state.controller_kind.duplicate()
-	_main._on_hud_faction_card_clicked(2)
+	_click_card(2)
 	_t.that(panel._faction_popup.visible, "spectate card click opens read-only detail")
 	_t.that(panel._popup_body.text.contains("仅查看信息"), "spectate popup explicitly read-only")
 	panel._popup_observe_btn.emit_signal("pressed")

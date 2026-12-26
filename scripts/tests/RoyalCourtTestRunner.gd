@@ -14,6 +14,14 @@ func _run() -> void:
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.CENTRAL_CITADEL, "command")).ok, "no hidden game on old map")
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.ROYAL_COURT, "spectate")).ok, "command only")
 	_deal()
+	await _strategy()
+	await _bargains()
+	await _invitations()
+	await _breach()
+	await _training()
+	await _cards()
+	await _trials()
+	await _cabinet_layouts()
 	await _envoys()
 	for solo in [false, true]:
 		var ok := await _boot(MapRules.ROYAL_COURT, "command", 2)
@@ -23,6 +31,852 @@ func _run() -> void:
 	await _dispose_main()
 	_t.report("RoyalCourtTest")
 	quit(0 if _t.failures.is_empty() else 1)
+
+
+func _bargains() -> void:
+	if not await _boot(MapRules.ROYAL_COURT, "command"):
+		_t.that(false, "bargaining fixture")
+		return
+	for me in [0, 1]:
+		var cfg := _config(MapRules.ROYAL_COURT, "command", me)
+		cfg.seed = 101 # claimant 3, rebel 1
+		cfg.court_ai = Court.STRATEGIC
+		_t.that(_main.start_formal_match(cfg), "start negotiations")
+		await process_frame
+		var rt = _main.runtime
+		var c = rt.contest
+		var broker: int = c.roles.find(Court.CLAIMANT)
+		var foe: int = 1 - me
+		var f = _panel().field_orders
+		_t.eq(c.roles[1], Court.REBEL, "rebel sender")
+		_t.that(not c.invite(_main, broker, foe), "cannot bypass price")
+		_t.that(c.bargain(_main, broker, broker).is_empty(), "no self target")
+		if me == 0:
+			var field = rt.battlefield
+			var a: Vector2i = MapRules.COURT_GATES[0].position
+			for i in 9:
+				field.claim_cell(a + Vector2i(i%3,i/3), me)
+			c.measure(field, rt.turret_roster.live_factions())
+			var q: Dictionary = c.bargain(_main, broker, foe)
+			_t.that(q.gate == 0 and q.cells.size() == 5, "offer controlled gate")
+			var before: Dictionary = field.owner_counts.duplicate()
+			f.inspect_gun(broker)
+			f.whisper.pressed.emit()
+			f._review_letter(foe)
+			for frame in 5:
+				await process_frame
+			_t.that(f.send.is_visible_in_tree() and f.send.text.contains("甲门") and f.counter_letter.visible, "confirm gate and counter visible")
+			var pos: Vector2 = f.counter_letter.get_global_rect().get_center()
+			f.counter_letter.pressed.emit()
+			for frame in 5:
+				await process_frame
+			_t.that(f.counter_letter.get_global_rect().has_point(pos), "counter remains under pointer")
+			_t.that(f.send.disabled and f.terms_shown.aid == 12, "counter costs 12 reserve")
+			f.close()
+			_t.that(field.owner_counts == before and c.diplomacy.pact.is_empty(), "cancel costs nothing")
+			field.claim_cell(a, foe)
+			_t.that(not c.accept_bargain(_main, q), "stale gate denied")
+			for i in 9:
+				field.claim_cell(MapRules.COURT_GATES[1].position + Vector2i(i%3,i/3), broker)
+			c.measure(field, rt.turret_roster.live_factions())
+			q = c.bargain(_main, broker, foe)
+			_t.that(q.risk and q.alternative < 0, "second gate warning, no cash without trust")
+			c.diplomacy.private_trust[broker] = 1
+			_t.that(c.bargain(_main, broker, foe, true).aid == 12, "trust unlocks alternative")
+			_t.that(not c.accept_bargain(_main, q), "requote after terms change")
+			q = c.bargain(_main, broker, foe)
+			before = field.owner_counts.duplicate()
+			_t.that(c.accept_bargain(_main, q), "paid protection")
+			_t.that(c.owners.count(broker) == 2 and field.owner_at(a) == foe, "five real cells, third party untouched")
+			_t.eq(field.owner_counts[me], before[me] - 5, "exactly five")
+			_t.that(not c.accept_bargain(_main, q), "no double payment")
+		else:
+			var q: Dictionary = c.bargain(_main, broker, foe)
+			_t.eq(q.aid, 8, "aid buys a siege")
+			_t.that(not c.accept_bargain(_main, q), "insufficient reserve")
+			rt.development.reserve.set_initial_balance(me, 12)
+			var altered := q.duplicate(true)
+			altered.aid = 0
+			_t.that(not c.accept_bargain(_main, altered), "no edited price")
+			c.diplomacy.private_trust[broker] = -1
+			_t.that(c.bargain(_main, broker, foe).has("reason"), "broken trust")
+			c.diplomacy.private_trust[broker] = 1
+			_t.eq(c.bargain(_main, broker, foe).aid, 4, "earned discount")
+			c.diplomacy.private_trust[broker] = 0
+			var keep = rt.turret_roster.entity(1)
+			keep.health = 60
+			_t.that(not c.accept_bargain(_main, q), "will not throw away sole win")
+			keep.health = keep.max_health
+			var stock: int = rt.fire_system.inventory[broker]
+			f.inspect_gun(broker)
+			f.whisper.pressed.emit()
+			f._review_letter(foe)
+			f.send.pressed.emit()
+			_t.eq(rt.development.reserve_balance(me), 4, "aid charged")
+			_t.eq(rt.fire_system.inventory[broker], stock + 8, "aid delivered")
+			_t.eq(c.targets[broker], 0, "aid starts siege before new ammunition is spent")
+			_t.that(not c.accept_bargain(_main, q), "no repeated aid")
+		_t.eq(c._choose(rt, broker, _main.match_tick), foe, "partner keeps paid promise")
+		_t.that(c.conflicts(broker, foe, 5), "no new treaty with private target")
+		_t.that(c.conflicts(broker, 5, 6), "no conflicting new campaign while committed")
+		_t.that(not c.conflicts(broker, me, foe), "a matching public alliance remains possible")
+		_t.that(c.diplomacy.letter(5, me, _main.match_tick).is_empty(), "pact private")
+		await _roundtrip()
+		rt = _main.runtime
+		c = rt.contest
+		_t.eq(c.diplomacy.pact.get("foe", -1), foe, "agreement persisted")
+		_t.that(not c.conflicts(broker, me, foe), "matching objective after reload")
+		if me == 0:
+			_t.eq(c.owners.count(broker), 2, "gate persisted")
+		else:
+			_t.eq(rt.development.reserve_balance(me), 4, "load never pays again")
+
+
+func _invitations() -> void:
+	if not await _boot(MapRules.ROYAL_COURT, "command"):
+		_t.that(false, "invitations fixture")
+		return
+	var start := Court.Offers.START
+	for me in [0, 3]:
+		var cfg := _config(MapRules.ROYAL_COURT, "command", me)
+		cfg.seed = 101
+		cfg.court_ai = Court.STRATEGIC
+		_t.that(_main.start_formal_match(cfg), "start bidding")
+		await process_frame
+		var rt = _main.runtime
+		var c = rt.contest
+		var mail = c.offers
+		rt.development.reserve.set_initial_balance(0, 12)
+		rt.development.reserve.set_initial_balance(1, 4)
+		if me == 0:
+			for i in 9:
+				rt.battlefield.claim_cell(MapRules.COURT_GATES[0].position + Vector2i(i%3, i/3), 0)
+			c.measure(rt.battlefield, rt.turret_roster.live_factions())
+		_main.match_tick = start - 1
+		c._commit(4, 0, start - 30)
+		mail.update(c, _main)
+		_t.that(mail.bids.is_empty(), "opening protected")
+		_main.match_tick = start
+		mail.update(c, _main)
+		var f = _panel().field_orders
+		f.read_offer(0)
+		if me == 0:
+			_t.eq(mail.bids, [[3, 4, Court.Offers.ASK]], "broker asks to intercept siege")
+			_t.eq(f.terms_shown.get("gate"), 0, "asks for gate")
+			f.counter_letter.pressed.emit()
+			f.send.pressed.emit()
+			_t.eq(rt.development.reserve_balance(0), 0, "counter costs twelve")
+			_t.eq(c.owners[0], 0, "keep the gate")
+			_t.eq(c.targets[3], 4, "broker defends king")
+			continue
+		_t.eq(mail.bids, [[0, 4, 8], [1, 0, 4]], "rivals bid for the same player")
+		var saved: Dictionary = c.save()
+		_t.that(Court.valid_court(saved, start, me, false, -1, Court.STRATEGIC), "valid incoming bids")
+		_t.that(not Court.valid_court(saved, start, me), "no bids on standard")
+		_t.that(not Court.Offers.valid(saved.offers, start + Court.Offers.LIFE, me), "expired bid")
+		saved.offers.bids[0][2] = 12
+		_t.that(not Court.Offers.valid(saved.offers, start, me), "invalid subsidy")
+		var old: Dictionary = f.terms_shown
+		f.decline_letter.pressed.emit()
+		_t.eq(mail.bids, [[1, 0, 4]], "decline only one side")
+		_t.that(not mail.accept(c, _main, old), "shifted bid cannot be silently substituted")
+		var q: Dictionary = mail.quote(c, _main, 0)
+		_main.match_tick += Court.Offers.LIFE
+		_t.that(not mail.accept(c, _main, q), "cannot settle expired offer")
+		_main.match_tick = start
+		c.times[me] = start - 1
+		_t.that(not mail.accept(c, _main, q), "no payment during cooldown")
+		c.times[me] = -Court.RESET
+		var ammo: int = rt.fire_system.inventory[me]
+		rt.fire_system.inventory[me] = rt.fire_system.inventory_cap()
+		_t.that(not mail.accept(c, _main, q), "no payment into a full magazine")
+		rt.fire_system.inventory[me] = ammo
+		rt.development.reserve.set_initial_balance(1, 3)
+		_t.that(not mail.accept(c, _main, q), "sender went broke")
+		rt.development.reserve.set_initial_balance(1, 4)
+		c.command(_main, 4)
+		_t.that(not mail.accept(c, _main, q), "do not replace a pending order")
+		c.command(_main, 4)
+		var before: int = rt.fire_system.inventory[me]
+		_t.that(mail.accept(c, _main, q) and not mail.accept(c, _main, q), "one payment only")
+		_t.eq(rt.fire_system.inventory[me], before + 4, "real ammunition delivered")
+		_t.eq(rt.development.reserve_balance(1), 0, "real reserve spent")
+		_t.eq(c.pending, 0, "queue castle volley")
+		_t.that(Court.valid_court(c.save(), start, me, false, -1, Court.STRATEGIC), "funded order saves")
+		_t.eq(c.volley.launch, start + Court.Volley.AIM, "rally has two seconds of warning")
+		var rally: Dictionary = c.save()
+		var restored = Court.new(cfg, rally)
+		_t.eq(restored.volley.launch, c.volley.launch, "restore absolute deadline")
+		restored.free()
+		rally.rally += Court.RESET
+		_t.that(not Court.valid_court(rally, start, me, false, -1, Court.STRATEGIC), "reject indefinite hold")
+		rally = c.save()
+		rally.pending = 4
+		_t.that(not Court.valid_court(rally, start, me, false, -1, Court.STRATEGIC), "no substituted target")
+		c.volley.prepare(c, _main)
+		_t.eq(rt.diplomacy.holding.size(), 2, "both guns hold fire")
+		_t.eq(rt.fire_system.inventory[me], before + 4, "holding does not spend ammunition")
+		_t.that(c.command(_main, 0), "cancel paid order")
+		_t.eq(c.volley.launch, -1, "cancel releases rally")
+		_t.eq(c.diplomacy.private_trust[1], -2, "double dealing remembered")
+		_t.eq(c.diplomacy.pact.status, Court.Envoys.BROKEN, "broken promise")
+		# A fresh engagement must not hold either cannon past the grace period.
+		var d = rt.diplomacy
+		d.orders.clear()
+		d.holding.clear()
+		c.diplomacy.reply(1, 0, start, false)
+		c.command(_main, 0)
+		rt.fire_system.inventory[1] = 0
+		rt.fire_system.emit_accum[1] = 0
+		_main.match_tick = c.volley.launch
+		c.volley.prepare(c, _main)
+		_t.eq(d.holding.size(), 2, "allow a short reload")
+		d.orders.clear()
+		d.holding.clear()
+		_main.match_tick += Court.Volley.GRACE
+		c.volley.prepare(c, _main)
+		_t.that(c.volley.launch < 0 and d.holding.is_empty(), "empty gun cannot block partner indefinitely")
+		_t.eq(c.volley.paired, -1, "deadline alone never counts as a volley")
+		c.aim(_main)
+		var direction := Vector2.from_angle(d.orders[1].angle)
+		c.volley.observe(c, rt.turrets[1], -direction)
+		_t.that(c.volley.shots.is_empty(), "off-axis fire is not a joint attack")
+		c.volley.observe(c, rt.turrets[1], direction)
+		c.volley.observe(c, rt.turrets[me], Vector2.from_angle(d.orders[me].angle))
+		_t.eq(c.volley.paired, _main.match_tick, "two on-axis shots within the window")
+		c.volley.confirm_hits(c.diplomacy.pact, _main.match_tick)
+		_t.eq(c.volley.confirmed, -1, "launch does not imply damage")
+		_main._court_hit(1, 0)
+		_t.eq(c.volley.confirmed, -1, "single impact does not imply both hit")
+		c._commit(me, 0, _main.match_tick)
+		_main._court_hit(me, 0)
+		_t.eq(c.volley.confirmed, _main.match_tick, "both hits confirmed by impact events")
+		var shell := Bullet.new()
+		shell.capture_feedback = c.volley._mark.bind(_main, _main.match_tick, c.volley.signature)
+		shell.capture_feedback.call(Vector2i(11, 11), me)
+		shell.capture_feedback.call(Vector2i(11, 11), me)
+		_t.eq(c.volley.captures.size(), 1, "count distinct cells, not repeat captures")
+		shell.deactivate()
+		_t.that(not shell.capture_feedback.is_valid(), "pool cannot pass feedback to an unrelated shell")
+		shell.free()
+
+
+func _breach() -> void:
+	if not await _boot(MapRules.ROYAL_COURT, "command", 2):
+		_t.that(false, "siege fixture")
+		return
+	var cfg := _config(MapRules.ROYAL_COURT, "command", 2)
+	cfg.court_ai = Court.STRATEGIC
+	_t.that(_main.start_formal_match(cfg), "start siege")
+	await process_frame
+	var rt = _main.runtime
+	var c = rt.contest
+	var field = rt.battlefield
+	var terrain = field.fortress
+	var pool = rt.turrets[1].bullet_container
+	var d = rt.diplomacy
+	var siege = c.siege
+	var now: int = _main.match_tick
+	c.diplomacy.reply(1, 0, now, false)
+	siege.sync(c, _main)
+	var wall: int = siege.focus
+	_t.that(wall > 0 and terrain.is_wall_breakable(wall), "two accessible rays")
+	var aim: Vector2 = field.to_global(terrain.wall_rect(wall).get_center())
+	var keep = rt.turret_roster.entity(1)
+	var hp: int = keep.health
+	var shells := []
+	for side in [1, 2]:
+		var start: Vector2 = rt.turrets[side].global_position
+		var round_ = pool.spawn_bullet(side, start, start.direction_to(aim), field, rt.combat_turrets)
+		shells.append(round_)
+		siege.fire(side, round_.spawn_serial, now)
+		if side == 1:
+			_t.that(not siege.pierces(1, round_.spawn_serial, now), "solo shots still pay territory cost")
+	_t.that(not siege.pierces(2, shells[0].spawn_serial, now), "serial belongs to shooter")
+	var saved: Dictionary = c.save()
+	_t.that(Court.valid_court(saved, now, 2, false, -1, Court.STRATEGIC), "in-flight siege persists")
+	var bad: Dictionary = saved.duplicate(true)
+	bad.siege.rounds[1] = bad.siege.rounds[0]
+	_t.that(not Court.valid_court(bad, now, 2, false, -1, Court.STRATEGIC), "duplicate shells rejected")
+	bad = saved.duplicate(true)
+	bad.siege.paired = now + 1
+	_t.that(not Court.valid_court(bad, now, 2, false, -1, Court.STRATEGIC), "future pairing rejected")
+	_t.that(not siege.pierces(1, shells[0].spawn_serial, now + Court.Siege.FLIGHT + 1), "flight expires")
+	_t.that(not Court.Siege.valid_links(saved.siege, {"next_spawn_serial": 1, "fortress": {"wall_health": terrain.export_wall_health()}, "bullets": []}, 2, 1), "cannot charge future shells")
+	var counts: Dictionary = field.owner_counts.duplicate()
+	for step in Court.Siege.FLIGHT:
+		d.combat_tick = now + step
+		for shell in shells:
+			if shell.is_active:
+				shell.step_tick(MatchClock.STEP_SECONDS)
+		if siege.remaining(d.combat_tick) > 0:
+			break
+	_t.eq(field.owner_counts, counts, "flight skips land without capturing it")
+	_t.eq(siege.state.gap, wall, "actual contact at selected door")
+	_t.eq(terrain.wall_hp(wall), 0, "two one-point shells plus one crossfire point")
+	_t.eq(siege.bonus_at, d.combat_tick, "second impact triggers breach")
+	_t.eq(keep.health, hp, "both opening shells spent on wall")
+	_t.eq(siege.remaining(d.combat_tick), 300, "five seconds of pursuit")
+	var start: Vector2 = rt.turrets[1].global_position
+	var follow = pool.spawn_bullet(1, start, start.direction_to(keep.global_position), field, rt.combat_turrets)
+	siege.fire(1, follow.spawn_serial, d.combat_tick)
+	_t.that(siege.pierces(1, follow.spawn_serial, d.combat_tick), "fresh pursuit serial")
+	siege.fire(1, follow.spawn_serial + 1, d.combat_tick)
+	_t.that(not siege.pierces(1, follow.spawn_serial + 1, d.combat_tick), "one follow-up per side")
+	for step in Court.Siege.FLIGHT:
+		if not follow.is_active:
+			break
+		d.combat_tick += 1
+		follow.step_tick(MatchClock.STEP_SECONDS)
+	_t.eq(keep.health, hp - 1, "third live projectile traverses real opening")
+	_t.eq(siege.core_loss, 1, "actual damage, not nominal fire")
+	_t.eq(siege.core_side, 1, "credit the gun that hit the keep")
+	siege.fire(2, 900, siege.state.opened + Court.Siege.PURSUIT)
+	_t.eq(siege.state.follow[0], 0, "no bonus at deadline")
+	siege.deflect(siege.state.follow[1])
+	_t.eq(siege.state.follow[1], -1, "reflection disarms and does not refund")
+	c.diplomacy.pact.status = Court.Envoys.BROKEN
+	siege.sync(c, _main)
+	_t.that(d.court_siege == null and siege.state.is_empty(), "broken pact clears siege")
+
+
+func _strategy() -> void:
+	var cfg := _config(MapRules.ROYAL_COURT, "command", 2)
+	for bad in [-1, true, 3, "2"]:
+		cfg.court_ai = bad
+		_t.that(not FormalMatchConfigScript.validate(cfg).ok, "reject invalid court difficulty")
+	cfg.court_ai = Court.INTRO
+	_t.that(FormalMatchConfigScript.validate(cfg).ok, "intro allowed")
+	if not await _boot(MapRules.ROYAL_COURT, "command", 2):
+		_t.that(false, "strategy fixture")
+		return
+	_t.eq(_main.runtime.contest.ai_level, Court.STANDARD, "legacy defaults to standard")
+	_t.that(_main.start_formal_match(cfg), "intro opens")
+	_t.eq(_main.runtime.contest.order_interval(), Court.RESET * 2, "more time to read the board")
+	cfg.court_ai = Court.STRATEGIC
+	_t.that(_main.start_formal_match(cfg), "strategic opens")
+	await process_frame
+	await _roundtrip()
+	var rt = _main.runtime
+	var c = rt.contest
+	_t.eq(c.ai_level, Court.STRATEGIC, "difficulty restored")
+	_t.eq(c.order_interval(), Court.RESET, "no faster commands")
+	c.roles = [Court.LORD, Court.REBEL, Court.GUARD, Court.REBEL, Court.CLAIMANT, Court.GUARD, Court.REBEL]
+	var tick := Court.RESET
+	c._commit(1, 0, tick)
+	c._commit(2, 1, tick)
+	_t.eq(c._choose(rt, 5, tick), 1, "public siege triggers rescue")
+	_t.eq(c._choose(rt, 3, tick), 2, "cover the siege by targeting the pursuer")
+	c.sieges[1] = 2
+	_t.that(c.conflicts(3, 2, 1), "decline a dogpile on a repeated public besieger")
+	c.targets[1] = 3
+	_t.that(not c.conflicts(3, 2, 1), "self defence overrides presumed ally")
+	c.targets[1] = 0
+	c.owners = [1, 1, -1]
+	_t.that(not c.conflicts(3, 2, 1), "two gates break presumed loyalty")
+	c.owners = [-1, -1, -1]
+	_t.that(c.campaign_priority(4, 0, 1, tick) > 0, "claimant can court the king")
+	c.roles[1] = Court.GUARD
+	_t.that(c.conflicts(3, 2, 1), "an impostor can also gain protection")
+	_t.eq(c._choose(rt, 5, tick), 1, "no secret-role oracle")
+	c._commit(4, 1, tick)
+	c.owners = [4, -1, -1]
+	c.progress[2] = [0, 0, 0, 0, 4, 0, 0]
+	_t.eq(c._choose(rt, 4, tick), 9, "take nearly held second gate")
+	rt.turrets[0].health = 30
+	_t.eq(c._choose(rt, 4, tick), 1, "must keep city alive until ready")
+	_t.eq(c._choose(rt, 3, tick), 0, "finish weak city instead of chasing")
+	c.owners[2] = 4
+	_t.eq(c._choose(rt, 4, tick), 0, "turn on city with both gates")
+	_t.that(c.campaign_priority(4, 1, 0, tick) > 0, "now court the besiegers")
+	_t.that(c._choose(rt, 3, tick) in [7, 9], "contest potential stolen win")
+
+
+func _training() -> void:
+	const Campaign = preload("res://scripts/AllianceCampaign.gd")
+	var cfg := _config(MapRules.ROYAL_COURT, "command", 2)
+	var chosen := {"points": [1, 0, 0, 1, 0], "style": 0}
+	cfg.training = chosen
+	_t.that(not FormalMatchConfigScript.validate(cfg).ok, "no training without opening")
+	cfg.opening_volley = true
+	for invalid in [[2, 0, 0, 1, 0], [0, 0, -1, 0, 0], [1], [false, 0, 0, 0, 0]]:
+		cfg.training = {"points": invalid, "style": 0}
+		_t.that(not FormalMatchConfigScript.validate(cfg).ok, "reject invalid allocation")
+	cfg.training = chosen
+	if not await _boot(MapRules.ROYAL_COURT, "command", 2) or not _main.start_formal_match(cfg):
+		_t.that(false, "training starts")
+		return
+	var rt = _main.runtime
+	var c = rt.contest
+	_t.eq(rt.fire_system.inventory[2], 7, "first rank only adds one")
+	_t.eq(rt.fire_system.inventory[1], 6, "no opponent bonus")
+	_t.eq(rt.fire_system.conservation_gap(2), 0, "opening accounted")
+	_t.eq(c.gate_duration(), 660, "skirmisher extends gate window")
+	_t.eq(c.player_duration(2), 600, "turret window unchanged")
+	await process_frame
+	var hud = _panel().get_node("Objective")
+	hud._process(0)
+	_t.that(hud.tactic.visible and not hud.tactic.get_global_rect().intersects(hud.clues.get_global_rect()), "style control clear")
+	_t.that(c.command(_main, 7), "order gate")
+	hud.tactic.pressed.emit()
+	_t.eq(c.style, 1, "switch to retake")
+	_t.eq(c.pending, 7, "style keeps queued order")
+	var bad: Dictionary = c.save()
+	bad.phase[2] = 5
+	_t.that(not Court.valid_court(bad, _main.match_tick, 2, true), "reject invalid cycle")
+	bad = c.save()
+	bad.style = 42
+	_t.that(not Court.valid_court(bad, _main.match_tick, 2, true), "reject invalid style")
+	_t.that(not Court.valid_court(c.save(), _main.match_tick, 2), "legacy config cannot carry trained state")
+	c.phase[2] = 3
+	await _roundtrip()
+	rt = _main.runtime
+	c = rt.contest
+	_t.eq(c.pending, 7, "restore gate")
+	_t.eq(c.phase[2], 3, "restore firing pattern")
+	_t.eq(c.style, 1, "restore changed style")
+	_t.eq(rt.fire_system.inventory[2], 7, "restore never grants twice")
+	_t.eq(rt.formal_config.training, chosen, "battle style leaves deployment alone")
+	_t.eq(c.gate_duration(), 660, "recover skill")
+	cfg.training = {"points": [2, 0, 0, 0, 0], "style": 1}
+	_t.that(_main.start_formal_match(cfg), "assault specialist")
+	rt = _main.runtime
+	_t.eq(rt.fire_system.inventory[2], 7, "second rank cannot stack first volley")
+	_main.match_tick = Court.Build.BONUS_TICK
+	rt.contest.aim(_main)
+	_t.eq(rt.fire_system.inventory[2], 9, "later resupply")
+	_t.eq(rt.fire_system.conservation_gap(2), 0, "resupply accounted")
+	cfg.training = {"points": [0, 1, 1, 0, 0], "style": 0}
+	_t.that(_main.start_formal_match(cfg), "economic hybrid")
+	rt = _main.runtime
+	_t.eq(rt.development.reserve_balance(2), 6, "reserve")
+	_t.eq(rt.development.material_balance(2), 5, "materials")
+	cfg.training = {"points": [0, 0, 1, 0, 1], "style": 0}
+	_t.that(_main.start_formal_match(cfg), "supply hybrid")
+	rt = _main.runtime
+	rt.diplomacy.activate_alliance(2, 1, _main.match_tick, GameConfig.DIPLOMACY_PROTECTION_TICKS, 4)
+	rt.contest._mastery_checked = true # Unit tests must not award profile progress.
+	_t.eq(Campaign.aid_cost(rt, 1), 8, "ally pays normal cost")
+	_t.that(Campaign.send_aid(_main, 2, 1, int(FactionAIState.Controller.HUMAN)), "six reserve can supply")
+	_t.eq(rt.development.reserve_balance(2), 0, "exact debit")
+	_t.eq(rt.fire_system.inventory[1], 14, "ally gets full eight")
+	_t.that(not Campaign.send_aid(_main, 2, 1, int(FactionAIState.Controller.HUMAN)), "quota intact")
+	await _dispose_main()
+
+
+func _cards() -> void:
+	const Cards = Court.Cards
+	var seeds := {}
+	for n in 128:
+		var hand := Cards.deal(n)
+		_t.eq(hand, Cards.deal(n), "repeatable cards")
+		_t.eq(hand.size(), 3, "three offers")
+		var schools := []
+		for id in hand:
+			_t.that(id / 2 not in schools, "distinct schools")
+			schools.append(id / 2)
+			seeds[id] = n
+	_t.eq(seeds.size(), 10, "all cards reachable")
+	if not await _boot(MapRules.ROYAL_COURT, "command", 2):
+		_t.that(false, "court boot")
+		return
+	var cfg := _config(MapRules.ROYAL_COURT, "command", 2)
+	cfg.opening_volley = true
+	cfg.seed = 1
+	cfg.stratagem = Cards.CARAVAN
+	_t.that(not FormalMatchConfigScript.validate(cfg).ok, "cannot attach card without training")
+	cfg.training = {"points": [0, 0, 0, 0, 0], "style": 0}
+	for bad in [-1, 10, true, 5.0, Cards.LAST_CELL]:
+		cfg.stratagem = bad
+		_t.that(not FormalMatchConfigScript.validate(cfg).ok, "reject invalid or undealt card")
+	for id in seeds.size():
+		cfg.seed = seeds[id]
+		cfg.stratagem = id
+		if not _main.start_formal_match(cfg):
+			_t.that(false, "card starts %s" % id)
+			continue
+		var rt = _main.runtime
+		var c = rt.contest
+		c._mastery_checked = true
+		c.verdict(rt)
+		c.settle_training(_main, false)
+		_t.that(not c.spent, "card waits %s" % id)
+		if id == Cards.CARAVAN:
+			await _roundtrip()
+			rt = _main.runtime
+			c = rt.contest
+			c._mastery_checked = true
+			_t.that(not c.spent and c.card == id, "unused card survives save")
+		var field = rt.battlefield
+		var gun = rt.turrets[2]
+		var gate: Rect2i = MapRules.COURT_GATES[0]
+		var fs = rt.fire_system
+		var fire := 0
+		match id:
+			Cards.LAST_CELL, Cards.TOLL, Cards.COMEBACK:
+				for i in (4 if id == Cards.LAST_CELL else 5):
+					field.claim_cell(gate.position + Vector2i(i % 3, i / 3), 1 if id == Cards.COMEBACK else 2)
+				c.verdict(rt)
+				if id == Cards.COMEBACK:
+					fire = 4
+			Cards.BATTERY:
+				c.pending = 1
+				c.settle_training(_main, false)
+				_t.that(not c.spent, "no fire for cancelled orders")
+				c.pending = c.NONE
+				c._commit(2, 1, 0)
+				fire = 3
+			Cards.STONE:
+				gun.health = gun.max_health / 2
+			Cards.AMBUSH:
+				c._commit(1, 2, 0)
+				fire = 4
+			Cards.CARAVAN:
+				_main.match_tick = 24 * MatchClock.TICKS_PER_SECOND - 1
+				c.settle_training(_main, false)
+				_t.that(not c.spent, "no early income")
+				_main.match_tick += 1
+			Cards.CROSSING:
+				c._commit(2, c.FIRST_GATE, 0)
+				rt.diplomacy.activate_alliance(2, 1, 0, GameConfig.DIPLOMACY_PROTECTION_TICKS, 4)
+				for i in 9:
+					field.claim_cell(gate.position + Vector2i(i % 3, i / 3), 1)
+				c.verdict(rt)
+				c.settle_training(_main, false)
+				_t.that(not c.spent and c.progress[0][1] == 9, "never steal allied cells")
+				field.claim_cell(gate.position, 3)
+				c.verdict(rt)
+			Cards.RELAY:
+				rt.diplomacy.activate_alliance(2, 1, 0, GameConfig.DIPLOMACY_PROTECTION_TICKS, 4)
+				var before: int = fs.inventory[1]
+				fs.inventory[1] = fs.inventory_cap() - 1
+				c.settle_training(_main, false)
+				_t.that(not c.spent and fs.inventory[2] == 6, "no partial delivery")
+				fs.inventory[1] = before
+				fire = 2
+			Cards.CONVOY:
+				rt.diplomacy.supplied[2] = true
+				fire = 5
+		for repeat in 2:
+			c.settle_training(_main, false)
+		_t.that(c.spent, "triggered %s" % id)
+		_t.eq(fs.inventory[2], 6 + fire, "single grant %s" % id)
+		_t.eq(fs.inventory[1], 8 if id == Cards.RELAY else 6, "ally share")
+		_t.eq(fs.conservation_gap(2), 0, "fire conservation")
+		if id == Cards.STONE:
+			_t.eq(gun.health, gun.max_health / 2 + ceili(gun.max_health * 0.15), "one repair")
+		if id in [Cards.CROSSING, Cards.LAST_CELL]:
+			_t.eq(c.progress[0][2], 1 if id == Cards.CROSSING else 5, "one cell")
+		if id in [Cards.TOLL, Cards.CARAVAN]:
+			_t.eq(rt.development.reserve_balance(2), 10 if id == Cards.TOLL else 6, "one reserve grant")
+		if id == Cards.LAST_CELL:
+			var state: Dictionary = c.save()
+			_t.that(not Court.valid_court(state, 0, 2, true), "legacy save cannot inject card")
+			state.spent = 1
+			_t.that(not Court.valid_court(state, 0, 2, true, id), "strict use flag")
+			state.erase("spent")
+			_t.that(not Court.valid_court(state, 0, 2, true, id), "use flag required")
+			await _roundtrip()
+			_t.that(_main.runtime.contest.spent and _main.runtime.contest.card == id, "disk preserves spent card")
+	await _dispose_main()
+
+
+func _trials() -> void:
+	const Cards = Court.Cards
+	if not await _boot(MapRules.ROYAL_COURT, "command", 2):
+		_t.that(false, "trial boot")
+		return
+	var cfg := _config(MapRules.ROYAL_COURT, "command", 2)
+	cfg.opening_volley = true
+	cfg.training = {"points": [0, 0, 1, 0, 1], "style": 0}
+	cfg.trial_cards = true
+	_t.that(not FormalMatchConfigScript.validate(cfg).ok, "no trial flag without a choice")
+	cfg.stratagem = Cards.deal(cfg.seed)[0]
+	_t.that(not FormalMatchConfigScript.validate(cfg).ok, "no ordinary card in trial slot")
+	cfg.stratagem = Cards.COUNTER
+	_t.that(_main.start_formal_match(cfg), "counter starts")
+	var rt = _main.runtime
+	var c = rt.contest
+	c._mastery_checked = true
+	var start: Vector2i = MapRules.COURT_GATES[0].position
+	while _main.match_tick < Cards.HOLD + 2:
+		await physics_frame
+	var loss: int = _main.match_tick
+	c.windows.fill(0)
+	for i in 5:
+		rt.battlefield.claim_cell(start + Vector2i(i % 3, i / 3), 2)
+	for i in range(5, 9):
+		rt.battlefield.claim_cell(start + Vector2i(i % 3, i / 3), 1)
+	c.verdict(rt)
+	Cards.activate(c.card, c, rt, 0)
+	rt.battlefield.claim_cell(start, 1)
+	c.verdict(rt)
+	Cards.activate(c.card, c, rt, Cards.HOLD - 1)
+	_t.eq(c.windows[0], 0, "brief ownership does not arm")
+	rt.battlefield.claim_cell(start, 2)
+	c.verdict(rt)
+	Cards.activate(c.card, c, rt, loss - Cards.HOLD)
+	rt.battlefield.claim_cell(start, 1)
+	c.verdict(rt)
+	c.settle_training(_main, false)
+	_t.eq(c.retake_left(0, loss), 20, "full retake window")
+	var bad: Dictionary = c.save()
+	bad.windows[0] = -loss - 2
+	_t.that(not Court.valid_court(bad, loss, 2, true, Cards.COUNTER), "future loss invalid")
+	await _roundtrip()
+	rt = _main.runtime
+	c = rt.contest
+	c._mastery_checked = true
+	_t.eq(c.windows[0], -loss - 1, "restore does not restart window")
+	c.pending = c.FIRST_GATE
+	c.settle_training(_main, false)
+	_t.that(not c.spent, "pending fire cannot retake")
+	c.pending = c.NONE
+	var expired = Court.new(cfg, c.save())
+	expired.verdict(rt)
+	expired._commit(2, c.FIRST_GATE, loss + Cards.RETAKE + 1)
+	_t.that(not Cards.activate(expired.card, expired, rt, loss + Cards.RETAKE + 1), "late shot cannot retake")
+	expired.free()
+	_t.eq(c.retake_left(0, loss + Cards.RETAKE - 1), 1, "last second visible")
+	await physics_frame
+	await physics_frame
+	c._commit(2, c.FIRST_GATE, _main.match_tick)
+	c.settle_training(_main, false)
+	_t.that(c.spent and c.gained == 2 and c.progress[0][2] == 6, "first shot retakes")
+	await _roundtrip()
+	_t.eq(_main.runtime.contest.gained, 2, "spent counter restored")
+	cfg.stratagem = Cards.BOND
+	_t.that(_main.start_formal_match(cfg), "bond starts")
+	rt = _main.runtime
+	c = rt.contest
+	c._mastery_checked = true
+	var d = rt.diplomacy
+	d.activate_alliance(2, 1, 0, GameConfig.DIPLOMACY_PROTECTION_TICKS, 4)
+	d.supplied[2] = true
+	_main.match_tick = Cards.LOYALTY - 1
+	c.settle_training(_main, false)
+	_t.that(not c.spent, "no early payment")
+	d.break_alliance(2, _main.match_tick, true, 0)
+	d.activate_alliance(2, 3, _main.match_tick, GameConfig.DIPLOMACY_PROTECTION_TICKS, 4)
+	_main.match_tick += 1
+	c.settle_training(_main, false)
+	_t.that(not c.spent and not d.supplied[2], "a new ally resets progress")
+	_main.match_tick += Cards.LOYALTY
+	d.joint[2].damage = 1
+	c.settle_training(_main, false)
+	_t.that(not c.spent, "one sided action is insufficient")
+	d.joint[3].damage = 1
+	c.settle_training(_main, false)
+	c.settle_training(_main, false)
+	_t.that(c.spent and rt.fire_system.inventory[2] == 9 and rt.fire_system.inventory[3] == 9, "both paid once")
+	_t.eq(rt.fire_system.inventory[1], 6, "former ally unpaid")
+	cfg.stratagem = Cards.LURE
+	_t.that(_main.start_formal_match(cfg), "lure starts")
+	rt = _main.runtime
+	c = rt.contest
+	_t.that(c.declare(_main, Court.Envoys.PROTECT) and not c.spent, "guarding is not an accusation")
+	_t.that(_main.start_formal_match(cfg), "new declaration scenario")
+	rt = _main.runtime
+	c = rt.contest
+	var declared: int = _main.match_tick
+	_t.that(c.declare(_main, 5) and c.spent, "first accusation spends the card")
+	_t.eq(c.diplomacy.suggested(c, rt, 0, _main.match_tick), 5, "a neutral listener can be persuaded")
+	await _roundtrip()
+	rt = _main.runtime
+	c = rt.contest
+	_t.eq(c.lure_at, declared, "declaration clock restored")
+	c._commit(2, 4, _main.match_tick)
+	for i in 2:
+		rt.turrets[4].receive_projectile_hit(2, 1, _main.match_tick)
+	_t.eq(c.diplomacy.words[2].trust, -1, "off-target focus loses trust only once")
+	_t.eq(c.diplomacy.evidence(2), "转火失信", "public evidence")
+	_t.that(not c.luring(2, _main.match_tick), "no persuasion after exposure")
+	_t.that(not Court.Envoys.valid(c.diplomacy.save(), _main.match_tick, 2), "ordinary play rejects forged evidence")
+	await _roundtrip()
+	_t.eq(_main.runtime.contest.diplomacy.words[2].proof, -2, "evidence persists")
+	await _dispose_main()
+
+
+func _cabinet_layouts() -> void:
+	for me in [0, 2, 6]:
+		if not await _boot(MapRules.ROYAL_COURT, "command", me):
+			_t.that(false, "cabinet layout opens")
+			return
+		var rt = _main.runtime
+		var hud = _panel().get_node("Objective")
+		if not rt.battlefield.court_art_enabled():
+			rt.battlefield.toggle_court_art()
+			hud._process(0)
+		var own = rt.chambers[me]
+		for size in [Vector2(1120, 720), Vector2(1152, 720), Vector2(1240, 720), Vector2(1280, 720), Vector2(1120, 840)]:
+			_main._apply_view_size(size)
+			hud._process(0)
+			var rects: Dictionary = rt.current_layout.get("court_cabinets", {})
+			_t.eq(rects.size(), 7, "court dock survives live resize")
+			if rects.size() != 7:
+				continue
+			var board: Rect2 = _main._board_screen_rect()
+			var notice: Rect2 = _main._court_notice_rect()
+			var panel: Rect2 = _main._player_side_panel_rect(size)
+			var front = hud.front
+			_t.eq(front.visible, not panel.has_area(), "shortcuts only occupy a vacant console")
+			if front.visible:
+				_t.eq(front.factions.size(), 6, "exactly six other sides")
+				_t.that(not front.factions.has(me), "own gun stays in the left column")
+				_t.that(Rect2(Vector2.ZERO, size).encloses(front.get_rect()), "front fits on screen")
+				_t.that(not front.get_rect().intersects(_panel()._quick_bar.get_rect()), "front clears bottom bar")
+				for b in front.gates + front.factions.values():
+					_t.that(front.get_global_rect().encloses(b.get_global_rect()), "shortcut inside right column")
+			var right: float = panel.position.x if panel.has_area() else size.x - 230
+			var left_count := 0
+			for f in rects:
+				var r: Rect2 = rects[f]
+				_t.that(not front.visible or not front.get_rect().intersects(r), "front clears chambers")
+				var ch = rt.chambers[f]
+				var xf: Transform2D = ch.get_global_transform_with_canvas()
+				_t.that(r.is_equal_approx(Rect2(xf.origin, ch.chamber_size * xf.get_scale())), "hit and effect geometry matches drawn cabinet")
+				_t.that(r.end.x <= right and not r.intersects(notice), "clear of details and siege notice at %s, edge %.1f limit %.1f" % [size, r.end.x, right])
+				_t.that(not r.intersects(hud.clues.get_rect()), "cabinet clears clues")
+				_t.eq(r.intersects(hud.briefing.get_rect()), f == me, "only local cabinet inside column")
+				for other in rects:
+					if other > f:
+						_t.that(not r.intersects(rects[other]), "distinct cabinet slots")
+				if f == me:
+					_t.that(ch == own and is_equal_approx(r.size.y, 252) and hud.briefing.get_rect().encloses(r), "full-size local cabinet inside column")
+				else:
+					left_count += int(r.get_center().x < board.get_center().x)
+					var baseline: float = _main._board_layout.chamber_size.x * _main._board_transform().get_scale().x
+					_t.that(is_equal_approx(r.size.x, baseline * 1.2), "each remote cabinet enlarged by 20 percent")
+			_t.eq(left_count, 3, "three cabinets per side")
+			_t.that(not notice.intersects(panel), "campaign message beside console")
+		await _check_front(hud, me)
+		var signals = _panel().command_signals
+		var foe: int = (me + 1) % 7
+		rt.diplomacy.activate_alliance(foe, (me + 2) % 7, _main.match_tick, 900, me)
+		_main.set_fire_policy(me, int(FactionAIState.Controller.HUMAN), true)
+		signals.refresh()
+		_t.that(signals.alert.is_visible_in_tree() and signals.release_fire.is_visible_in_tree(), "siege and fire controls still available")
+		_t.that(not signals.release_fire.get_rect().intersects(hud.clues.get_rect()), "resume fire clears notebook")
+		for r in _main._chamber_screen_rects():
+			_t.that(not r.intersects(signals.alert.get_rect()) and not r.intersects(signals.release_fire.get_rect()), "signals clear both rails")
+		if me == 2:
+			_check_feedback(hud, own, me)
+		rt.battlefield.toggle_court_art()
+		hud._process(0)
+		_t.that(not rt.current_layout.has("court_cabinets"), "original layout restored")
+		_t.that(not hud.front.visible, "original layout hides shortcuts")
+		_t.that(not _main.audio_manager.court_mix, "F7 restores the original sound mix")
+		for f in rt.chambers:
+			_t.eq(rt.chambers[f].position, _main._board_layout.chamber_positions[f], "original slot restored")
+			_t.eq(rt.chambers[f].scale, Vector2.ONE * _main.chamber_scale, "original scale restored")
+
+
+func _check_front(hud, me: int) -> void:
+	var panel = _panel()
+	var front = hud.front
+	var rival := (me + 1) % 7
+	var c = hud.c
+	panel._on_expand_pressed()
+	hud._process(0)
+	_t.that(not front.visible, "details replace shortcuts")
+	panel._on_expand_pressed()
+	hud._process(0)
+	_t.that(front.visible, "shortcuts return on collapse")
+	# During cold restore the formal panel is constructed before diplomacy.
+	var restored_diplomacy = _main.runtime.diplomacy
+	_main.runtime.diplomacy = null
+	front.refresh(true)
+	_t.that(not front.visible, "defer shortcuts until the treaty state is available")
+	_main.runtime.diplomacy = restored_diplomacy
+	front.refresh(true)
+	_t.that(front.visible, "restore shortcuts after diplomacy loads")
+	panel.select_faction(me)
+	hud._process(0)
+	_t.that(panel._popup_title.text.contains(_main.commander_name(me)), "detail shows commander name")
+	_t.that(not hud.markers[0].visible and hud.markers[0].mouse_filter == Control.MOUSE_FILTER_IGNORE, "gate cannot cover or receive a popup click")
+	panel.close_faction_popup()
+	hud._process(0)
+	_t.that(hud.markers[0].visible and front.visible, "dismissal restores gate shortcuts")
+	front.factions[rival].pressed.emit()
+	hud._process(0)
+	_t.that(panel.field_orders.card.visible and panel.field_orders.focus_id == rival and not front.visible, "inspect from roster")
+	_t.eq(c.targets[me], -1, "inspecting is not a focus order")
+	panel.field_orders.close()
+	hud._process(0)
+	front.gates[1].pressed.emit()
+	hud._process(0)
+	_t.eq(c.pending, Court.FIRST_GATE + 1, "right column queues the requested gate")
+	_t.eq(c.targets[me], -1, "queued order stays private")
+	hud.markers[1].pressed.emit()
+	_t.eq(c.pending, Court.NONE, "cancel from battlefield")
+	front.gates[1].pressed.emit()
+	_main.runtime.fire_system.add(me, 4)
+	for step in 60:
+		await physics_frame
+		if c.pending == Court.NONE:
+			break
+	hud._process(0)
+	_t.that(front.gates[0].disabled and hud.markers[0].disabled, "both gate shortcuts share cooldown")
+	front.gates[0].pressed.emit()
+	_t.eq(c.targets[me], Court.FIRST_GATE + 1, "cooldown cannot be bypassed")
+	panel.joint_banner.victory({"joint": false})
+	hud._process(0)
+	_t.that(not front.gates[0].visible and front.visible, "joint receipt replaces only gate controls")
+	panel.joint_banner.receipt.clear()
+	hud._process(0)
+	_t.that(front.gates[0].visible, "gate controls return after receipt")
+
+
+func _check_feedback(hud, own, me: int) -> void:
+	var rt = _main.runtime
+	var audio = _main.audio_manager
+	var br = hud.briefing
+	var then: Rect2 = br.get_rect()
+	hud.clues.button_pressed = true
+	hud._process(0)
+	_t.that(hud.book.visible and br.visible and not then.intersects(hud.book.get_rect()), "notebook leaves the identity column in place")
+	hud.clues.button_pressed = false
+	_panel().field_orders.inspect_gun(0)
+	hud._process(0)
+	_t.that(_panel().field_orders.card.visible and br.visible and br.get_rect() == then, "inspecting a rival preserves role and mission")
+	_panel().field_orders.close()
+	audio.set_enabled(true)
+	audio.apply_volumes(1, 1, 0)
+	var before: int = audio.play_counts().peg
+	rt.chambers[1].peg_contact.emit(1, Vector2.ZERO)
+	_t.eq(audio.play_counts().peg, before, "remote peg stays silent")
+	own.peg_contact.emit(me, Vector2.ZERO)
+	_t.eq(audio.play_counts().peg, before + 1, "local peg plays")
+	audio._last_play_ms.peg = Time.get_ticks_msec() - 200
+	own.peg_contact.emit(me, Vector2.ZERO)
+	_t.eq(audio._peg_step, 1, "successive taps step up")
+	own.peg_contact.emit(me, Vector2.ZERO)
+	_t.eq(audio.play_counts().peg, before + 2, "dense contacts coalesce")
+	audio.apply_volumes(1, 0, 0)
+	audio._last_play_ms.peg = -1000
+	own.peg_contact.emit(me, Vector2.ZERO)
+	_t.eq(audio.play_counts().peg, before + 2, "muted contacts do not start a voice")
+	audio.apply_volumes(1, 1, 0)
+	own._on_left_gate(own.balls[0])
+	_t.that(br._receipt.contains("×") and br._receipt.ends_with(str(own.pending_count)), "multiplier reports the actual result")
+	var shot: int = br._shot_at
+	var loads: int = audio.play_counts().load
+	var fs = rt.fire_system
+	fs.add(me, fs.inventory_cap() - fs.inventory[me] - 1)
+	var pending: int = own.pending_count
+	own._on_right_gate(own.balls[0])
+	_t.eq(br._deposited, 1, "only accepted fire appears in the receipt")
+	_t.eq(own.pending_count, pending - 1, "overflow remains in the chamber")
+	_t.eq(audio.play_counts().load, loads + 1, "one load sound")
+	_t.eq(br._shot_at, shot, "deposit while holding never implies a shot")
+	own.submit_cd_left = 0
+	audio._last_play_ms.load = -1000
+	br._receipt_until = -1
+	own._on_right_gate(own.balls[0])
+	_t.eq(br._receipt_until, -1, "full inventory cannot produce a new receipt")
+	_t.eq(audio.play_counts().load, loads + 1, "rejected load stays silent")
+	_t.eq(audio.play_counts().cannon, 0, "no phantom gun sound")
+	audio.set_enabled(false)
 
 
 func _envoys() -> void:
@@ -82,6 +936,15 @@ func _envoys() -> void:
 	_t.eq(c.diplomacy.words[2].proof, 0, "stray shot not treated as deliberate")
 	c._commit(4, 0, now)
 	_t.that(c.command(_main, 4), "attack a known assailant")
+	rt.turrets[4].receive_projectile_hit(2, 1, now)
+	_t.eq(c.diplomacy.words[2].trust, 0, "pending order earns no credit for a stray hit")
+	rt.fire_system.add(2, 3)
+	for step in 60:
+		await physics_frame
+		if c.pending == Court.NONE:
+			break
+	now = _main.match_tick
+	_t.eq(c.targets[2], 4, "fired at declared target")
 	for i in 2:
 		rt.turrets[4].receive_projectile_hit(2, 1, now)
 	_t.eq(c.diplomacy.words[2].trust, 1, "one public credit per promise")
@@ -139,6 +1002,76 @@ func _deal() -> void:
 	_t.eq(seats.size(), 6, "all outer seats can be claimant")
 
 
+func _check_console(hud, study: bool) -> void:
+	var panel = _panel()
+	var rt = _main.runtime
+	_t.eq(hud.briefing.visible, study, "role briefing uses the trial skin")
+	_t.eq(hud.brief.visible, not study, "one role readout only")
+	_t.eq(hud.clues.icon != null, study, "clue icon follows comparison")
+	_t.eq(panel._direction_buttons[0].icon != null, study, "direction icons follow comparison")
+	_t.eq(panel._quick_direction_buttons[2].icon != null, study, "quick bar follows comparison")
+	_t.eq(is_instance_valid(panel._court_preview) and panel._court_preview.visible, study, "battery preview follows comparison")
+	if study:
+		_t.eq(hud.briefing._state[0], rt.contest.roles[rt.human_faction], "private emblem is the player's own role")
+		_t.eq(hud.briefing.mouse_filter, Control.MOUSE_FILTER_IGNORE, "readout never intercepts commands")
+	for chamber in rt.chambers.values():
+		_t.eq(chamber.court_font != null, study, "cabinet font restored on switching")
+	var gun = rt.turrets[rt.human_faction]
+	_t.eq(gun.presentation_snapshot().court, study, "console and board share one gun snapshot")
+
+
+func _compare_art() -> void:
+	var rt = _main.runtime
+	var field: Battlefield = rt.battlefield
+	var hud = _panel().get_node("Objective")
+	var initial := field.court_art_enabled()
+	var before: Dictionary = rt.contest.save().duplicate(true)
+	var cells := field.owners.duplicate(true)
+	var hp: Array = field.fortress.export_wall_health()
+	var image := field.cell_image.get_data()
+	hud._process(0)
+	var gate_ticks: Array = hud._taken_at.duplicate()
+	_t.eq(hud._capture_pulse(2), 0.0, "neutral gate remains quiet")
+	var effects: bool = _main.battle_fx_enabled and not Battlefield.ArtStyleScript.low_effect()
+	_t.eq(hud._capture_pulse(0) > 0.0, effects, "ownership cues respect battle effects")
+	_t.that(hud._taken_at[0] >= 0, "freshly held gate records the capture")
+	var detail := not Battlefield.ArtStyleScript.low_effect()
+	var key := InputEventKey.new()
+	key.keycode = KEY_F7
+	key.pressed = true
+	hud._unhandled_key_input(key)
+	hud._process(0)
+	_check_console(hud, not initial)
+	_t.eq(field.court_art_enabled(), not initial, "F7 compares court art")
+	field._sync_court_ground()
+	_t.eq(field.material != null, detail and not initial, "only the full court study shades territory")
+	_t.that(field.cell_image.get_data() != image, "palette changes with the pieces")
+	key.echo = true
+	hud._unhandled_key_input(key)
+	_t.eq(field.court_art_enabled(), not initial, "ignore key repeat")
+	key.echo = false
+	hud._unhandled_key_input(key)
+	hud._process(0)
+	_check_console(hud, initial)
+	_t.eq(field.court_art_enabled(), initial, "second press restores presentation")
+	field._sync_court_ground()
+	_t.eq(field.material != null, detail and initial, "F7 restores ground lighting")
+	_t.eq(hud._taken_at, gate_ticks, "comparison cannot replay capture cues")
+	hud._taken_at[0] = _main.match_tick - MatchClock.TICKS_PER_SECOND
+	_t.eq(hud._capture_pulse(0), 0.0, "cue expires after the capture")
+	hud._taken_at[0] = gate_ticks[0]
+	_t.that(field.cell_image.get_data() == image, "same pixels after switching back")
+	_t.that(field.owners == cells and field.fortress.export_wall_health() == hp, "cells and walls unchanged")
+	_t.that(rt.contest.save() == before, "orders, clues and secret roles unchanged")
+	var other := Battlefield.new()
+	other.court_study = true
+	other.map_id = MapRules.THRONE
+	_t.that(not other.court_art_enabled(), "shared fortress layout does not opt in throne")
+	other._sync_court_ground()
+	_t.that(other.material == null, "throne uses its own unshaded terrain")
+	other.free()
+
+
 func _battle(solo: bool) -> void:
 	var rt = _main.runtime
 	var c = rt.contest
@@ -181,13 +1114,33 @@ func _battle(solo: bool) -> void:
 		if i < 2:
 			field.claim_cell(rect.position, heir)
 	_t.that(c.command(_main, 7), "gate command")
-	_t.that(not c.command(_main, 0), "shared cooldown")
+	_t.that(c.command(_main, 0) and c.sieges[me] == 0, "pending attack is not public siege evidence")
+	_t.that(c.command(_main, 7) and c.pending == 7, "retarget to gate")
 	for step in 4:
 		await physics_frame
 	_t.eq(c.owners.count(heir), 2, "holds two")
+	var hud = _panel().get_node("Objective")
+	hud._process(0)
+	_t.that(hud.gate_alert.visible, "dual control warning")
+	var notice: String = hud.gate_alert.text
+	if heir != me:
+		c.roles[heir] = Court.GUARD
+		hud._process(0)
+		_t.eq(hud.gate_alert.text, notice, "identical warning for a bluff")
+		c.roles[heir] = Court.CLAIMANT
+	field.claim_cell(MapRules.COURT_GATES[0].position, 0)
+	c.measure(field, rt.turret_roster.live_factions())
+	hud._process(0)
+	_t.that(not hud.gate_alert.visible, "losing one gate clears warning")
+	field.claim_cell(MapRules.COURT_GATES[0].position, heir)
+	c.measure(field, rt.turret_roster.live_factions())
+	_compare_art()
 	var bad: Dictionary = c.save()
+	bad.pending = me
+	_t.that(not Court.valid_court(bad, _main.match_tick, me), "reject queued self attack")
+	bad = c.save()
 	bad.times[me] = _main.match_tick + 1
-	_t.that(not Court.valid_court(bad, _main.match_tick), "future command rejected")
+	_t.that(not Court.valid_court(bad, _main.match_tick, me), "future command rejected")
 	if solo:
 		var offer: Dictionary = _main.propose_alliance(1, me, 2, 1, 6)
 		_t.that(offer.get("pending", false), "proposal to human")
@@ -200,9 +1153,17 @@ func _battle(solo: bool) -> void:
 		rt = _main.runtime
 		c = rt.contest
 		_t.eq(c.roles, deck, "deal restored")
-		_t.eq(c.targets[me], 7, "command restored")
+		_t.that(c.pending == 7 and c.targets[me] == -1, "pending gate restored privately")
 		_t.eq(c.owners.count(heir), 2, "ownership derived from field")
+		var state: Dictionary = rt.development.export_state()
+		state.material_balances[0] = 50
+		state.modes[0] = int(DevelopmentState.Mode.CONSTRUCTION)
+		rt.development.import_state(state)
+		_main._apply_development_derived(0)
+		var cell: Vector2i = _main._find_default_construction_cell(0)
+		_t.that(_main._try_build_auxiliary(0, cell, int(rt.ai_state.controller_kind[0])), "king builds auxiliary")
 		rt.turrets[0].take_damage(999)
+		_t.that(not rt.turrets[0].is_destroyed and rt.turret_roster.entity(1).is_destroyed, "auxiliary takes over but cannot save the keep")
 	else:
 		var guard: int = c.roles.find(Court.GUARD)
 		rt.turrets[guard].take_damage(999)

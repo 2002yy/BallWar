@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="896" viewBox="0 0 1280 896">
+  <defs>
+    <clipPath id="city"><rect width="1280" height="640"/></clipPath>
+    <linearGradient id="metal" x2="0" y2="1">
+      <stop stop-color="#ffffff"/><stop offset="1" stop-color="#acbdce"/>
+    </linearGradient>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#0b1624"/><stop offset=".48" stop-color="#122438"/><stop offset="1" stop-color="#29465b"/>
+    </linearGradient>
+    <radialGradient id="air">
+      <stop stop-color="#407090" stop-opacity=".48"/><stop offset="1" stop-color="#254b61" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shade" x2="0" y2="1">
+      <stop stop-color="#08121d" stop-opacity="0"/><stop offset=".68" stop-color="#08121d" stop-opacity=".25"/><stop offset="1" stop-color="#08121d" stop-opacity=".92"/>
+    </linearGradient>
+    <g id="tower">
+      <path fill="#142639" d="M-26 0h52l-5-81h-42zM-31-88h62l-7 13h-48z"/>
+      <path fill="#0d1c2c" d="M0 0h26l-5-81H0zM-24-88h48v-29h-48z"/>
+      <path fill="#16293b" d="M-38-114q28-5 38-23 10 18 38 23l-5 6h-66zM-2-153h4v20h-4z"/>
+      <path fill="#6c8ea0" d="M-39-119q8 6 39-19-24 25-39 22zM-31-89h62v2h-62z"/>
+      <path fill="#e8a464" d="M-16-104h4v9h-4zM-3-104h4v9h-4zM10-104h4v9h-4z"/>
+      <path fill="#396176" d="M-15-63h4v9h-4zM-6-63h4v9h-4z"/>
+    </g>
+  </defs>
+  <!-- School marks in pairs, then control symbols. -->
+  <g fill="url(#metal)" fill-rule="evenodd">
+    <!-- First strike and ammunition -->
+    <path fill="#ffa477" d="M44 57 79 22Q94 7 117 10q2 23-12 38L70 83zm28-17 16 16 6-6-16-16zM36 62l29 29-8 8-29-29zM26 80l20 20-36 17zM14 58l-3-21 28 5zM74 111l11-23 7 27z"/>
+    <g fill="#ffa477" transform="translate(128)">
+      <path d="M14 93V51l12-21 12 21v42zm37 0V35l13-24 13 24v58zm39 0V51l12-21 12 21v42zM11 100h106v12H11z"/>
+      <path fill="#ffffff" d="M14 58h24v7H14zM51 44h26v7H51zM90 58h24v7H90z"/>
+    </g>
+    <!-- Watchtower and keep -->
+    <g fill="#9fceff" transform="translate(256)">
+      <path d="M22 17h18v15h15V17h18v15h15V17h18v33L92 61H36L22 50zm16 51h52l8 32H30zm21 9v15h10V77zM22 106h84v10H22z"/>
+    </g>
+    <g fill="#9fceff" transform="translate(384)">
+      <path d="M44 42 64 12l20 30v22H44zm15 0v14h10V42zM9 41h10v10h9V41h10v26H9zm81 0h10v10h9V41h10v26H90zM15 73h98v39H76V98a12 12 0 0 0-24 0v14H15zm11 10v13h8V83zm68 0v13h8V83z"/>
+    </g>
+    <!-- Treasury and supply chest -->
+    <g fill="#a2dda0" transform="translate(512)">
+      <path d="M13 36a34 15 0 1 1 68 0 34 15 0 1 1-68 0zm24 0 10 6 10-6-10-6zM13 48q17 13 52 6L49 69Q18 68 13 59zm0 19q10 8 31 9v12q-25-1-31-10zm0 18q9 8 33 9l8 13q-33 0-41-11z"/>
+      <path d="M51 83a33 33 0 1 1 66 0 33 33 0 1 1-66 0zm33-19L68 83l16 19 16-19z"/>
+    </g>
+    <g fill="#a2dda0" transform="translate(640)">
+      <path d="M13 55V43q0-19 19-19h64q19 0 19 19v12H82V45H46v10zM13 63h33v20h36V63h33v43H13zm11 10v23h10V73zm70 0v23h10V73zM54 53h20v22H54z"/>
+    </g>
+    <!-- Wing and pursuing arrows -->
+    <g fill="#ceadff" transform="translate(768)">
+      <path d="M10 78Q26 26 118 15l-18 22Q48 45 10 78zm8 8Q57 51 95 46L76 67Q48 71 18 86zm0 10 50-18-18 20-34 12z"/>
+    </g>
+    <g fill="#ceadff" transform="translate(896)">
+      <path d="m12 84 52-52-12-12 42-7-7 42-12-12-52 52zm22 20 51-51-10-10 40-7-7 40-12-12-51 51z"/>
+    </g>
+    <!-- Sealed letter and alliance -->
+    <g fill="#69e0d3" transform="translate(1024)">
+      <path d="M12 30h104L77 61Q64 53 51 61zM12 41l33 26q-10 18 10 28H12zm104 0v54H73q20-10 10-28z"/>
+      <circle cx="64" cy="77" r="13"/>
+    </g>
+    <g fill="#69e0d3" transform="translate(1152)">
+      <path fill="none" stroke="#69e0d3" stroke-width="14" stroke-linecap="round" d="m65 38 11-11a19 19 0 0 1 28 28L84 75q-12 11-24 3m3 12-11 11a19 19 0 0 1-28-28l20-20q12-11 24-3"/>
+    </g>
+    <g transform="translate(0 128)">
+      <path d="M23 55h82v59H23zm41 12a10 10 0 0 0-6 18v14h12V85a10 10 0 0 0-6-18z"/>
+      <path fill="none" stroke="#fff" stroke-width="13" d="M38 57V42a26 26 0 0 1 52 0v15"/>
+    </g>
+    <path transform="translate(128 128)" d="m10 67 13-13 27 25 55-58 14 14-69 73z"/>
+    <g transform="translate(256 128)">
+      <circle cx="64" cy="97" r="13"/><path d="M64 74 55 19h18zM48 78 9 44l15-10zm32 0 39-34-15-10z"/>
+    </g>
+    <g transform="translate(384 128)">
+      <circle cx="64" cy="64" r="14"/>
+      <path fill="none" stroke="#fff" stroke-width="10" d="M64 24a40 40 0 1 1-.1 0M64 10v26m0 56v26M10 64h26m56 0h26"/>
+    </g>
+  </g>
+  <!-- A distant walled city is kept below the node labels. -->
+  <g transform="translate(0 256)" clip-path="url(#city)">
+    <path fill="url(#sky)" d="M0 0h1280v640H0z"/>
+    <ellipse fill="url(#air)" cx="640" cy="118" rx="570" ry="450"/>
+    <g fill="none" stroke="#6c9dbb" opacity=".10">
+      <circle cx="640" cy="82" r="254"/><circle cx="640" cy="82" r="258"/>
+      <circle cx="640" cy="82" r="410"/><circle cx="640" cy="82" r="535"/>
+      <path d="m130 580 510-498 510 498M385 595 640 82l255 513"/>
+    </g>
+    <path fill="#2e4c62" opacity=".5" d="m0 347 55-31 22 8 40-16 87 50 70-13 93 37 42-15 109 40 81-35 22 8 24-10 111 44 94-50 49 11 102-51 31 7 75-55 37 7 66-22 70 35v344H0z"/>
+    <path fill="#192f45" d="m0 369 65-23 59 31 61-11 85 48 140 24 84-33 87 14 57-28 97 44 73-24 68 10 82-22 50-32 32 8 114-32 36-25 21 6 69-31v347H0z"/>
+    <path fill="#122439" d="m0 379 141 49 82 3 175 39 103-7 50 16 191-28 114 12 173-37 120-18 131-61v293H0z"/>
+    <g xmlns:xlink="http://www.w3.org/1999/xlink" opacity=".8">
+      <use xlink:href="#tower" transform="translate(26 462) scale(1.35)"/>
+      <use xlink:href="#tower" transform="translate(161 466) scale(.8)"/>
+      <use xlink:href="#tower" transform="translate(289 487) scale(.6)"/>
+      <use xlink:href="#tower" transform="translate(1028 471) scale(.65)"/>
+      <use xlink:href="#tower" transform="translate(1141 456) scale(.9)"/>
+      <use xlink:href="#tower" transform="translate(1257 418) scale(1.42)"/>
+    </g>
+    <path fill="url(#shade)" d="M0 0h1280v640H0z"/>
+  </g>
+</svg>

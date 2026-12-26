@@ -81,6 +81,9 @@ func _wire_card_click(segment: Panel, faction_id: int) -> void:
 	if segment == null or not is_instance_valid(segment):
 		return
 	segment.mouse_filter = Control.MOUSE_FILTER_STOP
+	for child in segment.get_children():
+		if child is ColorRect or child is Label:
+			child.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	segment.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	segment.tooltip_text = "点击查看阵营详情（不改变控制权限）"
 	var cb: Callable = Callable(self, "_on_card_gui_input").bind(faction_id)

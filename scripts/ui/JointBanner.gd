@@ -95,6 +95,10 @@ func _on_joint_changed() -> void:
 	queue_redraw()
 
 
+func reserves_notice(d: DiplomacyState, me: int, tick: int) -> bool:
+	return d.goal(me) >= 0 or (tick < expires and not receipt.is_empty())
+
+
 func _draw() -> void:
 	if panel == null or not is_instance_valid(panel._main) or not panel._command_live():
 		return
@@ -111,13 +115,16 @@ func _draw() -> void:
 	if goal >= 0:
 		_draw_hits(main, tick)
 	var done := goal < 0 and tick < expires and not receipt.is_empty()
-	if goal < 0 and not done:
+	if not reserves_notice(d, me, tick):
 		return
 	var members: Array = receipt.members if done else d.group(me)
 	var left := 272.0
 	for rect in main._chamber_screen_rects():
 		left = minf(left, rect.position.x)
 	var w := clampf(floorf(left - 18.0), 120, 246)
+	var notice: Rect2 = main._court_notice_rect()
+	if notice.has_area():
+		w = notice.size.x
 	var slim := w < 200
 	var x := 20.0
 	var y := 115.0
@@ -147,7 +154,11 @@ func _draw() -> void:
 			var p: Vector2 = gun.get_global_transform_with_canvas().origin
 			p += Vector2(21 if p.x < size.x * 0.5 else -45, -39 if me == f else -28)
 			draw_texture_rect(CREST, Rect2(p, Vector2(24, 24)), false)
-	if left < 133:
+	if notice.has_area():
+		if panel._compact and panel._expanded:
+			return
+		draw_set_transform(Vector2(notice.position.x - 9, 0))
+	elif left < 133:
 		var fit := clampf((left - 4.0) / 129.0, 0.1, 1.0)
 		draw_set_transform(Vector2(0, 93 * (1.0 - fit)), 0, Vector2.ONE * fit)
 	var h := 109 + members.size() * 23

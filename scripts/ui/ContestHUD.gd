@@ -33,7 +33,7 @@ func setup(battle) -> void:
 	order.add_theme_color_override("font_disabled_color", Color("#d7dce4"))
 	order.add_theme_font_size_override("font_size", 16)
 	order.add_theme_stylebox_override("normal", ThemeUI.card_style(GOLD))
-	order.tooltip_text = "主炮瞄准 6 秒，每 20 秒一次。消耗原有弹药，合围与边境指令优先。"
+	order.tooltip_text = "首炮起集火 6 秒，20 秒后可再用。待发时再点撤销。合围与边境指令优先。"
 	order.pressed.connect(c.call_focus.bind(main))
 	if c.mode == Rules.THRONE:
 		for delta in [1, 5]:
@@ -85,17 +85,22 @@ func _process(_delta: float) -> void:
 	var me: int = main.runtime.human_faction
 	var throne: bool = c.mode == Rules.THRONE
 	var age: int = main.match_tick - c.called
-	var alive: bool = main._diplomacy_faction_alive(me)
+	var alive: bool = main._diplomacy_faction_alive(me) and not main.runtime.turrets[me].is_destroyed
 	order.visible = alive
 	order.disabled = age < Rules.CYCLE or main.is_simulation_frozen()
 	for i in wings.size():
 		var neighbor: int = (me + [1, 5][i]) % 6
 		wings[i].visible = alive
+		wings[i].text = ("撤销" if c.pending == neighbor else "攻") + GameConfig.faction_name(neighbor)
 		wings[i].disabled = order.disabled or not c.can_flank(main, me, neighbor)
 	var action := "集火王座" if throne else "集火敌都"
 	if not throne and main.runtime.diplomacy != null and main.runtime.diplomacy.are_allies(me, 3 - c.patron[me]):
 		order.disabled = true
 		action = "与敌都停火中"
+	elif c.pending == -1:
+		action = "待发 · 撤销"
+	elif c.pending >= 0:
+		action = "改攻王座"
 	elif age < Rules.BURST:
 		var label := "攻" + GameConfig.faction_name(c.flank) if c.flank >= 0 else action
 		if not main.runtime.diplomacy.orders.get(me, {}).get("focus", false):

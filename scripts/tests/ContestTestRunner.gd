@@ -15,6 +15,7 @@ func _run() -> void:
 	_t = TestAssert.new()
 	_deal()
 	variant = Rules.THRONE
+	await _opening()
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.HEXAGON_6, "command")).ok, "no throne on open map")
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.THRONE, "spectate")).ok, "no observer scenario")
 	var ready := await _boot(MapRules.THRONE, "command")
@@ -34,6 +35,54 @@ func _run() -> void:
 	await _dispose_main()
 	_t.report("ContestTest")
 	quit(0 if _t.failures.is_empty() else 1)
+
+
+func _opening() -> void:
+	var cfg := _config(MapRules.THRONE, "command")
+	_t.that(not FormalMatchConfigScript.validate(cfg).config.has("opening_volley"), "old games keep original economy")
+	cfg.opening_volley = 99
+	_t.that(not FormalMatchConfigScript.validate(cfg).ok, "cannot choose a fire amount")
+	cfg.opening_volley = true
+	for bad in ["甲乙丙丁戊", "A\nB", "", 7, "[b]"]:
+		cfg.callsign = bad
+		_t.that(not FormalMatchConfigScript.validate(cfg).ok, "invalid callsign")
+	for map_id in [MapRules.CLASSIC_PLAINS, MapRules.BRIDGEHEADS, MapRules.OCTAGON_8, MapRules.CENTRAL_CITADEL, MapRules.FOUR_NATIONS]:
+		_t.that(not FormalMatchConfigScript.can_preload(map_id, "command"), "keep existing opening " + map_id)
+	_t.that(not FormalMatchConfigScript.can_preload(MapRules.HEXAGON_6, "lab"), "lab unchanged")
+	_t.that(FormalMatchConfigScript.can_preload(MapRules.HEXAGON_6, "spectate"), "same spectate opening")
+	if not await _boot(MapRules.THRONE, "command"):
+		_t.that(false, "boot opening scenario")
+		return
+	cfg.callsign = "赤霄北辰"
+	_t.that(_main.start_formal_match(cfg), "loaded scenario starts")
+	var fs = _main.runtime.fire_system
+	for f in 6:
+		_t.eq(fs.inventory[f], FormalMatchConfigScript.OPENING_FIRE, "equal fire for every seat")
+		_t.eq(fs.accepted_total[f], 0, "no production credit")
+		_t.eq(fs.conservation_gap(f), 0, "balanced fire ledger")
+		_t.eq(fs.available(f), 0, "time to aim")
+	_t.eq(_main.commander_name(1), "长风", "no duplicate short names")
+	_main.runtime.contest.call_focus(_main)
+	_main.set_fire_policy(0, int(FactionAIState.Controller.HUMAN), true)
+	await _roundtrip()
+	fs = _main.runtime.fire_system
+	_t.eq(_main.commander_name(0), cfg.callsign, "restore full name")
+	_t.eq(_main.runtime.chambers[0].name_label.text, "赤霄", "compact name restored")
+	_t.eq(fs.opening_ticks_left, FormalMatchConfigScript.OPENING_TICKS - _main.match_tick, "resume clock")
+	_t.eq(fs.inventory[0], FormalMatchConfigScript.OPENING_FIRE, "no duplicate grant")
+	for step in 140:
+		await physics_frame
+	_t.eq(fs.inventory[0], FormalMatchConfigScript.OPENING_FIRE, "stockpile holds initial rounds")
+	_t.eq(_main.runtime.contest.pending, -1, "queued aim survives stockpile")
+	_t.that(fs.drawn_total[1] > 0, "AI fires after countdown")
+	_main.set_fire_policy(0, int(FactionAIState.Controller.HUMAN), false)
+	for step in 25:
+		await physics_frame
+	_t.that(_main.runtime.contest.called >= FormalMatchConfigScript.OPENING_TICKS and fs.drawn_total[0] > 0, "release and focus")
+	var spent: int = fs.inventory[0]
+	await _roundtrip()
+	_t.eq(_main.runtime.fire_system.opening_ticks_left, 0, "no second countdown")
+	_t.eq(_main.runtime.fire_system.inventory[0], spent, "no reloading spent rounds")
 
 
 func _deal() -> void:
@@ -108,6 +157,31 @@ func _throne() -> void:
 	_t.eq(c.called, -Rules.CYCLE, "non-neighbor rejected")
 	c.call_focus(_main, 1)
 	_panel().get_node("Objective").order.pressed.emit()
+	_t.eq(c.pending, -1, "retarget before firing")
+	c.call_focus(_main)
+	_t.eq(c.pending, Rules.NONE, "repeat to cancel")
+	c.call_focus(_main, 1)
+	var invalid: Dictionary = c.save()
+	invalid.pending = 2
+	_t.that(not Rules.valid(_main.runtime.formal_config, invalid, _main.match_tick), "invalid queued flank")
+	await _roundtrip()
+	c = _main.runtime.contest
+	_t.that(c.pending == 1 and c.called == -Rules.CYCLE, "supply wait restored without cooldown")
+	var d = _main.runtime.diplomacy
+	var gun = _main.runtime.turrets[0]
+	d.orders[0] = {"gun": gun.get_instance_id(), "angle": 0.0, "weight": 1.0, "sector": true}
+	c.aim(_main)
+	c._on_focus_shot(gun, Vector2.ZERO, Vector2.RIGHT, 1, -1)
+	_t.that(c.pending == 1 and not d.orders[0].has("focus"), "border shot cannot consume queued focus")
+	d.orders.clear()
+	var fired := []
+	_main.runtime.turrets[0].shot.connect(func(_gun, _pos, _dir, _weight, _wave): fired.append(_main.match_tick))
+	_main.runtime.fire_system.add(0, 4)
+	for step in 60:
+		await physics_frame
+		if not fired.is_empty():
+			break
+	_t.that(not fired.is_empty() and c.called == fired[0] and c.pending == Rules.NONE, "first shot starts burst")
 	_t.eq(c.flank, 1, "flank shares cooldown with centre")
 	var called: int = c.called
 	for i in 8:
@@ -141,6 +215,11 @@ func _capitals(draw: bool) -> void:
 		await _roundtrip()
 		c = _main.runtime.contest
 		_t.eq(c.patron, deck, "restored identities")
+	else:
+		c.call_focus(_main)
+		_main.runtime.diplomacy.activate_alliance(2, foe, _main.match_tick, 900)
+		c.aim(_main)
+		_t.that(c.pending == Rules.NONE and c.called == -Rules.CYCLE, "new ally cancels queued attack for free")
 	_main.runtime.turrets[2].take_damage(999)
 	_t.that(not _main.is_game_over, "lost supporter keeps watching")
 	_main.runtime.turrets[foe].take_damage(999)

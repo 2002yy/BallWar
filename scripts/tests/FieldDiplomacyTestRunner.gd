@@ -8,6 +8,8 @@ func _run() -> void:
 	if await _boot(MapRules.BRIDGEHEADS, "command"):
 		_campaign_from_board()
 	if await _boot(MapRules.BRIDGEHEADS, "command"):
+		_revise_offer()
+	if await _boot(MapRules.BRIDGEHEADS, "command"):
 		await _compact_readability()
 	if await _boot(MapRules.HEXAGON_6, "command", 4):
 		_reversed_order()
@@ -26,6 +28,32 @@ func _press(id: int) -> InputEventMouseButton:
 	ev.pressed = true
 	ev.position = _main.runtime.turrets[id].get_global_transform_with_canvas().origin
 	return ev
+
+
+func _revise_offer() -> void:
+	var w = _panel().field_orders
+	var rt = _main.runtime
+	var before: int = rt.battlefield.owner_counts[0]
+	w.handle(_press(2))
+	w.enlist.pressed.emit()
+	w.handle(_press(1))
+	w.prices.get_child(0).pressed.emit()
+	var count: int = w.cells.size()
+	w.send.pressed.emit()
+	_t.that(w.revise.visible and w.cells.is_empty(), "declined quote offers a new preview")
+	w.revise.pressed.emit()
+	_t.that(w.mode == Field.Mode.QUOTE and w.ally == 2 and w.foe == 1, "keep partner and objective")
+	_t.that(w.cells.size() > count and not w.revise.visible, "fresh higher price")
+	_t.that(not rt.diplomacy.has_ally(0) and rt.battlefield.owner_counts[0] == before, "preview cannot transfer land")
+	w.prices.get_child(0).pressed.emit()
+	w.send.pressed.emit()
+	_t.that(w.retarget.visible, "retry can change the target instead")
+	w.retarget.pressed.emit()
+	_t.that(w.mode == Field.Mode.PICK_FOE and w.ally == 2 and w.foe == -1, "keep only the invited partner")
+	w.handle(_press(3))
+	_t.that(w.mode == Field.Mode.QUOTE and w.ally == 2 and w.foe == 3 and w.tier == 1, "new target defaults to standard preview")
+	w.close()
+	_t.eq(w.declined_count, 0, "closing discards refusal")
 
 
 func _compact_readability() -> void:

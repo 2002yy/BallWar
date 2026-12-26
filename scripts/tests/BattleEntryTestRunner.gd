@@ -133,7 +133,43 @@ func _run() -> void:
 	t.eq(court._scenario, "court", "court route selected")
 	t.eq(court._map_preview.map_id, MapRules.ROYAL_COURT, "dedicated seven seat map")
 	t.that(court._seats[0].text.contains("君主") and court._seats[6].text.contains("暗位"), "no leak in setup")
+	await _check_training(t, court)
+	var draft = court._draft
+	court._draft_button.pressed.emit()
+	draft.tabs[0].pressed.emit()
+	var hand: Array = draft.hand.duplicate()
+	t.that(draft.visible and not court._panel.visible and hand.size() == 3, "draft opens with three offers")
+	draft.choices[1].pressed.emit()
+	menu._handle_back()
+	t.that(court._panel.visible and court._card == -1, "back cancels without closing deployment")
+	court._draft_button.pressed.emit()
+	t.eq(draft.hand, hand, "no reroll on reopen")
+	draft.tabs[1].pressed.emit()
+	t.eq(draft.hand, draft.Cards.TRIAL, "new cards have a separate page")
+	draft.choices[1].pressed.emit()
+	draft.confirm.pressed.emit()
+	t.eq(court._card, draft.Cards.BOND, "trial equips in the same slot")
+	court._draft_button.pressed.emit()
+	t.eq(draft.pick, draft.Cards.BOND, "reopen selected trial")
+	draft.tabs[0].pressed.emit()
+	t.eq(draft.hand, hand, "ordinary deal survives preview")
+	t.eq(draft.pick, -1, "cannot take two cards")
+	draft.choices[0].pressed.emit()
+	draft.choices[2].pressed.emit()
+	draft.confirm.pressed.emit()
+	t.eq(court._card, hand[2], "exactly one equipped")
+	court._draft_button.pressed.emit()
+	draft.choices[2].pressed.emit()
+	draft.confirm.pressed.emit()
+	t.eq(court._card, -1, "can unequip")
+	court._draft_button.pressed.emit()
+	draft.choices[0].pressed.emit()
+	draft.confirm.pressed.emit()
+	court._seed_edit.text = str(court._card_seed + 1)
+	court._refresh_palette(court._seed_edit.text)
+	t.eq(court._card, -1, "new seed clears previous choice")
 	court._choose_scenario("")
+	t.that(not court._draft_button.visible, "court cards stay out of other modes")
 	t.eq(court._grid_option.get_selected_id(), 60, "legacy citadel grid")
 	court._choose_scenario("court")
 	court._set_mode(0)
@@ -149,6 +185,49 @@ func _run() -> void:
 	await process_frame
 	t.report("BattleEntryTest")
 	quit(0 if t.failures.is_empty() else 1)
+
+
+func _check_training(t: Checks, court) -> void:
+	var page = court._training
+	var saved: Dictionary = court._profile.duplicate(true)
+	court._profile = {"budget": 1, "build": {"style": 0, "points": [0, 0, 0, 0, 0]}}
+	court._training_button.pressed.emit()
+	await process_frame
+	t.that(page.visible and not court._panel.visible, "training replaces the deployment controls")
+	t.eq(page.skills.size(), 10, "five two-tier paths")
+	for i in 5:
+		t.that(not page.skills[2 * i].disabled and page.skills[2 * i + 1].disabled, "first tier only")
+	page.skills[0].pressed.emit()
+	page.skills[4].pressed.emit()
+	t.eq(page.draft.points, [0, 0, 1, 0, 0], "one point can switch paths")
+	page.cancel.pressed.emit()
+	t.eq(court._profile.build.points, [0, 0, 0, 0, 0], "cancel discards draft")
+	court._profile.budget = 2
+	court._training_button.pressed.emit()
+	for extent in [Vector2(1120, 720), Vector2(1280, 720), Vector2(1920, 1080)]:
+		court.refit(extent)
+		await process_frame
+		var controls: Array = page.skills + page.styles + [page.reset, page.cancel, page.confirm]
+		for i in controls.size():
+			var rect: Rect2 = controls[i].get_rect()
+			t.that(Rect2(Vector2.ZERO, page.board.size).encloses(rect), "training control fits")
+			for j in i:
+				t.that(not rect.intersects(controls[j].get_rect()), "training controls clear each other")
+	page.skills[0].pressed.emit()
+	page.skills[6].pressed.emit()
+	t.eq(page.draft.points, [1, 0, 0, 1, 0], "mix two branches")
+	page.skills[9].pressed.emit()
+	t.eq(page.draft.points, [0, 0, 0, 0, 2], "specialization reallocates both points")
+	page.skills[9].pressed.emit()
+	t.eq(page.draft.points, [0, 0, 0, 0, 1], "refund upper tier")
+	page.reset.pressed.emit()
+	page.styles[1].pressed.emit()
+	page.skills[3].pressed.emit()
+	page.confirm.pressed.emit()
+	t.that(court._panel.visible and not page.visible, "back to deployment")
+	t.eq(court._profile.build, {"style": 1, "points": [0, 2, 0, 0, 0]}, "confirm points and style")
+	court._profile = saved
+	court.refit(court._logical_view_size())
 
 
 func _check_navigation(t: Checks, menu) -> void:

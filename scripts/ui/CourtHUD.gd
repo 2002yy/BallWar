@@ -1,21 +1,33 @@
 extends Control
 
+const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
+const CourtArt = preload("res://scripts/render/CourtArt.gd")
 const Court = preload("res://scripts/RoyalCourt.gd")
 const UI = preload("res://scripts/ui/NeutralTheme.gd")
 const GOLD := Color("#ffda8b")
 const INK := Color("#101924")
 var main
 var c
+var gate_alert := Label.new()
 const Envoys = Court.Envoys
+var briefing := preload("res://scripts/ui/CourtBriefing.gd").new()
+var front := preload("res://scripts/ui/CourtFront.gd").new()
 var brief := Label.new()
 var dispatch := VBoxContainer.new()
 var public_line := Label.new()
 var pledge := Label.new()
 var private_line := Label.new()
 var clues := Button.new()
+var letters: Array[Button] = []
+var join := Button.new()
+var _last_pair := -1
+var tactic := Button.new()
 var book := PanelContainer.new()
 var rows := []
 var markers := []
+var _study := false
+var _gate_owner := [-2, -2, -2]
+var _taken_at := [-60, -60, -60]
 
 
 func setup(battle) -> void:
@@ -23,6 +35,10 @@ func setup(battle) -> void:
 	main = battle
 	c = main.runtime.contest
 	mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(briefing)
+	briefing.bind(main)
+	add_child(front)
+	front.setup(self)
 	add_child(dispatch)
 	dispatch.mouse_filter = MOUSE_FILTER_IGNORE
 	dispatch.add_theme_constant_override("separation", 10)
@@ -38,6 +54,16 @@ func setup(battle) -> void:
 		line.add_theme_color_override("font_outline_color", INK)
 		dispatch.add_child(line)
 	add_child(brief)
+	add_child(gate_alert)
+	gate_alert.mouse_filter = MOUSE_FILTER_IGNORE
+	gate_alert.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UI.apply_label(gate_alert, 16, Color("#ffcf9b"))
+	var background := StyleBoxFlat.new()
+	background.bg_color = Color("#341f1bee")
+	background.set_corner_radius_all(5)
+	background.set_content_margin_all(4)
+	gate_alert.add_theme_stylebox_override("normal", background)
+	gate_alert.hide()
 	brief.mouse_filter = MOUSE_FILTER_IGNORE
 	UI.apply_label(brief, 16, GOLD)
 	brief.add_theme_constant_override("outline_size", 5)
@@ -47,7 +73,7 @@ func setup(battle) -> void:
 		marker.focus_mode = Control.FOCUS_NONE
 		UI.apply_button(marker, 15)
 		marker.add_theme_stylebox_override("normal", UI.card_style(GOLD))
-		marker.tooltip_text = "每 16 秒可集火 10 秒。九格占五格控制，合围与边境命令优先。"
+		marker.tooltip_text = "首炮起集火 %d 秒，16 秒后可再用。待发时再点撤销。九格占五格控制，合围与边境命令优先。" % (c.gate_duration() / 60)
 		marker.pressed.connect(c.command.bind(main, Court.FIRST_GATE + i))
 		markers.append(marker)
 		add_child(marker)
@@ -56,12 +82,29 @@ func setup(battle) -> void:
 	clues.toggle_mode = true
 	clues.text = "查看线索"
 	clues.toggled.connect(_toggle)
+	for index in 2:
+		var letter := Button.new()
+		UI.apply_button(letter, 14)
+		letter.focus_mode = Control.FOCUS_NONE
+		letter.pressed.connect(func(): get_parent().field_orders.read_offer(index))
+		letter.hide()
+		add_child(letter)
+		letters.append(letter)
+	UI.apply_button(join, 16)
+	join.focus_mode = Control.FOCUS_NONE
+	join.pressed.connect(_join_volley)
+	join.hide()
+	add_child(join)
+	add_child(tactic)
+	tactic.visible = c.trained
+	UI.apply_button(tactic, 16)
+	tactic.pressed.connect(_change_style)
 	add_child(book)
 	book.hide()
 	book.add_theme_stylebox_override("panel", UI.card_style(GOLD))
 	var box := VBoxContainer.new()
 	book.add_child(box)
-	for i in 10:
+	for i in (11 if c.card >= 0 else 10):
 		var row := Label.new()
 		UI.apply_label(row, 16, GOLD if i == 0 else Color("#d5e3ee"))
 		box.add_child(row)
@@ -70,6 +113,58 @@ func setup(battle) -> void:
 	rows[8].text = "君主与两禁卫消灭三叛军，叛军要破城。"
 	rows[9].text = "野心家存活且占两门，破城时独胜。"
 	_process(0)
+
+
+func _change_style() -> void:
+	if tactic.is_visible_in_tree() and not tactic.disabled and not main.is_simulation_frozen():
+		c.style = 1 - c.style
+		main._confirm_player_action(main.runtime.human_faction, int(FactionAIState.Controller.HUMAN), Court.Build.STYLES[c.style])
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F7):
+		return
+	if not is_visible_in_tree() or not is_instance_valid(main) or main.runtime.contest != c:
+		return
+	main.runtime.battlefield.toggle_court_art()
+	for gun in main.runtime.turrets.values():
+		if is_instance_valid(gun):
+			gun.queue_redraw()
+	if is_instance_valid(main.player_view):
+		main.player_view.queue_redraw()
+	get_viewport().set_input_as_handled()
+
+
+func _sync_markers(study: bool) -> void:
+	if _study == study:
+		return
+	_study = study
+	# Refit the board only. Rebuilding the whole HUD during a paused F7
+	# comparison would refresh live controls against the next simulation tick.
+	main._sync_runtime_context(main._runtime_grid_size())
+	main._apply_board_transform()
+	main._refresh_chassis()
+	briefing.set_study(study, self)
+	for marker in markers:
+		UI.apply_button(marker, 15)
+		if not study:
+			marker.remove_theme_constant_override("outline_size")
+			marker.remove_theme_color_override("font_outline_color")
+			marker.add_theme_stylebox_override("normal", UI.card_style(GOLD))
+			continue
+		marker.add_theme_constant_override("outline_size", 4)
+		marker.add_theme_color_override("font_outline_color", INK)
+		var style := UI.card_style()
+		style.set_border_width_all(0)
+		style.set_corner_radius_all(4)
+		style.bg_color = Color.TRANSPARENT
+		style.content_margin_top = 4
+		style.content_margin_bottom = 4
+		for state in ["normal", "disabled", "hover", "pressed"]:
+			var surface := style.duplicate() as StyleBoxFlat
+			if state == "hover" or state == "pressed":
+				surface.bg_color = Color(INK, 0.70)
+			marker.add_theme_stylebox_override(state, surface)
 
 
 func _toggle(open: bool) -> void:
@@ -113,6 +208,75 @@ func _news(me: int, tick: int, width: float) -> void:
 	dispatch.visible = not book.visible
 
 
+func _gate_warning(me: int) -> void:
+	for holder in c.owners:
+		if holder <= 0 or c.owners.count(holder) < 2:
+			continue
+		# Never consult a rival's role. Losing a single gate can change the verdict.
+		if holder == me:
+			if c.roles[me] != Court.CLAIMANT:
+				break
+			gate_alert.text = "已控两门 · 守住并存活至破城即可独胜"
+		else:
+			gate_alert.text = "%s控两门 · 若是野心家，破城可独胜" % GameConfig.faction_name(holder)
+		gate_alert.reset_size()
+		var board: Rect2 = main._board_screen_rect()
+		var y := board.position.y + 4
+		var banner = main._hud_ref("opening_banner")
+		if is_instance_valid(banner) and banner.get_child_count() >= 2:
+			var sub: Control = banner.get_child(1)
+			if sub.position.y < y + 64:
+				y = maxf(y, sub.get_rect().end.y + 4)
+		gate_alert.position = Vector2(board.get_center().x - gate_alert.size.x / 2, y).round()
+		gate_alert.show()
+		return
+	gate_alert.hide()
+
+
+func _join_volley() -> void:
+	var p: Dictionary = c.diplomacy.pact
+	if p.get("status") == Envoys.AGREED and c.diplomacy.remaining(main.match_tick) > 0 and c.pending == Court.NONE:
+		c.command(main, p.foe)
+
+
+func _show_letters(tick: int, docked: bool, inspecting: bool, orders) -> void:
+	var seconds := ceili(c.offers.left(tick) / 60.0)
+	# The HUD is created before diplomacy when continuing a saved battle.
+	var display: bool = seconds > 0 and main.runtime.diplomacy != null and not book.visible and (not inspecting or orders.terms_shown.has("sent"))
+	var x: float = clues.position.x if docked else main._view_size.x - 182.0
+	var w := clues.size.x if docked else 172.0
+	var y := clues.position.y - 94.0 if docked else 154.0
+	var p: Dictionary = c.diplomacy.pact
+	var me: int = main.runtime.human_faction
+	join.visible = c.ai_level == Court.STRATEGIC and not inspecting and not book.visible and main.runtime.diplomacy != null \
+		and p.get("status") == Envoys.AGREED and c.pending == Court.NONE and c.ready(main, me) \
+		and c.diplomacy.remaining(tick) > Court.Volley.delay(c, p.partner, p.foe, tick) + 60
+	if join.visible:
+		join.text = "合击" + GameConfig.faction_name(p.foe) + " · " + str(ceili(Court.Volley.delay(c, p.partner, p.foe, tick) / 60.0)) + "秒"
+		join.position = Vector2(x, y + 49)
+		join.size = Vector2(w, 40)
+	for index in 2:
+		var b := letters[index]
+		b.visible = display and index < c.offers.bids.size()
+		if not b.visible:
+			continue
+		var bid: Array = c.offers.bids[index]
+		var q: Dictionary = c.offers.quote(c, main, index)
+		b.disabled = q.is_empty()
+		var action := "攻城" if bid[1] == 0 else "护驾"
+		var price := "并肩出战"
+		if bid[2] > 0:
+			price = "收 %d 火力" % bid[2]
+		elif q.get("gate", -1) >= 0:
+			price = "让出" + Court.GATES[q.gate]
+		elif q.get("aid", 0) > 0:
+			price = "付 %d 储备" % q.aid
+		b.text = "%s来信 %d秒\n%s · %s" % [GameConfig.faction_name(bid[0]), seconds, action, price if not b.disabled else "已失效"]
+		b.add_theme_color_override("font_color", Color("#ffbb92") if bid[1] == 0 else Color("#94e8d6"))
+		b.position = Vector2(x, y + 51 * index - 8)
+		b.size = Vector2(w, 49)
+
+
 func _process(_delta: float) -> void:
 	if not is_instance_valid(main) or not is_instance_valid(c) or main.runtime.contest != c or main.is_game_over:
 		hide()
@@ -120,9 +284,11 @@ func _process(_delta: float) -> void:
 	# The inspection card can dock on either side. Give it input priority
 	# over the notebook and the floating gate buttons while choosing a target.
 	var orders = get_parent().field_orders
-	var inspecting: bool = orders.card.visible or orders.hint.visible
+	var detail: bool = get_parent()._faction_popup.visible
+	var inspecting: bool = detail or orders.card.visible or orders.hint.visible
 	z_index = -1 if inspecting else 0
-	brief.visible = not inspecting
+	_sync_markers(main.runtime.battlefield.court_art_enabled())
+	brief.visible = not inspecting and not _study
 	clues.visible = not inspecting
 	if inspecting:
 		clues.button_pressed = false
@@ -130,27 +296,74 @@ func _process(_delta: float) -> void:
 	var me: int = rt.human_faction
 	var age: int = main.match_tick - c.times[me]
 	var status := "点门楼或敌炮"
+	_gate_warning(me)
 	if not main._diplomacy_faction_alive(me):
 		status = "观战 · 等待终局"
 	elif rt.turrets[me].is_destroyed:
 		status = "主炮已毁"
-	elif age < Court.DURATION:
-		status = "%s %d秒" % [c.clue(me), ceili((Court.DURATION - age) / 60.0)]
+	elif c.volley.launch >= 0:
+		var left: int = c.volley.launch - main.match_tick
+		status = "齐射倒计时 %d秒" % ceili(left / 60.0) if left > 0 else "等候装填"
+	elif c.pending != Court.NONE:
+		status = "待发·" + c.target_label(c.pending)
+	elif age < c.player_duration(me):
+		status = "%s %d秒" % [c.clue(me), ceili((c.player_duration(me) - age) / 60.0)]
 	elif age < Court.RESET:
 		status = "集火冷却 %d秒" % ceili((Court.RESET - age) / 60.0)
 	var width := 166.0
+	var own: Rect2 = rt.current_layout.get("court_cabinets", {}).get(me, Rect2())
 	for rect in main._chamber_screen_rects():
+		if rect == own:
+			continue
 		width = minf(width, rect.position.x - 18.0)
 	brief.add_theme_font_size_override("font_size", 15 if width < 140 else 17)
 	brief.position = Vector2(10, main._view_size.y - 222)
 	brief.text = "%s  ·  %d 门\n%s\n%s" % [c.roles[me], c.owners.count(me), c.mission(me), status]
-	if inspecting:
-		dispatch.hide()
-	else:
+	var column: Rect2 = rt.current_layout.get("court_column", Rect2())
+	var docked := _study and column.has_area()
+	front.refresh(docked and not inspecting)
+	# Resizing can fit or remove the column without an F7 toggle.
+	if is_instance_valid(main.audio_manager):
+		main.audio_manager.court_mix = docked
+	if not inspecting or docked:
 		_news(me, main.match_tick, width)
+	else:
+		dispatch.hide()
+	briefing.visible = docked or (_study and not inspecting and not book.visible)
+	if _study:
+		dispatch.hide()
 	clues.position = brief.position + Vector2(0, 90)
 	clues.size = Vector2(maxf(102, width), 38)
+	if docked:
+		briefing.position = column.position
+		clues.position = Vector2(column.position.x + 7, column.end.y - 45)
+		clues.size = Vector2(column.size.x - 14, 38)
+	_show_letters(main.match_tick, docked, inspecting, orders)
+	if docked:
+		briefing.update_column(self, column.size, me, status)
+	elif briefing.visible:
+		briefing.update_info(self, width, c.roles[me], c.owners.count(me), c.mission(me), status)
+		briefing.position = clues.position - Vector2(0, briefing.size.y)
+	if c.volley.paired >= 0 and _last_pair != c.volley.paired:
+		_last_pair = c.volley.paired
+		if is_instance_valid(main.audio_manager):
+			main.audio_manager.play("cannon")
+	if c.trained:
+		tactic.visible = clues.visible
+		tactic.disabled = rt.turrets[me].is_destroyed or main.is_simulation_frozen()
+		clues.text = "收起" if book.visible else "线索"
+		clues.size.x = floorf((clues.size.x - 5) * 0.44)
+		tactic.position = clues.position + Vector2(clues.size.x + 5, 0)
+		tactic.size = Vector2(floorf(clues.size.x * 1.26), clues.size.y)
+		tactic.text = Court.Build.STYLES[c.style] + " ⇄"
+		tactic.tooltip_text = "点击切换攻门射法，下一发起生效。\n铺射抢空门，夺格优先打敌方占格。\n本局专长 · " + Court.Build.title(rt.formal_config.training)
 	if book.visible:
+		if c.card >= 0:
+			var info: Array = Court.Cards.CARDS[c.card]
+			rows[10].text = "%s  %s  ·  %s  →  %s" % ["已用" if c.spent else "锦囊", info[0], info[1], info[2]]
+			if c.card in Court.Cards.TRIAL:
+				rows[10].text = "%s  ·  %s  /  %s" % [info[0], c.card_hint(rt, main.match_tick), info[3]]
+			rows[10].add_theme_color_override("font_color", Color("#9be6d6"))
 		for f in 7:
 			var live: bool = main._diplomacy_faction_alive(f)
 			var ident: String = c.visible_role(f, me, live)
@@ -163,25 +376,161 @@ func _process(_delta: float) -> void:
 				"" if live else "亡·", ident, claim, action, c.sieges[f]]
 			rows[f + 1].add_theme_color_override("font_color", GameConfig.faction_color(f).lightened(0.52))
 		book.reset_size()
-		book.position = Vector2(10, clues.position.y - book.size.y - 8)
+		book.position = Vector2(column.end.x + 8 if docked else 10.0, clues.position.y - book.size.y - 8)
 	var field = rt.battlefield
 	var xf: Transform2D = get_global_transform_with_canvas().affine_inverse() * field.get_global_transform_with_canvas()
 	for i in 3:
 		var p: Vector2 = xf * (Rect2(MapRules.COURT_GATES[i]).get_center() * field.cell_size)
 		var marker: Button = markers[i]
 		var f: int = c.owners[i]
+		if _gate_owner[i] != f:
+			# Use the match clock so pausing and F7 don't replay a capture.
+			if _gate_owner[i] != -2 and f >= 0:
+				_taken_at[i] = main.match_tick
+			_gate_owner[i] = f
 		var mine := 0 if c.progress[i].is_empty() else int(c.progress[i][me])
 		var value: String = GameConfig.faction_name(f) if f >= 0 else ("我%d/5" % mine if mine else "中立")
 		marker.disabled = inspecting or not c.ready(main, me)
 		marker.mouse_filter = MOUSE_FILTER_IGNORE if inspecting else MOUSE_FILTER_STOP
 		marker.text = Court.GATES[i] + " " + value
-		var tint: Color = GOLD if f < 0 else GameConfig.faction_color(f).lightened(0.48)
+		var retake: int = c.retake_left(i, main.match_tick)
+		if retake > 0:
+			marker.text = "%s 反攻%d秒" % [Court.GATES[i], retake]
+		if c.pending == Court.FIRST_GATE + i:
+			marker.text += " · 撤销"
+		var tint: Color = (Color("#eef3f5") if _study else GOLD) if f < 0 else GameConfig.faction_color(f).lightened(0.48)
+		if retake > 0:
+			tint = Color("#ffce93")
 		marker.add_theme_color_override("font_color", tint)
 		marker.add_theme_color_override("font_disabled_color", tint)
 		marker.reset_size()
-		marker.position = (p - Vector2(marker.size.x * 0.5, marker.size.y + 2 * field.cell_size)).round()
-		marker.visible = not orders.hint.visible and (not inspecting or not marker.get_global_rect().intersects(orders.card.get_global_rect()))
+		var offset: float = 2 * field.cell_size
+		if _study:
+			offset = 3.0 * field.cell_size * xf.x.length() / sqrt(2.0) + 12.0
+		marker.position = (p - Vector2(marker.size.x * 0.5, marker.size.y + offset)).round()
+		marker.visible = not detail and not orders.hint.visible and (not inspecting or not marker.get_global_rect().intersects(orders.card.get_global_rect()))
 	queue_redraw()
+
+
+func _draw_volley() -> void:
+	var v = c.volley
+	var tick: int = main.match_tick
+	var p: Dictionary = c.diplomacy.pact
+	if p.get("status") != Envoys.AGREED or c.diplomacy.remaining(tick) == 0 or book.visible:
+		return
+	var aiming: bool = v.launch >= 0
+	var hit: bool = v.confirmed >= 0 and tick - v.confirmed < 84
+	var paired: bool = hit or (v.paired >= 0 and tick - v.paired < 84)
+	var gains: bool = v.paired >= 0 and tick - v.paired < 220 and not v.captures.is_empty()
+	var siege = c.siege
+	var active: bool = p.foe == 0 and siege.state.get("stamp") == p.at
+	var chase: int = siege.remaining(tick) if active else 0
+	var impact: bool = active and siege.state.hit >= 0 and tick - siege.state.hit < 75
+	var core: bool = active and siege.core_at >= 0 and tick - siege.core_at < 75
+	var piercing: bool = active and siege.state.paired >= 0 and tick - siege.state.paired <= 120
+	if not aiming and not (chase or impact or piercing or core) and (v.signature != p.at or (not gains and not paired and (v.released < 0 or tick - v.released > 60))):
+		return
+	var rt = main.runtime
+	var gun = rt.turrets[p.foe]
+	if gun.is_destroyed:
+		gun = rt.turret_roster.next_live_turret(p.foe)
+	if not is_instance_valid(gun):
+		return
+	var inv := get_global_transform_with_canvas().affine_inverse()
+	var center: Vector2 = inv * gun.get_global_transform_with_canvas().origin
+	var aim_center := center
+	var left: int = v.launch - tick
+	var low: bool = not main.battle_fx_enabled or ArtStyle.low_effect()
+	var charge := clampf(1.0 - left / float(Court.Volley.AIM), 0.0, 1.0)
+	var pulse := clampf((tick - (v.confirmed if hit else v.paired)) / 36.0, 0.0, 1.0) if paired else 0.0
+	var radius := clampf(gun.get_global_transform_with_canvas().get_scale().x * 28, 24, 42)
+	var label := "双方命中" if hit else ("合击！" if paired else "齐射窗口")
+	if gains:
+		var board = rt.battlefield
+		var xf: Transform2D = inv * board.get_global_transform_with_canvas()
+		for cell in v.captures:
+			var mark: Dictionary = v.captures[cell]
+			var t := clampf((tick - mark.at) / 42.0, 0, 1)
+			if low or t >= 1.0:
+				continue
+			var spot: Vector2 = xf * ((Vector2(cell) + Vector2.ONE * 0.5) * board.cell_size)
+			var hue := GameConfig.faction_color(mark.side).lightened(0.45)
+			draw_arc(spot, 5 + 12 * t, 0, TAU, 20, Color(hue, 1 - t), 2.4, true)
+		if not hit:
+			label = "合击 · 夺%d格" % v.captures.size()
+	if p.foe == 0 and c.ai_level == Court.STRATEGIC:
+		var wall: int = siege.state.gap if chase else (siege.state.wall if impact else siege.focus)
+		var field = rt.battlefield
+		if wall > 0 and field.fortress != null and (chase or impact or piercing or aiming):
+			var xf: Transform2D = inv * field.get_global_transform_with_canvas()
+			var rect: Rect2 = field.fortress.wall_rect(wall)
+			var path := PackedVector2Array()
+			for corner in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN, Vector2.ZERO]:
+				path.append(xf * (rect.position + rect.size * corner))
+			draw_polyline(path, INK, 5, true)
+			draw_polyline(path, Color("#96f4de") if chase else GOLD, 2.5, true)
+			if not chase:
+				aim_center = xf * rect.get_center()
+		if core:
+			var attacker := "我方" if siege.core_side == rt.human_faction else GameConfig.faction_name(siege.core_side)
+			label = "%s · 王城 −%d" % [attacker, siege.core_loss]
+		elif chase:
+			label = "破墙 · 追击 %d秒" % ceili(chase / 60.0)
+			if siege.bonus_at == siege.state.opened and tick - siege.bonus_at < 60:
+				label = "合力破甲！"
+		elif impact:
+			label = "城墙耐久 %d" % field.fortress.wall_hp(wall)
+		elif piercing:
+			label = "合击 · 穿透"
+	if aiming:
+		label = "合击  %d" % ceili(left / 60.0) if left > 0 else "等待装填"
+		if left <= 0:
+			var who: int = rt.human_faction if not v.armed(rt, rt.human_faction) else p.partner
+			label = "等" + GameConfig.faction_name(who) + "装填"
+	var sides := [rt.human_faction, p.partner]
+	for index in 2:
+		var side: int = sides[index]
+		var source: Vector2 = inv * rt.turrets[side].get_global_transform_with_canvas().origin
+		var ray := source.direction_to(aim_center)
+		var tint := GameConfig.faction_color(side).lightened(0.38)
+		var angle := PI * index + 0.10
+		draw_arc(center, radius, angle, angle + PI - 0.20, 32, INK, 6, true)
+		draw_arc(center, radius, angle, angle + PI - 0.20, 32, tint, 3, true)
+		if low or chase or impact or (not paired and not aiming and (gains or piercing)) or left > Court.Volley.AIM or (paired and pulse >= 1.0) or source.distance_to(aim_center) < 2 * radius + 12:
+			continue
+		var start := source + ray * radius
+		var end := aim_center - ray * (radius if center == aim_center else 7.0)
+		var alpha := (1.0 - pulse) if paired else (0.42 + 0.5 * charge)
+		draw_line(start, end, Color(INK, alpha * 0.74), 5.0, true)
+		if paired:
+			draw_line(start, end, Color(tint, alpha), 3, true)
+			var lead := minf(1, pulse * 1.7)
+			draw_line(start.lerp(end, maxf(0, lead - 0.25)), start.lerp(end, lead), Color(Color.WHITE, alpha), 4.5, true)
+		else:
+			draw_dashed_line(start, end, Color(tint, alpha), 2.5, 8, true)
+		var pos := start.lerp(end, fposmod(tick / 48.0, 1.0))
+		for signum in [-1, 1]:
+			draw_line(pos - ray.rotated(signum * 0.55) * 10, pos, Color(tint, alpha), 3, true)
+		if paired:
+			draw_arc(source, radius + pulse * 21, 0, TAU, 36, Color(tint, alpha), 4, true)
+			if hit:
+				draw_arc(center, radius + pulse * 36, angle, angle + PI - 0.2, 30, Color(tint, alpha), 5, true)
+	var anchor := center + Vector2(0, radius + 28 if center.y < 174 else -radius - 25)
+	if p.foe == 0:
+		anchor.y -= 55
+	var font := ThemeDB.fallback_font
+	var width := 190 if core else 148
+	var at := (anchor - Vector2(width * 0.5, 0)).round()
+	var px := 22 if core else (24 if paired and not chase else 19)
+	draw_string_outline(font, at, label, HORIZONTAL_ALIGNMENT_CENTER, width, px, 6, INK)
+	draw_string(font, at, label, HORIZONTAL_ALIGNMENT_CENTER, width, px, GOLD if paired or core else Color.WHITE)
+
+
+func _capture_pulse(i: int) -> float:
+	var age := float(main.match_tick - _taken_at[i]) / MatchClock.TICKS_PER_SECOND
+	if c.owners[i] < 0 or age < 0.0 or age >= 0.55 or not main.battle_fx_enabled or ArtStyle.low_effect():
+		return 0.0
+	return 1.0 - age / 0.55
 
 
 func _draw() -> void:
@@ -193,8 +542,18 @@ func _draw() -> void:
 		var path := PackedVector2Array()
 		for corner in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN, Vector2.ZERO]:
 			path.append(xf * ((Vector2(MapRules.COURT_GATES[i].position) + corner * 3.0) * field.cell_size))
+		if _study:
+			CourtArt.draw_gate(self, path, c.owners[i], _capture_pulse(i))
+			continue
 		draw_polyline(path, INK, 5, true)
 		draw_polyline(path, GOLD if c.owners[i] < 0 else GameConfig.faction_color(c.owners[i]).lightened(0.4), 2, true)
 	var pos: Vector2 = xf * (Vector2.ONE * 36 * field.cell_size) + Vector2(0, -34)
+	_draw_volley()
+	if _study:
+		front.draw_locator(self, xf)
+		pos += Vector2(-26, 4)
+		draw_string_outline(ThemeDB.fallback_font, pos + Vector2(-9, 6), "王", HORIZONTAL_ALIGNMENT_CENTER, 18, 17, 5, INK)
+		draw_string(ThemeDB.fallback_font, pos + Vector2(-9, 6), "王", HORIZONTAL_ALIGNMENT_CENTER, 18, 17, Color.WHITE)
+		return
 	draw_circle(pos, 14, INK)
 	draw_string(ThemeDB.fallback_font, pos + Vector2(-9, 6), "王", HORIZONTAL_ALIGNMENT_CENTER, 18, 17, GOLD)

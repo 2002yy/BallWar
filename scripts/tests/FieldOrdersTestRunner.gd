@@ -15,6 +15,19 @@ func _run() -> void:
 		_classic()
 	if await _boot(MapRules.HEXAGON_6, "spectate"):
 		_t.that(not Orders.allowed(_main, 0), "spectate cannot issue orders")
+		var cfg := _config(MapRules.HEXAGON_6, "command")
+		cfg.opening_volley = true
+		_t.that(_main.start_formal_match(cfg), "deploy with opening fire")
+		var cell := _border(0, 1)
+		_t.that(Orders.direct(_main, 0, 1, cell), "can order a border attack before the first round")
+		for step in 60:
+			await physics_frame
+		var rt = _main.runtime
+		_t.eq(rt.fire_system.drawn_total[0], 0, "no premature fire")
+		_t.eq(rt.diplomacy.sector.start, _main.match_tick, "no attack time lost during countdown")
+		for step in 75:
+			await physics_frame
+		_t.that(rt.fire_system.drawn_total[0] > 0 and rt.diplomacy.orders[0].get("sector", false), "opening rounds follow border order")
 	await _dispose_main()
 	_t.report("FieldOrdersTest")
 	quit(0 if _t.failures.is_empty() else 1)

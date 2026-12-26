@@ -29,6 +29,7 @@ const WARM_GLOW := Color("#E2B37A")
 const FLASH_SECONDS: float = 0.16
 const OPEN_SECONDS: float = 0.65
 
+const CourtArt = preload("res://scripts/render/CourtArt.gd")
 var battlefield = null
 var terrain = null
 
@@ -209,10 +210,17 @@ func _draw() -> void:
 	if terrain == null or battlefield == null:
 		return
 	_low = _low_effect()
+	var study: bool = battlefield is Battlefield and battlefield.court_art_enabled()
 	for wall_id in terrain.active_wall_ids():
 		var rect: Rect2 = terrain.wall_rect(wall_id)
 		_known_rects[wall_id] = rect
-		_draw_wall(wall_id, rect)
+		if study:
+			var hp: int = terrain.wall_hp(wall_id) if terrain.is_wall_breakable(wall_id) else -1
+			CourtArt.draw_wall(self, rect, hp, _low)
+		else:
+			_draw_wall(wall_id, rect)
+	if study:
+		CourtArt.draw_towers(self, battlefield.cell_size)
 	for wall_id in _open_pulse.keys():
 		_draw_open_pulse(wall_id)
 	for wall_id in _hit_flash.keys():

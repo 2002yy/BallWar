@@ -28,6 +28,8 @@ const MAX_FACTION_COUNT: int = 8
 signal flood_shot(turret, origin: Vector2, heading: Vector2, weight: int, wave: int)
 
 var faction_count: int = FACTION_COUNT
+# Derived from the saved match clock, never a second grant on restore.
+var opening_ticks_left := 0
 var inventory: Array[int] = [0, 0, 0, 0]
 # Per-faction flood runtime state. Everything here is part of the save block so
 # an interrupted cast resumes with the same shots and the same angles.
@@ -94,6 +96,7 @@ var event_sink: Callable
 # M1: resize every per-faction array for a 2..8 faction match. Called before a
 # new match starts or before import into a fresh system; resets runtime arrays.
 func set_faction_count(count: int) -> void:
+	opening_ticks_left = 0
 	var target: int = clampi(count, 2, MAX_FACTION_COUNT)
 	faction_count = target
 	inventory = []
@@ -188,6 +191,7 @@ func emission_gap(faction_id: int) -> int:
 
 
 func reset() -> void:
+	opening_ticks_left = 0
 	for i in range(faction_count):
 		inventory[i] = 0
 		flood_active[i] = false
@@ -286,6 +290,11 @@ func castable(faction_id: int) -> int:
 # the stockpile target and a running flood reserve, so the two reservations are
 # never double-counted; continuous fire (target 0) withholds only the reserve.
 func available(faction_id: int) -> int:
+	return 0 if opening_ticks_left > 0 else assignable(faction_id)
+
+
+# A player may aim the opening rounds before the regular guns unlock.
+func assignable(faction_id: int) -> int:
 	if faction_id < 0 or faction_id >= faction_count:
 		return 0
 	var withheld: int = maxi(reserved(faction_id), reserve_target[faction_id])
@@ -472,6 +481,8 @@ func _live_turret(main, entity_id: int):
 # Main._physics_process, after match_tick increments and before the children
 # (turrets, bullets) process that tick.
 func tick(delta: float, main) -> void:
+	if opening_ticks_left > 0:
+		opening_ticks_left -= 1
 	for faction_id in range(faction_count):
 		if flood_cooldown[faction_id] > 0.0:
 			flood_cooldown[faction_id] = maxf(0.0, flood_cooldown[faction_id] - delta)

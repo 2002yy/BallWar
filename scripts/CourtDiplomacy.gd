@@ -12,6 +12,8 @@ const FINISHED := 4
 
 var words := []
 var pact := {}
+# Identifies the winning public appeal for the current decision only.
+var last_speaker := -1
 var private_trust := [0, 0, 0, 0, 0, 0, 0]
 
 
@@ -38,7 +40,7 @@ static func _ints(row, keys: Array) -> bool:
 	return true
 
 
-static func valid(data, tick: int, human: int) -> bool:
+static func valid(data, tick: int, human: int, lure_at := -1) -> bool:
 	if not data is Dictionary or data.size() != 3 or not data.get("pact") is Dictionary:
 		return false
 	for key in ["words", "private_trust"]:
@@ -50,7 +52,9 @@ static func valid(data, tick: int, human: int) -> bool:
 			return false
 		if row.at < -1 or row.at > tick or row.target < -1 or row.target > PROTECT or row.target == f:
 			return false
-		if row.proof not in [-1, 0, 1] or row.trust < -2 or row.trust > 2:
+		if row.proof not in [-2, -1, 0, 1] or row.trust < -2 or row.trust > 2:
+			return false
+		if row.proof == -2 and (f != human or lure_at < 0 or row.at != lure_at or row.target == PROTECT):
 			return false
 		if (row.at == -1) != (row.target == -1) or (row.at == -1 and (row.trust != 0 or row.proof != 0)):
 			return false
@@ -62,7 +66,12 @@ static func valid(data, tick: int, human: int) -> bool:
 	var p: Dictionary = data.pact
 	if p.is_empty():
 		return true
-	if not _ints(p, ["partner", "foe", "at", "status", "proof"]):
+	var fields := ["partner", "foe", "at", "status", "proof"]
+	if p.has("funded"):
+		if p.funded not in [4, 8] or p.get("status") == DECLINED or human == 0:
+			return false
+		fields.append("funded")
+	if not _ints(p, fields):
 		return false
 	return p.at >= 0 and p.at <= tick and p.partner >= 0 and p.partner < 7 and p.partner != human \
 		and p.foe >= 0 and p.foe < 7 and p.foe not in [human, p.partner] and p.proof in [0, 1, 2, 3] \
@@ -91,6 +100,7 @@ func statement(f: int) -> String:
 
 func evidence(f: int) -> String:
 	match words[f].proof:
+		-2: return "转火失信"
 		1: return "已践言"
 		-1: return "反攻王城"
 		_: return "待证" if words[f].at >= 0 else "—"
@@ -103,7 +113,7 @@ func remaining(tick: int) -> int:
 	return maxi(0, pact.at + duration - tick)
 
 
-# One human-initiated correspondence. Neither offers nor replies are written
+# One private correspondence. Neither offers nor replies are written
 # to the shared diplomacy state, public clues or war review.
 func letter(viewer: int, human: int, tick: int) -> Dictionary:
 	if remaining(tick) == 0 or viewer not in [human, pact.partner]:
@@ -111,12 +121,21 @@ func letter(viewer: int, human: int, tick: int) -> Dictionary:
 	return pact.duplicate()
 
 
-func offer(court, me: int, partner: int, foe: int, tick: int) -> void:
-	var trust: int = words[me].trust + private_trust[partner]
-	var refuse: bool = court.conflicts(partner, me, foe) or trust < 0
+func objection(court, me: int, partner: int, tick: int) -> String:
+	if words[me].trust + private_trust[partner] < 0:
+		return "上次失信，先兑现公开宣言。"
 	if (court.targets[me] == partner and tick - court.times[me] < court.DURATION) \
 			or (court.targets[partner] == me and tick - court.times[partner] < court.DURATION):
-		refuse = true
+		return "双方还在交火，等集火结束再谈。"
+	return ""
+
+
+func offer(court, me: int, partner: int, foe: int, tick: int) -> void:
+	var refuse: bool = court.conflicts(partner, me, foe) or not objection(court, me, partner, tick).is_empty()
+	reply(partner, foe, tick, refuse)
+
+
+func reply(partner: int, foe: int, tick: int, refuse: bool) -> void:
 	pact = {"partner": partner, "foe": foe, "at": tick, "status": DECLINED if refuse else AGREED, "proof": 0}
 
 
@@ -138,7 +157,10 @@ func hit(court, me: int, attacker: int, victim: int, tick: int) -> void:
 		return
 	if speaking(attacker, tick):
 		var row: Dictionary = words[attacker]
-		if row.target == PROTECT and victim == 0 and row.proof != -1:
+		if attacker == me and row.at == court.lure_at and row.target != victim and row.proof != -2 and court.times[attacker] >= row.at:
+			row.trust = maxi(-2, row.trust - 1)
+			row.proof = -2
+		elif row.target == PROTECT and victim == 0 and row.proof != -1:
 			row.trust = maxi(-2, row.trust - 2)
 			row.proof = -1
 		elif row.proof == 0 and (row.target == victim or (row.target == PROTECT and court.sieges[victim] > 0)):
@@ -161,6 +183,7 @@ func hit(court, me: int, attacker: int, victim: int, tick: int) -> void:
 # Public persuasion is weaker than an active private commitment. The bot
 # only queries its own objectives, never another seat's hidden role.
 func suggested(court, rt, f: int, tick: int) -> int:
+	last_speaker = -1
 	var mail := letter(f, rt.human_faction, tick)
 	if not mail.is_empty() and mail.status == AGREED and court._possible(rt, f, mail.foe):
 		return mail.foe
@@ -195,12 +218,15 @@ func suggested(court, rt, f: int, tick: int) -> int:
 		if committed >= 3:
 			continue
 		var score: int = int(row.trust) + int(rt.diplomacy.are_allies(f, speaker)) + int(speaker == 0)
+		if speaker == rt.human_faction and court.luring(speaker, tick):
+			score += 1
 		# An unproven call can still persuade a neighbour of the accused.
 		if f > 0 and id > 0 and posmod(id - f, 6) in [1, 5] and (tick / TERM + f) % 2 == 0:
 			score += 1
 		if court.targets[id] == f or (court.protects(f) and court.targets[id] == 0):
 			score += 1
 		if score > weight:
+			last_speaker = speaker
 			best = id
 			weight = score
 	return best

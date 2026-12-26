@@ -100,9 +100,13 @@ static func _draw_miniature(c: CanvasItem, s: Dictionary) -> void:
 	var peg_radii: Array = s.get("peg_radii", [])
 	var own: bool = bool(s.get("own_highlight", false))
 
+	var court := s.has("court_font")
 	var casing: Color = ArtStyle.cabinet_color(faction)
 	var glass: Color = Color("#1B2632").lerp(faction, 0.08)
 	var ink := Color("#16202A")
+	if court:
+		casing = Color("#465868").lerp(faction, 0.40 if own else 0.21)
+		glass = Color("#101e2a").lerp(faction, 0.12)
 	if damaged:
 		casing = Color("#8D8079")
 		glass = Color("#2A2322")
@@ -116,7 +120,7 @@ static func _draw_miniature(c: CanvasItem, s: Dictionary) -> void:
 	if not low:
 		_rrect_fill(c, Rect2(Vector2(2.2, 3.4), size), 16.0, Color(0.0, 0.0, 0.0, 0.26))
 	# Own-chamber highlight: warm ivory halo, quiet enough not to compete.
-	if own and not low:
+	if own and not low and not court:
 		_rrect_stroke(c, outer_rect.grow(1.6), 17.0, Color(0.96, 0.86, 0.66, 0.90), 2.4)
 	_rrect_fill(c, outer_rect.grow(-0.5), 15.0, casing)
 	var outer_pts: PackedVector2Array = _round_rect_points(outer_rect.grow(-0.5), 15.0)
@@ -133,6 +137,10 @@ static func _draw_miniature(c: CanvasItem, s: Dictionary) -> void:
 	_rrect_stroke(c, header, 7.0, Color(0.30, 0.38, 0.46, 0.55), 1.0)
 	# faction tab at the left edge of the header
 	_rrect_fill(c, Rect2(header.position.x + 2.0, header.position.y + 3.0, 3.0, header.size.y - 6.0), 1.5, faction.lightened(0.12))
+
+	if court and not damaged:
+		_rrect_fill(c, header, 5.0, Color("#142331").lerp(faction, 0.24))
+		c.draw_line(Vector2(10, 31), Vector2(size.x - 10, 31), faction.lightened(0.28), 3, true)
 
 	# Thin fire-ratio line below the header (same geometry contract as legacy).
 	if not damaged:
@@ -152,6 +160,14 @@ static func _draw_miniature(c: CanvasItem, s: Dictionary) -> void:
 	for i in range(pegs.size()):
 		var p: Vector2 = pegs[i]
 		var pr: float = float(peg_radii[i]) if i < peg_radii.size() else peg_radius
+		if court and not damaged:
+			# Steel caps stay centred on the actual collision circles.
+			c.draw_circle(p + Vector2(1, 2), pr + 1.0, Color("#07101a", 0.8), true, -1, true)
+			c.draw_circle(p, pr, Color("#668498"), true, -1, true)
+			c.draw_circle(p - Vector2(0.6, 1.0), pr * 0.80, Color("#b3c9d3"), true, -1, true)
+			if not low:
+				c.draw_circle(p - Vector2.ONE * pr * 0.28, pr * 0.37, Color("#eff8fa"), true, -1, true)
+			continue
 		var peg_body: Color = Color("#6D625C") if damaged else Color("#DCD8CE")
 		var peg_face: Color = Color("#4E4642") if damaged else Color("#F1ECE2")
 		c.draw_circle(p + Vector2(0.0, 1.0), pr + 0.8, Color(0.0, 0.0, 0.0, 0.40))
@@ -176,7 +192,7 @@ static func _draw_miniature(c: CanvasItem, s: Dictionary) -> void:
 	var col_mult := Color("#D7B66F")
 	var col_mats := Color("#DCA45F")
 	var col_reserve := Color("#63A8A1")
-	var col_launch := Color("#DE8B5F")
+	var col_launch := Color("#db9570") if court else Color("#DE8B5F")
 	if left_text == "建材":
 		col_mult = col_mats
 	elif left_text == "储备":
@@ -213,7 +229,7 @@ static func _draw_miniature(c: CanvasItem, s: Dictionary) -> void:
 
 	# Fixed slots use abbreviated labels on compact rails. Dark ink on the
 	# painted colour plates for crisp reading.
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = s.get("court_font", ThemeDB.fallback_font)
 	var gate_text_color := Color("#17212B")
 	if damaged:
 		gate_text_color = Color("#EDE6DD")
@@ -233,7 +249,8 @@ static func _draw_miniature(c: CanvasItem, s: Dictionary) -> void:
 	if compact:
 		counter_rect = Rect2(52, 4, size.x - 60, 25)
 	if counter_rect.size.x > 4.0:
-		_rrect_fill(c, counter_rect.grow(1.0), 4.0, Color(0.055, 0.080, 0.105, 0.94))
+		if not court:
+			_rrect_fill(c, counter_rect.grow(1.0), 4.0, Color(0.055, 0.080, 0.105, 0.94))
 		var counter_text: String = "----" if bool(cues.get("counter_dashes", false)) else str(s.get("counter_text", "0"))
 		_draw_slot_text(c, font, counter_text, counter_rect.grow(-2.0), 22 if compact else 15,
 			Color("#D8CDB8") if damaged else ArtStyle.TEXT_INK, HORIZONTAL_ALIGNMENT_RIGHT)

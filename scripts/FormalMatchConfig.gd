@@ -9,6 +9,9 @@ const PLAY_SPECTATE: String = "spectate"
 const PLAY_COMMAND: String = "command"
 const PLAY_LAB: String = "lab"
 const PLAY_CLASSIC: String = "classic"
+const OPENING_FIRE := 6
+const DEFAULT_CALLSIGN := "长风"
+const OPENING_TICKS := 2 * MatchClock.TICKS_PER_SECOND
 const PLAY_MODES: Array[String] = [PLAY_SPECTATE, PLAY_COMMAND, PLAY_LAB, PLAY_CLASSIC]
 
 const WIN_ELIMINATION: String = "elimination"
@@ -569,7 +572,59 @@ static func validate(config) -> Dictionary:
 		)
 	if scenario != "":
 		clean["scenario"] = scenario
+	if config.has("court_ai"):
+		if scenario != "court" or not config.court_ai is int or config.court_ai not in [0, 1, 2]:
+			return {"ok": false, "error": "court AI level", "config": {}}
+		clean.court_ai = config.court_ai
+	if config.has("callsign"):
+		if play_mode != PLAY_COMMAND or not valid_callsign(config.callsign):
+			return {"ok": false, "error": "commander callsign", "config": {}}
+		clean.callsign = config.callsign
+	if config.has("opening_volley"):
+		if not config.opening_volley is bool or not config.opening_volley or not can_preload(map_id, play_mode):
+			return {"ok": false, "error": "opening volley", "config": {}}
+		clean.opening_volley = true
+	if config.has("training"):
+		if scenario != "court" or not clean.has("opening_volley") or not preload("res://scripts/CourtBuild.gd").valid(config.training):
+			return {"ok": false, "error": "court training", "config": {}}
+		clean.training = config.training.duplicate(true)
+	if config.has("trial_cards"):
+		if not config.trial_cards is bool or not config.trial_cards or not config.has("stratagem"):
+			return {"ok": false, "error": "court trial", "config": {}}
+		clean.trial_cards = true
+	if config.has("stratagem"):
+		const Cards = preload("res://scripts/CourtCards.gd")
+		var offers := Cards.TRIAL if clean.has("trial_cards") else Cards.deal(seed_value)
+		if not clean.has("training") or not config.stratagem is int or seed_value < 0 \
+				or config.stratagem not in offers:
+			return {"ok": false, "error": "court stratagem", "config": {}}
+		clean.stratagem = config.stratagem
 	return {"ok": true, "error": "", "config": clean}
+
+
+static func valid_callsign(value) -> bool:
+	if not value is String or value.is_empty() or value.length() > 4:
+		return false
+	for i in value.length():
+		var ch: int = value.unicode_at(i)
+		if not ((ch >= 0x4e00 and ch <= 0x9fff) or (ch >= 48 and ch <= 57) \
+				or (ch >= 65 and ch <= 90) or (ch >= 97 and ch <= 122)):
+			return false
+	return true
+
+
+static func commander_name(base: String, id: int, human: int, callsign: String) -> String:
+	if callsign.is_empty():
+		return base
+	if id == human:
+		return callsign
+	return DEFAULT_CALLSIGN if base == callsign.left(2) else base
+
+
+static func can_preload(map_id: String, mode: String) -> bool:
+	return mode in [PLAY_COMMAND, PLAY_SPECTATE] and map_id in [MapRules.HEXAGON_6, MapRules.THRONE,
+		MapRules.ROYAL_COURT, MapRules.BORDER_FACILITY, MapRules.BORDER_FORTRESS, MapRules.STRATEGIC_CROSSROADS] \
+		and MapRules.initial_fire_inventory(map_id) == 0 and MapRules.faction_setup(map_id).is_empty()
 
 
 static func play_mode_label(play_mode: String) -> String:
