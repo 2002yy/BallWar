@@ -88,6 +88,7 @@ var _scenario := ""
 const VARIANTS := {"": "经典征服", "throne": "中央王座", "capitals": "双都暗战", "court": "七方王城"}
 var _advanced_box: VBoxContainer = null
 var _advanced_toggle: Button = null
+var _court_ai: OptionButton
 var _advanced_expanded: bool = false
 const NeutralThemeScript = preload("res://scripts/ui/NeutralTheme.gd")
 
@@ -519,6 +520,7 @@ func _sync_seats() -> void:
 	if _scenario == "court":
 		map_id = MapRules.ROYAL_COURT
 	_training_button.visible = command and _scenario == "court"
+	_court_ai.get_parent().visible = _training_button.visible
 	_draft_button.visible = _training_button.visible
 	if _training_button.visible:
 		var build: Dictionary = _profile.build
@@ -814,6 +816,19 @@ func _build() -> void:
 	_aggregation_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_child(aggregation_row)
 	box.move_child(aggregation_row, _advanced_toggle.get_index())
+	var difficulty := HBoxContainer.new()
+	difficulty.add_child(_label("王城难度"))
+	_court_ai = OptionButton.new()
+	_court_ai.name = "CourtAI"
+	_court_ai.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_court_ai.add_item("入门 · 放慢集火")
+	_court_ai.add_item("标准 · 自由应战")
+	_court_ai.add_item("谋略 · 协同与牵制")
+	_court_ai.select(1)
+	_court_ai.tooltip_text = "只改变电脑的决策，双方的炮塔耐久、火力和装填规则不变"
+	difficulty.add_child(_court_ai)
+	box.add_child(difficulty)
+	box.move_child(difficulty, _advanced_toggle.get_index())
 
 	var win_row := HBoxContainer.new()
 	win_row.add_child(_label("胜利条件"))
@@ -1159,6 +1174,8 @@ func _on_start() -> void:
 		config.opening_volley = true
 	if _scenario == "court":
 		config.training = _profile.build.duplicate(true)
+		if _court_ai.selected != 1:
+			config.court_ai = _court_ai.selected
 		if _card >= 0 and _card_seed == int(seed_text):
 			config.stratagem = _card
 			if _card in Cards.TRIAL:

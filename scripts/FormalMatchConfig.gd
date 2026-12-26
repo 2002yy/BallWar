@@ -572,6 +572,10 @@ static func validate(config) -> Dictionary:
 		)
 	if scenario != "":
 		clean["scenario"] = scenario
+	if config.has("court_ai"):
+		if scenario != "court" or not config.court_ai is int or config.court_ai not in [0, 1, 2]:
+			return {"ok": false, "error": "court AI level", "config": {}}
+		clean.court_ai = config.court_ai
 	if config.has("callsign"):
 		if play_mode != PLAY_COMMAND or not valid_callsign(config.callsign):
 			return {"ok": false, "error": "commander callsign", "config": {}}

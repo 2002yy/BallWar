@@ -607,6 +607,8 @@ func _build_command_panel() -> void:
 		_cycle_relief.pressed.connect(_next_relief)
 		relief_row.add_child(_cycle_relief)
 		_aid_row = HBoxContainer.new()
+		# The first tab switch can measure this row before the ally list is ready.
+		_aid_row.hide()
 		diplo_box.add_child(_aid_row)
 		for side in fc:
 			var aid_btn := Button.new()

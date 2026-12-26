@@ -70,6 +70,8 @@ static func try_offer(main, f: int, snap) -> void:
 			if rt.contest != null and rt.contest.conflicts(f, b, id):
 				continue
 			var power := int(snap.faction(id).territory_cells)
+			if rt.contest != null and rt.contest.mode == "court":
+				power += roundi(own * rt.contest.campaign_priority(f, b, id, tick))
 			if rt.contest != null and (rt.contest.king == id or (rt.contest.mode == "capitals" and id == 3 - rt.contest.patron[f])):
 				power += own
 			# Counter an attack on either potential signatory. Prefer a new

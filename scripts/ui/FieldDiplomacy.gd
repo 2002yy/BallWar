@@ -703,7 +703,7 @@ func _send() -> void:
 		message = "提案已送达，等待对方回应"
 	elif result.has("evaluation"):
 		declined_count = fresh.cells.size()
-		message = "提议被拒绝 · " + str(result.evaluation.reason)
+		message = "对方拒绝停火 · 可加价或换一家" if foe < 0 else "提议被拒绝 · " + str(result.evaluation.reason)
 	else:
 		message = panel._diplomacy_reason(result.reason, ally, me)
 	cells = []

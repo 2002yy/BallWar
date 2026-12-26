@@ -14,6 +14,7 @@ func _run() -> void:
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.CENTRAL_CITADEL, "command")).ok, "no hidden game on old map")
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.ROYAL_COURT, "spectate")).ok, "command only")
 	_deal()
+	await _strategy()
 	await _training()
 	await _cards()
 	await _trials()
@@ -27,6 +28,49 @@ func _run() -> void:
 	await _dispose_main()
 	_t.report("RoyalCourtTest")
 	quit(0 if _t.failures.is_empty() else 1)
+
+
+func _strategy() -> void:
+	var cfg := _config(MapRules.ROYAL_COURT, "command", 2)
+	for bad in [-1, true, 3, "2"]:
+		cfg.court_ai = bad
+		_t.that(not FormalMatchConfigScript.validate(cfg).ok, "reject invalid court difficulty")
+	cfg.court_ai = Court.INTRO
+	_t.that(FormalMatchConfigScript.validate(cfg).ok, "intro allowed")
+	if not await _boot(MapRules.ROYAL_COURT, "command", 2):
+		_t.that(false, "strategy fixture")
+		return
+	_t.eq(_main.runtime.contest.ai_level, Court.STANDARD, "legacy defaults to standard")
+	_t.that(_main.start_formal_match(cfg), "intro opens")
+	_t.eq(_main.runtime.contest.order_interval(), Court.RESET * 2, "more time to read the board")
+	cfg.court_ai = Court.STRATEGIC
+	_t.that(_main.start_formal_match(cfg), "strategic opens")
+	await process_frame
+	await _roundtrip()
+	var rt = _main.runtime
+	var c = rt.contest
+	_t.eq(c.ai_level, Court.STRATEGIC, "difficulty restored")
+	_t.eq(c.order_interval(), Court.RESET, "no faster commands")
+	c.roles = [Court.LORD, Court.REBEL, Court.GUARD, Court.REBEL, Court.CLAIMANT, Court.GUARD, Court.REBEL]
+	var tick := Court.RESET
+	c._commit(1, 0, tick)
+	c._commit(2, 1, tick)
+	_t.eq(c._choose(rt, 5, tick), 1, "public siege triggers rescue")
+	_t.eq(c._choose(rt, 3, tick), 2, "cover the siege by targeting the pursuer")
+	_t.that(c.campaign_priority(4, 0, 1, tick) > 0, "claimant can court the king")
+	c.roles[1] = Court.GUARD
+	_t.eq(c._choose(rt, 5, tick), 1, "no secret-role oracle")
+	c._commit(4, 1, tick)
+	c.owners = [4, -1, -1]
+	c.progress[2] = [0, 0, 0, 0, 4, 0, 0]
+	_t.eq(c._choose(rt, 4, tick), 9, "take nearly held second gate")
+	rt.turrets[0].health = 30
+	_t.eq(c._choose(rt, 4, tick), 1, "must keep city alive until ready")
+	_t.eq(c._choose(rt, 3, tick), 0, "finish weak city instead of chasing")
+	c.owners[2] = 4
+	_t.eq(c._choose(rt, 4, tick), 0, "turn on city with both gates")
+	_t.that(c.campaign_priority(4, 1, 0, tick) > 0, "now court the besiegers")
+	_t.that(c._choose(rt, 3, tick) in [7, 9], "contest potential stolen win")
 
 
 func _training() -> void:
@@ -792,7 +836,15 @@ func _battle(solo: bool) -> void:
 		_t.eq(c.roles, deck, "deal restored")
 		_t.that(c.pending == 7 and c.targets[me] == -1, "pending gate restored privately")
 		_t.eq(c.owners.count(heir), 2, "ownership derived from field")
+		var state: Dictionary = rt.development.export_state()
+		state.material_balances[0] = 50
+		state.modes[0] = int(DevelopmentState.Mode.CONSTRUCTION)
+		rt.development.import_state(state)
+		_main._apply_development_derived(0)
+		var cell: Vector2i = _main._find_default_construction_cell(0)
+		_t.that(_main._try_build_auxiliary(0, cell, int(rt.ai_state.controller_kind[0])), "king builds auxiliary")
 		rt.turrets[0].take_damage(999)
+		_t.that(not rt.turrets[0].is_destroyed and rt.turret_roster.entity(1).is_destroyed, "auxiliary takes over but cannot save the keep")
 	else:
 		var guard: int = c.roles.find(Court.GUARD)
 		rt.turrets[guard].take_damage(999)

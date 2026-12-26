@@ -24,6 +24,10 @@ const GATES := ["甲门", "乙门", "丙门"]
 const FIRST_GATE := 7
 const DURATION := 10 * MatchClock.TICKS_PER_SECOND
 const RESET := 16 * MatchClock.TICKS_PER_SECOND
+const INTRO := 0
+const STANDARD := 1
+const STRATEGIC := 2
+var ai_level := STANDARD
 
 var diplomacy
 var roles := [LORD]
@@ -36,6 +40,7 @@ var sieges := [0, 0, 0, 0, 0, 0, 0]
 
 func _init(config: Dictionary, state := {}) -> void:
 	super(config, state)
+	ai_level = config.get("court_ai", STANDARD)
 	trained = config.has("training")
 	if trained:
 		card = config.get("stratagem", -1)
@@ -209,7 +214,9 @@ func decide(fallen: bool, live: Array) -> Dictionary:
 func verdict(rt) -> Dictionary:
 	var live: Array = rt.turret_roster.live_factions()
 	measure(rt.battlefield, live)
-	return decide(rt.turrets[0].is_destroyed, live)
+	# The faction representative switches to a surviving auxiliary on death.
+	# Only the original keep decides a siege, as in CourtBriefing.
+	return decide(rt.turret_roster.entity(1).is_destroyed, live)
 
 
 func protects(f: int) -> bool:
@@ -343,9 +350,100 @@ func _commit(f: int, target: int, tick: int) -> void:
 		sieges[f] += 1
 
 
-# Bot decisions use only the actor's own objective and public orders / territory.
+# Never inspect another seat's role. Use the same evidence a player sees.
+func _attacking(side: int, target: int, tick: int) -> bool:
+	return targets[side] == target and tick >= times[side] and tick - times[side] < DURATION
+
+
+# Only affects the AI's opening offer, never an existing treaty or its price.
+func campaign_priority(f: int, partner: int, foe: int, tick: int) -> float:
+	if ai_level != STRATEGIC:
+		return 0.0
+	if protects(f):
+		if _attacking(partner, 0, tick):
+			return -0.6
+		if _attacking(foe, 0, tick):
+			return 0.65 if partner == 0 else 0.45
+		return 0.0
+	if foe == 0:
+		return 0.7 if _attacking(partner, 0, tick) else 0.25
+	return 0.0
+
+
+func _rescue_target(rt, f: int, tick: int) -> int:
+	var best := -1
+	var score := 0
+	for side in range(1, 7):
+		if not _possible(rt, f, side):
+			continue
+		var volley: bool = _attacking(side, 0, tick) or rt.diplomacy.goal(side) == 0
+		if not volley and sieges[side] == 0:
+			continue
+		var pressure := 10 * int(volley) + mini(3, sieges[side])
+		pressure += 4 * int(_attacking(0, side, tick))
+		pressure += 2 * int(rt.turrets[side].health * 3 <= rt.turrets[side].max_health)
+		if pressure > score:
+			best = side
+			score = pressure
+	return best
+
+
+func _strategic_target(rt, f: int, tick: int) -> int:
+	var keep = rt.turret_roster.entity(1)
+	var urgent: bool = keep.health * 3 <= keep.max_health
+	if roles[f] in [LORD, GUARD]:
+		return _rescue_target(rt, f, tick)
+	if roles[f] == CLAIMANT:
+		# Withhold the killing blow until the two-gate victory is feasible.
+		if owners.count(f) >= 2:
+			return 0 if _possible(rt, f, 0) else -1
+		var attacker := _rescue_target(rt, f, tick)
+		if attacker >= 0 and (urgent or (owners.count(f) == 0 and targets[f] < 0)):
+			return attacker
+		var gate := -1
+		var best := -1
+		for i in 3:
+			if owners[i] == f:
+				continue
+			var cells := int(progress[i][f]) if progress[i].size() == 7 else 0
+			var score := 3 * cells + int(i == (f - 1) / 2) + int(owners[i] < 0)
+			if score > best:
+				best = score
+				gate = FIRST_GATE + i
+		return gate
+	# Deny a possible theft before joining the siege. A second public
+	# attacker creates a chance to silence their pursuer instead.
+	for gate in 3:
+		var holder: int = owners[gate]
+		if holder > 0 and holder != f and owners.count(holder) >= 2:
+			return FIRST_GATE + gate
+	if not _possible(rt, f, 0):
+		return -1
+	if not urgent:
+		for ally in range(1, 7):
+			if ally == f or not _attacking(ally, 0, tick) or rt.turrets[ally].is_destroyed:
+				continue
+			for side in range(1, 7):
+				if _attacking(side, ally, tick) and _possible(rt, f, side):
+					return side
+	return 0
+
+
+func order_interval() -> int:
+	return RESET * 2 if ai_level == INTRO else RESET
+
+
 func _choose(rt, f: int, tick: int) -> int:
 	var advice: int = diplomacy.suggested(self, rt, f, tick)
+	if ai_level == STRATEGIC:
+		var mail: Dictionary = diplomacy.letter(f, rt.human_faction, tick)
+		if advice >= 0 and not mail.is_empty() and mail.status == Envoys.AGREED and mail.foe == advice:
+			return advice
+		var plan := _strategic_target(rt, f, tick)
+		if plan >= 0:
+			if plan != advice:
+				diplomacy.last_speaker = -1
+			return plan
 	if advice >= 0:
 		return advice
 	var danger := -1
@@ -455,7 +553,7 @@ func aim(main) -> void:
 		if gun.is_destroyed or d.orders.has(f):
 			continue
 		var tick: int = main.match_tick
-		if rt.ai_state.is_ai(f) and tick - times[f] >= RESET and tick >= 600 + (f * 137 + int(rt.formal_config.seed) % 300) % 600:
+		if rt.ai_state.is_ai(f) and tick - times[f] >= order_interval() and tick >= 600 + (f * 137 + int(rt.formal_config.seed) % 300) % 600:
 			var choice := _choose(rt, f, tick)
 			if choice >= 0:
 				_commit(f, choice, tick)

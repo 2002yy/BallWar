@@ -8,7 +8,7 @@ func _run() -> void:
 		if await _boot(id, "command"):
 			await _campaign()
 		if await _boot(id, "command"):
-			_bargain()
+			await _bargain()
 		if await _boot(id, "command"):
 			_manual()
 	if await _boot(MapRules.CLASSIC_PLAINS, "command"):
@@ -93,7 +93,16 @@ func _bargain() -> void:
 	var before: int = field.owner_counts[0]
 	var panel = _panel()
 	var rich: Dictionary = _main.propose_alliance(1, 0, 2, 2, 3)
-	panel._on_incoming_pressed()
+	panel._on_expand_pressed()
+	panel._refresh()
+	for i in 4:
+		await process_frame
+	_t.that(panel._incoming_btn.is_visible_in_tree(), "in-panel proposal shortcut")
+	panel._incoming_btn.pressed.emit()
+	for i in 5:
+		await process_frame
+	for button in [panel._diplomacy_accept_btn, panel._counter_btn, panel._diplomacy_reject_btn]:
+		_t.that(button.is_visible_in_tree() and button.get_global_rect().end.x <= 1280, "reply visible: %s %s" % [button.text, button.get_global_rect()])
 	panel._refresh()
 	_t.that(rich.pending and panel._counter_btn.visible and panel._diplomacy_terms_label.text.contains("合围"), "incoming terms")
 	# A transient hide cancels held mouse presses even if the final state is visible.
