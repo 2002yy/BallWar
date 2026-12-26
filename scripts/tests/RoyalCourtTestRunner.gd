@@ -16,6 +16,7 @@ func _run() -> void:
 	_deal()
 	await _strategy()
 	await _bargains()
+	await _invitations()
 	await _training()
 	await _cards()
 	await _trials()
@@ -128,6 +129,82 @@ func _bargains() -> void:
 			_t.eq(c.owners.count(broker), 2, "gate persisted")
 		else:
 			_t.eq(rt.development.reserve_balance(me), 4, "load never pays again")
+
+
+func _invitations() -> void:
+	if not await _boot(MapRules.ROYAL_COURT, "command"):
+		_t.that(false, "invitations fixture")
+		return
+	var start := Court.Offers.START
+	for me in [0, 3]:
+		var cfg := _config(MapRules.ROYAL_COURT, "command", me)
+		cfg.seed = 101
+		cfg.court_ai = Court.STRATEGIC
+		_t.that(_main.start_formal_match(cfg), "start bidding")
+		await process_frame
+		var rt = _main.runtime
+		var c = rt.contest
+		var mail = c.offers
+		rt.development.reserve.set_initial_balance(0, 12)
+		rt.development.reserve.set_initial_balance(1, 4)
+		if me == 0:
+			for i in 9:
+				rt.battlefield.claim_cell(MapRules.COURT_GATES[0].position + Vector2i(i%3, i/3), 0)
+			c.measure(rt.battlefield, rt.turret_roster.live_factions())
+		_main.match_tick = start - 1
+		c._commit(4, 0, start - 30)
+		mail.update(c, _main)
+		_t.that(mail.bids.is_empty(), "opening protected")
+		_main.match_tick = start
+		mail.update(c, _main)
+		var f = _panel().field_orders
+		f.read_offer(0)
+		if me == 0:
+			_t.eq(mail.bids, [[3, 4, Court.Offers.ASK]], "broker asks to intercept siege")
+			_t.eq(f.terms_shown.get("gate"), 0, "asks for gate")
+			f.counter_letter.pressed.emit()
+			f.send.pressed.emit()
+			_t.eq(rt.development.reserve_balance(0), 0, "counter costs twelve")
+			_t.eq(c.owners[0], 0, "keep the gate")
+			_t.eq(c.targets[3], 4, "broker defends king")
+			continue
+		_t.eq(mail.bids, [[0, 4, 8], [1, 0, 4]], "rivals bid for the same player")
+		var saved: Dictionary = c.save()
+		_t.that(Court.valid_court(saved, start, me, false, -1, Court.STRATEGIC), "valid incoming bids")
+		_t.that(not Court.valid_court(saved, start, me), "no bids on standard")
+		_t.that(not Court.Offers.valid(saved.offers, start + Court.Offers.LIFE, me), "expired bid")
+		saved.offers.bids[0][2] = 12
+		_t.that(not Court.Offers.valid(saved.offers, start, me), "invalid subsidy")
+		var old: Dictionary = f.terms_shown
+		f.decline_letter.pressed.emit()
+		_t.eq(mail.bids, [[1, 0, 4]], "decline only one side")
+		_t.that(not mail.accept(c, _main, old), "shifted bid cannot be silently substituted")
+		var q: Dictionary = mail.quote(c, _main, 0)
+		_main.match_tick += Court.Offers.LIFE
+		_t.that(not mail.accept(c, _main, q), "cannot settle expired offer")
+		_main.match_tick = start
+		c.times[me] = start - 1
+		_t.that(not mail.accept(c, _main, q), "no payment during cooldown")
+		c.times[me] = -Court.RESET
+		var ammo: int = rt.fire_system.inventory[me]
+		rt.fire_system.inventory[me] = rt.fire_system.inventory_cap()
+		_t.that(not mail.accept(c, _main, q), "no payment into a full magazine")
+		rt.fire_system.inventory[me] = ammo
+		rt.development.reserve.set_initial_balance(1, 3)
+		_t.that(not mail.accept(c, _main, q), "sender went broke")
+		rt.development.reserve.set_initial_balance(1, 4)
+		c.command(_main, 4)
+		_t.that(not mail.accept(c, _main, q), "do not replace a pending order")
+		c.command(_main, 4)
+		var before: int = rt.fire_system.inventory[me]
+		_t.that(mail.accept(c, _main, q) and not mail.accept(c, _main, q), "one payment only")
+		_t.eq(rt.fire_system.inventory[me], before + 4, "real ammunition delivered")
+		_t.eq(rt.development.reserve_balance(1), 0, "real reserve spent")
+		_t.eq(c.pending, 0, "queue castle volley")
+		_t.that(Court.valid_court(c.save(), start, me, false, -1, Court.STRATEGIC), "funded order saves")
+		_t.that(c.command(_main, 0), "cancel paid order")
+		_t.eq(c.diplomacy.private_trust[1], -2, "double dealing remembered")
+		_t.eq(c.diplomacy.pact.status, Court.Envoys.BROKEN, "broken promise")
 
 
 func _strategy() -> void:

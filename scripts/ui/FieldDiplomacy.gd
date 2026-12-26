@@ -17,6 +17,7 @@ const INK := Color("#091522")
 enum Mode { CLOSED, INTEL, PICK_ALLY, PICK_FOE, PICK_SECRET, QUOTE, RECEIPT, OWN, FRONT, BARGAIN }
 var terms_shown := {}
 var counter_letter := Button.new()
+var decline_letter := Button.new()
 
 var panel
 var main
@@ -138,6 +139,8 @@ func setup(command_panel) -> void:
 	_button(box, send, "", _send)
 	_button(box, counter_letter, "", _counter_letter)
 	counter_letter.hide()
+	_button(box, decline_letter, "婉拒来信", _decline_letter)
+	decline_letter.hide()
 	var replies := HBoxContainer.new()
 	box.add_child(replies)
 	_button(replies, revise, "调整报价", _revise)
@@ -604,10 +607,40 @@ func _review_letter(id: int) -> void:
 	refresh()
 
 
+func read_offer(index: int) -> void:
+	if not _available() or not main.runtime.contest is Court:
+		return
+	var court = main.runtime.contest
+	var q: Dictionary = court.offers.quote(court, main, index)
+	if q.is_empty():
+		return
+	inspect_gun(q.partner)
+	ally = q.partner
+	foe = q.foe
+	terms_shown = q
+	mode = Mode.BARGAIN
+	refresh()
+
+
+func _decline_letter() -> void:
+	if mode == Mode.BARGAIN and terms_shown.has("sent") and _available():
+		var offers = main.runtime.contest.offers
+		if offers.at == terms_shown.sent and terms_shown.index < offers.bids.size():
+			offers.bids.remove_at(terms_shown.index)
+	close()
+
+
 func _counter_letter() -> void:
 	if not _available() or mode != Mode.BARGAIN or not terms_shown.has("partner") or terms_shown.alternative < 0:
 		return
-	terms_shown = main.runtime.contest.bargain(main, ally, foe, not terms_shown.counter)
+	var court = main.runtime.contest
+	if terms_shown.has("sent"):
+		if court.offers.at != terms_shown.sent:
+			close()
+			return
+		terms_shown = court.offers.quote(court, main, terms_shown.index, not terms_shown.counter)
+	else:
+		terms_shown = court.bargain(main, ally, foe, not terms_shown.counter)
 	refresh()
 
 
@@ -618,13 +651,19 @@ func _bargain_card() -> void:
 	var name_from: String = panel._faction_name(ally)
 	var target: String = panel._faction_name(foe)
 	var blocked: String = court.bargain_block(rt, q)
-	if court.bargain(main, ally, foe, q.get("counter", false)) != q:
+	if q.has("sent"):
+		blocked = court.offers.blocked(court, main, q)
+	elif court.bargain(main, ally, foe, q.get("counter", false)) != q:
 		blocked = "条件已变，请重新询价。"
 	if counter_letter.visible:
 		counter_letter.text = "改让" + Court.GATES[q.alternative] if q.counter else "保留门楼  ·  改谈 12 储备"
 	title.text = name_from + "的回信"
+	if q.has("sent"):
+		title.text = "%s来信  %d秒" % [name_from, ceili(court.offers.left(main.match_tick) / 60.0)]
 	title.add_theme_color_override("font_color", FRIEND)
 	stats.text = "共攻%s  ·  密约 32 秒" % target
+	if q.has("sent") and court.offers.bids.size() == 2:
+		stats.text = "二选一  ·  共攻%s 32 秒" % target
 	warning.add_theme_color_override("font_color", UI.TEXT)
 	send.disabled = not blocked.is_empty()
 	send.text = "同意共攻" + target
@@ -633,6 +672,15 @@ func _bargain_card() -> void:
 		stats.text = "暂不共攻" + target
 		warning.text = "未成交  ·  没有支出"
 		send.hide()
+	elif q.has("grant"):
+		warning.text = "请你助我攻城。" if foe == 0 else "请你和我一起拦截%s。" % target
+		if q.grant > 0:
+			warning.text += "\n我先付 %d 储备，给你 %d 火力。" % [q.grant, q.grant]
+		else:
+			warning.text += "\n双方共同出兵，不付援金。"
+		send.text = "收下援助并集火" if q.grant else "应约并集火"
+		note.text = blocked if not blocked.is_empty() else "下炮集火，不自动停火。" + ("首炮前撤令或改攻会失信。" if q.grant else "")
+		return
 	elif q.gate >= 0:
 		var gate: String = Court.GATES[q.gate]
 		warning.text = "把%s交给我，我替你护驾。" % gate
@@ -652,7 +700,10 @@ func _bargain_card() -> void:
 		note.text = blocked
 		return
 	var wait := ceili(maxi(0, court.times[ally] + Court.RESET - main.match_tick) / 60.0)
-	note.text = ("约 %d 秒后集火" % wait if wait else "立即集火") + "，不自动停火。"
+	var action := "约 %d 秒后集火" % wait if wait else "立即集火"
+	if court._attacking(ally, foe, main.match_tick):
+		action = "正在集火"
+	note.text = action + "，不自动停火。"
 	if q.gate >= 0 or q.aid > 0:
 		note.text += "成交即付，不退还。"
 
@@ -753,9 +804,13 @@ func _revise() -> void:
 
 func _send() -> void:
 	if mode == Mode.BARGAIN and _available():
-		if main.runtime.contest.accept_bargain(main, terms_shown):
+		var court = main.runtime.contest
+		var accepted: bool = court.offers.accept(court, main, terms_shown) if terms_shown.has("sent") else court.accept_bargain(main, terms_shown)
+		if accepted:
 			var detail: String = "共攻" + panel._faction_name(foe) + " 32 秒"
-			if terms_shown.gate >= 0:
+			if terms_shown.get("grant", 0) > 0:
+				detail += " · 火力 +%d" % terms_shown.grant
+			elif terms_shown.gate >= 0:
 				detail += " · 已让" + Court.GATES[terms_shown.gate]
 			elif terms_shown.aid:
 				detail += " · 已付 %d 储备" % terms_shown.aid
@@ -858,6 +913,11 @@ func refresh() -> void:
 	if not _available() or not _alive(focus_id) or (ally >= 0 and not _alive(ally)) or (foe >= 0 and not _alive(foe)):
 		close()
 		return
+	if mode == Mode.BARGAIN and terms_shown.has("sent"):
+		var offers = main.runtime.contest.offers
+		if offers.at != terms_shown.sent or offers.left(main.match_tick) == 0:
+			close()
+			return
 	var me: int = panel._ff()
 	var d: DiplomacyState = main.runtime.diplomacy
 	var picking := mode in [Mode.PICK_ALLY, Mode.PICK_FOE, Mode.PICK_SECRET]
@@ -936,6 +996,7 @@ func refresh() -> void:
 	prices.visible = mode == Mode.QUOTE and campaign
 	send.visible = mode == Mode.QUOTE or (mode == Mode.BARGAIN and terms_shown.has("partner"))
 	counter_letter.visible = mode == Mode.BARGAIN and terms_shown.get("alternative", -1) >= 0
+	decline_letter.visible = mode == Mode.BARGAIN and terms_shown.has("sent")
 	revise.visible = campaign and _next_price() >= 0
 	retarget.visible = campaign and mode == Mode.RECEIPT and declined_count > 0 and foe >= 0 \
 		and main.get_diplomacy_proposal_terms(me, ally).ok

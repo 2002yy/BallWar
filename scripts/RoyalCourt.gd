@@ -1,6 +1,8 @@
 extends "res://scripts/Contest.gd"
 
 const Envoys = preload("res://scripts/CourtDiplomacy.gd")
+const Offers = preload("res://scripts/CourtOffers.gd")
+var offers
 const Build = preload("res://scripts/CourtBuild.gd")
 const Cards = preload("res://scripts/CourtCards.gd")
 var card := -1
@@ -41,6 +43,7 @@ var sieges := [0, 0, 0, 0, 0, 0, 0]
 func _init(config: Dictionary, state := {}) -> void:
 	super(config, state)
 	ai_level = config.get("court_ai", STANDARD)
+	offers = Offers.new(state.get("offers", {}))
 	trained = config.has("training")
 	if trained:
 		card = config.get("stratagem", -1)
@@ -69,6 +72,8 @@ func _init(config: Dictionary, state := {}) -> void:
 func save() -> Dictionary:
 	var data := _with_pending({"targets": targets.duplicate(), "times": times.duplicate(), "sieges": sieges.duplicate(),
 		"envoys": diplomacy.save()})
+	if not offers.bids.is_empty():
+		data.offers = {"at": offers.at, "bids": offers.bids.duplicate(true)}
 	if trained:
 		data.style = style
 		data.phase = phase.duplicate()
@@ -83,9 +88,11 @@ func save() -> Dictionary:
 	return data
 
 
-static func valid_court(state, tick: int, human := -1, trained_match := false, card_id := -1) -> bool:
+static func valid_court(state, tick: int, human := -1, trained_match := false, card_id := -1, ai := STANDARD) -> bool:
 	var extra := int(card_id >= 0) + 2 * int(card_id in [Cards.COUNTER, Cards.LURE])
-	if not state is Dictionary or state.size() != 3 + int(state.has("envoys")) + int(state.has("pending")) + 2 * int(trained_match) + extra or tick < 0:
+	if not state is Dictionary or state.size() != 3 + int(state.has("envoys")) + int(state.has("pending")) + int(state.has("offers")) + 2 * int(trained_match) + extra or tick < 0:
+		return false
+	if state.has("offers") and (ai != STRATEGIC or not Offers.valid(state.offers, tick, human)):
 		return false
 	if card_id >= 0 and (not trained_match or not state.get("spent") is bool):
 		return false
@@ -108,6 +115,8 @@ static func valid_court(state, tick: int, human := -1, trained_match := false, c
 			if not n is int or n < 0 or n >= 5:
 				return false
 	if state.has("envoys") and not Envoys.valid(state.envoys, tick, human, state.lure_at if card_id == Cards.LURE else -1):
+		return false
+	if state.has("envoys") and state.envoys.pact.has("funded") and ai != STRATEGIC:
 		return false
 	if card_id == Cards.LURE and state.spent:
 		var call: Dictionary = state.envoys.words[human]
@@ -273,6 +282,13 @@ func command(main, target: int) -> bool:
 	if not ready(main, f) or not main._actor_allowed(f, int(FactionAIState.Controller.HUMAN)) \
 			or not _possible(main.runtime, f, target):
 		return false
+	if ai_level == STRATEGIC and pending != NONE:
+		var mail: Dictionary = diplomacy.letter(f, f, main.match_tick)
+		if not mail.is_empty() and mail.status == Envoys.AGREED and mail.foe == pending and mail.get("funded", 0) > 0:
+			diplomacy.pact.status = Envoys.BROKEN
+			diplomacy.pact.at = main.match_tick
+			diplomacy.private_trust[mail.partner] = maxi(-2, diplomacy.private_trust[mail.partner] - 2)
+			main._show_center_banner("撤令失信", "与" + GameConfig.faction_name(mail.partner) + "的密约破裂", Color("#ff967d"), true)
 	pending = NONE if pending == target else target
 	return true
 
@@ -436,6 +452,7 @@ func accept_bargain(main, shown: Dictionary) -> bool:
 			return false
 		rt.fire_system.add(q.partner, q.aid)
 	diplomacy.reply(q.partner, q.foe, main.match_tick, false)
+	offers.bids.clear()
 	# If ready, redirect the very salvo just funded. A cooling gun still
 	# has to wait for its regular order window, even after a payment.
 	if ready(main, q.partner):
@@ -446,6 +463,8 @@ func accept_bargain(main, shown: Dictionary) -> bool:
 
 
 func _commit(f: int, target: int, tick: int) -> void:
+	if diplomacy.pact.has("funded") and is_instance_valid(battle) and f == battle.runtime.human_faction:
+		diplomacy.pact.erase("funded")
 	targets[f] = target
 	times[f] = tick
 	if target == 0:
@@ -649,6 +668,8 @@ func aim(main) -> void:
 		if received > 0:
 			main._show_center_banner("强攻 · 补给抵达", "火力 +%d" % received, Color("#94e8d6"), true)
 	diplomacy.maintain(main)
+	if ai_level == STRATEGIC:
+		offers.update(self, main)
 	_check_pending(main)
 	for f in 7:
 		var gun = rt.turrets[f]

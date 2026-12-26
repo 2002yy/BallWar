@@ -66,7 +66,12 @@ static func valid(data, tick: int, human: int, lure_at := -1) -> bool:
 	var p: Dictionary = data.pact
 	if p.is_empty():
 		return true
-	if not _ints(p, ["partner", "foe", "at", "status", "proof"]):
+	var fields := ["partner", "foe", "at", "status", "proof"]
+	if p.has("funded"):
+		if p.funded not in [4, 8] or p.get("status") == DECLINED or human == 0:
+			return false
+		fields.append("funded")
+	if not _ints(p, fields):
 		return false
 	return p.at >= 0 and p.at <= tick and p.partner >= 0 and p.partner < 7 and p.partner != human \
 		and p.foe >= 0 and p.foe < 7 and p.foe not in [human, p.partner] and p.proof in [0, 1, 2, 3] \
@@ -108,7 +113,7 @@ func remaining(tick: int) -> int:
 	return maxi(0, pact.at + duration - tick)
 
 
-# One human-initiated correspondence. Neither offers nor replies are written
+# One private correspondence. Neither offers nor replies are written
 # to the shared diplomacy state, public clues or war review.
 func letter(viewer: int, human: int, tick: int) -> Dictionary:
 	if remaining(tick) == 0 or viewer not in [human, pact.partner]:

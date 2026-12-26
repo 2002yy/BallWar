@@ -18,6 +18,7 @@ var public_line := Label.new()
 var pledge := Label.new()
 var private_line := Label.new()
 var clues := Button.new()
+var letters: Array[Button] = []
 var tactic := Button.new()
 var book := PanelContainer.new()
 var rows := []
@@ -79,6 +80,14 @@ func setup(battle) -> void:
 	clues.toggle_mode = true
 	clues.text = "查看线索"
 	clues.toggled.connect(_toggle)
+	for index in 2:
+		var letter := Button.new()
+		UI.apply_button(letter, 14)
+		letter.focus_mode = Control.FOCUS_NONE
+		letter.pressed.connect(func(): get_parent().field_orders.read_offer(index))
+		letter.hide()
+		add_child(letter)
+		letters.append(letter)
 	add_child(tactic)
 	tactic.visible = c.trained
 	UI.apply_button(tactic, 16)
@@ -217,6 +226,35 @@ func _gate_warning(me: int) -> void:
 	gate_alert.hide()
 
 
+func _show_letters(tick: int, docked: bool, inspecting: bool, orders) -> void:
+	var seconds := ceili(c.offers.left(tick) / 60.0)
+	# The HUD is created before diplomacy when continuing a saved battle.
+	var display: bool = seconds > 0 and main.runtime.diplomacy != null and not book.visible and (not inspecting or orders.terms_shown.has("sent"))
+	var x: float = clues.position.x if docked else main._view_size.x - 182.0
+	var w := clues.size.x if docked else 172.0
+	var y := clues.position.y - 94.0 if docked else 154.0
+	for index in 2:
+		var b := letters[index]
+		b.visible = display and index < c.offers.bids.size()
+		if not b.visible:
+			continue
+		var bid: Array = c.offers.bids[index]
+		var q: Dictionary = c.offers.quote(c, main, index)
+		b.disabled = q.is_empty()
+		var action := "攻城" if bid[1] == 0 else "护驾"
+		var price := "并肩出战"
+		if bid[2] > 0:
+			price = "收 %d 火力" % bid[2]
+		elif q.get("gate", -1) >= 0:
+			price = "让出" + Court.GATES[q.gate]
+		elif q.get("aid", 0) > 0:
+			price = "付 %d 储备" % q.aid
+		b.text = "%s来信 %d秒\n%s · %s" % [GameConfig.faction_name(bid[0]), seconds, action, price if not b.disabled else "已失效"]
+		b.add_theme_color_override("font_color", Color("#ffbb92") if bid[1] == 0 else Color("#94e8d6"))
+		b.position = Vector2(x, y + 51 * index - 8)
+		b.size = Vector2(w, 49)
+
+
 func _process(_delta: float) -> void:
 	if not is_instance_valid(main) or not is_instance_valid(c) or main.runtime.contest != c or main.is_game_over:
 		hide()
@@ -279,6 +317,7 @@ func _process(_delta: float) -> void:
 	elif briefing.visible:
 		briefing.update_info(self, width, c.roles[me], c.owners.count(me), c.mission(me), status)
 		briefing.position = clues.position - Vector2(0, briefing.size.y)
+	_show_letters(main.match_tick, docked, inspecting, orders)
 	if c.trained:
 		tactic.visible = clues.visible
 		tactic.disabled = rt.turrets[me].is_destroyed or main.is_simulation_frozen()
