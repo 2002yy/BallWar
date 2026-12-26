@@ -668,18 +668,22 @@ func _bargain_card() -> void:
 	send.disabled = not blocked.is_empty()
 	send.text = "同意共攻" + target
 	cells = q.get("cells", [])
+	var wait := ceili(maxi(0, court.times[ally] + Court.RESET - main.match_tick) / 60.0)
+	var action := "集火冷却 %d 秒" % wait if wait else "可立即集火"
+	if court._attacking(ally, foe, main.match_tick):
+		action = "正在集火"
 	if q.has("reason") or q.is_empty():
 		stats.text = "暂不共攻" + target
 		warning.text = "未成交  ·  没有支出"
 		send.hide()
 	elif q.has("grant"):
-		warning.text = "请你助我攻城。" if foe == 0 else "请你和我一起拦截%s。" % target
+		warning.text = ("邀你攻城" if foe == 0 else "邀你护驾") + "  ·  " + name_from + action
 		if q.grant > 0:
-			warning.text += "\n我先付 %d 储备，给你 %d 火力。" % [q.grant, q.grant]
+			warning.text += "\n对方付 %d 储备，你得 %d 火力。" % [q.grant, q.grant]
 		else:
 			warning.text += "\n双方共同出兵，不付援金。"
 		send.text = "收下援助并集火" if q.grant else "应约并集火"
-		note.text = blocked if not blocked.is_empty() else "下炮集火，不自动停火。" + ("首炮前撤令或改攻会失信。" if q.grant else "")
+		note.text = blocked if not blocked.is_empty() else "下炮集火，不含停火协议。" + ("首炮前撤令或改攻会失信。" if q.grant else "")
 		return
 	elif q.gate >= 0:
 		var gate: String = Court.GATES[q.gate]
@@ -699,11 +703,7 @@ func _bargain_card() -> void:
 	if not blocked.is_empty():
 		note.text = blocked
 		return
-	var wait := ceili(maxi(0, court.times[ally] + Court.RESET - main.match_tick) / 60.0)
-	var action := "约 %d 秒后集火" % wait if wait else "立即集火"
-	if court._attacking(ally, foe, main.match_tick):
-		action = "正在集火"
-	note.text = action + "，不自动停火。"
+	note.text = name_from + action + "，不自动停火。"
 	if q.gate >= 0 or q.aid > 0:
 		note.text += "成交即付，不退还。"
 
