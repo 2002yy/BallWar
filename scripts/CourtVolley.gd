@@ -1,0 +1,124 @@
+extends RefCounted
+
+# Only the appointment affects simulation. Shots and timing feedback are
+# observed locally and never award damage, proof, fire or extra turns.
+const SECOND := MatchClock.TICKS_PER_SECOND
+const AIM := 2 * SECOND
+const GRACE := 5 * SECOND
+const PAIR := SECOND
+var launch := -1
+var released := -1
+var paired := -1
+var confirmed := -1
+var shots := {}
+var signature := -1
+
+
+static func delay(c, partner: int, target: int, tick: int) -> int:
+	var age: int = tick - c.times[partner]
+	if c.targets[partner] == target and age + AIM + 12 < c.DURATION:
+		return AIM
+	return maxi(AIM, c.RESET - age)
+
+
+func schedule(c, main) -> void:
+	var now: int = main.match_tick
+	var p: Dictionary = c.diplomacy.pact
+	if c.ai_level != c.STRATEGIC or p.get("status") != c.Envoys.AGREED or p.foe != c.pending:
+		return
+	var wait := delay(c, p.partner, p.foe, now)
+	if c.diplomacy.remaining(now) <= wait + SECOND:
+		return
+	launch = now + wait
+	released = -1
+	paired = -1
+	confirmed = -1
+	shots.clear()
+	signature = p.at
+
+
+func armed(rt, side: int) -> bool:
+	return rt.fire_system.has_inventory(side) or rt.fire_system.emit_accum[side] > 0
+
+
+# AllianceCampaign rebuilds orders and holds each tick. Never override a
+# formal coalition, a manual sector, a legacy burst or a destroyed gun.
+func prepare(c, main) -> void:
+	var rt = main.runtime
+	var me: int = rt.human_faction
+	var now: int = main.match_tick
+	var p: Dictionary = c.diplomacy.pact
+	if p.get("status") != c.Envoys.AGREED or c.diplomacy.remaining(now) == 0:
+		launch = -1
+		return
+	if launch < 0:
+		return
+	var ally: int = p.partner
+	var d = rt.diplomacy
+	if c.pending != p.foe or not c._possible(rt, ally, p.foe):
+		launch = -1
+		return
+	for side in [me, ally]:
+		var gun = rt.turrets[side]
+		if gun.is_destroyed or gun.burst_remaining > 0 or d.orders.has(side) or d.holding.has(side) or d.preparing_gun == gun.get_instance_id():
+			launch = -1
+			return
+	# A partner already firing at this target may have only a short window.
+	var limit := mini(launch + GRACE, p.at + c.Envoys.TERM - 1)
+	if c.times[ally] + c.RESET > launch:
+		limit = mini(limit, c.times[ally] + c.DURATION - 1)
+	var wait_for_ammo := now < limit and (not armed(rt, me) or not armed(rt, ally))
+	if now < launch or wait_for_ammo:
+		for side in [me, ally]:
+			# Only the final approach stops the partner's ordinary defence.
+			if side == ally and launch - now > AIM:
+				continue
+			var gun = rt.turrets[side]
+			d.holding[side] = gun.get_instance_id()
+			if launch - now <= AIM:
+				var enemy = rt.turrets[p.foe]
+				if enemy.is_destroyed:
+					enemy = rt.turret_roster.next_live_turret(p.foe)
+				d.orders[side] = {"gun": gun.get_instance_id(), "angle": gun.global_position.angle_to_point(enemy.global_position),
+					"weight": 1.0, "sector": true, "focus": true, "queued_target": c.NONE}
+		return
+	launch = -1
+	released = now
+	signature = p.at
+	if c.ready(main, ally):
+		c._commit(ally, p.foe, now)
+
+
+func observe(c, gun, heading: Vector2) -> void:
+	if not is_instance_valid(c.battle) or c.battle.runtime.contest != c or launch >= 0:
+		return
+	var main = c.battle
+	var now: int = main.match_tick
+	var p: Dictionary = c.diplomacy.pact
+	var rt = main.runtime
+	var me: int = rt.human_faction
+	var side: int = gun.faction_id
+	if p.get("status") != c.Envoys.AGREED or c.diplomacy.remaining(now) == 0 or side not in [me, p.partner]:
+		return
+	var order: Dictionary = rt.diplomacy.orders.get(side, {})
+	if order.get("gun") != gun.get_instance_id() or not order.get("focus", false):
+		return
+	if absf(angle_difference(heading.angle(), order.angle)) > 0.01:
+		return
+	if order.get("queued_target") != p.foe and not c._attacking(side, p.foe, now):
+		return
+	if signature != p.at:
+		shots.clear()
+		paired = -1
+		confirmed = -1
+		released = -1
+		signature = p.at
+	shots[side] = now
+	var other: int = p.partner if side == me else me
+	if paired < 0 and shots.has(other) and now - shots[other] <= PAIR:
+		paired = now
+
+
+func confirm_hits(p: Dictionary, tick: int) -> void:
+	if paired >= 0 and signature == p.at and p.proof == 3 and confirmed < 0:
+		confirmed = tick

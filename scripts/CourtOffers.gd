@@ -170,8 +170,7 @@ func accept(c, main, q: Dictionary) -> bool:
 		c.diplomacy.reply(q.partner, q.foe, main.match_tick, false)
 		if q.grant > 0:
 			c.diplomacy.pact.funded = q.grant
-		if c.ready(main, q.partner):
-			c._commit(q.partner, q.foe, main.match_tick)
+		c.volley.schedule(c, main)
 		if q.grant > 0 and is_instance_valid(main.battle_fx):
 			main.battle_fx.aid_transfer(q.partner, me)
 	bids.clear()

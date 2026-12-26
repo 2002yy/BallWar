@@ -682,8 +682,9 @@ func _bargain_card() -> void:
 			warning.text += "\n对方付 %d 储备，你得 %d 火力。" % [q.grant, q.grant]
 		else:
 			warning.text += "\n双方共同出兵，不付援金。"
-		send.text = "收下援助并集火" if q.grant else "应约并集火"
-		note.text = blocked if not blocked.is_empty() else "下炮集火，不含停火协议。" + ("首炮前撤令或改攻会失信。" if q.grant else "")
+		var delay := Court.Volley.delay(court, ally, foe, main.match_tick)
+		send.text = ("收援" if q.grant else "应约") + "  ·  %d 秒后齐射" % ceili(delay / 60.0)
+		note.text = blocked if not blocked.is_empty() else "蓄火等齐射，缺弹最多再等 5 秒。" + ("首炮前撤令或改攻会失信。" if q.grant else "")
 		return
 	elif q.gate >= 0:
 		var gate: String = Court.GATES[q.gate]

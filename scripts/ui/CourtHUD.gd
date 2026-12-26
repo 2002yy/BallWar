@@ -19,6 +19,8 @@ var pledge := Label.new()
 var private_line := Label.new()
 var clues := Button.new()
 var letters: Array[Button] = []
+var join := Button.new()
+var _last_pair := -1
 var tactic := Button.new()
 var book := PanelContainer.new()
 var rows := []
@@ -88,6 +90,11 @@ func setup(battle) -> void:
 		letter.hide()
 		add_child(letter)
 		letters.append(letter)
+	UI.apply_button(join, 16)
+	join.focus_mode = Control.FOCUS_NONE
+	join.pressed.connect(_join_volley)
+	join.hide()
+	add_child(join)
 	add_child(tactic)
 	tactic.visible = c.trained
 	UI.apply_button(tactic, 16)
@@ -226,6 +233,12 @@ func _gate_warning(me: int) -> void:
 	gate_alert.hide()
 
 
+func _join_volley() -> void:
+	var p: Dictionary = c.diplomacy.pact
+	if p.get("status") == Envoys.AGREED and c.diplomacy.remaining(main.match_tick) > 0 and c.pending == Court.NONE:
+		c.command(main, p.foe)
+
+
 func _show_letters(tick: int, docked: bool, inspecting: bool, orders) -> void:
 	var seconds := ceili(c.offers.left(tick) / 60.0)
 	# The HUD is created before diplomacy when continuing a saved battle.
@@ -233,6 +246,15 @@ func _show_letters(tick: int, docked: bool, inspecting: bool, orders) -> void:
 	var x: float = clues.position.x if docked else main._view_size.x - 182.0
 	var w := clues.size.x if docked else 172.0
 	var y := clues.position.y - 94.0 if docked else 154.0
+	var p: Dictionary = c.diplomacy.pact
+	var me: int = main.runtime.human_faction
+	join.visible = c.ai_level == Court.STRATEGIC and not inspecting and not book.visible and main.runtime.diplomacy != null \
+		and p.get("status") == Envoys.AGREED and c.pending == Court.NONE and c.ready(main, me) \
+		and c.diplomacy.remaining(tick) > Court.Volley.delay(c, p.partner, p.foe, tick) + 60
+	if join.visible:
+		join.text = "合击" + GameConfig.faction_name(p.foe) + " · " + str(ceili(Court.Volley.delay(c, p.partner, p.foe, tick) / 60.0)) + "秒"
+		join.position = Vector2(x, y + 49)
+		join.size = Vector2(w, 40)
 	for index in 2:
 		var b := letters[index]
 		b.visible = display and index < c.offers.bids.size()
@@ -279,6 +301,9 @@ func _process(_delta: float) -> void:
 		status = "观战 · 等待终局"
 	elif rt.turrets[me].is_destroyed:
 		status = "主炮已毁"
+	elif c.volley.launch >= 0:
+		var left: int = c.volley.launch - main.match_tick
+		status = "齐射倒计时 %d秒" % ceili(left / 60.0) if left > 0 else "等候装填"
 	elif c.pending != Court.NONE:
 		status = "待发·" + c.target_label(c.pending)
 	elif age < c.player_duration(me):
@@ -311,13 +336,18 @@ func _process(_delta: float) -> void:
 	clues.size = Vector2(maxf(102, width), 38)
 	if docked:
 		briefing.position = column.position
-		briefing.update_column(self, column.size, me, status)
 		clues.position = Vector2(column.position.x + 7, column.end.y - 45)
 		clues.size = Vector2(column.size.x - 14, 38)
+	_show_letters(main.match_tick, docked, inspecting, orders)
+	if docked:
+		briefing.update_column(self, column.size, me, status)
 	elif briefing.visible:
 		briefing.update_info(self, width, c.roles[me], c.owners.count(me), c.mission(me), status)
 		briefing.position = clues.position - Vector2(0, briefing.size.y)
-	_show_letters(main.match_tick, docked, inspecting, orders)
+	if c.volley.paired >= 0 and _last_pair != c.volley.paired:
+		_last_pair = c.volley.paired
+		if is_instance_valid(main.audio_manager):
+			main.audio_manager.play("cannon")
 	if c.trained:
 		tactic.visible = clues.visible
 		tactic.disabled = rt.turrets[me].is_destroyed or main.is_simulation_frozen()
@@ -382,6 +412,72 @@ func _process(_delta: float) -> void:
 	queue_redraw()
 
 
+func _draw_volley() -> void:
+	var v = c.volley
+	var tick: int = main.match_tick
+	var p: Dictionary = c.diplomacy.pact
+	if p.get("status") != Envoys.AGREED or c.diplomacy.remaining(tick) == 0 or book.visible:
+		return
+	var aiming: bool = v.launch >= 0
+	var hit: bool = v.confirmed >= 0 and tick - v.confirmed < 84
+	var paired: bool = hit or (v.paired >= 0 and tick - v.paired < 84)
+	if not aiming and (v.signature != p.at or (not paired and (v.released < 0 or tick - v.released > 60))):
+		return
+	var rt = main.runtime
+	var gun = rt.turrets[p.foe]
+	if gun.is_destroyed:
+		gun = rt.turret_roster.next_live_turret(p.foe)
+	if not is_instance_valid(gun):
+		return
+	var inv := get_global_transform_with_canvas().affine_inverse()
+	var center: Vector2 = inv * gun.get_global_transform_with_canvas().origin
+	var left: int = v.launch - tick
+	var low: bool = not main.battle_fx_enabled or ArtStyle.low_effect()
+	var charge := clampf(1.0 - left / float(Court.Volley.AIM), 0.0, 1.0)
+	var pulse := clampf((tick - (v.confirmed if hit else v.paired)) / 36.0, 0.0, 1.0) if paired else 0.0
+	var radius := clampf(gun.get_global_transform_with_canvas().get_scale().x * 28, 24, 42)
+	var label := "双方命中" if hit else ("合击！" if paired else "齐射窗口")
+	if aiming:
+		label = "合击  %d" % ceili(left / 60.0) if left > 0 else "等待装填"
+		if left <= 0:
+			var who: int = rt.human_faction if not v.armed(rt, rt.human_faction) else p.partner
+			label = "等" + GameConfig.faction_name(who) + "装填"
+	var sides := [rt.human_faction, p.partner]
+	for index in 2:
+		var side: int = sides[index]
+		var source: Vector2 = inv * rt.turrets[side].get_global_transform_with_canvas().origin
+		var ray := source.direction_to(center)
+		var tint := GameConfig.faction_color(side).lightened(0.38)
+		var angle := PI * index + 0.10
+		draw_arc(center, radius, angle, angle + PI - 0.20, 32, INK, 6, true)
+		draw_arc(center, radius, angle, angle + PI - 0.20, 32, tint, 3, true)
+		if low or left > Court.Volley.AIM or (paired and pulse >= 1.0) or source.distance_to(center) < 2 * radius + 12:
+			continue
+		var start := source + ray * radius
+		var end := center - ray * radius
+		var alpha := (1.0 - pulse) if paired else (0.42 + 0.5 * charge)
+		draw_line(start, end, Color(INK, alpha * 0.74), 5.0, true)
+		if paired:
+			draw_line(start, end, Color(tint, alpha), 3, true)
+			var lead := minf(1, pulse * 1.7)
+			draw_line(start.lerp(end, maxf(0, lead - 0.25)), start.lerp(end, lead), Color(Color.WHITE, alpha), 4.5, true)
+		else:
+			draw_dashed_line(start, end, Color(tint, alpha), 2.5, 8, true)
+		var pos := start.lerp(end, fposmod(tick / 48.0, 1.0))
+		for signum in [-1, 1]:
+			draw_line(pos - ray.rotated(signum * 0.55) * 10, pos, Color(tint, alpha), 3, true)
+		if paired:
+			draw_arc(source, radius + pulse * 21, 0, TAU, 36, Color(tint, alpha), 4, true)
+			if hit:
+				draw_arc(center, radius + pulse * 36, angle, angle + PI - 0.2, 30, Color(tint, alpha), 5, true)
+	var anchor := center + Vector2(0, radius + 28 if center.y < 174 else -radius - 25)
+	var font := ThemeDB.fallback_font
+	var at := (anchor - Vector2(74, 0)).round()
+	var px := 24 if paired else 20
+	draw_string_outline(font, at, label, HORIZONTAL_ALIGNMENT_CENTER, 148, px, 6, INK)
+	draw_string(font, at, label, HORIZONTAL_ALIGNMENT_CENTER, 148, px, GOLD if paired else Color.WHITE)
+
+
 func _capture_pulse(i: int) -> float:
 	var age := float(main.match_tick - _taken_at[i]) / MatchClock.TICKS_PER_SECOND
 	if c.owners[i] < 0 or age < 0.0 or age >= 0.55 or not main.battle_fx_enabled or ArtStyle.low_effect():
@@ -404,6 +500,7 @@ func _draw() -> void:
 		draw_polyline(path, INK, 5, true)
 		draw_polyline(path, GOLD if c.owners[i] < 0 else GameConfig.faction_color(c.owners[i]).lightened(0.4), 2, true)
 	var pos: Vector2 = xf * (Vector2.ONE * 36 * field.cell_size) + Vector2(0, -34)
+	_draw_volley()
 	if _study:
 		front.draw_locator(self, xf)
 		pos += Vector2(-26, 4)

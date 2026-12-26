@@ -256,7 +256,9 @@ func update_column(hud, extent: Vector2, me: int, status: String) -> void:
 		news.append([claim, Color("#a4c9ea")])
 	var pulse := 0
 	var hint: String = hud.c.card_hint(rt, tick) if hud.c.card >= 0 else ""
-	if hud.c.card in Court.Cards.TRIAL and news.size() < 2 and not news.is_empty():
+	if hud.join.visible:
+		news = [[hud.private_line.text, MINT]]
+	elif hud.c.card in Court.Cards.TRIAL and news.size() < 2 and not news.is_empty():
 		news.push_front([Court.Cards.CARDS[hud.c.card][0] + "\n" + hint, MINT])
 	if _main.battle_fx_enabled and not hud.ArtStyle.low_effect():
 		pulse = clampi(12 - (tick - _shot_at), 0, 12)

@@ -253,6 +253,22 @@ func _court_notice_rect() -> Rect2:
 	return Rect2(x, 93, clampf(end - x - 4, 120, 196), _view_size.y - 145)
 
 
+func _court_frame(base: Transform2D) -> Rect2:
+	var square: Rect2 = base * _board_layout.battlefield_rect
+	if not _court_dock_active() or not OS.get_environment("BALLWAR_BOARD_SCALE").is_empty():
+		return square
+	# Reclaim only the spare space outside the two cabinet rails. Keep
+	# the briefing, the right console and the campaign notice accessible.
+	var panel := _player_side_panel_rect(_view_size)
+	var right := _view_size.x - 231 if not panel.has_area() else panel.position.x - 129
+	var rail: float = _board_layout.chamber_size.x * base.get_scale().x * 1.2 + 5
+	var a := maxf(0, square.position.x - rail - 190)
+	var b := maxf(0, right - square.end.x - rail)
+	var extra := minf(square.size.x * 0.10, a + b)
+	var left := clampf(extra * 0.5, extra - b, a)
+	return square.grow_individual(left, extra * 0.5, extra - left, extra * 0.5)
+
+
 func _fit_court_cabinets(xf: Transform2D) -> void:
 	if runtime.map_id != MapRules.ROYAL_COURT or not is_instance_valid(runtime.battlefield) or runtime.chambers.size() != 7:
 		return
@@ -270,6 +286,13 @@ func _fit_court_cabinets(xf: Transform2D) -> void:
 		layout.erase("court_column")
 		cabinets = slots
 	else:
+		var frame := _court_frame(xf)
+		var square: Rect2 = xf * _board_layout.battlefield_rect
+		for id in cabinets:
+			if id != runtime.human_faction:
+				var r: Rect2 = cabinets[id]
+				r.position.x += frame.position.x - square.position.x if r.end.x < square.get_center().x else frame.end.x - square.end.x
+				cabinets[id] = r
 		layout["court_cabinets"] = cabinets
 		var own: Rect2 = cabinets[runtime.human_faction]
 		layout["court_column"] = Rect2(5, 69, roundf(own.get_center().x * 2) - 10, _view_size.y - 117)
@@ -311,11 +334,17 @@ func _display_turret_positions(base: Transform2D) -> Dictionary:
 
 
 func _arena_transform(base: Transform2D) -> Transform2D:
-	if player_view == null or is_zero_approx(player_view.angle):
+	if player_view == null:
 		return base
 	var center: Vector2 = _board_layout.battlefield_rect.get_center()
 	var angle := player_view.angle
-	return base * Transform2D(angle, center - center.rotated(angle))
+	# The court hexagon leaves room inside its square board. Enlarge only
+	# the playfield, keeping the six cabinets and hit testing on their layers.
+	if not _court_dock_active():
+		return base * Transform2D(angle, center - center.rotated(angle))
+	var frame := _court_frame(base)
+	var scale_factor: float = frame.size.x / _board_layout.battlefield_rect.size.x
+	return Transform2D(angle, Vector2.ONE * scale_factor, 0.0, frame.get_center() - center.rotated(angle) * scale_factor)
 
 
 func _sync_player_view() -> void:
@@ -332,6 +361,8 @@ func _sync_player_view() -> void:
 	if is_instance_valid(primary):
 		var offset: Vector2 = primary.global_position - _board_layout.battlefield_rect.get_center()
 		angle = PlayerView.camera_angle(offset, field.shape_id == "")
+		if runtime.map_id == MapRules.ROYAL_COURT and f == 0:
+			angle = -PI / 6.0 # Flat top, like all six outer seats.
 	player_view.bind(runtime, f, angle, battle_fx_enabled)
 	# Lab controllers may have changed since start, including across a save.
 	if runtime.formal_config.get("play_mode") == FormalMatchConfigScript.PLAY_LAB:
@@ -1562,7 +1593,12 @@ func _create_development_panel() -> void:
 
 func _court_hit(attacker: int, victim: int) -> void:
 	if runtime.contest is Royal and not is_game_over and not _restore_barrier_active:
-		runtime.contest.diplomacy.hit(runtime.contest, runtime.human_faction, attacker, victim, match_tick)
+		var court = runtime.contest
+		var pact: Dictionary = court.diplomacy.pact
+		var proof: int = pact.get("proof", 0)
+		court.diplomacy.hit(court, runtime.human_faction, attacker, victim, match_tick)
+		if proof != 3 and pact.get("proof") == 3:
+			court.volley.confirm_hits(pact, match_tick)
 
 
 func _bind_multi_turret_signals(turret: Turret, connect_sfx: bool) -> void:
@@ -5217,7 +5253,7 @@ func _create_formal_panel() -> void:
 	if runtime.contest != null and not runtime.contest.is_inside_tree():
 		runtime.contest.battle = self
 		game_layer.add_child(runtime.contest)
-		if runtime.contest is Royal and runtime.contest.trained:
+		if runtime.contest is Royal and (runtime.contest.trained or runtime.contest.ai_level == Royal.STRATEGIC):
 			runtime.contest.bind_guns(runtime)
 	for node_name in ["DevelopmentLabPanel", "PlayerCommandPanel"]:
 		var existing = game_layer.get_node_or_null(node_name)

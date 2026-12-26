@@ -144,14 +144,18 @@ func _draw() -> void:
 		var age: int = tick - c.times[me]
 		var duration: int = c.player_duration(me)
 		var label := "点击集火"
+		var tint := MINT if age >= Court.RESET else QUIET
 		if main.runtime.turrets[me].is_destroyed:
 			label = "主炮已毁"
+		elif c.pending != Court.NONE and c.diplomacy.pact.has("funded") and c.diplomacy.pact.status == Court.Envoys.AGREED and c.diplomacy.remaining(tick) > 0:
+			label = "改令会失信"
+			tint = ALERT
 		elif c.pending != Court.NONE:
 			label = "可改令"
 		elif age < Court.RESET:
 			var remaining: int = (duration if age < duration else Court.RESET) - age
 			label = ("集火 %d秒" if age < duration else "冷却 %d秒") % ceili(remaining / 60.0)
-		_text(label, 100, 29, 15, MINT if age >= Court.RESET else QUIET, false, true)
+		_text(label, 100, 29, 15, tint, false, true)
 		for i in 3:
 			_draw_gate(i, me, c.pending == Court.FIRST_GATE + i or (age < duration and c.targets[me] == Court.FIRST_GATE + i))
 	draw_style_box(_surface, Rect2(0, ROSTER_Y, size.x, size.y - ROSTER_Y))
@@ -192,7 +196,7 @@ func _draw_gate(i: int, me: int, active: bool) -> void:
 
 
 func _location(gun) -> String:
-	var center: Vector2 = hud.main._board_screen_rect().get_center()
+	var center: Vector2 = hud.main._court_frame(hud.main._board_transform()).get_center()
 	var offset: Vector2 = gun.get_global_transform_with_canvas().origin - center
 	if offset.length() < 20:
 		return "中央王城"
@@ -228,6 +232,8 @@ func _draw_faction(f: int, me: int, tick: int, mail: Dictionary) -> void:
 	if not button.disabled:
 		if mail.get("status") == Court.Envoys.AGREED and f in [mail.partner, mail.foe]:
 			relation = "密约" if f == mail.partner else "共攻目标"
+			if f == mail.partner and c.volley.launch >= 0:
+				relation = "弹药就绪" if c.volley.armed(hud.main.runtime, f) else "装填中"
 		elif d.are_allies(me, f):
 			relation = "盟友"
 		elif d.goal(me) == f:

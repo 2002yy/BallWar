@@ -202,9 +202,54 @@ func _invitations() -> void:
 		_t.eq(rt.development.reserve_balance(1), 0, "real reserve spent")
 		_t.eq(c.pending, 0, "queue castle volley")
 		_t.that(Court.valid_court(c.save(), start, me, false, -1, Court.STRATEGIC), "funded order saves")
+		_t.eq(c.volley.launch, start + Court.Volley.AIM, "rally has two seconds of warning")
+		var rally: Dictionary = c.save()
+		var restored = Court.new(cfg, rally)
+		_t.eq(restored.volley.launch, c.volley.launch, "restore absolute deadline")
+		restored.free()
+		rally.rally += Court.RESET
+		_t.that(not Court.valid_court(rally, start, me, false, -1, Court.STRATEGIC), "reject indefinite hold")
+		rally = c.save()
+		rally.pending = 4
+		_t.that(not Court.valid_court(rally, start, me, false, -1, Court.STRATEGIC), "no substituted target")
+		c.volley.prepare(c, _main)
+		_t.eq(rt.diplomacy.holding.size(), 2, "both guns hold fire")
+		_t.eq(rt.fire_system.inventory[me], before + 4, "holding does not spend ammunition")
 		_t.that(c.command(_main, 0), "cancel paid order")
+		_t.eq(c.volley.launch, -1, "cancel releases rally")
 		_t.eq(c.diplomacy.private_trust[1], -2, "double dealing remembered")
 		_t.eq(c.diplomacy.pact.status, Court.Envoys.BROKEN, "broken promise")
+		# A fresh engagement must not hold either cannon past the grace period.
+		var d = rt.diplomacy
+		d.orders.clear()
+		d.holding.clear()
+		c.diplomacy.reply(1, 0, start, false)
+		c.command(_main, 0)
+		rt.fire_system.inventory[1] = 0
+		rt.fire_system.emit_accum[1] = 0
+		_main.match_tick = c.volley.launch
+		c.volley.prepare(c, _main)
+		_t.eq(d.holding.size(), 2, "allow a short reload")
+		d.orders.clear()
+		d.holding.clear()
+		_main.match_tick += Court.Volley.GRACE
+		c.volley.prepare(c, _main)
+		_t.that(c.volley.launch < 0 and d.holding.is_empty(), "empty gun cannot block partner indefinitely")
+		_t.eq(c.volley.paired, -1, "deadline alone never counts as a volley")
+		c.aim(_main)
+		var direction := Vector2.from_angle(d.orders[1].angle)
+		c.volley.observe(c, rt.turrets[1], -direction)
+		_t.that(c.volley.shots.is_empty(), "off-axis fire is not a joint attack")
+		c.volley.observe(c, rt.turrets[1], direction)
+		c.volley.observe(c, rt.turrets[me], Vector2.from_angle(d.orders[me].angle))
+		_t.eq(c.volley.paired, _main.match_tick, "two on-axis shots within the window")
+		c.volley.confirm_hits(c.diplomacy.pact, _main.match_tick)
+		_t.eq(c.volley.confirmed, -1, "launch does not imply damage")
+		_main._court_hit(1, 0)
+		_t.eq(c.volley.confirmed, -1, "single impact does not imply both hit")
+		c._commit(me, 0, _main.match_tick)
+		_main._court_hit(me, 0)
+		_t.eq(c.volley.confirmed, _main.match_tick, "both hits confirmed by impact events")
 
 
 func _strategy() -> void:
