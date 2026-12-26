@@ -1041,6 +1041,11 @@ func _place() -> void:
 	if main.runtime.current_layout.has("court_column"):
 		start.x = minf(end.x, main.runtime.current_layout.court_column.end.x + 8)
 	end = end.max(start)
+	if mode == Mode.BARGAIN:
+		# Keep the two payment buttons under the pointer when the land
+		# overlay or reserve balance changes the size of the letter.
+		card.position = Vector2(end.x, clampf(size.y * 0.76 - card.size.y, start.y, end.y)).floor()
+		return
 	var best := INF
 	var field = main.runtime.battlefield
 	var xf: Transform2D = field.get_global_transform_with_canvas()

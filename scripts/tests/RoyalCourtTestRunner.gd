@@ -64,7 +64,11 @@ func _bargains() -> void:
 			for frame in 5:
 				await process_frame
 			_t.that(f.send.is_visible_in_tree() and f.send.text.contains("甲门") and f.counter_letter.visible, "confirm gate and counter visible")
+			var pos: Vector2 = f.counter_letter.get_global_rect().get_center()
 			f.counter_letter.pressed.emit()
+			for frame in 5:
+				await process_frame
+			_t.that(f.counter_letter.get_global_rect().has_point(pos), "counter remains under pointer")
 			_t.that(f.send.disabled and f.terms_shown.aid == 12, "counter costs 12 reserve")
 			f.close()
 			_t.that(field.owner_counts == before and c.diplomacy.pact.is_empty(), "cancel costs nothing")

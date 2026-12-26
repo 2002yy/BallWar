@@ -205,7 +205,13 @@ func _gate_warning(me: int) -> void:
 			gate_alert.text = "%s控两门 · 若是野心家，破城可独胜" % GameConfig.faction_name(holder)
 		gate_alert.reset_size()
 		var board: Rect2 = main._board_screen_rect()
-		gate_alert.position = Vector2(board.get_center().x - gate_alert.size.x / 2, board.position.y + 4).round()
+		var y := board.position.y + 4
+		var banner = main._hud_ref("opening_banner")
+		if is_instance_valid(banner) and banner.get_child_count() >= 2:
+			var sub: Control = banner.get_child(1)
+			if sub.position.y < y + 64:
+				y = maxf(y, sub.get_rect().end.y + 4)
+		gate_alert.position = Vector2(board.get_center().x - gate_alert.size.x / 2, y).round()
 		gate_alert.show()
 		return
 	gate_alert.hide()
