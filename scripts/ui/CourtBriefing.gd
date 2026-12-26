@@ -220,7 +220,7 @@ func _objective(hud, role: String) -> Array:
 		var keep = _main.runtime.turret_roster.entity(1)
 		var hp: int = maxi(0, keep.health) if is_instance_valid(keep) else 0
 		var cap: int = maxi(1, keep.max_health) if is_instance_valid(keep) else 1
-		return ["王城耐久 %d%%" % ceili(100.0 * hp / cap), float(hp) / cap]
+		return ["王城耐久 %d/%d" % [hp, cap], float(hp) / cap]
 	var fallen := 0
 	for f in range(1, 7):
 		if not _main._diplomacy_faction_alive(f) and hud.c.visible_role(f, _me, false) == Court.REBEL:
