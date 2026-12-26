@@ -11,6 +11,7 @@ var released := -1
 var paired := -1
 var confirmed := -1
 var shots := {}
+var captures := {}
 var signature := -1
 
 
@@ -34,6 +35,7 @@ func schedule(c, main) -> void:
 	paired = -1
 	confirmed = -1
 	shots.clear()
+	captures.clear()
 	signature = p.at
 
 
@@ -109,6 +111,7 @@ func observe(c, gun, heading: Vector2) -> void:
 		return
 	if signature != p.at:
 		shots.clear()
+		captures.clear()
 		paired = -1
 		confirmed = -1
 		released = -1
@@ -117,6 +120,23 @@ func observe(c, gun, heading: Vector2) -> void:
 	var other: int = p.partner if side == me else me
 	if paired < 0 and shots.has(other) and now - shots[other] <= PAIR:
 		paired = now
+		for cell in captures.keys():
+			if captures[cell].fired < now - PAIR:
+				captures.erase(cell)
+	# shot is emitted synchronously after spawning. Follow precisely these
+	# shells, never a ricochet from before the order or an unrelated tower.
+	if (paired < 0 or now <= paired + SECOND) and gun.bullet_container is BulletPool:
+		var active: Array = gun.bullet_container.active_bullets
+		if not active.is_empty() and active.back().faction_id == side:
+			active.back().capture_feedback = _mark.bind(main, now, signature)
+
+
+func _mark(cell: Vector2i, side: int, main, fired: int, stamp: int) -> void:
+	if not is_instance_valid(main) or signature != stamp:
+		return
+	if paired >= 0 and (fired < paired - PAIR or main.match_tick > paired + 3 * SECOND):
+		return
+	captures[cell] = {"side": side, "at": main.match_tick, "fired": fired}
 
 
 func confirm_hits(p: Dictionary, tick: int) -> void:

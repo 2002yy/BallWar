@@ -421,7 +421,8 @@ func _draw_volley() -> void:
 	var aiming: bool = v.launch >= 0
 	var hit: bool = v.confirmed >= 0 and tick - v.confirmed < 84
 	var paired: bool = hit or (v.paired >= 0 and tick - v.paired < 84)
-	if not aiming and (v.signature != p.at or (not paired and (v.released < 0 or tick - v.released > 60))):
+	var gains: bool = v.paired >= 0 and tick - v.paired < 220 and not v.captures.is_empty()
+	if not aiming and (v.signature != p.at or (not gains and not paired and (v.released < 0 or tick - v.released > 60))):
 		return
 	var rt = main.runtime
 	var gun = rt.turrets[p.foe]
@@ -437,6 +438,19 @@ func _draw_volley() -> void:
 	var pulse := clampf((tick - (v.confirmed if hit else v.paired)) / 36.0, 0.0, 1.0) if paired else 0.0
 	var radius := clampf(gun.get_global_transform_with_canvas().get_scale().x * 28, 24, 42)
 	var label := "双方命中" if hit else ("合击！" if paired else "齐射窗口")
+	if gains:
+		var board = rt.battlefield
+		var xf: Transform2D = inv * board.get_global_transform_with_canvas()
+		for cell in v.captures:
+			var mark: Dictionary = v.captures[cell]
+			var t := clampf((tick - mark.at) / 42.0, 0, 1)
+			if low or t >= 1.0:
+				continue
+			var spot: Vector2 = xf * ((Vector2(cell) + Vector2.ONE * 0.5) * board.cell_size)
+			var hue := GameConfig.faction_color(mark.side).lightened(0.45)
+			draw_arc(spot, 5 + 12 * t, 0, TAU, 20, Color(hue, 1 - t), 2.4, true)
+		if not hit:
+			label = "合击 · 夺%d格" % v.captures.size()
 	if aiming:
 		label = "合击  %d" % ceili(left / 60.0) if left > 0 else "等待装填"
 		if left <= 0:
@@ -451,7 +465,7 @@ func _draw_volley() -> void:
 		var angle := PI * index + 0.10
 		draw_arc(center, radius, angle, angle + PI - 0.20, 32, INK, 6, true)
 		draw_arc(center, radius, angle, angle + PI - 0.20, 32, tint, 3, true)
-		if low or left > Court.Volley.AIM or (paired and pulse >= 1.0) or source.distance_to(center) < 2 * radius + 12:
+		if low or (gains and not paired) or left > Court.Volley.AIM or (paired and pulse >= 1.0) or source.distance_to(center) < 2 * radius + 12:
 			continue
 		var start := source + ray * radius
 		var end := center - ray * radius

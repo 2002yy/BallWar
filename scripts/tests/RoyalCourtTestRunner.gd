@@ -250,6 +250,14 @@ func _invitations() -> void:
 		c._commit(me, 0, _main.match_tick)
 		_main._court_hit(me, 0)
 		_t.eq(c.volley.confirmed, _main.match_tick, "both hits confirmed by impact events")
+		var shell := Bullet.new()
+		shell.capture_feedback = c.volley._mark.bind(_main, _main.match_tick, c.volley.signature)
+		shell.capture_feedback.call(Vector2i(11, 11), me)
+		shell.capture_feedback.call(Vector2i(11, 11), me)
+		_t.eq(c.volley.captures.size(), 1, "count distinct cells, not repeat captures")
+		shell.deactivate()
+		_t.that(not shell.capture_feedback.is_valid(), "pool cannot pass feedback to an unrelated shell")
+		shell.free()
 
 
 func _strategy() -> void:

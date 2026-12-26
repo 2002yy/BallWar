@@ -23,6 +23,8 @@ var gravity_immune: bool = false
 # points; `remaining_fire` drops by 1 per captured hostile/neutral cell.
 var fire_weight: int = 1
 var remaining_fire: int = 1
+# Transient presentation only, cleared on both sides of pool reuse.
+var capture_feedback := Callable()
 # A volley belongs to one treaty, even if a new one names the same foe.
 var siege_start := -1:
 	set(value):
@@ -82,6 +84,7 @@ func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, n
 	gravity_immune = false
 	fire_weight = 1
 	remaining_fire = 1
+	capture_feedback = Callable()
 	siege_start = -1
 	diplomacy = null
 	local_gravity = null
@@ -128,6 +131,7 @@ func activate() -> void:
 func deactivate() -> void:
 	var previous_segments: int = get_trail_segment_count()
 	is_active = false
+	capture_feedback = Callable()
 	spawn_serial = 0
 	visible = false
 	set_process(false)
@@ -368,6 +372,8 @@ func step_tick(delta: float) -> void:
 			return
 	var result = battlefield.apply_bullet(cell, faction_id)
 	if result == "HIT_ENEMY_CELL" or result == "HIT_NEUTRAL_CELL":
+		if capture_feedback.is_valid():
+			capture_feedback.call(cell, faction_id)
 		# F3: each successful capture consumes 1 logical fire; remaining fire
 		# keeps the shell flying to the next cells. W=1 despawns as before.
 		remaining_fire -= 1
