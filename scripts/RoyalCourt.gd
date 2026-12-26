@@ -3,6 +3,8 @@ extends "res://scripts/Contest.gd"
 const Envoys = preload("res://scripts/CourtDiplomacy.gd")
 const Offers = preload("res://scripts/CourtOffers.gd")
 const Volley = preload("res://scripts/CourtVolley.gd")
+const Siege = preload("res://scripts/CourtSiege.gd")
+var siege := Siege.new()
 var volley := Volley.new()
 var offers
 const Build = preload("res://scripts/CourtBuild.gd")
@@ -47,6 +49,10 @@ func _init(config: Dictionary, state := {}) -> void:
 	ai_level = config.get("court_ai", STANDARD)
 	offers = Offers.new(state.get("offers", {}))
 	volley.launch = state.get("rally", -1)
+	siege.state = state.get("siege", {}).duplicate(true)
+	if not siege.state.is_empty():
+		volley.signature = siege.state.stamp
+		volley.paired = siege.state.paired
 	trained = config.has("training")
 	if trained:
 		card = config.get("stratagem", -1)
@@ -77,6 +83,8 @@ func save() -> Dictionary:
 		"envoys": diplomacy.save()})
 	if not offers.bids.is_empty():
 		data.offers = {"at": offers.at, "bids": offers.bids.duplicate(true)}
+	if not siege.state.is_empty() and diplomacy.pact.get("status") == Envoys.AGREED and diplomacy.pact.at == siege.state.stamp:
+		data.siege = siege.state.duplicate(true)
 	if volley.launch >= 0 and pending != NONE and diplomacy.pact.get("status") == Envoys.AGREED:
 		data.rally = volley.launch
 	if trained:
@@ -95,6 +103,8 @@ func save() -> Dictionary:
 
 static func valid_court(state, tick: int, human := -1, trained_match := false, card_id := -1, ai := STANDARD) -> bool:
 	var extra := int(card_id >= 0) + 2 * int(card_id in [Cards.COUNTER, Cards.LURE])
+	if state is Dictionary and state.has("siege"):
+		extra += 1
 	if not state is Dictionary or state.size() != 3 + int(state.has("envoys")) + int(state.has("pending")) + int(state.has("offers")) + int(state.has("rally")) + 2 * int(trained_match) + extra or tick < 0:
 		return false
 	if state.has("offers") and (ai != STRATEGIC or not Offers.valid(state.offers, tick, human)):
@@ -122,6 +132,8 @@ static func valid_court(state, tick: int, human := -1, trained_match := false, c
 	if state.has("envoys") and not Envoys.valid(state.envoys, tick, human, state.lure_at if card_id == Cards.LURE else -1):
 		return false
 	if state.has("envoys") and state.envoys.pact.has("funded") and ai != STRATEGIC:
+		return false
+	if state.has("siege") and (ai != STRATEGIC or not state.has("envoys") or not Siege.valid(state.siege, state.envoys.pact, tick, human)):
 		return false
 	if state.has("rally"):
 		if ai != STRATEGIC or not state.rally is int or not state.has("pending") or not state.has("envoys") or state.has("offers"):
@@ -689,6 +701,7 @@ func aim(main) -> void:
 	diplomacy.maintain(main)
 	if ai_level == STRATEGIC:
 		offers.update(self, main)
+		siege.sync(self, main)
 	_check_pending(main)
 	if ai_level == STRATEGIC:
 		volley.prepare(self, main)
@@ -734,6 +747,8 @@ func aim(main) -> void:
 			if enemy.is_destroyed:
 				enemy = rt.turret_roster.next_live_turret(t)
 			point = enemy.global_position
+			if d.court_siege != null:
+				point = siege.aim_point(rt, f, t, point)
 		var aligned: bool = volley.released >= 0 and tick - volley.released < 10 and diplomacy.pact.get("partner") == f
 		d.orders[f] = {"gun": gun.get_instance_id(), "angle": gun.global_position.angle_to_point(point),
 			"weight": 1.0 if f == rt.human_faction or aligned else minf(1.0, age / 10.0), "sector": true, "focus": true,

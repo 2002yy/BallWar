@@ -17,6 +17,7 @@ func _run() -> void:
 	await _strategy()
 	await _bargains()
 	await _invitations()
+	await _breach()
 	await _training()
 	await _cards()
 	await _trials()
@@ -258,6 +259,85 @@ func _invitations() -> void:
 		shell.deactivate()
 		_t.that(not shell.capture_feedback.is_valid(), "pool cannot pass feedback to an unrelated shell")
 		shell.free()
+
+
+func _breach() -> void:
+	if not await _boot(MapRules.ROYAL_COURT, "command", 2):
+		_t.that(false, "siege fixture")
+		return
+	var cfg := _config(MapRules.ROYAL_COURT, "command", 2)
+	cfg.court_ai = Court.STRATEGIC
+	_t.that(_main.start_formal_match(cfg), "start siege")
+	await process_frame
+	var rt = _main.runtime
+	var c = rt.contest
+	var field = rt.battlefield
+	var terrain = field.fortress
+	var pool = rt.turrets[1].bullet_container
+	var d = rt.diplomacy
+	var siege = c.siege
+	var now: int = _main.match_tick
+	c.diplomacy.reply(1, 0, now, false)
+	siege.sync(c, _main)
+	var wall: int = siege.focus
+	_t.that(wall > 0 and terrain.is_wall_breakable(wall), "two accessible rays")
+	var aim: Vector2 = field.to_global(terrain.wall_rect(wall).get_center())
+	var keep = rt.turret_roster.entity(1)
+	var hp: int = keep.health
+	var shells := []
+	for side in [1, 2]:
+		var start: Vector2 = rt.turrets[side].global_position
+		var round_ = pool.spawn_bullet(side, start, start.direction_to(aim), field, rt.combat_turrets)
+		shells.append(round_)
+		siege.fire(side, round_.spawn_serial, now)
+		if side == 1:
+			_t.that(not siege.pierces(1, round_.spawn_serial, now), "solo shots still pay territory cost")
+	_t.that(not siege.pierces(2, shells[0].spawn_serial, now), "serial belongs to shooter")
+	var saved: Dictionary = c.save()
+	_t.that(Court.valid_court(saved, now, 2, false, -1, Court.STRATEGIC), "in-flight siege persists")
+	var bad: Dictionary = saved.duplicate(true)
+	bad.siege.rounds[1] = bad.siege.rounds[0]
+	_t.that(not Court.valid_court(bad, now, 2, false, -1, Court.STRATEGIC), "duplicate shells rejected")
+	bad = saved.duplicate(true)
+	bad.siege.paired = now + 1
+	_t.that(not Court.valid_court(bad, now, 2, false, -1, Court.STRATEGIC), "future pairing rejected")
+	_t.that(not siege.pierces(1, shells[0].spawn_serial, now + Court.Siege.FLIGHT + 1), "flight expires")
+	_t.that(not Court.Siege.valid_links(saved.siege, {"next_spawn_serial": 1, "fortress": {"wall_health": terrain.export_wall_health()}, "bullets": []}, 2, 1), "cannot charge future shells")
+	var counts: Dictionary = field.owner_counts.duplicate()
+	for step in Court.Siege.FLIGHT:
+		d.combat_tick = now + step
+		for shell in shells:
+			if shell.is_active:
+				shell.step_tick(MatchClock.STEP_SECONDS)
+		if siege.remaining(d.combat_tick) > 0:
+			break
+	_t.eq(field.owner_counts, counts, "flight skips land without capturing it")
+	_t.eq(siege.state.gap, wall, "actual contact at selected door")
+	_t.eq(terrain.wall_hp(wall), 0, "two one-point shells plus one crossfire point")
+	_t.eq(siege.bonus_at, d.combat_tick, "second impact triggers breach")
+	_t.eq(keep.health, hp, "both opening shells spent on wall")
+	_t.eq(siege.remaining(d.combat_tick), 300, "five seconds of pursuit")
+	var start: Vector2 = rt.turrets[1].global_position
+	var follow = pool.spawn_bullet(1, start, start.direction_to(keep.global_position), field, rt.combat_turrets)
+	siege.fire(1, follow.spawn_serial, d.combat_tick)
+	_t.that(siege.pierces(1, follow.spawn_serial, d.combat_tick), "fresh pursuit serial")
+	siege.fire(1, follow.spawn_serial + 1, d.combat_tick)
+	_t.that(not siege.pierces(1, follow.spawn_serial + 1, d.combat_tick), "one follow-up per side")
+	for step in Court.Siege.FLIGHT:
+		if not follow.is_active:
+			break
+		d.combat_tick += 1
+		follow.step_tick(MatchClock.STEP_SECONDS)
+	_t.eq(keep.health, hp - 1, "third live projectile traverses real opening")
+	_t.eq(siege.core_loss, 1, "actual damage, not nominal fire")
+	_t.eq(siege.core_side, 1, "credit the gun that hit the keep")
+	siege.fire(2, 900, siege.state.opened + Court.Siege.PURSUIT)
+	_t.eq(siege.state.follow[0], 0, "no bonus at deadline")
+	siege.deflect(siege.state.follow[1])
+	_t.eq(siege.state.follow[1], -1, "reflection disarms and does not refund")
+	c.diplomacy.pact.status = Court.Envoys.BROKEN
+	siege.sync(c, _main)
+	_t.that(d.court_siege == null and siege.state.is_empty(), "broken pact clears siege")
 
 
 func _strategy() -> void:

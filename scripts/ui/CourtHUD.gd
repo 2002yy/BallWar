@@ -422,7 +422,13 @@ func _draw_volley() -> void:
 	var hit: bool = v.confirmed >= 0 and tick - v.confirmed < 84
 	var paired: bool = hit or (v.paired >= 0 and tick - v.paired < 84)
 	var gains: bool = v.paired >= 0 and tick - v.paired < 220 and not v.captures.is_empty()
-	if not aiming and (v.signature != p.at or (not gains and not paired and (v.released < 0 or tick - v.released > 60))):
+	var siege = c.siege
+	var active: bool = p.foe == 0 and siege.state.get("stamp") == p.at
+	var chase: int = siege.remaining(tick) if active else 0
+	var impact: bool = active and siege.state.hit >= 0 and tick - siege.state.hit < 75
+	var core: bool = active and siege.core_at >= 0 and tick - siege.core_at < 75
+	var piercing: bool = active and siege.state.paired >= 0 and tick - siege.state.paired <= 120
+	if not aiming and not (chase or impact or piercing or core) and (v.signature != p.at or (not gains and not paired and (v.released < 0 or tick - v.released > 60))):
 		return
 	var rt = main.runtime
 	var gun = rt.turrets[p.foe]
@@ -432,6 +438,7 @@ func _draw_volley() -> void:
 		return
 	var inv := get_global_transform_with_canvas().affine_inverse()
 	var center: Vector2 = inv * gun.get_global_transform_with_canvas().origin
+	var aim_center := center
 	var left: int = v.launch - tick
 	var low: bool = not main.battle_fx_enabled or ArtStyle.low_effect()
 	var charge := clampf(1.0 - left / float(Court.Volley.AIM), 0.0, 1.0)
@@ -451,6 +458,30 @@ func _draw_volley() -> void:
 			draw_arc(spot, 5 + 12 * t, 0, TAU, 20, Color(hue, 1 - t), 2.4, true)
 		if not hit:
 			label = "合击 · 夺%d格" % v.captures.size()
+	if p.foe == 0 and c.ai_level == Court.STRATEGIC:
+		var wall: int = siege.state.gap if chase else (siege.state.wall if impact else siege.focus)
+		var field = rt.battlefield
+		if wall > 0 and field.fortress != null and (chase or impact or piercing or aiming):
+			var xf: Transform2D = inv * field.get_global_transform_with_canvas()
+			var rect: Rect2 = field.fortress.wall_rect(wall)
+			var path := PackedVector2Array()
+			for corner in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN, Vector2.ZERO]:
+				path.append(xf * (rect.position + rect.size * corner))
+			draw_polyline(path, INK, 5, true)
+			draw_polyline(path, Color("#96f4de") if chase else GOLD, 2.5, true)
+			if not chase:
+				aim_center = xf * rect.get_center()
+		if core:
+			var attacker := "我方" if siege.core_side == rt.human_faction else GameConfig.faction_name(siege.core_side)
+			label = "%s · 王城 −%d" % [attacker, siege.core_loss]
+		elif chase:
+			label = "破墙 · 追击 %d秒" % ceili(chase / 60.0)
+			if siege.bonus_at == siege.state.opened and tick - siege.bonus_at < 60:
+				label = "合力破甲！"
+		elif impact:
+			label = "城墙耐久 %d" % field.fortress.wall_hp(wall)
+		elif piercing:
+			label = "合击 · 穿透"
 	if aiming:
 		label = "合击  %d" % ceili(left / 60.0) if left > 0 else "等待装填"
 		if left <= 0:
@@ -460,15 +491,15 @@ func _draw_volley() -> void:
 	for index in 2:
 		var side: int = sides[index]
 		var source: Vector2 = inv * rt.turrets[side].get_global_transform_with_canvas().origin
-		var ray := source.direction_to(center)
+		var ray := source.direction_to(aim_center)
 		var tint := GameConfig.faction_color(side).lightened(0.38)
 		var angle := PI * index + 0.10
 		draw_arc(center, radius, angle, angle + PI - 0.20, 32, INK, 6, true)
 		draw_arc(center, radius, angle, angle + PI - 0.20, 32, tint, 3, true)
-		if low or (gains and not paired) or left > Court.Volley.AIM or (paired and pulse >= 1.0) or source.distance_to(center) < 2 * radius + 12:
+		if low or chase or impact or (not paired and not aiming and (gains or piercing)) or left > Court.Volley.AIM or (paired and pulse >= 1.0) or source.distance_to(aim_center) < 2 * radius + 12:
 			continue
 		var start := source + ray * radius
-		var end := center - ray * radius
+		var end := aim_center - ray * (radius if center == aim_center else 7.0)
 		var alpha := (1.0 - pulse) if paired else (0.42 + 0.5 * charge)
 		draw_line(start, end, Color(INK, alpha * 0.74), 5.0, true)
 		if paired:
@@ -485,11 +516,14 @@ func _draw_volley() -> void:
 			if hit:
 				draw_arc(center, radius + pulse * 36, angle, angle + PI - 0.2, 30, Color(tint, alpha), 5, true)
 	var anchor := center + Vector2(0, radius + 28 if center.y < 174 else -radius - 25)
+	if p.foe == 0:
+		anchor.y -= 55
 	var font := ThemeDB.fallback_font
-	var at := (anchor - Vector2(74, 0)).round()
-	var px := 24 if paired else 20
-	draw_string_outline(font, at, label, HORIZONTAL_ALIGNMENT_CENTER, 148, px, 6, INK)
-	draw_string(font, at, label, HORIZONTAL_ALIGNMENT_CENTER, 148, px, GOLD if paired else Color.WHITE)
+	var width := 190 if core else 148
+	var at := (anchor - Vector2(width * 0.5, 0)).round()
+	var px := 22 if core else (24 if paired and not chase else 19)
+	draw_string_outline(font, at, label, HORIZONTAL_ALIGNMENT_CENTER, width, px, 6, INK)
+	draw_string(font, at, label, HORIZONTAL_ALIGNMENT_CENTER, width, px, GOLD if paired or core else Color.WHITE)
 
 
 func _capture_pulse(i: int) -> float:

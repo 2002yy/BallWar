@@ -27,6 +27,7 @@ var terms: Array = []
 const Joint = preload("res://scripts/JointOffensive.gd")
 var joint: Array = []
 var combat_tick := 0
+var court_siege = null # RoyalCourt owns and saves the private siege.
 # Only populated during the synchronous lethal hit callback, never serialized.
 var lethal_attacker := -1
 # Local preview only, like a held input. Never persists across a reload.
@@ -74,6 +75,7 @@ func reset() -> void:
 	terms.clear()
 	joint.clear()
 	combat_tick = 0
+	court_siege = null
 	lethal_attacker = -1
 	clear_preparation()
 	objective.clear()

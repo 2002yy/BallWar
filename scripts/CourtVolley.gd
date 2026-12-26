@@ -81,7 +81,8 @@ func prepare(c, main) -> void:
 				var enemy = rt.turrets[p.foe]
 				if enemy.is_destroyed:
 					enemy = rt.turret_roster.next_live_turret(p.foe)
-				d.orders[side] = {"gun": gun.get_instance_id(), "angle": gun.global_position.angle_to_point(enemy.global_position),
+				var point: Vector2 = c.siege.aim_point(rt, side, p.foe, enemy.global_position)
+				d.orders[side] = {"gun": gun.get_instance_id(), "angle": gun.global_position.angle_to_point(point),
 					"weight": 1.0, "sector": true, "focus": true, "queued_target": c.NONE}
 		return
 	launch = -1
@@ -125,10 +126,13 @@ func observe(c, gun, heading: Vector2) -> void:
 				captures.erase(cell)
 	# shot is emitted synchronously after spawning. Follow precisely these
 	# shells, never a ricochet from before the order or an unrelated tower.
-	if (paired < 0 or now <= paired + SECOND) and gun.bullet_container is BulletPool:
+	if gun.bullet_container is BulletPool:
 		var active: Array = gun.bullet_container.active_bullets
 		if not active.is_empty() and active.back().faction_id == side:
-			active.back().capture_feedback = _mark.bind(main, now, signature)
+			if rt.diplomacy.court_siege != null and p.foe == 0:
+				c.siege.fire(side, active.back().spawn_serial, now)
+			if paired < 0 or now <= paired + SECOND:
+				active.back().capture_feedback = _mark.bind(main, now, signature)
 
 
 func _mark(cell: Vector2i, side: int, main, fired: int, stamp: int) -> void:
