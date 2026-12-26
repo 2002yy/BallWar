@@ -14,7 +14,9 @@ const GOLD := Color("#ffda8c")
 const FOE := Color("#ff967d")
 const FRIEND := Color("#89ecd0")
 const INK := Color("#091522")
-enum Mode { CLOSED, INTEL, PICK_ALLY, PICK_FOE, PICK_SECRET, QUOTE, RECEIPT, OWN, FRONT }
+enum Mode { CLOSED, INTEL, PICK_ALLY, PICK_FOE, PICK_SECRET, QUOTE, RECEIPT, OWN, FRONT, BARGAIN }
+var terms_shown := {}
+var counter_letter := Button.new()
 
 var panel
 var main
@@ -115,7 +117,7 @@ func setup(command_panel) -> void:
 	_button(court_actions, whisper, "密约", _secret)
 	protect.tooltip_text = "公开承诺护驾。集火命中攻城者可取信，反攻君主会失信。"
 	denounce.tooltip_text = "公开号召讨伐此方，不自动开炮。32 秒内集火命中可取信。"
-	whisper.tooltip_text = "只向此方发出邀请，一起对付第三方 32 秒。不转让土地，也不自动停火。"
+	whisper.tooltip_text = "点选共同目标。谋略档先看条件，确认才成交。密约 32 秒，不自动停火。"
 	whisper.add_theme_color_override("font_color", FRIEND)
 	_button(box, policy, "", toggle_policy)
 	policy.add_theme_color_override("font_color", GOLD)
@@ -134,6 +136,8 @@ func setup(command_panel) -> void:
 		_button(prices, btn, "", _price.bind(i))
 		btn.toggle_mode = true
 	_button(box, send, "", _send)
+	_button(box, counter_letter, "", _counter_letter)
+	counter_letter.hide()
 	var replies := HBoxContainer.new()
 	box.add_child(replies)
 	_button(replies, revise, "调整报价", _revise)
@@ -186,6 +190,7 @@ func _exit_tree() -> void:
 
 func close() -> void:
 	_disarm()
+	terms_shown = {}
 	mode = Mode.CLOSED
 	declined_count = 0
 	negotiating = false
@@ -309,7 +314,9 @@ func handle(event: InputEvent) -> bool:
 		refresh()
 		if candidates.has(id):
 			if mode == Mode.PICK_SECRET:
-				if main.runtime.contest.invite(main, ally, id):
+				if main.runtime.contest.ai_level == Court.STRATEGIC:
+					_review_letter(id)
+				elif main.runtime.contest.invite(main, ally, id):
 					close()
 				return true
 			if mode == Mode.PICK_ALLY:
@@ -588,6 +595,68 @@ func _secret() -> void:
 	refresh()
 
 
+func _review_letter(id: int) -> void:
+	foe = id
+	terms_shown = main.runtime.contest.bargain(main, ally, foe)
+	mode = Mode.BARGAIN
+	hover = -1
+	candidates.clear()
+	refresh()
+
+
+func _counter_letter() -> void:
+	if not _available() or mode != Mode.BARGAIN or not terms_shown.has("partner") or terms_shown.alternative < 0:
+		return
+	terms_shown = main.runtime.contest.bargain(main, ally, foe, not terms_shown.counter)
+	refresh()
+
+
+func _bargain_card() -> void:
+	var rt = main.runtime
+	var court = rt.contest
+	var q := terms_shown
+	var name_from: String = panel._faction_name(ally)
+	var target: String = panel._faction_name(foe)
+	var blocked: String = court.bargain_block(rt, q)
+	if court.bargain(main, ally, foe, q.get("counter", false)) != q:
+		blocked = "条件已变，请重新询价。"
+	if counter_letter.visible:
+		counter_letter.text = "改让" + Court.GATES[q.alternative] if q.counter else "保留门楼  ·  改谈 12 储备"
+	title.text = name_from + "的回信"
+	title.add_theme_color_override("font_color", FRIEND)
+	stats.text = "共攻%s  ·  密约 32 秒" % target
+	warning.add_theme_color_override("font_color", UI.TEXT)
+	send.disabled = not blocked.is_empty()
+	send.text = "同意共攻" + target
+	cells = q.get("cells", [])
+	if q.has("reason") or q.is_empty():
+		stats.text = "暂不共攻" + target
+		warning.text = "未成交  ·  没有支出"
+		send.hide()
+	elif q.gate >= 0:
+		var gate: String = Court.GATES[q.gate]
+		warning.text = "把%s交给我，我替你护驾。" % gate
+		send.text = "让出%s  ·  移交 5 格" % gate
+		if q.risk:
+			warning.text += "\n对方将控两门，破城可能独胜！"
+			warning.add_theme_color_override("font_color", FOE)
+	elif q.aid > 0:
+		stats.text += "\n我方储备 %d" % rt.development.reserve_balance(panel._ff())
+		warning.text = "援我 %d 火力，我就%s。" % [q.aid, "助你攻城" if foe == 0 else "帮你打" + target]
+		if q.aid == 4:
+			warning.text += "\n合作价  ·  少付 4 储备"
+		send.text = "确认增援  ·  支付 %d 储备" % q.aid
+	else:
+		warning.text = "目标一致，我愿出兵。"
+	if not blocked.is_empty():
+		note.text = blocked
+		return
+	var wait := ceili(maxi(0, court.times[ally] + Court.RESET - main.match_tick) / 60.0)
+	note.text = ("约 %d 秒后集火" % wait if wait else "立即集火") + "，不自动停火。"
+	if q.gate >= 0 or q.aid > 0:
+		note.text += "成交即付，不退还。"
+
+
 func _court_attack() -> void:
 	if mode == Mode.INTEL and main.runtime.contest is Court and main.runtime.contest.command(main, focus_id):
 		close()
@@ -683,6 +752,18 @@ func _revise() -> void:
 
 
 func _send() -> void:
+	if mode == Mode.BARGAIN and _available():
+		if main.runtime.contest.accept_bargain(main, terms_shown):
+			var detail: String = "共攻" + panel._faction_name(foe) + " 32 秒"
+			if terms_shown.gate >= 0:
+				detail += " · 已让" + Court.GATES[terms_shown.gate]
+			elif terms_shown.aid:
+				detail += " · 已付 %d 储备" % terms_shown.aid
+			main._show_center_banner(panel._faction_name(ally) + "应约", detail, FRIEND, true)
+			close()
+		else:
+			refresh()
+		return
 	if mode != Mode.QUOTE or not _available():
 		close()
 		return
@@ -794,7 +875,9 @@ func refresh() -> void:
 		if candidates.is_empty():
 			instruction.text = "局势有变，暂无可选阵营"
 		elif mode == Mode.PICK_SECRET:
-			instruction.text = "密约%s   ·   点红圈选择共同目标" % panel._faction_name(ally)
+			instruction.text = "密约%s   ·   点红圈选目标" % panel._faction_name(ally)
+			if main.runtime.contest.ai_level == Court.STRATEGIC:
+				instruction.text += "，先看条件"
 		elif mode == Mode.PICK_ALLY:
 			instruction.text = "合围%s    点亮圈炮塔选盟友" % panel._faction_name(foe)
 		else:
@@ -821,6 +904,8 @@ func refresh() -> void:
 		whisper.disabled = court.secret_choices(main, focus_id).is_empty()
 		var left: int = court.diplomacy.remaining(main.match_tick)
 		whisper.text = "密约 %d秒" % ceili(left / 60.0) if left else "密约"
+		if not left and court.ai_level == Court.STRATEGIC:
+			whisper.text = "谈密约"
 	court_fire.visible = mode == Mode.INTEL and court is Court and not friend
 	if mode == Mode.INTEL and court is Court:
 		title.text = panel._faction_name(focus_id) + "  ·  " + court.clue(focus_id) + "  /  攻城 %d 次" % court.sieges[focus_id]
@@ -849,7 +934,8 @@ func refresh() -> void:
 		gather.hide()
 	actions.visible = mode == Mode.INTEL and not friend
 	prices.visible = mode == Mode.QUOTE and campaign
-	send.visible = mode == Mode.QUOTE
+	send.visible = mode == Mode.QUOTE or (mode == Mode.BARGAIN and terms_shown.has("partner"))
+	counter_letter.visible = mode == Mode.BARGAIN and terms_shown.get("alternative", -1) >= 0
 	revise.visible = campaign and _next_price() >= 0
 	retarget.visible = campaign and mode == Mode.RECEIPT and declined_count > 0 and foe >= 0 \
 		and main.get_diplomacy_proposal_terms(me, ally).ok
@@ -889,6 +975,8 @@ func refresh() -> void:
 				note.text += "   ·   可邀请邻国反击"
 		elif not surround.disabled and not terms.ok:
 			note.text = "无法直接结盟 · 可邀请邻国合围此方"
+	elif mode == Mode.BARGAIN:
+		_bargain_card()
 	elif mode == Mode.QUOTE:
 		var terms: Dictionary = main.get_diplomacy_proposal_terms(me, ally, tier, foe)
 		cells = terms.cells

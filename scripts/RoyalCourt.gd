@@ -224,6 +224,16 @@ func protects(f: int) -> bool:
 
 
 func conflicts(f: int, partner: int, foe: int) -> bool:
+	# A signatory won't accept a new alliance with the promised target,
+	# or a campaign against the sender while their letter is in force.
+	if ai_level == STRATEGIC and is_instance_valid(battle) and not diplomacy.pact.is_empty() and diplomacy.pact.partner == f:
+		var me: int = battle.runtime.human_faction
+		var mail: Dictionary = diplomacy.letter(f, me, battle.match_tick)
+		if not mail.is_empty() and mail.status == Envoys.AGREED:
+			if partner == mail.foe or (foe >= 0 and foe != mail.foe):
+				return true
+			if partner == me and foe == mail.foe:
+				return false
 	# Evidence, not faction membership. Even a pretender can earn this truce.
 	if ai_level == STRATEGIC and roles[f] == REBEL and foe > 0 and foe < FIRST_GATE \
 			and sieges[foe] >= 2 and owners.count(foe) < 2 and targets[foe] != f:
@@ -341,9 +351,97 @@ func secret_choices(main, partner: int) -> Array[int]:
 
 
 func invite(main, partner: int, foe: int) -> bool:
-	if foe not in secret_choices(main, partner):
+	if ai_level == STRATEGIC or foe not in secret_choices(main, partner):
 		return false
 	diplomacy.offer(self, main.runtime.human_faction, partner, foe, main.match_tick)
+	return true
+
+
+# A quote is transient. Only the normal correspondence and the changes to
+# land / inventories survive a save. Never infer the sender's hidden role.
+func bargain(main, partner: int, foe: int, counter := false) -> Dictionary:
+	if ai_level != STRATEGIC or partner < 0 or partner >= 7 or foe not in secret_choices(main, partner):
+		return {}
+	var rt = main.runtime
+	var me: int = rt.human_faction
+	var no: String = diplomacy.objection(self, me, partner, main.match_tick)
+	var goal: int = rt.diplomacy.goal(partner)
+	if goal == me or rt.diplomacy.goal(me) == partner:
+		no = "双方正在合围对方，等合围结束再谈。"
+	elif goal >= 0 and goal != foe:
+		no = "已有合围约定，只能一起打" + GameConfig.faction_name(goal) + "。"
+	var broker: bool = roles[partner] == CLAIMANT
+	var keep = rt.turret_roster.entity(1)
+	if broker and foe == 0 and owners.count(partner) < 2:
+		if keep.health * 3 <= keep.max_health:
+			no = "城快破了，我还要争门。"
+	elif conflicts(partner, me, foe):
+		no = "这笔买卖对我不利，换个目标。"
+	if not no.is_empty():
+		return {"reason": no}
+	var q := {"partner": partner, "foe": foe, "gate": -1, "cells": [], "aid": 0, "risk": false, "counter": false, "alternative": -1}
+	var trader: bool = rt.ai_state.personality[partner] == FactionAIState.Personality.ECONOMY
+	var trust: int = diplomacy.words[me].trust + diplomacy.private_trust[partner]
+	if not broker and (not trader or trust > 0 or goal == foe):
+		return q
+	if me == 0 and me in owners:
+		# A prospective second gate is only negotiable with a proven friend.
+		if owners.count(partner) == 0 or trust > 0:
+			q.alternative = owners.find(me)
+			if counter:
+				q.counter = true
+				q.aid = 12
+				return q
+		# Five of the player's own squares suffice. Never take a third party's land.
+		q.gate = owners.find(me)
+		q.risk = owners.count(partner) == 1
+		var rect: Rect2i = MapRules.COURT_GATES[q.gate]
+		for x in range(rect.position.x, rect.end.x):
+			for y in range(rect.position.y, rect.end.y):
+				var cell := Vector2i(x, y)
+				if rt.battlefield.owner_at(cell) == me:
+					q.cells.append(cell)
+				if q.cells.size() == 5:
+					return q
+		return {}
+	q.aid = 4 if trust > 0 or goal == foe else 8
+	return q
+
+
+func bargain_block(rt, q: Dictionary) -> String:
+	if q.is_empty() or q.has("reason"):
+		return q.get("reason", "局势已变，请重新询价。")
+	if q.aid > 0:
+		if rt.development.reserve_balance(rt.human_faction) < q.aid:
+			return "储备不足，切到「储备」再来谈。"
+		if rt.fire_system.inventory[q.partner] + q.aid > rt.fire_system.inventory_cap():
+			return "对方弹仓已满，稍后再谈。"
+	return ""
+
+
+func accept_bargain(main, shown: Dictionary) -> bool:
+	if not shown.has("partner") or not shown.has("foe"):
+		return false
+	var q := bargain(main, shown.partner, shown.foe, shown.get("counter", false))
+	var rt = main.runtime
+	if q != shown or not bargain_block(rt, q).is_empty():
+		return false
+	var me: int = rt.human_faction
+	if q.gate >= 0:
+		if rt.battlefield.transfer_cells(q.cells, me, q.partner) != 5:
+			return false
+		measure(rt.battlefield, rt.turret_roster.live_factions())
+	elif q.aid > 0:
+		if not rt.development.spend_reserve(me, q.aid):
+			return false
+		rt.fire_system.add(q.partner, q.aid)
+	diplomacy.reply(q.partner, q.foe, main.match_tick, false)
+	# If ready, redirect the very salvo just funded. A cooling gun still
+	# has to wait for its regular order window, even after a payment.
+	if ready(main, q.partner):
+		_commit(q.partner, q.foe, main.match_tick)
+	if q.aid > 0 and is_instance_valid(main.battle_fx):
+		main.battle_fx.aid_transfer(me, q.partner)
 	return true
 
 

@@ -116,12 +116,21 @@ func letter(viewer: int, human: int, tick: int) -> Dictionary:
 	return pact.duplicate()
 
 
-func offer(court, me: int, partner: int, foe: int, tick: int) -> void:
-	var trust: int = words[me].trust + private_trust[partner]
-	var refuse: bool = court.conflicts(partner, me, foe) or trust < 0
+func objection(court, me: int, partner: int, tick: int) -> String:
+	if words[me].trust + private_trust[partner] < 0:
+		return "上次失信，先兑现公开宣言。"
 	if (court.targets[me] == partner and tick - court.times[me] < court.DURATION) \
 			or (court.targets[partner] == me and tick - court.times[partner] < court.DURATION):
-		refuse = true
+		return "双方还在交火，等集火结束再谈。"
+	return ""
+
+
+func offer(court, me: int, partner: int, foe: int, tick: int) -> void:
+	var refuse: bool = court.conflicts(partner, me, foe) or not objection(court, me, partner, tick).is_empty()
+	reply(partner, foe, tick, refuse)
+
+
+func reply(partner: int, foe: int, tick: int, refuse: bool) -> void:
 	pact = {"partner": partner, "foe": foe, "at": tick, "status": DECLINED if refuse else AGREED, "proof": 0}
 
 

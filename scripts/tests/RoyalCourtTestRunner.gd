@@ -15,6 +15,7 @@ func _run() -> void:
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.ROYAL_COURT, "spectate")).ok, "command only")
 	_deal()
 	await _strategy()
+	await _bargains()
 	await _training()
 	await _cards()
 	await _trials()
@@ -28,6 +29,101 @@ func _run() -> void:
 	await _dispose_main()
 	_t.report("RoyalCourtTest")
 	quit(0 if _t.failures.is_empty() else 1)
+
+
+func _bargains() -> void:
+	if not await _boot(MapRules.ROYAL_COURT, "command"):
+		_t.that(false, "bargaining fixture")
+		return
+	for me in [0, 1]:
+		var cfg := _config(MapRules.ROYAL_COURT, "command", me)
+		cfg.seed = 101 # claimant 3, rebel 1
+		cfg.court_ai = Court.STRATEGIC
+		_t.that(_main.start_formal_match(cfg), "start negotiations")
+		await process_frame
+		var rt = _main.runtime
+		var c = rt.contest
+		var broker: int = c.roles.find(Court.CLAIMANT)
+		var foe: int = 1 - me
+		var f = _panel().field_orders
+		_t.eq(c.roles[1], Court.REBEL, "rebel sender")
+		_t.that(not c.invite(_main, broker, foe), "cannot bypass price")
+		_t.that(c.bargain(_main, broker, broker).is_empty(), "no self target")
+		if me == 0:
+			var field = rt.battlefield
+			var a: Vector2i = MapRules.COURT_GATES[0].position
+			for i in 9:
+				field.claim_cell(a + Vector2i(i%3,i/3), me)
+			c.measure(field, rt.turret_roster.live_factions())
+			var q: Dictionary = c.bargain(_main, broker, foe)
+			_t.that(q.gate == 0 and q.cells.size() == 5, "offer controlled gate")
+			var before: Dictionary = field.owner_counts.duplicate()
+			f.inspect_gun(broker)
+			f.whisper.pressed.emit()
+			f._review_letter(foe)
+			for frame in 5:
+				await process_frame
+			_t.that(f.send.is_visible_in_tree() and f.send.text.contains("甲门") and f.counter_letter.visible, "confirm gate and counter visible")
+			f.counter_letter.pressed.emit()
+			_t.that(f.send.disabled and f.terms_shown.aid == 12, "counter costs 12 reserve")
+			f.close()
+			_t.that(field.owner_counts == before and c.diplomacy.pact.is_empty(), "cancel costs nothing")
+			field.claim_cell(a, foe)
+			_t.that(not c.accept_bargain(_main, q), "stale gate denied")
+			for i in 9:
+				field.claim_cell(MapRules.COURT_GATES[1].position + Vector2i(i%3,i/3), broker)
+			c.measure(field, rt.turret_roster.live_factions())
+			q = c.bargain(_main, broker, foe)
+			_t.that(q.risk and q.alternative < 0, "second gate warning, no cash without trust")
+			c.diplomacy.private_trust[broker] = 1
+			_t.that(c.bargain(_main, broker, foe, true).aid == 12, "trust unlocks alternative")
+			_t.that(not c.accept_bargain(_main, q), "requote after terms change")
+			q = c.bargain(_main, broker, foe)
+			before = field.owner_counts.duplicate()
+			_t.that(c.accept_bargain(_main, q), "paid protection")
+			_t.that(c.owners.count(broker) == 2 and field.owner_at(a) == foe, "five real cells, third party untouched")
+			_t.eq(field.owner_counts[me], before[me] - 5, "exactly five")
+			_t.that(not c.accept_bargain(_main, q), "no double payment")
+		else:
+			var q: Dictionary = c.bargain(_main, broker, foe)
+			_t.eq(q.aid, 8, "aid buys a siege")
+			_t.that(not c.accept_bargain(_main, q), "insufficient reserve")
+			rt.development.reserve.set_initial_balance(me, 12)
+			var altered := q.duplicate(true)
+			altered.aid = 0
+			_t.that(not c.accept_bargain(_main, altered), "no edited price")
+			c.diplomacy.private_trust[broker] = -1
+			_t.that(c.bargain(_main, broker, foe).has("reason"), "broken trust")
+			c.diplomacy.private_trust[broker] = 1
+			_t.eq(c.bargain(_main, broker, foe).aid, 4, "earned discount")
+			c.diplomacy.private_trust[broker] = 0
+			var keep = rt.turret_roster.entity(1)
+			keep.health = 60
+			_t.that(not c.accept_bargain(_main, q), "will not throw away sole win")
+			keep.health = keep.max_health
+			var stock: int = rt.fire_system.inventory[broker]
+			f.inspect_gun(broker)
+			f.whisper.pressed.emit()
+			f._review_letter(foe)
+			f.send.pressed.emit()
+			_t.eq(rt.development.reserve_balance(me), 4, "aid charged")
+			_t.eq(rt.fire_system.inventory[broker], stock + 8, "aid delivered")
+			_t.eq(c.targets[broker], 0, "aid starts siege before new ammunition is spent")
+			_t.that(not c.accept_bargain(_main, q), "no repeated aid")
+		_t.eq(c._choose(rt, broker, _main.match_tick), foe, "partner keeps paid promise")
+		_t.that(c.conflicts(broker, foe, 5), "no new treaty with private target")
+		_t.that(c.conflicts(broker, 5, 6), "no conflicting new campaign while committed")
+		_t.that(not c.conflicts(broker, me, foe), "a matching public alliance remains possible")
+		_t.that(c.diplomacy.letter(5, me, _main.match_tick).is_empty(), "pact private")
+		await _roundtrip()
+		rt = _main.runtime
+		c = rt.contest
+		_t.eq(c.diplomacy.pact.get("foe", -1), foe, "agreement persisted")
+		_t.that(not c.conflicts(broker, me, foe), "matching objective after reload")
+		if me == 0:
+			_t.eq(c.owners.count(broker), 2, "gate persisted")
+		else:
+			_t.eq(rt.development.reserve_balance(me), 4, "load never pays again")
 
 
 func _strategy() -> void:
