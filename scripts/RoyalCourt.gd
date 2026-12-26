@@ -224,6 +224,10 @@ func protects(f: int) -> bool:
 
 
 func conflicts(f: int, partner: int, foe: int) -> bool:
+	# Evidence, not faction membership. Even a pretender can earn this truce.
+	if ai_level == STRATEGIC and roles[f] == REBEL and foe > 0 and foe < FIRST_GATE \
+			and sieges[foe] >= 2 and owners.count(foe) < 2 and targets[foe] != f:
+		return true
 	return (foe == 0 and protects(f)) or (partner == 0 and not protects(f))
 
 
@@ -424,7 +428,7 @@ func _strategic_target(rt, f: int, tick: int) -> int:
 			if ally == f or not _attacking(ally, 0, tick) or rt.turrets[ally].is_destroyed:
 				continue
 			for side in range(1, 7):
-				if _attacking(side, ally, tick) and _possible(rt, f, side):
+				if _attacking(side, ally, tick) and _possible(rt, f, side) and not conflicts(f, ally, side):
 					return side
 	return 0
 

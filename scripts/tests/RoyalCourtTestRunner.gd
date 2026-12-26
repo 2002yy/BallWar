@@ -57,8 +57,17 @@ func _strategy() -> void:
 	c._commit(2, 1, tick)
 	_t.eq(c._choose(rt, 5, tick), 1, "public siege triggers rescue")
 	_t.eq(c._choose(rt, 3, tick), 2, "cover the siege by targeting the pursuer")
+	c.sieges[1] = 2
+	_t.that(c.conflicts(3, 2, 1), "decline a dogpile on a repeated public besieger")
+	c.targets[1] = 3
+	_t.that(not c.conflicts(3, 2, 1), "self defence overrides presumed ally")
+	c.targets[1] = 0
+	c.owners = [1, 1, -1]
+	_t.that(not c.conflicts(3, 2, 1), "two gates break presumed loyalty")
+	c.owners = [-1, -1, -1]
 	_t.that(c.campaign_priority(4, 0, 1, tick) > 0, "claimant can court the king")
 	c.roles[1] = Court.GUARD
+	_t.that(c.conflicts(3, 2, 1), "an impostor can also gain protection")
 	_t.eq(c._choose(rt, 5, tick), 1, "no secret-role oracle")
 	c._commit(4, 1, tick)
 	c.owners = [4, -1, -1]
