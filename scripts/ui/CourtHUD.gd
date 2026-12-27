@@ -168,6 +168,14 @@ func _sync_markers(study: bool) -> void:
 		canvas.layout_scores(main._view_size, main.runtime.current_layout, main.is_mobile_layout)
 		main._on_scores_changed(main.current_score_counts)
 	briefing.set_study(study, self)
+	# F7 can switch the width of the permanent command panel without
+	# resizing the window. Only move the existing controls.
+	var panel = get_parent()
+	var side: Rect2 = main._player_side_panel_rect(main._view_size)
+	if side.has_area() and is_instance_valid(panel._command_panel):
+		panel._command_panel.position = side.position
+		panel._command_panel.custom_minimum_size = side.size
+		panel._command_panel.size = side.size
 	for marker in markers:
 		UI.apply_button(marker, 15)
 		if not study:

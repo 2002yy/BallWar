@@ -803,8 +803,19 @@ func _trials() -> void:
 	await _dispose_main()
 
 
+func _court_bounds(field, center: Vector2) -> Rect2:
+	# Include the stepped boundary after the player's seat rotation.
+	var xf: Transform2D = field.get_global_transform_with_canvas()
+	var bounds := Rect2(center, Vector2.ZERO)
+	for x in 72:
+		for y in 72:
+			if field.is_effective_cell(Vector2i(x, y)):
+				bounds = bounds.merge(xf * Rect2(Vector2(x, y) * field.cell_size, Vector2.ONE * field.cell_size))
+	return bounds
+
+
 func _cabinet_layouts() -> void:
-	for me in [0, 2, 6]:
+	for me in 7:
 		if not await _boot(MapRules.ROYAL_COURT, "command", me):
 			_t.that(false, "cabinet layout opens")
 			return
@@ -814,7 +825,7 @@ func _cabinet_layouts() -> void:
 			rt.battlefield.toggle_court_art()
 			hud._process(0)
 		var own = rt.chambers[me]
-		for size in [Vector2(1120, 720), Vector2(1152, 720), Vector2(1240, 720), Vector2(1280, 720), Vector2(1120, 840)]:
+		for size in [Vector2(1120, 720), Vector2(1152, 720), Vector2(1200, 720), Vector2(1240, 720), Vector2(1280, 720), Vector2(1366, 720), Vector2(1120, 840)]:
 			_main._apply_view_size(size)
 			hud._process(0)
 			var rects: Dictionary = rt.current_layout.get("court_cabinets", {})
@@ -827,6 +838,13 @@ func _cabinet_layouts() -> void:
 			var front = hud.front
 			_t.eq(front.visible, not panel.has_area(), "shortcuts only occupy a vacant console")
 			var scores = _main._hud_ref("ui_canvas")
+			var frame: Rect2 = _main._court_frame(_main._board_transform())
+			var bounds := _court_bounds(rt.battlefield, frame.get_center())
+			_t.that(bounds.position.y >= scores.top_panel.get_rect().end.y + 4 and bounds.end.y <= size.y - 43, "court clears both bars at %s seat %d: %s" % [size, me, bounds])
+			if size == Vector2(1200, 720):
+				_t.that(frame.size.x >= 660, "compact court uses available height")
+			if size == Vector2(1280, 720):
+				_t.that(frame.size.x >= 594, "court grows beside permanent console")
 			_t.eq(scores.top_bar_state_labels[me].visible, not front.visible, "one live source of opponent orders")
 			if panel.has_area():
 				_panel().select_faction((me + 1) % 7)
@@ -847,6 +865,7 @@ func _cabinet_layouts() -> void:
 			var left_count := 0
 			for f in rects:
 				var r: Rect2 = rects[f]
+				_t.that(not bounds.grow(2).intersects(r), "court clears cabinet %d at %s seat %d: %s" % [f, size, me, bounds])
 				_t.that(not front.visible or not front.get_rect().intersects(r), "front clears chambers")
 				var ch = rt.chambers[f]
 				var xf: Transform2D = ch.get_global_transform_with_canvas()

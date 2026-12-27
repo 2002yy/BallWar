@@ -122,7 +122,7 @@ func _board_avail_rect(view: Vector2) -> Rect2:
 		# plus its gutter on compact desktops. Keep the 16:9 field height.
 		var compact := not side_rect.has_area()
 		var right := view.x - 245.0 if compact else side_rect.position.x - 134.0
-		var left := minf(245.0, right - 725.0) if compact else 146.0
+		var left := minf(245.0, right - 725.0) if compact else 140.0
 		region.position.x = left
 		region.size.x = right - left
 	return region
@@ -164,7 +164,8 @@ func _player_side_panel_rect(view: Vector2) -> Rect2:
 		physical_h = DisplayServer.window_get_size().y
 	if physical_h < 950:
 		return Rect2()
-	var side_w: float = 294.0
+	# Keep the campaign notice between the cabinets and the command panel.
+	var side_w: float = clampf(view.x - 1010, 270, 294) if _court_dock_active() else 294.0
 	var top: float = 92.0
 	var bottom: float = view.y - 42.0
 	var h: float = bottom - top
@@ -257,16 +258,23 @@ func _court_frame(base: Transform2D) -> Rect2:
 	var square: Rect2 = base * _board_layout.battlefield_rect
 	if not _court_dock_active() or not OS.get_environment("BALLWAR_BOARD_SCALE").is_empty():
 		return square
-	# Reclaim only the spare space outside the two cabinet rails. Keep
-	# the briefing, the right console and the campaign notice accessible.
+	# Fit the flat-top hexagon between the cabinet rails. On the 72-cell
+	# court the stepped outline fills just under 89% of the square's height.
 	var panel := _player_side_panel_rect(_view_size)
-	var right := _view_size.x - 231 if not panel.has_area() else panel.position.x - 129
-	var rail: float = _board_layout.chamber_size.x * base.get_scale().x * 1.2 + 5
-	var a := maxf(0, square.position.x - rail - 190)
+	var compact := not panel.has_area()
+	var right := _view_size.x - 230 if compact else panel.position.x - 129
+	var rail: float = _board_layout.chamber_size.x * base.get_scale().x * 1.2 + 4
+	var a := maxf(0, square.position.x - rail - 150)
 	var b := maxf(0, right - square.end.x - rail)
-	var extra := minf(square.size.x * 0.10, a + b)
+	var top := 82.0 if compact else 96.0
+	var bottom := _view_size.y - 47
+	var height_limit := (bottom - top) / 0.89
+	var target := minf(square.size.x * 1.14, height_limit)
+	var extra := clampf(target - square.size.x, 0, a + b)
 	var left := clampf(extra * 0.5, extra - b, a)
-	return square.grow_individual(left, extra * 0.5, extra - left, extra * 0.5)
+	var frame := square.grow_individual(left, extra * 0.5, extra - left, extra * 0.5)
+	frame.position.y = (top + bottom - frame.size.y) * 0.5
+	return frame
 
 
 func _fit_court_cabinets(xf: Transform2D) -> void:
@@ -290,13 +298,17 @@ func _fit_court_cabinets(xf: Transform2D) -> void:
 	else:
 		var frame := _court_frame(xf)
 		var square: Rect2 = xf * _board_layout.battlefield_rect
+		var rail_start := INF
 		for id in cabinets:
 			if id != runtime.human_faction:
 				var r: Rect2 = cabinets[id]
 				r.position.x += frame.position.x - square.position.x if r.end.x < square.get_center().x else frame.end.x - square.end.x
+				rail_start = minf(rail_start, r.position.x)
 				cabinets[id] = r
-		layout["court_cabinets"] = cabinets
 		var own: Rect2 = cabinets[runtime.human_faction]
+		own.position.x = minf(own.position.x, roundf((rail_start - own.size.x) * 0.5))
+		cabinets[runtime.human_faction] = own
+		layout["court_cabinets"] = cabinets
 		layout["court_column"] = Rect2(5, 69, roundf(own.get_center().x * 2) - 10, _view_size.y - 117)
 	var inverse := xf.affine_inverse()
 	for id in cabinets:
@@ -1118,13 +1130,20 @@ func _refresh_chassis() -> void:
 	# 布局字典是机架结构的唯一几何来源（底座/承重梁/立板/仪表塔都从它推导），
 	# 不在这里做任何坐标换算；机架内部用棋盘缩放比把设计坐标映射到屏幕坐标。
 	var design := _board_layout
+	var well := _board_screen_rect()
 	if runtime.current_layout.has("court_cabinets"):
 		design = runtime.current_layout.duplicate(false)
 		design["docked_faction"] = runtime.human_faction
 		design["add_ball_button_positions"] = {}
+		var frame := _court_frame(_board_transform())
+		well.position.x = frame.position.x + 4
+		well.size.x = frame.size.x - 8
+		well.position.y = 86 if design.court_strip else 98
+		well.size.y = _view_size.y - 50 - well.position.y
+		design["battlefield_rect"] = well
 	board_chassis.setup(
 		_view_size,
-		_board_screen_rect(),
+		well,
 		_chamber_screen_rects(),
 		ArtStyleScript.low_effect(),
 		design
