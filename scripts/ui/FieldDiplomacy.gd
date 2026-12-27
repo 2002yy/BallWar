@@ -17,6 +17,7 @@ const INK := Color("#091522")
 enum Mode { CLOSED, INTEL, PICK_ALLY, PICK_FOE, PICK_SECRET, QUOTE, RECEIPT, OWN, FRONT, BARGAIN }
 var terms_shown := {}
 var counter_letter := Button.new()
+var share_letter := Button.new()
 var decline_letter := Button.new()
 
 var panel
@@ -137,6 +138,8 @@ func setup(command_panel) -> void:
 		_button(prices, btn, "", _price.bind(i))
 		btn.toggle_mode = true
 	_button(box, send, "", _send)
+	_button(box, share_letter, "", _send.bind(true))
+	share_letter.hide()
 	_button(box, counter_letter, "", _counter_letter)
 	counter_letter.hide()
 	_button(box, decline_letter, "婉拒来信", _decline_letter)
@@ -644,6 +647,31 @@ func _counter_letter() -> void:
 	refresh()
 
 
+func _split_card(court, q: Dictionary, blocked: String, delay: int) -> void:
+	var reason: String = court.offers.blocked(court, main, q, true)
+	share_letter.disabled = not reason.is_empty()
+	share_letter.tooltip_text = reason
+	share_letter.text = "平分火力  ·  各得 %d" % (q.grant / 2)
+	send.text = "全收火力  ·  我得 %d" % q.grant
+	warning.text += "\n对方出 %d 储备换火力" % q.grant
+	if send.disabled and share_letter.disabled:
+		note.text = blocked
+		return
+	warning.text += "\n%d 秒后列阵，合击可穿境" % ceili(delay / 60.0)
+	var fs = main.runtime.fire_system
+	var available: int = fs.available(ally) + fs.emit_accum[ally]
+	var hint := "对方余 %d 火力" % available if available else "对方缺弹，平分可补弹"
+	if send.disabled:
+		hint = "我方只能装下半份"
+	elif share_letter.disabled:
+		hint = reason
+	elif fs.is_stockpiling(ally) and not available:
+		hint = "对方蓄火，可能延迟"
+	elif fs.is_stockpiling(main.runtime.human_faction):
+		hint = "我方蓄火，可能延迟"
+	note.text = hint + "\n首炮前撤令或改攻会失信"
+
+
 func _bargain_card() -> void:
 	var rt = main.runtime
 	var court = rt.contest
@@ -678,11 +706,14 @@ func _bargain_card() -> void:
 		send.hide()
 	elif q.has("grant"):
 		warning.text = name_from + action
+		var delay := Court.Volley.delay(court, ally, foe, main.match_tick)
+		if share_letter.visible:
+			_split_card(court, q, blocked, delay)
+			return
 		if q.grant > 0:
 			warning.text += "\n对方付%d储备，你得%d火力" % [q.grant, q.grant]
 		else:
 			warning.text += "\n双方共同出兵，不付援金。"
-		var delay := Court.Volley.delay(court, ally, foe, main.match_tick)
 		var missing := ""
 		if not court.volley.armed(rt, ally):
 			missing = name_from + "缺弹"
@@ -812,13 +843,17 @@ func _revise() -> void:
 		refresh()
 
 
-func _send() -> void:
+func _send(share := false) -> void:
+	if share and (mode != Mode.BARGAIN or not terms_shown.has("sent")):
+		return
 	if mode == Mode.BARGAIN and _available():
 		var court = main.runtime.contest
-		var accepted: bool = court.offers.accept(court, main, terms_shown) if terms_shown.has("sent") else court.accept_bargain(main, terms_shown)
+		var accepted: bool = court.offers.accept(court, main, terms_shown, share) if terms_shown.has("sent") else court.accept_bargain(main, terms_shown)
 		if accepted:
 			var detail: String = "共攻" + panel._faction_name(foe) + " 32 秒"
-			if terms_shown.get("grant", 0) > 0:
+			if share:
+				detail += " · 双方火力各 +%d" % (terms_shown.grant / 2)
+			elif terms_shown.get("grant", 0) > 0:
 				detail += " · 火力 +%d" % terms_shown.grant
 			elif terms_shown.gate >= 0:
 				detail += " · 已让" + Court.GATES[terms_shown.gate]
@@ -1004,6 +1039,7 @@ func refresh() -> void:
 	prices.visible = mode == Mode.QUOTE and campaign
 	send.visible = mode == Mode.QUOTE or (mode == Mode.BARGAIN and terms_shown.has("partner"))
 	counter_letter.visible = mode == Mode.BARGAIN and terms_shown.get("alternative", -1) >= 0
+	share_letter.visible = mode == Mode.BARGAIN and Court.Offers.can_share(terms_shown)
 	decline_letter.visible = mode == Mode.BARGAIN and terms_shown.has("sent")
 	revise.visible = campaign and _next_price() >= 0
 	retarget.visible = campaign and mode == Mode.RECEIPT and declined_count > 0 and foe >= 0 \

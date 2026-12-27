@@ -275,7 +275,7 @@ func _show_letters(tick: int, docked: bool, inspecting: bool, orders) -> void:
 		var action := "攻城" if bid[1] == 0 else "护驾"
 		var price := "并肩出战"
 		if bid[2] > 0:
-			price = "收 %d 火力" % bid[2]
+			price = ("分 %d 火力" if bid[1] == 0 else "收 %d 火力") % bid[2]
 		elif q.get("gate", -1) >= 0:
 			price = "让出" + Court.GATES[q.gate]
 		elif q.get("aid", 0) > 0:
@@ -467,7 +467,7 @@ func _draw_volley() -> void:
 	var active: bool = p.foe == 0 and siege.state.get("stamp") == p.at
 	var chase: int = siege.remaining(tick) if active else 0
 	var impact: bool = active and siege.state.hit >= 0 and tick - siege.state.hit < 75
-	var core: bool = active and siege.core_at >= 0 and tick - siege.core_at < 75
+	var core: bool = active and siege.core_at >= 0 and tick - siege.core_at < 105
 	var piercing: bool = active and siege.state.paired >= 0 and tick - siege.state.paired <= 120
 	var split_fire: bool = v.signature == p.at and v.paired < 0 and v.released >= 0 and tick - v.released < 150 and not v.release_shortage.is_empty()
 	if not aiming and not split_fire and not (chase or impact or piercing or core) and (v.signature != p.at or (not gains and not paired and (v.released < 0 or tick - v.released > 60))):
@@ -486,7 +486,7 @@ func _draw_volley() -> void:
 	var charge := clampf(1.0 - left / float(Court.Volley.AIM), 0.0, 1.0)
 	var pulse := clampf((tick - (v.confirmed if hit else v.paired)) / 36.0, 0.0, 1.0) if paired else 0.0
 	var radius := clampf(gun.get_global_transform_with_canvas().get_scale().x * 28, 24, 42)
-	var label := "双方命中" if hit else ("合击！" if paired else "齐射窗口")
+	var label := "双方命中" if hit and not active else ("合击！" if paired else "齐射窗口")
 	if gains:
 		var board = rt.battlefield
 		var xf: Transform2D = inv * board.get_global_transform_with_canvas()
@@ -528,7 +528,13 @@ func _draw_volley() -> void:
 			_draw_rounds(rt, siege, xf, tick)
 		if core:
 			var attacker := "我方" if siege.core_side == rt.human_faction else GameConfig.faction_name(siege.core_side)
-			label = "%s · 王城 −%d" % [attacker, siege.core_loss]
+			if siege.core_sides.size() == 2:
+				label = "双方命中 · 王城 −%d" % siege.core_total
+			elif siege.opener >= 0 and siege.opener != siege.core_side:
+				var breaker := "我方" if siege.opener == rt.human_faction else GameConfig.faction_name(siege.opener)
+				label = "%s破墙 · %s命中 −%d" % [breaker, attacker, siege.core_total]
+			else:
+				label = "%s · 王城 −%d" % [attacker, siege.core_total]
 		elif chase:
 			label = "破墙 · 追击 %d秒" % ceili(chase / 60.0)
 			if second:
@@ -580,7 +586,7 @@ func _draw_volley() -> void:
 	if p.foe == 0:
 		anchor.y -= 55
 	var font := ThemeDB.fallback_font
-	var width := 218 if split_fire else (190 if core else 148)
+	var width := 218 if split_fire else (276 if core else 148)
 	var at := (anchor - Vector2(width * 0.5, 0)).round()
 	var px := 22 if core else (24 if paired and not chase else 19)
 	draw_string_outline(font, at, label, HORIZONTAL_ALIGNMENT_CENTER, width, px, 6, INK)

@@ -17,6 +17,7 @@ func _run() -> void:
 	await _strategy()
 	await _bargains()
 	await _invitations()
+	await _shared_attack()
 	await _breach()
 	await _training()
 	await _cards()
@@ -177,6 +178,7 @@ func _invitations() -> void:
 		saved.offers.bids[0][2] = 12
 		_t.that(not Court.Offers.valid(saved.offers, start, me), "invalid subsidy")
 		var old: Dictionary = f.terms_shown
+		_t.that(not f.share_letter.visible and not mail.accept(c, _main, old, true), "no split for defence")
 		f.decline_letter.pressed.emit()
 		_t.eq(mail.bids, [[1, 0, 4]], "decline only one side")
 		_t.that(not mail.accept(c, _main, old), "shifted bid cannot be silently substituted")
@@ -262,6 +264,53 @@ func _invitations() -> void:
 		shell.free()
 
 
+func _shared_attack() -> void:
+	var cfg := _config(MapRules.ROYAL_COURT, "command", 3)
+	cfg.seed = 101
+	cfg.court_ai = Court.STRATEGIC
+	_t.that(_main.start_formal_match(cfg), "split fire fixture")
+	await process_frame
+	var rt = _main.runtime
+	var c = rt.contest
+	var fs = rt.fire_system
+	var now := Court.Offers.START
+	_main.match_tick = now
+	c._commit(4, 0, now - 30)
+	c._commit(1, 4, now - 60)
+	rt.development.reserve.set_initial_balance(0, 12)
+	rt.development.reserve.set_initial_balance(1, 4)
+	fs.inventory[1] = 0
+	c.offers.update(c, _main)
+	var f = _panel().field_orders
+	f.read_offer(1)
+	var q: Dictionary = f.terms_shown
+	_t.that(f.share_letter.visible and not f.share_letter.disabled, "split offered for paid siege")
+	fs.inventory[1] = fs.inventory_cap() - 1
+	_t.that(not c.offers.accept(c, _main, q, true), "no overflow on partner")
+	_t.eq(rt.development.reserve_balance(1), 4, "rejection spends nothing")
+	fs.inventory[1] = 0
+	fs.inventory[3] = fs.inventory_cap() - 2
+	f.refresh()
+	_t.that(f.send.disabled and not f.share_letter.disabled, "two slots allow split only")
+	f.share_letter.pressed.emit()
+	_t.that(not c.offers.accept(c, _main, q, true), "a letter cannot be spent twice")
+	_t.eq(rt.development.reserve_balance(1), 0, "one payment covers both magazines")
+	_t.eq(fs.inventory[1], 2, "two rounds for partner")
+	_t.eq(fs.inventory[3], fs.inventory_cap(), "two rounds for player")
+	var saved: Dictionary = c.save()
+	_t.that(Court.valid_court(saved, now, 3, false, -1, Court.STRATEGIC), "split order saves")
+	saved.envoys.pact.shared = 4
+	_t.that(not Court.valid_court(saved, now, 3, false, -1, Court.STRATEGIC), "split must match payment")
+	c.volley.prepare(c, _main)
+	_t.that(rt.diplomacy.holding.has(1), "partner saves share for long rally")
+	rt.diplomacy.holding.clear()
+	fs.add(1, fs.aggregation_weight)
+	c.volley.prepare(c, _main)
+	_t.that(not rt.diplomacy.holding.has(1), "surplus still available for defence")
+	c._commit(3, 0, now)
+	_t.that(not c.diplomacy.pact.has("shared"), "order releases both shares")
+
+
 func _breach() -> void:
 	if not await _boot(MapRules.ROYAL_COURT, "command", 2):
 		_t.that(false, "siege fixture")
@@ -335,17 +384,29 @@ func _breach() -> void:
 	_t.eq(keep.health, hp - 1, "third live projectile traverses real opening")
 	_t.eq(siege.core_loss, 1, "actual damage, not nominal fire")
 	_t.eq(siege.core_side, 1, "credit the gun that hit the keep")
+	_t.eq(c.diplomacy.pact.proof, 2, "tracked partner impact counts without an active focus")
 	_t.eq(cues, [[&"stone", 1, wall], [&"breach", 2, wall], [&"keep", 1, 0]], "real impacts drive distinct cues in order")
 	siege.core_hit(1, follow.spawn_serial, d.combat_tick, 0)
 	_t.eq(cues.size(), 3, "no cue for absorbed damage")
 	_main.presentation_events.siege.disconnect(collect)
 	siege.fire(2, 900, siege.state.opened + Court.Siege.PURSUIT)
 	_t.eq(siege.state.follow[0], 0, "no bonus at deadline")
+	siege.core_hit(2, 900, d.combat_tick, 5)
+	_t.eq(siege.core_sides.size(), 1, "unrelated fire earns no joint credit")
+	siege.fire(2, 901, siege.state.opened + Court.Siege.PURSUIT - 1)
+	siege.core_hit(2, 901, siege.state.opened + Court.Siege.PURSUIT, 2)
+	_t.eq(siege.core_total, 3, "sum actual loss across the two attackers")
+	_t.eq(siege.core_sides.size(), 2, "two tracked hits earn joint credit")
+	_t.eq(c.diplomacy.pact.proof, 3, "letter reflects both contributors")
+	_t.eq(c.diplomacy.private_trust[1], 1, "one trust reward")
+	c.diplomacy.credit(2, 2)
+	_t.eq(c.diplomacy.private_trust[1], 1, "no duplicate reward from focus and projectile")
 	siege.deflect(siege.state.follow[1])
 	_t.eq(siege.state.follow[1], -1, "reflection disarms and does not refund")
 	c.diplomacy.pact.status = Court.Envoys.BROKEN
 	siege.sync(c, _main)
 	_t.that(d.court_siege == null and siege.state.is_empty(), "broken pact clears siege")
+	_t.that(siege.core_sides.is_empty() and siege.core_total == 0, "no carryover into next siege")
 
 
 func _strategy() -> void:

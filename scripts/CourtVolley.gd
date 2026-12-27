@@ -76,9 +76,11 @@ func prepare(c, main) -> void:
 	var wait_for_ammo := now < limit and (not armed(rt, me) or not armed(rt, ally))
 	if now < launch or wait_for_ammo:
 		for side in [me, ally]:
-			# Only the final approach stops the partner's ordinary defence.
+			# Leave the partner free to defend with surplus ammunition until
+			# final approach. A heavy salvo could consume the entire share.
 			if side == ally and launch - now > AIM:
-				continue
+				if not p.has("shared") or rt.fire_system.available(ally) >= p.shared + rt.fire_system.aggregation_weight:
+					continue
 			var gun = rt.turrets[side]
 			d.holding[side] = gun.get_instance_id()
 			if launch - now <= AIM:

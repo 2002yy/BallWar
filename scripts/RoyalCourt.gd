@@ -67,6 +67,7 @@ func _init(config: Dictionary, state := {}) -> void:
 		phase = state.get("phase", phase).duplicate()
 		gate_extra = Build.rank(config, Build.SKIRMISH) * MatchClock.TICKS_PER_SECOND
 	diplomacy = Envoys.new(state.get("envoys", {}))
+	siege.keep_landed.connect(_keep_landed)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(config.seed) ^ 0x723AF181
 	var deck := [GUARD, GUARD, REBEL, REBEL, REBEL, CLAIMANT]
@@ -76,6 +77,18 @@ func _init(config: Dictionary, state := {}) -> void:
 		targets = state.targets.duplicate()
 		times = state.times.duplicate()
 		sieges = state.sieges.duplicate()
+
+
+# A tracked pursuit shell can land after the gun's focus ends. It still
+# fulfils this specific pact, but is not evidence for a new public pledge.
+func _keep_landed(side: int, tick: int) -> void:
+	var p: Dictionary = diplomacy.pact
+	if p.get("foe") != 0 or p.status != Envoys.AGREED or diplomacy.remaining(tick) == 0:
+		return
+	if p.at != siege.state.stamp or p.partner != siege.ally:
+		return
+	diplomacy.credit(siege.me, side)
+	volley.confirm_hits(p, tick)
 
 
 func save() -> Dictionary:
@@ -493,6 +506,7 @@ func accept_bargain(main, shown: Dictionary) -> bool:
 func _commit(f: int, target: int, tick: int) -> void:
 	if diplomacy.pact.has("funded") and is_instance_valid(battle) and f == battle.runtime.human_faction:
 		diplomacy.pact.erase("funded")
+		diplomacy.pact.erase("shared")
 	targets[f] = target
 	times[f] = tick
 	if target == 0:

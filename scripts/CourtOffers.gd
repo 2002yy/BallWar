@@ -130,11 +130,17 @@ func quote(c, main, index: int, counter := false) -> Dictionary:
 	return q
 
 
-func blocked(c, main, q: Dictionary) -> String:
+static func can_share(q: Dictionary) -> bool:
+	return q.has("sent") and q.get("foe") == 0 and q.get("grant") in [4, 8]
+
+
+func blocked(c, main, q: Dictionary, share := false) -> String:
 	if not q.get("index") is int or not q.get("counter") is bool or q.get("sent") != at or left(main.match_tick) == 0:
 		return "来信已失效，未成交。"
 	if quote(c, main, q.index, q.counter) != q:
 		return "战况已变，请重新查看来信。"
+	if share and not can_share(q):
+		return "仅攻城援军可平分火力。"
 	var rt = main.runtime
 	if not q.has("grant"):
 		return c.bargain_block(rt, q)
@@ -144,13 +150,16 @@ func blocked(c, main, q: Dictionary) -> String:
 		return "我方集火冷却中。"
 	if rt.development.reserve_balance(q.partner) < q.grant:
 		return "对方储备不足，暂不能兑现。"
-	if rt.fire_system.inventory[rt.human_faction] + q.grant > rt.fire_system.inventory_cap():
+	var retained: int = q.grant / 2 if share else 0
+	if share and rt.fire_system.inventory[q.partner] + retained > rt.fire_system.inventory_cap():
+		return "对方弹仓空间不足。"
+	if rt.fire_system.inventory[rt.human_faction] + q.grant - retained > rt.fire_system.inventory_cap():
 		return "我方弹仓空间不足。"
 	return ""
 
 
-func accept(c, main, q: Dictionary) -> bool:
-	if not blocked(c, main, q).is_empty():
+func accept(c, main, q: Dictionary, share := false) -> bool:
+	if not blocked(c, main, q, share).is_empty():
 		return false
 	var rt = main.runtime
 	var me: int = rt.human_faction
@@ -164,12 +173,17 @@ func accept(c, main, q: Dictionary) -> bool:
 		if q.grant > 0:
 			if not rt.development.spend_reserve(q.partner, q.grant):
 				return false
-			rt.fire_system.add(me, q.grant)
+			var retained: int = q.grant / 2 if share else 0
+			rt.fire_system.add(me, q.grant - retained)
+			if share:
+				rt.fire_system.add(q.partner, retained)
 		# Use the usual queued player order. It becomes public only on launch.
 		c.pending = q.foe
 		c.diplomacy.reply(q.partner, q.foe, main.match_tick, false)
 		if q.grant > 0:
 			c.diplomacy.pact.funded = q.grant
+			if share:
+				c.diplomacy.pact.shared = q.grant / 2
 		c.volley.schedule(c, main)
 		if q.grant > 0 and is_instance_valid(main.battle_fx):
 			main.battle_fx.aid_transfer(q.partner, me)

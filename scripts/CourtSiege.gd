@@ -1,6 +1,7 @@
 extends RefCounted
 
 signal feedback(kind: StringName, side: int, wall: int)
+signal keep_landed(side: int, tick: int)
 
 # A private attack on the keep. Track the two real pool serials, never a
 # reusable bullet instance. Each signatory may also spend one follow-up.
@@ -17,6 +18,11 @@ var bonus_at := -1
 var core_at := -1
 var core_side := -1
 var core_loss := 0
+# Presentation only. Count observed HP loss on the tracked shells, never
+# extrapolate from the pact's proof (which includes ordinary fire).
+var core_total := 0
+var core_sides := {}
+var opener := -1
 var follow_hit := -1
 var follow_wall := 0
 var _plan_stamp := -1
@@ -100,7 +106,9 @@ func sync(c, main) -> void:
 	if p.get("foe") != 0 or p.status != c.Envoys.AGREED or c.diplomacy.remaining(main.match_tick) == 0:
 		rt.diplomacy.court_siege = null
 		state.clear()
-		_plan_stamp = -1
+		if _plan_stamp >= 0:
+			_plan_stamp = -1
+			_reset_feedback()
 		focus = 0
 		return
 	rt.diplomacy.court_siege = self
@@ -119,11 +127,7 @@ func sync(c, main) -> void:
 			_plan(rt)
 		return
 	_plan_stamp = p.at
-	bonus_at = -1
-	follow_hit = -1
-	follow_wall = 0
-	core_at = -1
-	core_loss = 0
+	_reset_feedback()
 	if state.get("stamp") != p.at:
 		state.clear()
 	else:
@@ -131,6 +135,18 @@ func sync(c, main) -> void:
 			if state.fired[i] >= 0:
 				c.volley.shots[me if i == 0 else ally] = state.fired[i]
 	_plan(rt)
+
+
+func _reset_feedback() -> void:
+	bonus_at = -1
+	follow_hit = -1
+	follow_wall = 0
+	core_at = -1
+	core_side = -1
+	core_loss = 0
+	core_total = 0
+	core_sides.clear()
+	opener = -1
 
 
 func _plan(rt) -> void:
@@ -216,7 +232,10 @@ func core_hit(side: int, serial: int, tick: int, loss: int) -> void:
 	if loss > 0 and pierces(side, serial, tick):
 		core_side = side
 		core_loss = loss
+		core_total += loss
+		core_sides[side] = true
 		core_at = tick
+		keep_landed.emit(side, tick)
 		feedback.emit(&"keep", side, 0)
 
 
@@ -231,6 +250,7 @@ func strike(terrain, wall: int, side: int, damage: int, tick: int, serial: int) 
 	if crossfire:
 		bonus_at = tick
 	if result.hp == 0 and state.opened < 0:
+		opener = side
 		state.opened = tick
 		state.gap = wall
 	if serial == state.follow[0]:

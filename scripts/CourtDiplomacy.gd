@@ -71,6 +71,10 @@ static func valid(data, tick: int, human: int, lure_at := -1) -> bool:
 		if p.funded not in [4, 8] or p.get("status") == DECLINED or human == 0:
 			return false
 		fields.append("funded")
+	if p.has("shared"):
+		if not p.shared is int or p.shared not in [2, 4] or p.get("foe") != 0 or p.get("funded") != 2 * p.shared:
+			return false
+		fields.append("shared")
 	if not _ints(p, fields):
 		return false
 	return p.at >= 0 and p.at <= tick and p.partner >= 0 and p.partner < 7 and p.partner != human \
@@ -183,9 +187,13 @@ func hit(court, me: int, attacker: int, victim: int, tick: int) -> void:
 		if attacker == me:
 			private_trust[partner] = maxi(-2, private_trust[partner] - 2)
 	elif victim == pact.foe:
-		if attacker == me and (pact.proof & 1) == 0:
-			private_trust[partner] = mini(2, private_trust[partner] + 1)
-		pact.proof |= 1 if attacker == me else 2
+		credit(me, attacker)
+
+
+func credit(me: int, attacker: int) -> void:
+	if attacker == me and (pact.proof & 1) == 0:
+		private_trust[pact.partner] = mini(2, private_trust[pact.partner] + 1)
+	pact.proof |= 1 if attacker == me else 2
 
 
 # Public persuasion is weaker than an active private commitment. The bot
