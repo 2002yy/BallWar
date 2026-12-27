@@ -53,7 +53,7 @@ The checked-in preset currently has `package/signed=false`; a successful export 
 - Windows: extract, launch, start a match, pause/resume, save/continue, return to menu, exit.
 - Android: verify signature, package ID, version name/code and ABI; install and launch on a real supported device, check landscape/touch, start a match, pause/resume and save/continue. Test upgrade from the last distributed APK if claiming upgrade compatibility; never delete player data merely to make an upgrade pass.
 - Record the tested SHA, build mode, engine version, device/OS, test results and any untested cases.
-- Both checked-in presets use all_resources with empty exclusion filters. Inspect export contents for unwanted developer fixtures or archived assets. Do not remove resources blindly.
+- Both presets use all_resources. Windows excludes scripts/tests, tools, docs and screenshots. Check the export log for entries from those directories and confirm the font licenses under assets/ui/fonts are included. Android has a separate preset and needs its own inspection.
 - Record SHA-256 for the exact uploaded ZIP/APK (PowerShell: `Get-FileHash -Algorithm SHA256 <file>`).
 - Do not mark a target passed if only the source tests or export command ran.
 
