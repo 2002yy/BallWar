@@ -106,14 +106,17 @@ func _start(aggregation_weight: int = 1, play_mode: String = "command", human_fa
 	return ok
 
 
-func _wait_restore() -> void:
+func _wait_restore() -> bool:
 	var guard: int = 0
 	while guard < 1200:
 		guard += 1
 		if _main.runtime != null and _main.runtime.battlefield != null \
 			and not _main.is_simulation_frozen() and _main.bullet_restore_queue.pending_count() == 0:
-			break
-		await process_frame
+			return true
+		# Several physics ticks can run before one process_frame. Observe
+		# barrier release before the first live tick spends restored fire.
+		await physics_frame
+	return false
 
 
 func _grant_materials(faction: int, target: int) -> int:
@@ -807,6 +810,7 @@ func _test_save_restore(t: TestAssert) -> void:
 	fs.draw(0)
 	fs.draw(0)
 	fs.emit_accum[0] = 2
+	var saved_tick: int = _main.match_tick
 	var save_result: Dictionary = _main._save_game_progress()
 	t.that(bool(save_result.get("ok", false)), "F3 aggregated save succeeds")
 	var save_path: String = _main._get_save_path(5)
@@ -886,7 +890,9 @@ func _test_save_restore(t: TestAssert) -> void:
 		"F3 codec rejects missing flood pacing budget")
 
 	_main._continue_saved_game()
-	await _wait_restore()
+	var ready := await _wait_restore()
+	t.that(ready, "F3 restore finished before timeout")
+	t.eq(_main.match_tick, saved_tick, "F3 examines fire on the saved tick")
 	var rfs = _main.runtime.fire_system
 	t.that(rfs != null, "F3 restore recreates the fire system")
 	if rfs != null:
