@@ -75,6 +75,7 @@ var _header: BoxContainer
 var _modes: HBoxContainer
 var _mode_tabs := {}
 var _gallery_box: VBoxContainer
+var _focused := false
 var _options_box: VBoxContainer
 var _options_scroll: ScrollContainer
 var _preview_title: Label
@@ -120,14 +121,16 @@ func refit(view_size: Vector2) -> void:
 	var wide := view_size.x >= 1070
 	var panel_w := minf(1200, view_size.x - 36) if wide else minf(620, view_size.x - 20)
 	var panel_h := minf(684, maxf(290, view_size.y - 32))
-	_columns.columns = 3 if wide else 1
+	_columns.columns = (2 if _focused else 3) if wide else 1
 	_gallery.columns = 3 if panel_w >= 385 else 2
 	_gallery_box.custom_minimum_size.x = 352 if wide else 0
-	_options_scroll.custom_minimum_size.x = 312 if wide else 0
+	_options_scroll.custom_minimum_size.x = (390 if _focused else 312) if wide else 0
 	_options_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if wide else ScrollContainer.SCROLL_MODE_DISABLED
 	if not wide:
 		_options_scroll.scroll_vertical = 0
 	_map_preview.custom_minimum_size = Vector2(284 if wide else 0, clampf(panel_h - 310, 270, 370) if wide else 262)
+	if wide and _focused:
+		_map_preview.custom_minimum_size.y = clampf(panel_h - 302, 270, 382)
 	for tile in _tiles:
 		tile.custom_minimum_size.y = clampf((panel_h - 298) / 3, 80, 126) if wide else 82
 	_header.vertical = panel_w < 690
@@ -341,6 +344,7 @@ func _refresh_map_preview() -> void:
 		map_id = MapRules.ROYAL_COURT
 	var grid: int = _grid_option.get_selected_id()
 	if _map_preview != null:
+		_map_preview.capitals = _scenario == "capitals"
 		_map_preview.set_map(map_id, grid)
 	if _map_rules_label != null:
 		var summary := MapRules.rules_summary(map_id)
@@ -468,13 +472,28 @@ func _column(title: String, parent: Container = _columns) -> VBoxContainer:
 	return column
 
 
-func apply_entry(map_id: String, mode: int, seat: int, match_seed: int) -> void:
+func apply_entry(map_id: String, mode: int, seat: int, match_seed: int, scenario: String = "") -> void:
+	# Keep the full catalogue for internal scenarios and save compatibility.
+	# A home selection goes directly to its own deployment, without map switching.
+	_focused = true
+	_gallery_box.hide()
+	_modes.hide()
+	_rule_option.get_parent().hide()
+	_rule_hint.hide()
+	_win_option.get_parent().hide()
+	_advanced_toggle.tooltip_text = "种子和存档槽"
+	_advanced_toggle.text = "种子与存档槽 ▸"
 	_seed_edit.text = str(match_seed)
 	_refresh_palette(_seed_edit.text)
 	_set_mode(mode)
-	_choose_tile(_map_ids.find(MapRules.CENTRAL_CITADEL if map_id == MapRules.ROYAL_COURT else map_id))
+	var base: String = {MapRules.ROYAL_COURT: MapRules.CENTRAL_CITADEL, MapRules.THRONE: MapRules.HEXAGON_6}.get(map_id, map_id)
+	_choose_tile(_map_ids.find(base))
 	if map_id == MapRules.ROYAL_COURT:
 		_choose_scenario("court")
+	elif map_id == MapRules.THRONE:
+		_choose_scenario("throne")
+	elif scenario == "capitals" and map_id == MapRules.HEXAGON_6:
+		_choose_scenario("capitals")
 	_select_seat(seat)
 
 
@@ -505,14 +524,14 @@ func _sync_seats() -> void:
 		personal = FormalMatchConfigScript.DEFAULT_CALLSIGN
 	_start.text = ["开始观战", "开始指挥", "运行实验"][_mode_option.selected] + "   ▶"
 	var seven := map_id == MapRules.CENTRAL_CITADEL
-	_scenarios.visible = command and (map_id == MapRules.HEXAGON_6 or seven)
+	_scenarios.visible = not _focused and command and (map_id == MapRules.HEXAGON_6 or seven)
 	for button in _scenarios.get_children():
 		if button.name == "Variant_":
 			button.text = "中央孤城" if seven else "经典征服"
 		else:
 			button.visible = (button.name == "Variant_court") == seven
 		button.set_pressed_no_signal(button.name == "Variant_" + _scenario)
-	if _scenarios.visible:
+	if _scenarios.visible or not _scenario.is_empty():
 		_start.text = "指挥 · " + VARIANTS[_scenario] + "   ▶"
 	_drill.visible = command and map_id == MapRules.BRIDGEHEADS
 	_map_preview.mark_seat(me)
@@ -531,6 +550,13 @@ func _sync_seats() -> void:
 		_preview_title.text = "中央王座   ·   双重城门"
 	elif _scenario == "capitals":
 		_preview_title.text = "双都暗战   ·   保护己方首都"
+	if _focused:
+		if _scenario == "court":
+			_map_rules_label.text = "每座门楼夺下 5 格即占领。\n王城陷落时，存活且控制两门的野心家独胜。"
+		elif map_id == MapRules.BRIDGEHEADS:
+			_preview_title.text = "八方外交   ·   八方飞地"
+		elif map_id == MapRules.CLASSIC_PLAINS:
+			_preview_title.text = "四方入门   ·   经典平原"
 	_options_box.get_child(0).text = "点选阵营或图中炮位" if command else ("实验室配置" if _mode_option.selected == 2 else "全员 AI 观战")
 	for id in _mode_tabs:
 		_mode_tabs[id].set_pressed_no_signal(id == _mode_option.selected)
@@ -561,7 +587,9 @@ func _sync_seats() -> void:
 	var role := _seats[me].text if command else _mode_option.get_item_text(_mode_option.selected)
 	_summary.add_theme_color_override("font_color", _map_preview.preview_color(me).lightened(0.5) if command else ACCENT)
 	_summary.text = "%s    /    %s    /    %d 方    ·    %s" % [role, MapRules.display_name(map_id), count, "动态战争" if _map_option.disabled else "标准战争"]
-	if _scenarios.visible:
+	if _focused and not _scenario.is_empty():
+		_summary.text = role + "   /   " + VARIANTS[_scenario]
+	elif _scenarios.visible:
 		_summary.text = role + ("   /   七方" if seven else "   /   六方争霸")
 	if FormalMatchConfigScript.can_preload(map_id, _mode()):
 		var bonus := 1 if _training_button.visible and _profile.build.points[Build.ASSAULT] > 0 else 0
@@ -983,7 +1011,7 @@ func _toggle_advanced_options() -> void:
 			_scroll.scroll_vertical = 0
 			_options_scroll.scroll_vertical = 0
 	if _advanced_toggle != null and is_instance_valid(_advanced_toggle):
-		_advanced_toggle.text = "高级选项 ▾" if _advanced_expanded else "高级选项 ▸"
+		_advanced_toggle.text = ("种子与存档槽" if _focused else "高级选项") + (" ▾" if _advanced_expanded else " ▸")
 
 
 func _reveal_advanced() -> void:

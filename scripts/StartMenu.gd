@@ -125,6 +125,7 @@ var _current_page: String = PAGE_MAIN
 var _page_nodes: Dictionary = {}
 var _slot_buttons: Dictionary = {}
 var _selected_playable := false
+var _selected_route := ""
 var battle_entry: Control
 var _mode_cards: Dictionary = {}
 var _view_size: Vector2 = Vector2(1120.0, 720.0)
@@ -144,15 +145,20 @@ func install_battle_entry() -> void:
 	nav_config_button.text = "经典设置"
 	nav_continue_button.text = "继续游戏   ·   存档"
 	mode_next_button.text = "配置经典对局"
-	help_start_button.text = "选择经典玩法"
+	help_start_button.text = "部署四方入门"
 	mode_page_hint.add_theme_font_size_override("font_size", 15)
 	mode_page_hint.add_theme_color_override("font_color", Color("#c7d6e4"))
 	battle_entry = preload("res://scripts/ui/BattleEntry.gd").new()
 	main_menu_page.add_child(battle_entry)
+	battle_entry.install_navigation(action_column, {
+		"继续与存档": _on_nav_continue_pressed, "玩法说明": _on_nav_help_pressed,
+		"经典对局": _on_nav_start_pressed, "退出游戏": _request_quit,
+	})
+	_sync_home_navigation(_current_page)
 	battle_entry.deploy_requested.connect(_owner._show_formal_setup)
 	battle_entry.resume_requested.connect(_owner._continue_saved_game)
 	battle_entry.refresh_palette(str(_owner.selected_palette_name), str(_owner.selected_quality_name))
-	battle_entry.refresh_resume(_owner.selected_save_slot, _selected_playable, slot_detail_label.tooltip_text)
+	battle_entry.refresh_resume(_owner.selected_save_slot, _selected_playable, slot_detail_label.tooltip_text, _selected_route)
 
 
 # ------------------------------------------------------------------ 静态文案
@@ -700,11 +706,12 @@ func _refresh_slots(save_summaries: Array) -> void:
 	_syncing = false
 
 	_selected_playable = bool(selected_summary.get("is_playable", false))
+	_selected_route = preload("res://scripts/ui/BattleEntry.gd").saved_route(selected_summary)
 	_refresh_action_labels(_selected_playable)
 	_refresh_menu_status_label(bool(selected_summary.get("has_data", false)))
 	_refresh_slot_detail(selected_summary)
 	if battle_entry != null:
-		battle_entry.refresh_resume(_owner.selected_save_slot, _selected_playable, slot_detail_label.tooltip_text)
+		battle_entry.refresh_resume(_owner.selected_save_slot, _selected_playable, slot_detail_label.tooltip_text, _selected_route)
 	# 槽位变了，设置页概要里的"存档槽"也要跟着变。
 	_refresh_match_summary()
 
@@ -814,7 +821,18 @@ func _sync_nav_state(page_key: String) -> void:
 	_syncing = false
 
 
+func _sync_home_navigation(page_key: String) -> void:
+	if battle_entry == null:
+		return
+	var home := page_key == PAGE_MAIN
+	for item in ["NavList", "NavSpacer", "SummaryPanel"]:
+		action_column.get_node(item).visible = not home
+	battle_entry.choices.visible = home
+	battle_entry.utilities.visible = home
+
+
 func _on_page_shown(page_key: String) -> void:
+	_sync_home_navigation(page_key)
 	if _is_mobile_platform():
 		mobile_hint_label.text = "建议横屏游玩"
 	else:
@@ -872,8 +890,8 @@ func _connect_signals() -> void:
 		continue_back_button.pressed.connect(_on_continue_back_pressed)
 	if not help_back_button.pressed.is_connected(_on_help_back_pressed):
 		help_back_button.pressed.connect(_on_help_back_pressed)
-	if not help_start_button.pressed.is_connected(_on_nav_start_pressed):
-		help_start_button.pressed.connect(_on_nav_start_pressed)
+	if not help_start_button.pressed.is_connected(_on_help_start):
+		help_start_button.pressed.connect(_on_help_start)
 	lab_button.visible = OS.is_debug_build()
 	if not lab_button.pressed.is_connected(_on_lab_pressed):
 		lab_button.pressed.connect(_on_lab_pressed)
@@ -894,6 +912,14 @@ func _connect_signals() -> void:
 
 
 # ------------------------------------------------------------------ 页面导航
+
+func _on_help_start() -> void:
+	if battle_entry == null:
+		show_page(PAGE_MODE)
+		return
+	show_page(PAGE_MAIN)
+	battle_entry.deploy_intro()
+
 
 func _on_nav_start_pressed() -> void:
 	show_page(PAGE_MODE)

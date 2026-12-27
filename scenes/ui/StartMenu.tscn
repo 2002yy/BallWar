@@ -648,7 +648,7 @@ text = "玩法说明"
 
 [node name="HelpIntro" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox"]
 theme_type_variation = &"HelpBodyLabel"
-text = "弹珠夺地，炮塔守城。首页点领土换阵营。下方是经典对局的四种玩法。"
+text = "第一次玩可选四方入门。点地图选阵营，开战后点炮塔下令。"
 clip_text = true
 
 [node name="Rule" type="ColorRect" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox"]
@@ -663,61 +663,61 @@ columns = 2
 [node name="Head1" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(110, 0)
 theme_type_variation = &"HelpHeadLabel"
-text = "基础模式"
+text = "四方入门"
 
 [node name="Body1" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(280, 0)
 size_flags_horizontal = 3
 theme_type_variation = &"HelpBodyLabel"
-text = "消灭所有对手炮台即可获胜。"
+text = "弹珠落左门翻倍，右门开火。摧毁所有敌炮。"
 clip_text = true
 
 [node name="Head2" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(110, 0)
 theme_type_variation = &"HelpHeadLabel"
-text = "占领模式"
+text = "七方王城"
 
 [node name="Body2" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(280, 0)
 size_flags_horizontal = 3
 theme_type_variation = &"HelpBodyLabel"
-text = "领土达到 75% 即可获胜。"
+text = "禁卫保君，叛军攻城。破城时野心家活着且控两门就能独胜。"
 clip_text = true
 
 [node name="Head3" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(110, 0)
 theme_type_variation = &"HelpHeadLabel"
-text = "限时模式"
+text = "八方外交"
 
 [node name="Body3" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(280, 0)
 size_flags_horizontal = 3
 theme_type_variation = &"HelpBodyLabel"
-text = "倒计时结束后，领土最多的一方获胜。"
+text = "点远邻谈结盟，再点近敌指定合围目标。"
 clip_text = true
 
 [node name="Head4" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(110, 0)
 theme_type_variation = &"HelpHeadLabel"
-text = "狂野模式"
+text = "中央王座"
 
 [node name="Body4" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(280, 0)
 size_flags_horizontal = 3
 theme_type_variation = &"HelpBodyLabel"
-text = "全局 x3 倍率，单次上限更高，事件更频繁。"
+text = "中央占 9 格夺位，保住至少 4 格，守满 30 秒。"
 clip_text = true
 
 [node name="Head5" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(110, 0)
 theme_type_variation = &"HelpHeadLabel"
-text = "控制仓与炮台"
+text = "双都暗战"
 
 [node name="Body5" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(280, 0)
 size_flags_horizontal = 3
 theme_type_variation = &"HelpBodyLabel"
-text = "控制仓攒球，炮台负责把球打向战场。"
+text = "两都各有两名暗卫。击毁敌都主炮，全队获胜。"
 clip_text = true
 
 [node name="Head6" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
@@ -741,7 +741,7 @@ theme_override_constants/separation = 9
 
 [node name="TipHead" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpTipPanel/TipVBox"]
 theme_type_variation = &"HelpHeadLabel"
-text = "外交与合围   /   六方争霸、八角笼、八方飞地"
+text = "八方外交   /   合围与援助"
 
 [node name="TipRule" type="ColorRect" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpTipPanel/TipVBox"]
 custom_minimum_size = Vector2(0, 1)

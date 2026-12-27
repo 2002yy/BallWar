@@ -6,6 +6,7 @@ class_name MapPreview
 # never mutates the map or the rules.
 const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
 const PlayerView = preload("res://scripts/render/PlayerView.gd")
+const Contest = preload("res://scripts/Contest.gd")
 
 var map_id: String = MapRules.CLASSIC_PLAINS
 var grid_size: int = 40
@@ -17,6 +18,7 @@ var hover := -1
 var p_owners: Array = []
 var p_mask: Array = []
 var palette: Dictionary = {}
+var capitals := false
 
 
 func preview_color(id: int) -> Color:
@@ -242,7 +244,7 @@ func _draw() -> void:
 				var sp: Vector2 = origin + (spawn_points[sp_idx] as Vector2)
 				draw_circle(sp, 3.0, preview_color(sp_idx).lightened(0.30))
 	for index in range(1, grid_size):
-		if index % 5 != 0:
+		if not p_mask.is_empty() or index % 5 != 0:
 			continue
 		var x: float = origin.x + float(index) * cell
 		var y: float = origin.y + float(index) * cell
@@ -286,6 +288,10 @@ func _draw() -> void:
 				wall_color,
 				true
 			)
+	if map_id == MapRules.THRONE:
+		var throne := Rect2(origin + Vector2(Contest.COURT.position) * cell, Vector2(Contest.COURT.size) * cell)
+		draw_rect(throne, Color("#ffda8b"))
+		draw_rect(throne, Color("#152331"), false, 2.0)
 	if map_id == MapRules.ROYAL_COURT:
 		for gate in MapRules.COURT_GATES:
 			var rect := Rect2(origin + Vector2(gate.position) * cell, Vector2(gate.size) * cell)
@@ -317,6 +323,17 @@ func _draw() -> void:
 		_draw_maze_route(origin, side)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 	draw_rect(Rect2(origin, Vector2(side, side)), ArtStyle.BOARD_EDGE, false, 1.4)
+	if capitals and map_id == MapRules.HEXAGON_6:
+		var points := positions()
+		for i in [0, 3]:
+			var center := points[i]
+			var radius := clampf(side * 0.054, 4, 32)
+			draw_arc(center, radius, 0, TAU, 40, Color("#0d1d29"), 4.0, true)
+			draw_arc(center, radius, 0, TAU, 40, Color("#ffdc90"), 2.0, true)
+			if side > 260:
+				var pos := center + center.direction_to(size * 0.5).rotated(0.82) * (radius + 34)
+				draw_rect(Rect2(pos - Vector2(21, 12), Vector2(42, 24)), Color("#0d1d29"))
+				draw_string(ThemeDB.fallback_font, pos + Vector2(-21, 5), "首都", HORIZONTAL_ALIGNMENT_CENTER, 42, 15, Color("#ffdc90"))
 	if selectable:
 		if not outline.is_empty():
 			draw_set_transform_matrix(_view_transform(_map_positions()))

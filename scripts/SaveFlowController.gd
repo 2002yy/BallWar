@@ -327,6 +327,7 @@ static func build_save_slot_summaries(save_slot_count: int, loader: Callable) ->
 
 		var state: String = "empty"
 		var title: String = SLOT_EMPTY_TITLE
+		var initial: Dictionary = {}
 		var detail: String = "\u70b9\u51fb\u9009\u62e9\u6b64\u69fd"
 
 		if not data.is_empty():
@@ -350,6 +351,7 @@ static func build_save_slot_summaries(save_slot_count: int, loader: Callable) ->
 				title = "%s\uFF5C%d\u00D7%d\uFF5C%s" % [mode_name, grid_size, grid_size, quality_name]
 				var formal = clean.get("formal_state", {})
 				if formal is Dictionary and not (formal as Dictionary).is_empty():
+					initial = formal.get("initial_config", {})
 					var play_mode: String = str((formal as Dictionary).get("play_mode", ""))
 					var human_faction: int = int((formal as Dictionary).get("human_faction", -1))
 					var formal_label: String = FormalMatchConfigScript.play_mode_label(play_mode)
@@ -363,6 +365,9 @@ static func build_save_slot_summaries(save_slot_count: int, loader: Callable) ->
 			"state": state,
 			"has_data": state != "empty",
 			"is_playable": state == "valid",
+			"map_id": initial.get("map_id", ""),
+			"scenario": initial.get("scenario", ""),
+			"spectating": initial.get("play_mode", "") == FormalMatchConfigScript.PLAY_SPECTATE,
 			"title": title,
 			"detail": detail,
 		})

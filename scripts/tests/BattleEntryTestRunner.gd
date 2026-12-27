@@ -30,7 +30,11 @@ func _run() -> void:
 	var menu = main.menu_layer
 	await _check_navigation(t, menu)
 	var entry = menu.battle_entry
-	t.eq(entry.preview.map_id, MapRules.BRIDGEHEADS, "diplomacy is featured")
+	t.eq(entry.preview.map_id, MapRules.ROYAL_COURT, "court is featured")
+	t.eq(entry.tabs.size(), 5, "five featured games")
+	t.that(entry.preview.seat > 0, "default court seat has a hidden role")
+	t.eq(entry.saved_route({"map_id": MapRules.HEXAGON_6}), "", "never relabel old skirmish saves as capitals")
+	t.eq(entry.saved_route({"map_id": MapRules.HEXAGON_6, "scenario": "capitals"}), "双都暗战", "identify capital saves")
 	t.that(not entry.resume.visible, "damaged slots have no shortcut")
 	var table = entry.preview
 	var initial_seed: int = entry.match_seed
@@ -56,9 +60,10 @@ func _run() -> void:
 	t.that(entry.resume.visible and not menu.continue_button.disabled, "playable slot unlocks both paths")
 	entry.resume.pressed.emit()
 	t.eq(main.loads, 1, "one explicit load request")
+	entry.tabs[1].pressed.emit()
 	for view in [Vector2(550, 410), Vector2(720, 590), Vector2(960, 660)]:
 		entry.size = view
-		for item in [entry.command, entry.watch, entry.lab, entry.resume, entry.preview, entry.side, entry.number]:
+		for item in [entry.command, entry.watch, entry.resume, entry.preview, entry.side, entry.number]:
 			t.that(Rect2(Vector2.ZERO, view).encloses(item.get_rect()), "control contained at %s" % view)
 		if entry.standard.visible:
 			t.that(not entry.standard.get_rect().intersects(entry.side.get_rect()), "standard clear of faction name")
@@ -70,62 +75,74 @@ func _run() -> void:
 	await process_frame
 	var tip: Label = menu.help_page.get_node("VBox/HelpTipPanel/TipVBox/TipBody")
 	t.that(tip.size.y >= 36 and tip.text.contains("续约"), "both diplomacy lines have room")
-	menu.help_back_button.pressed.emit()
+	menu.help_start_button.pressed.emit()
+	t.eq(main._formal_setup_panel._map_preview.map_id, MapRules.CLASSIC_PLAINS, "help opens beginner deployment")
+	menu._handle_back()
+	await process_frame
 	menu.nav_config_button.pressed.emit()
 	menu._handle_back()
 	t.eq(menu.current_page(), "main", "direct settings returns home")
-	for i in 3:
-		var map_id: String = [MapRules.CLASSIC_PLAINS, MapRules.HEXAGON_6, MapRules.BRIDGEHEADS][i]
+	for i in 5:
+		var map_id: String = [MapRules.ROYAL_COURT, MapRules.BRIDGEHEADS, MapRules.THRONE, MapRules.HEXAGON_6, MapRules.CLASSIC_PLAINS][i]
+		var variant: String = ["court","","throne","capitals",""][i]
 		var seat := MapRules.faction_count(map_id) - 1
 		entry.tabs[i].pressed.emit()
 		entry.preview.seat_selected.emit(seat)
 		t.eq(entry.preview.map_id, map_id, "route sets map")
-		main.selected_palette_name = ["经典", "霓虹", "默认随机"][i]
+		main.selected_palette_name = ["经典", "霓虹", "默认随机"][i % 3]
 		menu.show_page("main")
 		t.eq(entry.silk.get_shader_parameter("livery"), table.preview_color(seat), "standard reflects selected palette")
 		t.that(entry.number.text.contains(str(seat + 1)), "one-based seat on standard")
 		t.eq(table.guns.size(), 8, "switching maps reuses the same models")
-		for mode in 3:
-			[entry.watch, entry.command, entry.lab][mode].pressed.emit()
+		t.eq(entry.watch.visible, variant.is_empty(), "never substitute a different scenario for watch")
+		for mode in ([0, 1] if entry.watch.visible else [1]):
+			[entry.watch, entry.command][mode].pressed.emit()
 			await process_frame
 			t.that(not table.is_processing(), "no animation behind setup")
 			var sheet = main._formal_setup_panel
 			t.eq(sheet._mode_option.selected, mode, "correct mode")
 			t.eq(sheet._map_preview.seat, seat if mode == 1 else -1, "marker only in command")
-			t.eq(sheet._selected_map_id(), map_id, "map passed through")
+			t.eq(sheet._map_preview.map_id, map_id, "map passed through")
+			t.eq(sheet._scenario, variant, "correct objective")
+			t.that(not sheet._gallery_box.visible and not sheet._modes.visible and not sheet._scenarios.visible, "no second catalogue")
+			t.that(not sheet._rule_option.is_visible_in_tree(), "cannot reset objective to dynamic plains")
 			t.eq(sheet._palette, entry.preview.palette, "same faction colors")
 			t.eq(int(sheet._seed_edit.text), entry.match_seed, "same seed")
 			t.that(sheet._start.text.contains(["观战", "指挥", "实验"][mode]), "mode-specific action")
 			t.that(not menu.visible and not sheet._overwrite_dialog.visible, "review first")
-			if i == 1 and mode == 1:
-				t.that(sheet._scenarios.visible, "objectives on six-seat command")
-				sheet._scenarios.get_child(1).pressed.emit()
+			if variant == "throne":
 				t.eq(sheet._grid_option.get_selected_id(), 72, "dedicated throne size")
-				t.eq(sheet._map_preview.map_id, MapRules.THRONE, "preview walls and buffer")
-				sheet._scenarios.get_child(2).pressed.emit()
-				t.that(sheet._seats[0].text.contains("首都") and sheet._seats[1].text.contains("暗卫"), "public role labels")
-				sheet._scenarios.get_child(1).pressed.emit()
-				sheet._set_mode(0)
-				t.that(not sheet._scenarios.visible and sheet._scenario == "" and sheet._grid_option.get_selected_id() == 60, "leaving command resets map")
-				sheet._set_mode(1)
-			if mode == 2 and i == 2:
-				sheet.refit(Vector2(1152, 720))
-				await process_frame
-				await process_frame
-				var last: Control = sheet._lab_box.get_child(7)
-				t.that(sheet._options_scroll.get_global_rect().encloses(last.get_global_rect()), "last lab row fits 720p")
+			if variant == "capitals":
+				t.that(sheet._map_preview.capitals and sheet._seats[0].text.contains("首都") and sheet._seats[1].text.contains("暗卫"), "public role labels")
 			if mode == 1:
 				sheet._start.pressed.emit()
+				t.eq(sheet._pending_config.get("scenario", ""), variant, "overwrite preserves scenario")
+				t.eq(sheet._pending_config.get("map_id"), map_id, "overwrite preserves map")
 				t.that(sheet._overwrite_dialog.visible, "existing slot still requires confirmation")
 				sheet._overwrite_dialog.hide()
 			menu._handle_back()
 			await process_frame
 			t.that(menu.visible and main._formal_setup_panel == null and not menu.quit_dialog.visible, "back closes deployment")
 			t.eq(entry.preview.seat, seat, "return preserves choice")
+	# Legacy maps still support internal fixtures without a public lab shortcut.
+	main._show_formal_setup()
+	var legacy = main._formal_setup_panel
+	legacy._choose_tile(legacy._map_ids.find(MapRules.HEXAGON_6))
+	legacy._scenarios.get_child(1).pressed.emit()
+	legacy._set_mode(0)
+	t.that(not legacy._scenarios.visible and legacy._scenario == "" and legacy._grid_option.get_selected_id() == 60, "legacy watch clears objective")
+	legacy._set_mode(2)
+	legacy._choose_tile(legacy._map_ids.find(MapRules.BRIDGEHEADS))
+	legacy.refit(Vector2(1152, 720))
+	await process_frame
+	await process_frame
+	var last: Control = legacy._lab_box.get_child(7)
+	t.that(legacy._options_scroll.get_global_rect().encloses(last.get_global_rect()), "last lab row fits 720p")
+	menu._handle_back()
+	await process_frame
 	entry.tabs[0].pressed.emit()
-	t.eq(entry.preview.seat, 0, "invalid eighth seat falls back on smaller maps")
-	entry.tabs[3].pressed.emit()
-	t.that(not entry.lab.visible and not entry.watch.visible, "court command only")
+	t.eq(entry.preview.seat, 6, "court remembers its own seat")
+	t.that(not entry.watch.visible, "court command only")
 	entry.preview.seat_selected.emit(6)
 	entry.command.pressed.emit()
 	await process_frame
@@ -177,8 +194,8 @@ func _run() -> void:
 	menu._handle_back()
 	await process_frame
 	entry.preview.seat_selected.emit(6)
-	entry.tabs[0].pressed.emit()
-	t.eq(entry.preview.seat, 0, "invalid outer seat falls back on smaller maps")
+	entry.tabs[4].pressed.emit()
+	t.eq(entry.preview.seat, 3, "independent four-way seat")
 	t.eq(main.loads, 1, "browsing never resumes")
 	t.that(main.runtime.battlefield == null, "no automatic start")
 	main.queue_free()
@@ -233,8 +250,11 @@ func _check_training(t: Checks, court) -> void:
 func _check_navigation(t: Checks, menu) -> void:
 	var nav: VBoxContainer = menu.nav_start_button.get_parent()
 	var mark: TextureRect = menu.action_column.get_node("LogoBlock/Emblem")
-	t.eq(nav.get_child_count(), 6, "full menu includes deployment")
+	t.that(not nav.visible and menu.battle_entry.choices.visible, "home presents routes instead of the legacy catalogue")
 	t.that(menu.mobile_hint_label.text.contains("退出"), "home explains quit confirmation")
+	menu.battle_entry.utilities.get_child(2).pressed.emit()
+	t.that(nav.visible and not menu.battle_entry.choices.visible, "secondary navigation on classic page")
+	t.eq(nav.get_child_count(), 6, "full menu includes home")
 	var regions := []
 	for button in nav.get_children():
 		var icon := button.icon as AtlasTexture

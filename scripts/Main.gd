@@ -907,11 +907,11 @@ func _create_start_menu() -> void:
 		var formal_button = instance.nav_start_button.duplicate()
 		formal_button.name = "NavFormalButton"
 		formal_button.unique_name_in_owner = false
-		formal_button.text = "全部战场   ·   自由部署"
-		formal_button.tooltip_text = "选择地图、阵营与规则。六方争霸、八角笼和八方飞地可发起合围。"
+		formal_button.text = "返回战场选择"
+		formal_button.tooltip_text = "返回首页选择玩法和阵营"
 		instance.nav_start_button.text = "经典对局"
 		instance.nav_start_button.theme_type_variation = &"NavButton"
-		formal_button.pressed.connect(_show_formal_setup)
+		formal_button.pressed.connect(instance.show_page.bind("main"))
 		nav_list.add_child(formal_button)
 		nav_list.move_child(formal_button, 0)
 		instance.install_battle_entry()
@@ -5854,7 +5854,7 @@ func restart_formal_match() -> bool:
 	return start_formal_match(config)
 
 
-func _show_formal_setup(map_id: String = "", mode: int = 1, seat: int = 0, match_seed: int = 0) -> void:
+func _show_formal_setup(map_id: String = "", mode: int = 1, seat: int = 0, match_seed: int = 0, scenario: String = "") -> void:
 	if _formal_setup_panel != null and is_instance_valid(_formal_setup_panel):
 		_formal_setup_panel.queue_free()
 	_formal_setup_panel = FormalPlaySetupPanelScript.new()
@@ -5862,7 +5862,7 @@ func _show_formal_setup(map_id: String = "", mode: int = 1, seat: int = 0, match
 	add_child(_formal_setup_panel)
 	_formal_setup_panel.setup(self)
 	if not map_id.is_empty():
-		_formal_setup_panel.apply_entry(map_id, mode, seat, match_seed)
+		_formal_setup_panel.apply_entry(map_id, mode, seat, match_seed, scenario)
 	if _formal_setup_panel.has_method("refit"):
 		_formal_setup_panel.refit(_view_size)
 	if menu_layer != null and is_instance_valid(menu_layer):

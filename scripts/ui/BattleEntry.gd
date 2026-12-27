@@ -1,19 +1,29 @@
 extends Control
 
 # A shortcut prepares the regular setup sheet. Only that sheet can start a match.
-signal deploy_requested(map_id: String, mode: int, seat: int, match_seed: int)
+signal deploy_requested(map_id: String, mode: int, seat: int, match_seed: int, scenario: String)
 signal resume_requested
 
 const Preview = preload("res://scripts/ui/WarTable.gd")
 const Setup = preload("res://scripts/FormalPlaySetupPanel.gd")
 const MenuTheme = preload("res://scripts/ui/NeutralTheme.gd")
-const MAPS := [MapRules.CLASSIC_PLAINS, MapRules.HEXAGON_6, MapRules.BRIDGEHEADS, MapRules.ROYAL_COURT]
-const ROUTES := ["四方入门", "六方争霸", "八方外交", "七方王城"]
-const TIPS := [
-	"先看第一轮弹道，再决定扩产还是储备火力。",
-	"进入部署可选经典征服、中央王座或双都暗战。",
-	"开战后点远邻的炮塔结盟，再点近敌指定合围目标。",
-	"中心是君主，外圈随机分配身份。看谁在攻城，谁在抢第二座门楼。"
+const MAPS := [MapRules.ROYAL_COURT, MapRules.BRIDGEHEADS, MapRules.THRONE, MapRules.HEXAGON_6, MapRules.CLASSIC_PLAINS]
+const SCENARIOS := ["court", "", "throne", "capitals", ""]
+const ROUTES := ["七方王城", "八方外交", "中央王座", "双都暗战", "四方入门"]
+const THEMES := ["身份推理", "远交近攻", "破门夺位", "秘密援军", "弹道练习"]
+const OBJECTIVES := [
+	"守住王城，或联手推翻君主。野心家若在破城时活着并占两座门楼，就能独胜。",
+	"每方都有一块中央飞地。找远邻做盟友，夹击身边的对手，消灭敌方炮塔。",
+	"攻破两重城门，抢下中央 9 格。守住至少 4 格，连续 30 秒即可获胜。",
+	"两座首都各有两名暗卫。击毁敌都主炮，全队获胜，阵亡也能赢。",
+	"弹珠供火，炮弹夺地。击毁其余三方的炮塔，守住自己的主炮。"
+]
+const OPENINGS := [
+	"先看谁在攻城，再决定接谁的来信。",
+	"点远邻炮塔谈结盟，再点近敌发起合围。",
+	"破门后敌人也能借道。\n先清侧翼，还是抢先进城？",
+	"观察谁在替首都拦截火力，别急着暴露立场。",
+	"让球落入左门翻倍，右门发射。"
 ]
 
 var preview := Preview.new()
@@ -28,21 +38,49 @@ var number := Label.new()
 var hint := Label.new()
 var command := Button.new()
 var watch := Button.new()
-var lab := Button.new()
+var opening := Label.new()
+var choices := VBoxContainer.new()
+var utilities := GridContainer.new()
+var thumbnails: Array[MapPreview] = []
 var resume := Button.new()
 var match_seed := Setup.random_setup_seed()
-var _index := 2
+var _index := 0
+var _seats := [2, 0, 0, 1, 0]
 
 
 func _ready() -> void:
 	name = "BattleEntry"
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	choices.name = "FeaturedRoutes"
+	choices.size_flags_vertical = SIZE_EXPAND_FILL
+	choices.add_theme_constant_override("separation", 7)
 	for i in MAPS.size():
 		var tab := Button.new()
+		tab.name = "Route%d" % i
 		tab.toggle_mode = true
+		tab.size_flags_vertical = SIZE_EXPAND_FILL
+		tab.custom_minimum_size.y = 42
 		tab.text = ROUTES[i]
+		MenuTheme.apply_button(tab, 19)
+		tab.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		for state in ["normal", "hover", "pressed", "disabled"]:
+			tab.get_theme_stylebox(state).content_margin_left = 72
+		tab.add_theme_color_override("font_pressed_color", Color("#ffda8b"))
+		tab.add_theme_color_override("font_hover_pressed_color", Color("#ffda8b"))
+		var miniature := MapPreview.new()
+		miniature.capitals = SCENARIOS[i] == "capitals"
+		miniature.set_map(MAPS[i], MapRules.default_grid_size(MAPS[i]))
+		miniature.mouse_filter = MOUSE_FILTER_IGNORE
+		tab.add_child(miniature)
+		thumbnails.append(miniature)
+		var subtitle := Label.new()
+		MenuTheme.apply_label(subtitle, 15, Color("#bccfdc"))
+		subtitle.text = THEMES[i]
+		subtitle.mouse_filter = MOUSE_FILTER_IGNORE
+		tab.add_child(subtitle)
+		tab.resized.connect(_fit_choice.bind(tab, miniature, subtitle))
 		tab.pressed.connect(select_route.bind(i))
-		add_child(tab)
+		choices.add_child(tab)
 		tabs.append(tab)
 	add_child(preview)
 	standard.texture = preload("res://assets/ui/field_standard.png")
@@ -52,23 +90,45 @@ func _ready() -> void:
 	standard.material = silk
 	add_child(standard)
 	preview.seat_selected.connect(select_seat)
-	for label in [headline, title, tip, side, number, hint]:
+	for label in [headline, title, tip, opening, side, number, hint]:
 		add_child(label)
 		label.mouse_filter = MOUSE_FILTER_IGNORE
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	for button in [command, watch, lab, resume]:
+	opening.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	for button in [command, watch, resume]:
 		add_child(button)
 	command.text = "部署指挥    ▶"
 	watch.text = "AI 观战"
-	lab.text = "战争实验室"
 	resume.hide()
 	resume.pressed.connect(func(): resume_requested.emit())
 	command.pressed.connect(_open.bind(1))
 	watch.pressed.connect(_open.bind(0))
-	lab.pressed.connect(_open.bind(2))
 	select_route(_index)
 	resized.connect(_fit)
 	_fit()
+
+
+func _fit_choice(tab: Button, miniature: MapPreview, subtitle: Label) -> void:
+	var extent := minf(56, tab.size.y - 4)
+	_place(miniature, 8, (tab.size.y - extent) / 2, extent, extent)
+	subtitle.visible = tab.size.x >= 245
+	_place(subtitle, tab.size.x - 80, (tab.size.y - 24) / 2, 72, 24)
+
+
+func install_navigation(column: VBoxContainer, actions: Dictionary) -> void:
+	column.add_child(choices)
+	utilities.columns = 2
+	utilities.add_theme_constant_override("h_separation", 8)
+	utilities.add_theme_constant_override("v_separation", 7)
+	column.add_child(utilities)
+	for caption in actions:
+		var utility := Button.new()
+		utility.text = caption
+		utility.custom_minimum_size.y = 39
+		utility.size_flags_horizontal = SIZE_EXPAND_FILL
+		MenuTheme.apply_button(utility, 16)
+		utility.pressed.connect(actions[caption])
+		utilities.add_child(utility)
 
 
 func refresh_palette(chosen: String, quality: String) -> void:
@@ -76,44 +136,70 @@ func refresh_palette(chosen: String, quality: String) -> void:
 	preview.set_quality(low)
 	silk.set_shader_parameter("wind", 0.0 if low else 1.0)
 	preview.palette = Setup.preview_palette(chosen, match_seed)
+	for miniature in thumbnails:
+		miniature.palette = preview.palette
+		miniature.queue_redraw()
 	select_seat(preview.seat)
 
 
-func refresh_resume(slot: int, playable: bool, detail: String) -> void:
+static func saved_route(summary: Dictionary) -> String:
+	var index := MAPS.find(summary.get("map_id", ""))
+	if index >= 0 and SCENARIOS[index] == summary.get("scenario", ""):
+		return ROUTES[index] + ("观战" if summary.get("spectating", false) else "")
+	return ""
+
+
+func refresh_resume(slot: int, playable: bool, detail: String, route := "") -> void:
 	resume.tooltip_text = detail
 	resume.visible = playable
-	resume.text = "继续槽 %d 的对局" % slot
+	resume.text = "继续%s  ·  槽 %d" % [route if not route.is_empty() else "对局", slot]
 	_fit()
 
 
 func select_route(index: int) -> void:
 	_index = index
 	var map_id: String = MAPS[index]
-	var seat_id := preview.seat
+	preview.capitals = SCENARIOS[index] == "capitals"
 	preview.set_map(map_id, MapRules.default_grid_size(map_id))
-	select_seat(seat_id if seat_id >= 0 and seat_id < MapRules.faction_count(map_id) else 0)
-	title.text = Setup.BRIEFINGS[map_id][0]
-	headline.text = "新局   /   %s   /   %d 方" % [Setup.BRIEFINGS[map_id][1], MapRules.faction_count(map_id)]
-	tip.text = TIPS[index]
-	watch.visible = map_id != MapRules.ROYAL_COURT
-	lab.visible = watch.visible
-	command.text = "部署王城    ▶" if not watch.visible else "部署指挥    ▶"
+	select_seat(_seats[index])
+	title.text = ROUTES[index]
+	headline.text = "%d 方    /    %s" % [MapRules.faction_count(map_id), THEMES[index]]
+	tip.text = OBJECTIVES[index]
+	watch.visible = SCENARIOS[index].is_empty()
+	command.text = "部署" + ROUTES[index] + "    ▶"
+	_fit()
 	for i in tabs.size():
 		tabs[i].set_pressed_no_signal(i == index)
 
 
 func select_seat(id: int) -> void:
+	_seats[_index] = id
 	preview.mark_seat(id)
 	var names: Array = preview.palette.get("names", [])
 	var faction: String = names[id] if id < names.size() else GameConfig.faction_name(id)
 	silk.set_shader_parameter("livery", preview.preview_color(id))
 	side.text = faction
-	number.text = "我方   /   %d 号位" % (id + 1)
+	var role := "我方"
+	if SCENARIOS[_index] == "court":
+		role = "君主" if id == 0 else "隐藏身份"
+	elif SCENARIOS[_index] == "capitals":
+		role = "首都" if id in [0, 3] else "暗卫"
+	opening.text = OPENINGS[_index]
+	if role == "君主":
+		opening.text = "你是公开的君主。用援金争取护驾，留意谁在抢第二座门楼。"
+	elif role == "首都":
+		opening.text = "你是公开的首都。观察谁在协防，找出两名暗卫。"
+	number.text = "%s   /   %d 号位" % [role, id + 1]
 	side.add_theme_color_override("font_color", preview.preview_color(id).lightened(0.46))
 
 
+func deploy_intro() -> void:
+	select_route(MAPS.find(MapRules.CLASSIC_PLAINS))
+	_open(1)
+
+
 func _open(mode: int) -> void:
-	deploy_requested.emit(MAPS[_index], mode, preview.seat, match_seed)
+	deploy_requested.emit(MAPS[_index], mode, preview.seat, match_seed, SCENARIOS[_index])
 
 
 func _place(item: Control, x: float, y: float, w: float, h: float) -> void:
@@ -127,21 +213,15 @@ func _fit() -> void:
 	var small := size.x < 650 or size.y < 490
 	var margin := 12 if small else 22
 	var width := size.x - margin * 2
-	var tab_w := (width - 8 * (tabs.size() - 1)) / tabs.size()
-	var tab_h := 38 if small else 46
-	for i in tabs.size():
-		MenuTheme.apply_button(tabs[i], 16 if small else 18)
-		tabs[i].add_theme_color_override("font_pressed_color", Color("#ffda8b"))
-		tabs[i].add_theme_color_override("font_hover_pressed_color", Color("#ffda8b"))
-		_place(tabs[i], margin + (tab_w + 8) * i, margin, tab_w, tab_h)
-	var top := margin + tab_h + 12
+	var top := margin
 	var height := size.y - top - margin
 	var info_w := clampf(width * 0.35, 202 if small else 234, 316)
 	var left := size.x - margin - info_w
 	var map_w := width - info_w - margin
 	var action_h := 38 if small else 48
 	var bottom := size.y - margin
-	var actions_y := bottom - action_h * (3 if resume.visible else 2) - (16 if resume.visible else 8)
+	var rows := 1 + int(watch.visible) + int(resume.visible)
+	var actions_y := bottom - (action_h + 8) * rows + 8
 	var compact := actions_y - top < 224
 	MenuTheme.apply_label(headline, 16, Color("#efc880"))
 	MenuTheme.apply_label(title, 23 if small else 32)
@@ -152,30 +232,31 @@ func _fit() -> void:
 	hint.text = "点地图换阵营" if map_w < 268 else "点选地图上的炮塔或领土换阵营"
 	_place(preview, margin, top, map_w, height - 38)
 	_place(hint, margin, top + height - 30, map_w, 26)
-	var y := top + maxf(0, (actions_y - top - 250) * 0.38)
+	var y := top + maxf(0, (actions_y - top - 400) * 0.45)
 	headline.visible = not compact
 	_place(headline, left, y, info_w, 24)
-	y += 30 if headline.visible else 0
+	y += 32 if headline.visible else 0
 	_place(title, left, y, info_w, 44)
-	tip.visible = actions_y - y >= 174
-	_place(tip, left, y + 56, info_w, 100)
-	var badge := clampf(actions_y - y - 154, 54, 78)
-	standard.visible = actions_y - y >= 214
+	y += 56
+	var available := actions_y - y
+	var badge := 70 if available >= 215 else 36
+	standard.visible = badge == 70
+	tip.visible = available >= 125
+	MenuTheme.apply_label(opening, 16, Color("#96e4d2"))
+	opening.visible = available >= 294
+	_place(tip, left, y, info_w, 116)
+	_place(opening, left, y + 124, info_w, 76)
 	side.add_theme_font_size_override("font_size", 23 if standard.visible else 18)
 	if standard.visible:
-		_place(standard, left - 4, actions_y - badge - 12, badge, badge)
-		var mid := actions_y - badge * 0.5 - 12
-		_place(side, left + badge + 6, mid - 30, info_w - badge - 6, 32)
-		_place(number, left + badge + 6, mid + 2, info_w - badge - 6, 26)
+		_place(standard, left - 4, actions_y - badge - 18, badge, badge)
+		_place(side, left + badge + 6, actions_y - 84, info_w - badge - 6, 32)
+		_place(number, left + badge + 6, actions_y - 50, info_w - badge - 6, 26)
 	else:
 		_place(side, left, actions_y - 44, 58, 32)
 		_place(number, left + 60, actions_y - 44, info_w - 60, 32)
 	Setup.paint_action(command)
 	_place(command, left, actions_y, info_w, action_h)
-	var half := (info_w - 8) / 2
-	MenuTheme.apply_button(watch, 14 if small else 16)
-	MenuTheme.apply_button(lab, 14 if small else 16)
-	_place(watch, left, actions_y + action_h + 8, half, action_h)
-	_place(lab, left + half + 8, actions_y + action_h + 8, half, action_h)
+	MenuTheme.apply_button(watch, 16)
+	_place(watch, left, actions_y + action_h + 8, info_w, action_h)
 	MenuTheme.apply_button(resume, 16, true)
 	_place(resume, left, bottom - action_h, info_w, action_h)

@@ -89,7 +89,9 @@ func _draw_seats() -> void:
 	var points := positions()
 	_radius = clampf(span * 0.039, 8.0, 20.0)
 	_lighting.set_shader_parameter("extent", size)
+	draw_set_transform_matrix(_view_transform(_map_positions()))
 	_draw_frontiers(span)
+	draw_set_transform_matrix(Transform2D.IDENTITY)
 	_draw_rim(span)
 	for i in guns.size():
 		var gun := guns[i]
