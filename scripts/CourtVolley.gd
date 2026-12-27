@@ -121,6 +121,7 @@ func observe(c, gun, heading: Vector2) -> void:
 	var other: int = p.partner if side == me else me
 	if paired < 0 and shots.has(other) and now - shots[other] <= PAIR:
 		paired = now
+		main.presentation_events.siege.emit(&"volley", side, 0)
 		for cell in captures.keys():
 			if captures[cell].fired < now - PAIR:
 				captures.erase(cell)

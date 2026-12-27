@@ -5255,6 +5255,7 @@ func _create_formal_panel() -> void:
 		game_layer.add_child(runtime.contest)
 		if runtime.contest is Royal and (runtime.contest.trained or runtime.contest.ai_level == Royal.STRATEGIC):
 			runtime.contest.bind_guns(runtime)
+			runtime.contest.siege.feedback.connect(presentation_events.siege.emit)
 	for node_name in ["DevelopmentLabPanel", "PlayerCommandPanel"]:
 		var existing = game_layer.get_node_or_null(node_name)
 		if existing != null and is_instance_valid(existing):

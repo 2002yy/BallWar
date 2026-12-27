@@ -276,6 +276,9 @@ func _breach() -> void:
 	var pool = rt.turrets[1].bullet_container
 	var d = rt.diplomacy
 	var siege = c.siege
+	var cues := []
+	var collect := func(kind, side, id): cues.append([kind, side, id])
+	_main.presentation_events.siege.connect(collect)
 	var now: int = _main.match_tick
 	c.diplomacy.reply(1, 0, now, false)
 	siege.sync(c, _main)
@@ -331,6 +334,10 @@ func _breach() -> void:
 	_t.eq(keep.health, hp - 1, "third live projectile traverses real opening")
 	_t.eq(siege.core_loss, 1, "actual damage, not nominal fire")
 	_t.eq(siege.core_side, 1, "credit the gun that hit the keep")
+	_t.eq(cues, [[&"stone", 1, wall], [&"breach", 2, wall], [&"keep", 1, 0]], "real impacts drive distinct cues in order")
+	siege.core_hit(1, follow.spawn_serial, d.combat_tick, 0)
+	_t.eq(cues.size(), 3, "no cue for absorbed damage")
+	_main.presentation_events.siege.disconnect(collect)
 	siege.fire(2, 900, siege.state.opened + Court.Siege.PURSUIT)
 	_t.eq(siege.state.follow[0], 0, "no bonus at deadline")
 	siege.deflect(siege.state.follow[1])

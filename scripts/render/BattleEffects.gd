@@ -3,6 +3,7 @@ extends Node2D
 # A single board-local canvas. No timers, tweens or nodes per event. Everything
 # below dies with the board, including the connections to the persistent bus.
 const Art = preload("res://scripts/render/ArtStyle.gd")
+const Royal = preload("res://scripts/RoyalCourt.gd")
 const INK := Color("#192936")
 const HOT := Color("#fff4bf")
 const GOLD := Color("#ffb248")
@@ -35,6 +36,7 @@ func setup(host, bus) -> void:
 	z_index = 21
 	process_mode = Node.PROCESS_MODE_PAUSABLE
 	bus.shot.connect(_shot)
+	bus.siege.connect(_siege)
 	bus.captured.connect(_capture)
 	bus.structure.connect(_structure)
 	bus.blast.connect(_blast)
@@ -119,6 +121,25 @@ func _structure(kind: StringName, gun) -> void:
 	_add(kind, to_local(gun.global_position), f, 1.35 if kind == &"destroy" else 0.82, gun)
 	if kind != &"destroy":
 		_flash_card(f, HOT, 0.72)
+
+
+func _siege(kind: StringName, side: int, wall: int) -> void:
+	if Art.low_effect() or board != main.runtime.battlefield:
+		return
+	if kind == &"volley":
+		var rt = main.runtime
+		if not rt.contest is Royal or not rt.contest.diplomacy.pact.has("partner"):
+			return
+		for f in [rt.human_faction, rt.contest.diplomacy.pact.partner]:
+			var gun = rt.turrets[f]
+			_add(&"recoil", to_local(gun.global_position), f, 0.34)
+	elif kind == &"keep":
+		var keep = main.runtime.turret_roster.entity(1)
+		if is_instance_valid(keep):
+			_add(kind, to_local(keep.global_position), side, 0.54)
+	elif wall > 0 and board.fortress != null:
+		var rect: Rect2 = board.fortress.wall_rect(wall)
+		_add(kind, rect.get_center(), side, 0.78 if kind == &"breach" else 0.25, rect)
 
 
 func _blast(cell: Vector2i, radius: int, f: int) -> void:
@@ -364,6 +385,20 @@ func _draw() -> void:
 		var p: Vector2 = e.p
 		var col := Art.bullet_color(GameConfig.faction_color(e.f)) if e.f >= 0 else HOT
 		match e.kind:
+			&"recoil":
+				draw_arc(p, 22 + 32 * sqrt(t), 0, TAU, 32, Color(col.lightened(0.32), 1.0 - t), 5.0 - 4.0 * t, true)
+			&"stone":
+				_impact(p, t, 28.0, &"hit", col)
+			&"breach":
+				_break_wall(e.data, t, col)
+			&"keep":
+				# Hold the impact frame for 60 ms. The match clock never pauses.
+				var u := clampf((e.age - 0.06) / 0.48, 0.0, 1.0)
+				draw_arc(p, 28 + 44 * sqrt(u), 0, TAU, 40, Color(HOT, 1.0 - u), 6.0 - 5.0 * u, true)
+				for i in 8:
+					var d := Vector2.from_angle(i * PI / 4 + 0.2)
+					var tip := p + d * (45 + 40 * sqrt(u))
+					draw_line(tip, tip + d * 21 * (1.0 - u), Color(col.lightened(0.45), 1.0 - u), 4, true)
 			&"relief":
 				var dst: Vector2 = e.data
 				draw_dashed_line(p, dst, Color(GOLD, 0.55 * (1 - t)), 2.0, 7.0)
@@ -413,6 +448,29 @@ func _draw() -> void:
 				draw_multiline(e.data, Color(0.72, 1.0, 0.88, 0.68 * (1.0 - t)), 2.0)
 			_:
 				_assembly(e, t, col)
+
+
+func _break_wall(rect: Rect2, t: float, col: Color) -> void:
+	var p := rect.get_center()
+	var span := Vector2.RIGHT * rect.size.x if rect.size.x > rect.size.y else Vector2.DOWN * rect.size.y
+	var u := clampf((t - 0.08) / 0.92, 0.0, 1.0)
+	if t < 0.25:
+		draw_rect(rect.grow(2.0), Color(HOT, 1.0 - 4.0 * t))
+	# The fragments start on the actual wall, with a short second bounce.
+	var fade := minf(1.0, (1.0 - u) * 3.5)
+	var up := get_global_transform_with_canvas().affine_inverse().basis_xform(Vector2.UP).normalized()
+	for i in 10:
+		var start := p + span * ((i % 5 - 2) * 0.19)
+		var dir := span.orthogonal().normalized().rotated(sin(i * 4.1) * 0.95)
+		var ground := start + dir * (1 if i < 5 else -1) * (34 + 18 * sin(i * 2.1)) * u * (2 - u)
+		var lift := sin(PI * u / 0.72) * (20 + 7 * (i % 3)) if u < 0.72 else sin(PI * (u - 0.72) / 0.28) * 4
+		var pos := ground + up * lift
+		var axis := dir.rotated((5 if i % 2 else -6) * u) * (4 + i % 3)
+		draw_circle(ground, 5, Color(INK, 0.36 * fade))
+		draw_line(pos - axis, pos + axis, Color(INK, fade), 9, true)
+		draw_line(pos - axis, pos + axis, Color("#cf9169" if i % 3 else "#8494a0", fade), 6, true)
+		draw_line(pos, pos + axis, Color(HOT, fade), 3, true)
+	draw_arc(p, 15 + 53 * sqrt(u), 0, TAU, 32, Color(col.lightened(0.5), fade * (1 - u)), 3.0, true)
 
 
 func _scatter_armor(p: Vector2, t: float, angle: float, wreck: bool, tint: Color) -> void:

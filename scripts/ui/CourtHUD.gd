@@ -8,6 +8,8 @@ const GOLD := Color("#ffda8b")
 const INK := Color("#101924")
 var main
 var c
+var _round_ids := []
+var _rounds := []
 var gate_alert := Label.new()
 const Envoys = Court.Envoys
 var briefing := preload("res://scripts/ui/CourtBriefing.gd").new()
@@ -412,6 +414,38 @@ func _process(_delta: float) -> void:
 	queue_redraw()
 
 
+func _draw_rounds(rt, siege, xf: Transform2D, tick: int) -> void:
+	# Resolve only on launch or deflection. Pool slots can be reused immediately.
+	var ids: Array = siege.state.rounds + siege.state.follow
+	if ids != _round_ids:
+		_round_ids = ids
+		_rounds.clear()
+		for shell in rt.bullet_pool.active_bullets:
+			if shell.spawn_serial in ids:
+				_rounds.append(shell)
+	for shell in _rounds:
+		if not is_instance_valid(shell) or not shell.is_active or not siege.pierces(shell.faction_id, shell.spawn_serial, tick):
+			continue
+		var tip: Vector2 = xf * rt.battlefield.to_local(shell.global_position)
+		var dir := xf.basis_xform(shell.direction).normalized()
+		var tint := GameConfig.faction_color(shell.faction_id).lightened(0.32)
+		draw_line(tip - dir * 28, tip, Color(INK, 0.85), 7, true)
+		draw_line(tip - dir * 27, tip, tint, 4, true)
+		draw_line(tip - dir * 13, tip, Color.WHITE, 2, true)
+		draw_circle(tip, 6, INK, true, -1, true)
+		draw_circle(tip, 4.5, tint, true, -1, true)
+		draw_circle(tip, 2.5, Color.WHITE, true, -1, true)
+
+
+func _outline_wall(field, xf: Transform2D, wall: int, tint: Color) -> void:
+	var rect: Rect2 = field.fortress.wall_rect(wall)
+	var path := PackedVector2Array()
+	for corner in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN, Vector2.ZERO]:
+		path.append(xf * (rect.position + rect.size * corner))
+	draw_polyline(path, INK, 5, true)
+	draw_polyline(path, tint, 2.5, true)
+
+
 func _draw_volley() -> void:
 	var v = c.volley
 	var tick: int = main.match_tick
@@ -461,23 +495,34 @@ func _draw_volley() -> void:
 	if p.foe == 0 and c.ai_level == Court.STRATEGIC:
 		var wall: int = siege.state.gap if chase else (siege.state.wall if impact else siege.focus)
 		var field = rt.battlefield
+		var xf: Transform2D = inv * field.get_global_transform_with_canvas()
+		var blocked := 0
+		var second: bool = chase > 0 and siege.follow_hit >= 0 and tick - siege.follow_hit < 75
+		if chase and not core and not second and field.fortress != null:
+			var origin: Vector2 = field.to_local(rt.turrets[rt.human_faction].global_position)
+			var ray: Vector2 = field.to_local(gun.global_position) - origin
+			blocked = field.fortress.first_contact(origin, ray).get("wall_id", 0)
 		if wall > 0 and field.fortress != null and (chase or impact or piercing or aiming):
-			var xf: Transform2D = inv * field.get_global_transform_with_canvas()
-			var rect: Rect2 = field.fortress.wall_rect(wall)
-			var path := PackedVector2Array()
-			for corner in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN, Vector2.ZERO]:
-				path.append(xf * (rect.position + rect.size * corner))
-			draw_polyline(path, INK, 5, true)
-			draw_polyline(path, Color("#96f4de") if chase else GOLD, 2.5, true)
+			_outline_wall(field, xf, wall, Color("#96f4de") if chase else GOLD)
 			if not chase:
-				aim_center = xf * rect.get_center()
+				aim_center = xf * field.fortress.wall_rect(wall).get_center()
+		if second:
+			blocked = siege.follow_wall
+		if blocked > 0:
+			_outline_wall(field, xf, blocked, Color("#ff9065") if field.fortress.is_wall_active(blocked) else Color("#96f4de"))
+		if active and siege.state.paired >= 0 and not low:
+			_draw_rounds(rt, siege, xf, tick)
 		if core:
 			var attacker := "我方" if siege.core_side == rt.human_faction else GameConfig.faction_name(siege.core_side)
 			label = "%s · 王城 −%d" % [attacker, siege.core_loss]
 		elif chase:
 			label = "破墙 · 追击 %d秒" % ceili(chase / 60.0)
-			if siege.bonus_at == siege.state.opened and tick - siege.bonus_at < 60:
+			if second:
+				label = "追击 · 再破一墙" if field.fortress.wall_hp(blocked) == 0 else "追击 · 墙余%d" % field.fortress.wall_hp(blocked)
+			elif siege.bonus_at == siege.state.opened and tick - siege.bonus_at < 38:
 				label = "合力破甲！"
+			elif blocked > 0:
+				label = "前方有墙 · %d秒" % ceili(chase / 60.0)
 		elif impact:
 			label = "城墙耐久 %d" % field.fortress.wall_hp(wall)
 		elif piercing:

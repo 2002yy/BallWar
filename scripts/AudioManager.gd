@@ -36,6 +36,9 @@ const KIND_BY_EVENT := {
 # Per-kind minimum spacing in milliseconds. Dense bursts collapse into one sound
 # instead of turning into noise, and the CPU cost stays flat.
 const MIN_INTERVAL_MS := {
+	"volley": 350,
+	"breach": 160,
+	"keep": 130,
 	"peg": 130,
 	"load": 160,
 	"cannon": 110,
@@ -52,6 +55,9 @@ const MIN_INTERVAL_MS := {
 # rather than as impacts. Repeat-fire events get pushed down hardest because
 # they are the ones that overlap.
 const KIND_TRIM_DB := {
+	"volley": -7.0,
+	"breach": -9.0,
+	"keep": 0.0,
 	"peg": -14.0,
 	"load": -15.0,
 	"cannon": -7.0,
@@ -74,6 +80,9 @@ const PITCH_JITTER := 0.05
 const SFX_LOWPASS_HZ := 5200.0
 
 const SFX_PATHS := {
+	"volley": "res://assets/sfx/siege/court_volley.wav",
+	"breach": "res://assets/sfx/siege/court_rubble.wav",
+	"keep": "res://assets/sfx/turret_destroy/turret_destroy_explosion_02.ogg",
 	"peg": "res://assets/sfx/chamber/chamber_gate_bong_01.ogg",
 	"load": "res://assets/sfx/bullets/bullet_fire_light_02.ogg",
 	"cannon": "res://assets/sfx/bullets/bullet_fire_light_01.ogg",
@@ -217,6 +226,7 @@ func bind_presentation(events) -> void:
 	if events == null or _events == events:
 		return
 	_events = events
+	_connect_once(events.siege, _on_siege)
 	if music != null:
 		_connect_once(events.finished, func(_winner): music.select(MatchMusic.Cue.CODA))
 		_connect_once(events.shot, _on_shot)
@@ -230,6 +240,11 @@ func bind_presentation(events) -> void:
 func _connect_once(sig: Signal, cb: Callable) -> void:
 	if not sig.is_connected(cb):
 		sig.connect(cb)
+
+
+func _on_siege(kind: StringName, _side: int, _wall: int) -> void:
+	if kind in [&"volley", &"breach", &"keep"]:
+		play(String(kind))
 
 
 func _on_shot(_turret, _origin: Vector2, _heading: Vector2, _weight: int, wave: int) -> void:

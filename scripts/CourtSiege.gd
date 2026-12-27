@@ -1,5 +1,7 @@
 extends RefCounted
 
+signal feedback(kind: StringName, side: int, wall: int)
+
 # A private attack on the keep. Track the two real pool serials, never a
 # reusable bullet instance. Each signatory may also spend one follow-up.
 const SECOND := MatchClock.TICKS_PER_SECOND
@@ -15,6 +17,8 @@ var bonus_at := -1
 var core_at := -1
 var core_side := -1
 var core_loss := 0
+var follow_hit := -1
+var follow_wall := 0
 var _plan_stamp := -1
 var _contacts := -1
 
@@ -116,6 +120,8 @@ func sync(c, main) -> void:
 		return
 	_plan_stamp = p.at
 	bonus_at = -1
+	follow_hit = -1
+	follow_wall = 0
 	core_at = -1
 	core_loss = 0
 	if state.get("stamp") != p.at:
@@ -211,9 +217,10 @@ func core_hit(side: int, serial: int, tick: int, loss: int) -> void:
 		core_side = side
 		core_loss = loss
 		core_at = tick
+		feedback.emit(&"keep", side, 0)
 
 
-func strike(terrain, wall: int, side: int, damage: int, tick: int) -> void:
+func strike(terrain, wall: int, side: int, damage: int, tick: int, serial: int) -> void:
 	var crossfire: bool = state.hit >= 0 and state.wall == wall and state.side != side and tick - state.hit <= IMPACT
 	var result: Dictionary = terrain.damage_wall(wall, damage + int(crossfire))
 	if not result.ok:
@@ -226,3 +233,7 @@ func strike(terrain, wall: int, side: int, damage: int, tick: int) -> void:
 	if result.hp == 0 and state.opened < 0:
 		state.opened = tick
 		state.gap = wall
+	if serial == state.follow[0]:
+		follow_hit = tick
+		follow_wall = wall
+	feedback.emit(&"breach" if result.hp == 0 else &"stone", side, wall)

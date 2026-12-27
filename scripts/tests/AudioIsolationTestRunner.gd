@@ -275,6 +275,9 @@ func _test_events_do_not_write_simulation(t: TestAssert) -> void:
 		events.emit_destroyed(3)
 		events.emit_ball_landed(4, 2)
 		events.emit_multiplier_applied(1, 2, 5)
+		events.siege.emit(&"volley", 1, 0)
+		events.siege.emit(&"keep", 1, 0)
+		events.siege.emit(&"breach", 1, 0)
 	var after: String = _sim_signature()
 	t.eq(after, before, "B: simulation signature changed after presentation events")
 

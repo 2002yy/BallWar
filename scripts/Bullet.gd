@@ -320,7 +320,7 @@ func step_tick(delta: float) -> void:
 				# permanent wall earlier in the same tick redirected the shell.
 				var damage := GameConfig.BULLET_DAMAGE * maxi(1, remaining_fire)
 				if breach != null:
-					breach.strike(terrain, wall_id, faction_id, damage, diplomacy.combat_tick)
+					breach.strike(terrain, wall_id, faction_id, damage, diplomacy.combat_tick, spawn_serial)
 				else:
 					terrain.damage_wall(wall_id, damage)
 				remaining_fire = 0

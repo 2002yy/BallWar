@@ -11,6 +11,8 @@
 
 ## 当前目录结构
 
+- `assets/sfx/siege/` 七方王城合击的原创音效，项目内生成，无外部采样、音乐或第三方授权依赖。court_volley 为相隔 88 毫秒的两次低频冲击，court_rubble 为滤波噪声和错落的短促碰撞声。均为单声道 32 kHz PCM。王城命中沿用 turret_destroy_explosion_02。
+
 - `assets/sfx/bullets/`
   - 子弹发射候选
 - `assets/sfx/capture/`
