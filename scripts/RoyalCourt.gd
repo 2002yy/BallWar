@@ -270,6 +270,61 @@ func protects(f: int) -> bool:
 	return roles[f] in [LORD, GUARD] or (roles[f] == CLAIMANT and owners.count(f) < 2)
 
 
+# Public orders are evidence, not an identity check. A one-off order needs
+# a witnessed hit. Two orders can still be a bluff. Reassess a new target.
+func covers_siege(side: int, tick: int) -> bool:
+	if side <= 0 or side >= FIRST_GATE or owners.count(side) >= 2:
+		return false
+	var row: Dictionary = diplomacy.words[side]
+	var witnessed: bool = row.target == 0 and row.proof == 1 and diplomacy.speaking(side, tick)
+	if sieges[side] < 2 and not witnessed:
+		return false
+	return not _intercepting(side, tick)
+
+
+func _intercepting(side: int, tick: int) -> bool:
+	var target: int = targets[side]
+	return target > 0 and target < FIRST_GATE and _attacking(side, target, tick) and _attacking(target, 0, tick)
+
+
+func public_read(side: int, tick: int) -> String:
+	if side == 0:
+		return "守住王城"
+	if owners.count(side) >= 2:
+		return "手握两门"
+	var row: Dictionary = diplomacy.words[side]
+	if row.proof < 0:
+		return diplomacy.evidence(side)
+	if diplomacy.speaking(side, tick) and row.target == Envoys.PROTECT:
+		if _attacking(side, 0, tick):
+			return "护驾却攻城"
+		if targets[side] >= FIRST_GATE and tick - times[side] < DURATION:
+			return "护驾却抢门"
+	if _intercepting(side, tick):
+		return "拦截攻城方"
+	if _attacking(side, 0, tick):
+		return "正在攻城"
+	if target_is_cover(side, tick):
+		return "替%s解围" % GameConfig.faction_name(targets[targets[side]])
+	if sieges[side] >= 2:
+		return "多次攻城"
+	if row.proof == 1:
+		return "曾经践言"
+	return "继续观察"
+
+
+func target_is_cover(side: int, tick: int) -> bool:
+	var target: int = targets[side]
+	return target > 0 and target < FIRST_GATE and _attacking(side, target, tick) and _intercepting(target, tick)
+
+
+func _supported(rt, f: int, target: int, tick: int) -> bool:
+	for gun in 7:
+		if gun != f and not rt.turrets[gun].is_destroyed and _attacking(gun, target, tick):
+			return true
+	return false
+
+
 func conflicts(f: int, partner: int, foe: int) -> bool:
 	# A signatory won't accept a new alliance with the promised target,
 	# or a campaign against the sender while their letter is in force.
@@ -282,9 +337,10 @@ func conflicts(f: int, partner: int, foe: int) -> bool:
 			if partner == me and foe == mail.foe:
 				return false
 	# Evidence, not faction membership. Even a pretender can earn this truce.
-	if ai_level == STRATEGIC and roles[f] == REBEL and foe > 0 and foe < FIRST_GATE \
-			and sieges[foe] >= 2 and owners.count(foe) < 2 and targets[foe] != f:
-		return true
+	if ai_level == STRATEGIC and roles[f] == REBEL and foe > 0 and foe < FIRST_GATE:
+		var tick: int = battle.match_tick if is_instance_valid(battle) else times[foe]
+		if covers_siege(foe, tick) and targets[foe] != f:
+			return true
 	return (foe == 0 and protects(f)) or (partner == 0 and not protects(f))
 
 
@@ -545,16 +601,22 @@ func _rescue_target(rt, f: int, tick: int) -> int:
 		var pressure := 10 * int(volley) + mini(3, sieges[side])
 		pressure += 4 * int(_attacking(0, side, tick))
 		pressure += 2 * int(rt.turrets[side].health * 3 <= rt.turrets[side].max_health)
+		# Prefer an unopposed attacker over piling onto a covered lane.
+		# A lone threat still gets intercepted, even if it is already marked.
+		if volley and _supported(rt, f, side, tick):
+			pressure -= 5
 		if pressure > score:
 			best = side
 			score = pressure
 	return best
 
 
-func _strategic_target(rt, f: int, tick: int) -> int:
+func _strategic_target(rt, f: int, tick: int, appeal := -1) -> int:
 	var keep = rt.turret_roster.entity(1)
 	var urgent: bool = keep.health * 3 <= keep.max_health
 	if roles[f] in [LORD, GUARD]:
+		if appeal > 0 and _attacking(appeal, 0, tick) and not urgent:
+			return appeal
 		return _rescue_target(rt, f, tick)
 	if roles[f] == CLAIMANT:
 		# Withhold the killing blow until the two-gate victory is feasible.
@@ -583,12 +645,15 @@ func _strategic_target(rt, f: int, tick: int) -> int:
 	if not _possible(rt, f, 0):
 		return -1
 	if not urgent:
+		if appeal > 0 and _intercepting(appeal, tick):
+			return appeal
 		for ally in range(1, 7):
 			if ally == f or not _attacking(ally, 0, tick) or rt.turrets[ally].is_destroyed:
 				continue
 			for side in range(1, 7):
 				if _attacking(side, ally, tick) and _possible(rt, f, side) and not conflicts(f, ally, side):
-					return side
+					if not _supported(rt, f, side, tick):
+						return side
 	return 0
 
 
@@ -602,7 +667,17 @@ func _choose(rt, f: int, tick: int) -> int:
 		var mail: Dictionary = diplomacy.letter(f, rt.human_faction, tick)
 		if advice >= 0 and not mail.is_empty() and mail.status == Envoys.AGREED and mail.foe == advice:
 			return advice
-		var plan := _strategic_target(rt, f, tick)
+		# A proven speaker or an explicit feint can break a tactical tie.
+		var speaker: int = diplomacy.last_speaker
+		var appeal := -1
+		if speaker >= 0:
+			var row: Dictionary = diplomacy.words[speaker]
+			# Defensive commanders answer an unproven call to protect the
+			# keep. Others want evidence before abandoning a better target.
+			var alarm: bool = row.target == Envoys.PROTECT and rt.ai_state.personality[f] == FactionAIState.Personality.DEFENSE
+			if row.trust > 0 or row.proof == 1 or alarm or (speaker == rt.human_faction and luring(speaker, tick)):
+				appeal = advice
+		var plan := _strategic_target(rt, f, tick, appeal)
 		if plan >= 0:
 			if plan != advice:
 				diplomacy.last_speaker = -1
@@ -733,8 +808,9 @@ func aim(main) -> void:
 					responder = f
 					_receipt = [tick, "借刀 · " + GameConfig.faction_name(f) + "响应", diplomacy.statement(me)]
 				# Only speak about public decisions. An envoy's reply stays private.
-				if diplomacy.letter(f, rt.human_faction, tick).is_empty() and (tick / RESET + f) % 3 == 0:
-					if choice >= FIRST_GATE or (choice == 0 and (tick / RESET + f) % 2 == 0):
+				var feint: bool = ai_level == STRATEGIC and roles[f] == CLAIMANT and owners.count(f) == 1 and choice >= FIRST_GATE
+				if diplomacy.letter(f, rt.human_faction, tick).is_empty() and (feint or (tick / RESET + f) % 3 == 0):
+					if choice >= FIRST_GATE or (ai_level != STRATEGIC and choice == 0 and (tick / RESET + f) % 2 == 0):
 						diplomacy.announce(f, Envoys.PROTECT, tick)
 					else:
 						diplomacy.announce(f, choice, tick)

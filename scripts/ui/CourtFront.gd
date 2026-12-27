@@ -238,13 +238,19 @@ func _draw_faction(f: int, me: int, tick: int, mail: Dictionary) -> void:
 			relation = "盟友"
 		elif d.goal(me) == f:
 			relation = "合围目标"
+		elif f != 0 and (c.owners.count(f) >= 2 or c.target_is_cover(f, tick) or c._intercepting(f, tick)):
+			relation = c.public_read(f, tick)
+		elif f != 0 and c.diplomacy.speaking(f, tick) and c.diplomacy.words[f].target == Court.Envoys.PROTECT \
+				and c.targets[f] >= Court.FIRST_GATE and tick - c.times[f] < Court.DURATION:
+			relation = c.public_read(f, tick)
 	var named: String = faction + " " + hud.main.commander_name(f)
 	var available := size.x - 78.0 - maxf(clue.length() * 15.0, relation.length() * 14.0)
 	if hud.briefing.title.get_string_size(named, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x <= available:
 		faction = named
 	_text(faction, 52, y + 25, 16, tint, true)
 	if not relation.is_empty():
-		_text(relation, 100, y + 40, 14, ALERT if relation.ends_with("目标") else MINT, false, true)
+		var alert := relation.ends_with("目标") or relation.contains("却") or relation == "手握两门"
+		_text(relation, 100, y + 40, 14, ALERT if alert else MINT, false, true)
 	_text(clue, 94, y + (19 if relation else 28), 15, ink, false, true)
 	var bar := Rect2(52, y + 33, size.x - 150, 3)
 	draw_rect(bar, Color("#31404d"))

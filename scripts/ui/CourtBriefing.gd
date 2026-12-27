@@ -284,8 +284,11 @@ func _draw_column() -> void:
 	var span := size.x - 2 * pad
 	var badge := 32.0 if narrow else 37.0
 	draw_texture_rect(_icons[ROLES.find(role)], Rect2(pad, 27 - badge / 2, badge, badge), false)
-	_line(role, pad + badge + 7, 26, 22 if narrow else 24, PAPER, true, pad)
-	_line("%s · 我方" % GameConfig.faction_name(_me), pad + badge + 7, 45, 14, ink, false, pad)
+	# Leave the last 38 px for the role-specific help button.
+	var header_x := pad + badge + (4 if size.x < 160 else 7)
+	_line(role, header_x, 26, 22 if narrow else 24, PAPER, true, 40)
+	var side := GameConfig.faction_name(_me)
+	_line(side if size.x < 169 else side + " · 我方", header_x, 45, 15, ink, false, 40)
 
 	# The live cabinet and peg effects occupy y=57..309 below this transparent HUD.
 	var flash: float = _state[8] / 12.0

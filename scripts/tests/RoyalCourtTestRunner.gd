@@ -459,6 +459,43 @@ func _strategy() -> void:
 	_t.eq(c._choose(rt, 4, tick), 0, "turn on city with both gates")
 	_t.that(c.campaign_priority(4, 1, 0, tick) > 0, "now court the besiegers")
 	_t.that(c._choose(rt, 3, tick) in [7, 9], "contest potential stolen win")
+	rt.turrets[0].health = rt.turrets[0].max_health
+	c.owners = [-1, -1, -1]
+	c.roles = [Court.LORD, Court.REBEL, Court.GUARD, Court.REBEL, Court.CLAIMANT, Court.GUARD, Court.REBEL]
+	c.targets.fill(-1)
+	c.times.fill(-Court.RESET)
+	c.sieges.fill(0)
+	c._commit(1, 0, tick)
+	c._commit(2, 1, tick)
+	c._commit(6, 2, tick)
+	_t.eq(c.public_read(6, tick), "替红方解围", "explain covering fire by public actions")
+	_t.eq(c._choose(rt, 3, tick), 0, "another gun already covers this lane")
+	_t.that(not c.covers_siege(1, tick), "one order alone can be a feint")
+	_t.that(c.diplomacy.announce(1, 0, tick), "public siege test")
+	c.diplomacy.hit(c, 2, 1, 0, tick)
+	_t.that(c.covers_siege(1, tick), "one witnessed siege earns provisional protection")
+	_t.that(not c.covers_siege(1, tick + Court.Envoys.TERM), "one hit is not permanent proof")
+	c._commit(3, 0, tick)
+	_t.eq(c._strategic_target(rt, 5, tick), 3, "guard takes the uncovered lane")
+	_t.that(c.diplomacy.announce(2, 1, tick), "request help with a covered attacker")
+	_t.eq(c._choose(rt, 5, tick), 3, "unproven accusation does not displace a better target")
+	c.diplomacy.hit(c, 2, 2, 1, tick)
+	_t.eq(c._choose(rt, 5, tick), 1, "witnessed hit redirects the guard to the requested attacker")
+	_t.eq(c.diplomacy.last_speaker, 2, "confirmed response attributed to the caller")
+	rt.turrets[0].health = 20
+	_t.eq(c._choose(rt, 5, tick), 3, "critical keep overrides persuasion")
+	c.sieges[1] = 2
+	c._commit(1, 3, tick)
+	_t.that(not c.covers_siege(1, tick), "cover ends upon turning against a besieger")
+	_t.eq(c.public_read(1, tick), "拦截攻城方", "current gun takes precedence over old evidence")
+	c.owners[0] = 4
+	c._commit(4, Court.FIRST_GATE + 1, tick)
+	c.diplomacy.announce(4, Court.Envoys.PROTECT, tick)
+	_t.eq(c.public_read(4, tick), "护驾却抢门", "pledge and current objective can disagree")
+	c.roles[4] = Court.GUARD
+	_t.eq(c.public_read(4, tick), "护驾却抢门", "an identical action never discloses hidden roles")
+	c.owners[1] = 4
+	_t.eq(c.public_read(4, tick), "手握两门", "two gates outrank a claim")
 
 
 func _training() -> void:
@@ -904,6 +941,17 @@ func _check_feedback(hud, own, me: int) -> void:
 	hud.clues.button_pressed = true
 	hud._process(0)
 	_t.that(hud.book.visible and br.visible and not then.intersects(hud.book.get_rect()), "notebook leaves the identity column in place")
+	_t.that(hud.book.ledger.visible and hud.book.facts[1][0].text == "未明", "living opponents stay hidden")
+	hud.book.tabs[1].pressed.emit()
+	hud._process(0)
+	_t.that(hud.book.guide.visible and hud.book.mission.text.contains(hud.c.roles[me]), "role-specific tutorial")
+	_t.that(not hud.markers[0].visible, "gate command cannot intercept the notebook")
+	hud.book.tabs[0].pressed.emit()
+	hud._process(0)
+	hud.book.factions[1].pressed.emit()
+	_t.that(not hud.book.visible and _panel().field_orders.focus_id == 1, "clue row opens the same gun")
+	_panel().field_orders.close()
+	hud._process(0)
 	hud.clues.button_pressed = false
 	_panel().field_orders.inspect_gun(0)
 	hud._process(0)

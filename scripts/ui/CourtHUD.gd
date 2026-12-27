@@ -24,8 +24,8 @@ var letters: Array[Button] = []
 var join := Button.new()
 var _last_pair := -1
 var tactic := Button.new()
-var book := PanelContainer.new()
-var rows := []
+var book := preload("res://scripts/ui/CourtNotebook.gd").new()
+var help := Button.new()
 var markers := []
 var _study := false
 var _gate_owner := [-2, -2, -2]
@@ -101,19 +101,14 @@ func setup(battle) -> void:
 	tactic.visible = c.trained
 	UI.apply_button(tactic, 16)
 	tactic.pressed.connect(_change_style)
+	add_child(help)
+	UI.apply_button(help, 17)
+	help.text = "?"
+	help.tooltip_text = "三步上手 · 查看当前身份的打法"
+	help.focus_mode = FOCUS_NONE
+	help.pressed.connect(_teach)
 	add_child(book)
-	book.hide()
-	book.add_theme_stylebox_override("panel", UI.card_style(GOLD))
-	var box := VBoxContainer.new()
-	book.add_child(box)
-	for i in (11 if c.card >= 0 else 10):
-		var row := Label.new()
-		UI.apply_label(row, 16, GOLD if i == 0 else Color("#d5e3ee"))
-		box.add_child(row)
-		rows.append(row)
-	rows[0].text = "宣言 32 秒内集火命中才算兑现 · 出局亮身份"
-	rows[8].text = "君主与两禁卫消灭三叛军，叛军要破城。"
-	rows[9].text = "野心家存活且占两门，破城时独胜。"
+	book.setup(self)
 	_process(0)
 
 
@@ -169,7 +164,14 @@ func _sync_markers(study: bool) -> void:
 			marker.add_theme_stylebox_override(state, surface)
 
 
+func _teach() -> void:
+	clues.button_pressed = true
+	book.select_page(true)
+
+
 func _toggle(open: bool) -> void:
+	if open:
+		book.select_page(false)
 	book.visible = open
 	clues.text = "收起线索" if open else "查看线索"
 
@@ -251,7 +253,7 @@ func _join_volley() -> void:
 func _show_letters(tick: int, docked: bool, inspecting: bool, orders) -> void:
 	var seconds := ceili(c.offers.left(tick) / 60.0)
 	# The HUD is created before diplomacy when continuing a saved battle.
-	var display: bool = seconds > 0 and main.runtime.diplomacy != null and not book.visible and (not inspecting or orders.terms_shown.has("sent"))
+	var display: bool = seconds > 0 and main.runtime.diplomacy != null and (docked or not book.visible) and (not inspecting or orders.terms_shown.has("sent"))
 	var x: float = clues.position.x if docked else main._view_size.x - 182.0
 	var w := clues.size.x if docked else 172.0
 	var y := clues.position.y - 94.0 if docked else 154.0
@@ -330,6 +332,10 @@ func _process(_delta: float) -> void:
 	brief.text = "%s  ·  %d 门\n%s\n%s" % [c.roles[me], c.owners.count(me), c.mission(me), status]
 	var column: Rect2 = rt.current_layout.get("court_column", Rect2())
 	var docked := _study and column.has_area()
+	help.visible = docked and not inspecting and column.size.x >= 137
+	if help.visible:
+		help.size = Vector2(32, 34)
+		help.position = Vector2(column.end.x - help.size.x - 6, column.position.y + 11)
 	front.refresh(docked and not inspecting)
 	# Resizing can fit or remove the column without an F7 toggle.
 	if is_instance_valid(main.audio_manager):
@@ -341,6 +347,7 @@ func _process(_delta: float) -> void:
 	briefing.visible = docked or (_study and not inspecting and not book.visible)
 	if _study:
 		dispatch.hide()
+	clues.tooltip_text = "战场线索与三步上手"
 	clues.position = brief.position + Vector2(0, 90)
 	clues.size = Vector2(maxf(102, width), 38)
 	if docked:
@@ -361,31 +368,18 @@ func _process(_delta: float) -> void:
 		tactic.visible = clues.visible
 		tactic.disabled = rt.turrets[me].is_destroyed or main.is_simulation_frozen()
 		clues.text = "收起" if book.visible else "线索"
-		clues.size.x = floorf((clues.size.x - 5) * 0.44)
+		var row_width := clues.size.x
+		clues.size.x = floorf((row_width - 5) * 0.46)
 		tactic.position = clues.position + Vector2(clues.size.x + 5, 0)
-		tactic.size = Vector2(floorf(clues.size.x * 1.26), clues.size.y)
+		tactic.size = Vector2(row_width - clues.size.x - 5, clues.size.y)
 		tactic.text = Court.Build.STYLES[c.style] + " ⇄"
 		tactic.tooltip_text = "点击切换攻门射法，下一发起生效。\n铺射抢空门，夺格优先打敌方占格。\n本局专长 · " + Court.Build.title(rt.formal_config.training)
 	if book.visible:
-		if c.card >= 0:
-			var info: Array = Court.Cards.CARDS[c.card]
-			rows[10].text = "%s  %s  ·  %s  →  %s" % ["已用" if c.spent else "锦囊", info[0], info[1], info[2]]
-			if c.card in Court.Cards.TRIAL:
-				rows[10].text = "%s  ·  %s  /  %s" % [info[0], c.card_hint(rt, main.match_tick), info[3]]
-			rows[10].add_theme_color_override("font_color", Color("#9be6d6"))
-		for f in 7:
-			var live: bool = main._diplomacy_faction_alive(f)
-			var ident: String = c.visible_role(f, me, live)
-			var env = c.diplomacy
-			var claim: String = env.statement(f)
-			if env.words[f].at >= 0:
-				claim += "·" + env.proof_label(f, main.match_tick)
-			var action: String = "无令" if c.targets[f] < 0 else c.clue(f)
-			rows[f + 1].text = "%s %s%s   /   %s   /   %s  攻城%d次" % [GameConfig.faction_name(f),
-				"" if live else "亡·", ident, claim, action, c.sieges[f]]
-			rows[f + 1].add_theme_color_override("font_color", GameConfig.faction_color(f).lightened(0.52))
+		book.refresh(me, main.match_tick)
 		book.reset_size()
-		book.position = Vector2(column.end.x + 8 if docked else 10.0, clues.position.y - book.size.y - 8)
+		var area: Rect2 = main._board_screen_rect()
+		var x := clampf(area.get_center().x - book.size.x * 0.5, column.end.x + 8 if docked else 10.0, main._view_size.x - book.size.x - 10)
+		book.position = Vector2(x, area.get_center().y - book.size.y * 0.5).round()
 	var field = rt.battlefield
 	var xf: Transform2D = get_global_transform_with_canvas().affine_inverse() * field.get_global_transform_with_canvas()
 	for i in 3:
@@ -417,7 +411,7 @@ func _process(_delta: float) -> void:
 		if _study:
 			offset = 3.0 * field.cell_size * xf.x.length() / sqrt(2.0) + 12.0
 		marker.position = (p - Vector2(marker.size.x * 0.5, marker.size.y + offset)).round()
-		marker.visible = not detail and not orders.hint.visible and (not inspecting or not marker.get_global_rect().intersects(orders.card.get_global_rect()))
+		marker.visible = not book.visible and not detail and not orders.hint.visible and (not inspecting or not marker.get_global_rect().intersects(orders.card.get_global_rect()))
 	queue_redraw()
 
 

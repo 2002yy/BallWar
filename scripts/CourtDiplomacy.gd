@@ -213,15 +213,20 @@ func suggested(court, rt, f: int, tick: int) -> int:
 		if speaker == f or not speaking(speaker, tick) or rt.turret_roster.live_ids(speaker).is_empty():
 			continue
 		var row: Dictionary = words[speaker]
-		if row.trust < 0 or court.targets[speaker] == f:
+		var strategic: bool = court.ai_level == court.STRATEGIC
+		if row.trust < 0 or (court.targets[speaker] == f and (not strategic or court._attacking(speaker, f, tick))):
 			continue
 		var id: int = row.target
 		if id == PROTECT:
 			if not court.protects(f):
 				continue
+			if strategic and (court._attacking(speaker, 0, tick) or court.owners.count(speaker) >= 2):
+				continue
 			id = -1
 			for candidate in range(1, 7):
-				if court.targets[candidate] == 0 and court._possible(rt, f, candidate):
+				if court.targets[candidate] != 0 or (strategic and not court._attacking(candidate, 0, tick)):
+					continue
+				if court._possible(rt, f, candidate):
 					id = candidate
 					break
 		if id < 0 or not court._possible(rt, f, id) or court.conflicts(f, speaker, id):
@@ -234,6 +239,8 @@ func suggested(court, rt, f: int, tick: int) -> int:
 		if committed >= 3:
 			continue
 		var score: int = int(row.trust) + int(rt.diplomacy.are_allies(f, speaker)) + int(speaker == 0)
+		if strategic and row.proof == 1:
+			score += 1
 		if speaker == rt.human_faction and court.luring(speaker, tick):
 			score += 1
 		# An unproven call can still persuade a neighbour of the accused.
