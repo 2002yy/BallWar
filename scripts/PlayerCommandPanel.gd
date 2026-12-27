@@ -1344,8 +1344,10 @@ func select_faction(faction_id: int) -> void:
 
 func close_faction_popup() -> void:
 	_info_faction = -1
-	if _faction_popup != null and is_instance_valid(_faction_popup):
+	if is_instance_valid(_faction_popup) and _faction_popup.visible:
 		_faction_popup.visible = false
+		if is_instance_valid(_command_panel) and is_instance_valid(_main):
+			_command_panel.visible = _command_live() and (not _compact or _expanded)
 
 
 func _on_popup_close() -> void:
@@ -1362,7 +1364,11 @@ func _on_popup_observe() -> void:
 func _refit_popup(docked: bool) -> void:
 	var w := 300.0
 	var pos := Vector2((_view_size.x - w) * 0.5, 92)
-	if docked:
+	var console := _side_panel_rect(_view_size) if docked else Rect2()
+	if console.has_area():
+		w = console.size.x
+		pos = console.position
+	elif docked:
 		# The roster yields its column to the selected score card.
 		var left: float = _main._court_notice_rect().position.x + 14
 		w = minf(248, floorf(_view_size.x - left - 10))
@@ -1371,6 +1377,9 @@ func _refit_popup(docked: bool) -> void:
 		if diplomacy != null and joint_banner.reserves_notice(diplomacy, _ff(), _main.match_tick):
 			pos.y += 228
 	if _faction_popup.custom_minimum_size.x != w:
+		if docked:
+			# Measure wraps before the first deferred Container layout.
+			_popup_body.size.x = w - _faction_popup.get_theme_stylebox("panel").get_minimum_size().x
 		_popup_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if docked else TextServer.AUTOWRAP_OFF
 		_popup_body.add_theme_font_size_override("font_size", 15 if docked else 14)
 		_popup_body.add_theme_constant_override("line_spacing", 6 if docked else 3)
@@ -1378,7 +1387,8 @@ func _refit_popup(docked: bool) -> void:
 		_faction_popup.custom_minimum_size = Vector2(w, 0)
 	_faction_popup.reset_size()
 	if docked:
-		pos.y = minf(pos.y, _view_size.y - _faction_popup.size.y - 50)
+		_command_panel.hide()
+		pos.y = clampf(pos.y, 92, maxf(92, _view_size.y - _faction_popup.size.y - 50))
 	_faction_popup.position = pos
 
 
@@ -1396,7 +1406,7 @@ func _refresh_popup() -> void:
 	var shares: int = int(counts.get(f, 0))
 	var pct: float = 0.0 if total <= 0 else 100.0 * float(shares) / float(total)
 	var alive: bool = not _is_eliminated(f)
-	var docked: bool = runtime.current_layout.get("court_strip", false)
+	var docked: bool = runtime.current_layout.has("court_column")
 	var controller: String = "AI"
 	if runtime.ai_state != null:
 		var kind: int = int(runtime.ai_state.controller_kind[f])

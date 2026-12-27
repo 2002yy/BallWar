@@ -828,6 +828,13 @@ func _cabinet_layouts() -> void:
 			_t.eq(front.visible, not panel.has_area(), "shortcuts only occupy a vacant console")
 			var scores = _main._hud_ref("ui_canvas")
 			_t.eq(scores.top_bar_state_labels[me].visible, not front.visible, "one live source of opponent orders")
+			if panel.has_area():
+				_panel().select_faction((me + 1) % 7)
+				_t.that(not _panel()._command_panel.visible, "details hide the wide console")
+				_t.eq(_panel()._faction_popup.position, panel.position, "details borrow the wide console")
+				_t.that(panel.encloses(_panel()._faction_popup.get_rect()), "details %s fit in console %s" % [_panel()._faction_popup.get_rect(), panel])
+				_panel().close_faction_popup()
+				_t.that(_panel()._command_panel.visible, "closing details returns the console")
 			if front.visible:
 				_check_score_strip(scores, me)
 				_t.eq(front.factions.size(), 6, "exactly six other sides")
