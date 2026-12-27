@@ -161,11 +161,55 @@ func _eliminate(f: int) -> void:
 
 
 func _finish(f: int) -> void:
+	var court = main.runtime.contest
+	if court is Royal:
+		var keep = main.runtime.turret_roster.entity(1)
+		var result: Dictionary = court.decide(keep.is_destroyed, main.runtime.turret_roster.live_factions())
+		if result.ended:
+			for side in result.winners:
+				_flash_card(side, HOT, 2.2)
+				var tower = main.runtime.turrets.get(side)
+				if is_instance_valid(tower) and not tower.is_destroyed and not Art.low_effect():
+					_add(&"victory", to_local(tower.global_position), side, 2.0)
+			if keep.is_destroyed and not Art.low_effect():
+				_fall(to_local(keep.global_position), result.winners)
+			return
 	if f >= 0:
 		_flash_card(f, HOT, 2.2)
 		var gun = main.runtime.turrets.get(f)
 		if is_instance_valid(gun) and not gun.is_destroyed:
 			_add(&"victory", to_local(gun.global_position), f, 2.0)
+
+
+func _fall(center: Vector2, winners: Array) -> void:
+	# Snapshot a radial wave on the keep's land. Actual owners and scores stand.
+	var tiles := PackedVector2Array()
+	var cell := float(board.cell_size)
+	for x in range(0, board.grid_size, 2):
+		for y in range(0, board.grid_size, 2):
+			if board.owner_at(Vector2i(x, y)) == 0:
+				tiles.append((Vector2(x, y) + Vector2.ONE * 0.5) * cell)
+	_add(&"fall", center, 0, 1.55, tiles)
+	_add(&"joint_win", center, winners[0], 1.12, winners)
+
+
+func _draw_fall(p: Vector2, tiles: PackedVector2Array, t: float) -> void:
+	var cell := float(board.cell_size)
+	var front: float = board.map_pixel_size() * 0.75 * t
+	for point in tiles:
+		var distance := point.distance_to(p)
+		var u := (front - distance) / (cell * 9.0)
+		if u <= 0.0 or u >= 1.0:
+			continue
+		var size := cell * (1.0 - u)
+		var pos := point + p.direction_to(point) * u * cell * 1.2
+		draw_rect(Rect2(pos - Vector2.ONE * size * 0.5, Vector2.ONE * size), Color("#ffebbc", 0.9 * (1.0 - u)))
+	if t < 0.62:
+		var u := t / 0.62
+		_scatter_armor(p, u, PI / 8, true, Color("#97acc3"))
+		_plume(p, u, 1.0 - u, 1.8)
+		if u < 0.24:
+			draw_circle(p, 44 * (1.0 - u * 3.5), Color(HOT, 0.92 - 3.8 * u))
 
 
 func _flash_card(f: int, tint: Color, duration: float) -> void:
@@ -385,6 +429,8 @@ func _draw() -> void:
 		var p: Vector2 = e.p
 		var col := Art.bullet_color(GameConfig.faction_color(e.f)) if e.f >= 0 else HOT
 		match e.kind:
+			&"fall":
+				_draw_fall(p, e.data, t)
 			&"recoil":
 				draw_arc(p, 22 + 32 * sqrt(t), 0, TAU, 32, Color(col.lightened(0.32), 1.0 - t), 5.0 - 4.0 * t, true)
 			&"stone":

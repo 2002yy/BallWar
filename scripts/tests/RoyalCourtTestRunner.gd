@@ -1169,7 +1169,7 @@ func _battle(solo: bool) -> void:
 		_main._apply_development_derived(0)
 		var cell: Vector2i = _main._find_default_construction_cell(0)
 		_t.that(_main._try_build_auxiliary(0, cell, int(rt.ai_state.controller_kind[0])), "king builds auxiliary")
-		rt.turrets[0].take_damage(999)
+		rt.turrets[0].receive_projectile_hit(heir, 999, _main.match_tick)
 		_t.that(not rt.turrets[0].is_destroyed and rt.turret_roster.entity(1).is_destroyed, "auxiliary takes over but cannot save the keep")
 	else:
 		var guard: int = c.roles.find(Court.GUARD)
@@ -1187,3 +1187,9 @@ func _battle(solo: bool) -> void:
 	_t.eq(summary.end.winners.size(), 1 if solo else 3, "team verdict in review")
 	_t.that((heir if solo else 0) in summary.end.winners, "correct winner")
 	_t.that(summary.end.teams.contains("禁卫"), "reveal")
+	if solo:
+		_t.that(summary.end.fallen and summary.end.sub_text.contains(GameConfig.faction_name(heir) + "最后一击"), "last projectile is credited even with auxiliary")
+		_t.that(_main.open_war_review(), "terminal review opens")
+		var replay = _main._war_review_page.find_child("Rematch", true, false)
+		_t.that(is_instance_valid(replay), "rematch available after verdict")
+		_main.close_war_review()

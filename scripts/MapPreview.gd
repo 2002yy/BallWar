@@ -5,6 +5,7 @@ class_name MapPreview
 # quadrants, the chosen facility layout or wall layout, and a light grid. It
 # never mutates the map or the rules.
 const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
+const PlayerView = preload("res://scripts/render/PlayerView.gd")
 
 var map_id: String = MapRules.CLASSIC_PLAINS
 var grid_size: int = 40
@@ -42,6 +43,24 @@ func _leave() -> void:
 
 
 func positions() -> Array[Vector2]:
+	var points := _map_positions()
+	var xf := _view_transform(points)
+	for i in points.size():
+		points[i] = xf * points[i]
+	return points
+
+
+func _view_transform(points: Array[Vector2]) -> Transform2D:
+	if not selectable or seat < 0 or seat >= points.size():
+		return Transform2D.IDENTITY
+	var center := size * 0.5
+	var angle := PlayerView.camera_angle(points[seat] - center, MapRules.shape_id(map_id) == "")
+	if map_id == MapRules.ROYAL_COURT and seat == 0:
+		angle = -PI / 6.0
+	return Transform2D(angle, center - center.rotated(angle))
+
+
+func _map_positions() -> Array[Vector2]:
 	var side := minf(size.x, size.y) - 8.0
 	var offset := (size - Vector2.ONE * side) * 0.5
 	var out: Array[Vector2] = []
@@ -72,8 +91,12 @@ func _gui_input(event: InputEvent) -> void:
 	if found < 0:
 		var side := minf(size.x, size.y) - 8.0
 		var origin := (size - Vector2.ONE * side) * 0.5
-		if side > 0 and Rect2(origin, Vector2.ONE * side).has_point(event.position):
-			var c := Vector2i((event.position - origin) * (float(grid_size) / side)).clampi(0, grid_size - 1)
+		var local: Vector2 = _view_transform(_map_positions()).affine_inverse() * event.position
+		if side > 0 and Rect2(origin, Vector2.ONE * side).has_point(local):
+			var c := Vector2i((local - origin) * (float(grid_size) / side)).clampi(0, grid_size - 1)
+			if not p_mask.is_empty() and not p_mask[c.x][c.y]:
+				_leave()
+				return
 			if not p_owners.is_empty():
 				found = int(p_owners[c.x][c.y])
 			else:
@@ -169,6 +192,7 @@ func _draw() -> void:
 	var origin: Vector2 = (size - Vector2(side, side)) * 0.5
 	var cell: float = side / float(grid_size)
 	draw_rect(Rect2(origin, Vector2(side, side)), ArtStyle.BOARD_BASE, true)
+	draw_set_transform_matrix(_view_transform(_map_positions()))
 	var preview_shape: String = MapRules.shape_id(map_id)
 	var outline := PackedVector2Array()
 	if not p_owners.is_empty():
@@ -291,11 +315,14 @@ func _draw() -> void:
 				HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, color.lightened(0.38))
 	if map_id == MapRules.RING_MAZE and side >= 100.0:
 		_draw_maze_route(origin, side)
+	draw_set_transform_matrix(Transform2D.IDENTITY)
 	draw_rect(Rect2(origin, Vector2(side, side)), ArtStyle.BOARD_EDGE, false, 1.4)
 	if selectable:
 		if not outline.is_empty():
+			draw_set_transform_matrix(_view_transform(_map_positions()))
 			draw_multiline(outline, Color("#352917"), 3.5)
 			draw_multiline(outline, Color("#ffe099"), 1.6)
+			draw_set_transform_matrix(Transform2D.IDENTITY)
 		_draw_seats()
 
 

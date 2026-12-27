@@ -234,6 +234,8 @@ func update_column(hud, extent: Vector2, me: int, status: String) -> void:
 	var role: String = hud.c.roles[me]
 	var ch = rt.chambers[me]
 	var notice: String = _receipt if tick < _receipt_until else "待发 %d" % ch.pending_count
+	if tick >= _receipt_until:
+		notice = ["待发 %d · 右门发射" % ch.pending_count, "左门得储备", "左门得建材"][rt.development.mode(me)]
 	if ch.is_damaged:
 		notice = "仓室损坏"
 	elif ch.jammed_time_left > 0:

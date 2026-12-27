@@ -20,6 +20,7 @@ func _run() -> void:
 	var t: TestAssert = TestAssert.new()
 	print("[MapSelectionTest] formal map list, setup panel, three map identities")
 	_test_map_rules(t)
+	_test_rotated_preview(t)
 	await _start_main(t)
 	await _test_setup_panel(t)
 	await _test_classic(t)
@@ -29,6 +30,26 @@ func _run() -> void:
 	await _dispose_async()
 	t.report("MapSelectionTest")
 	quit(0 if t.failures.is_empty() else 1)
+
+
+func _test_rotated_preview(t: TestAssert) -> void:
+	var preview := MapPreview.new()
+	preview.size = Vector2(300, 300)
+	root.add_child(preview)
+	var original := preview.positions()
+	preview.mark_seat(1)
+	t.that(preview.positions()[1].is_equal_approx(original[2]), "player starts lower left")
+	var picks := []
+	preview.seat_selected.connect(func(id): picks.append(id))
+	var tap := InputEventMouseButton.new()
+	tap.button_index = MOUSE_BUTTON_LEFT
+	tap.pressed = true
+	tap.position = Vector2(75, 225)
+	preview._gui_input(tap)
+	t.eq(picks, [1], "rotated territory picks its real faction")
+	preview.mark_seat(-1)
+	t.eq(preview.positions(), original, "spectators retain map orientation")
+	preview.free()
 
 
 func _test_map_rules(t: TestAssert) -> void:
@@ -119,7 +140,8 @@ func _test_setup_panel(t: TestAssert) -> void:
 		for seat in guns.size():
 			var ev := InputEventMouseButton.new()
 			ev.button_index = MOUSE_BUTTON_LEFT
-			ev.position = guns[seat]
+			# Each pick reorients the next view. Tap the new screen position.
+			ev.position = panel._map_preview.positions()[seat]
 			ev.pressed = true
 			panel._map_preview._gui_input(ev)
 			t.eq(panel._faction_option.selected, seat, "map picks seat %d on %s" % [seat, map_id])
@@ -131,11 +153,12 @@ func _test_setup_panel(t: TestAssert) -> void:
 			land.button_index = MOUSE_BUTTON_LEFT
 			land.pressed = true
 			var center: Vector2 = panel._map_preview.size * 0.5
-			land.position = center + Vector2(0, 46)
 			panel._seats[1].pressed.emit()
+			var spawns: Array = panel._map_preview._map_positions()
+			land.position = center + Vector2(0, 46).rotated((spawns[1] - center).angle_to(Vector2.DOWN))
 			panel._map_preview._gui_input(land)
 			t.eq(panel._map_preview.seat, 0, "blue enclave selects its owner")
-			land.position = center + Vector2(0, -118)
+			land.position = center + Vector2(0, -118).rotated((spawns[0] - center).angle_to(Vector2.DOWN))
 			panel._map_preview._gui_input(land)
 			t.eq(panel._map_preview.seat, 6, "outer territory selects its owner")
 			land.position = Vector2(8, 8)

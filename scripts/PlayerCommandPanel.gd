@@ -12,9 +12,9 @@ const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 const RESOURCE_TONES := [Color("#f0a075"), Color("#83d1ba"), Color("#e5c88c"), Color("#94c6e9")]
 const DIRECTION_LABELS: Array[String] = ["生产", "储备", "建设"]
 const DIRECTION_HINTS: Array[String] = [
-	"控制仓向炮台提供火力。",
-	"控制球触发储备收益，用于购买与军事策略。",
-	"控制球生产建材，用于建设副炮与升级。",
+	"左门翻倍，右门送弹开火。",
+	"球落左门得储备，可买球。",
+	"球落左门得建材，可建副炮。",
 ]
 const TAB_IDS: Array[String] = ["develop", "military", "diplomacy"]
 const TAB_LABELS: Array[String] = ["发展", "军事", "外交"]
@@ -1184,7 +1184,7 @@ func _refresh_campaign(f: int, target: int, summary: Dictionary, terms: Dictiona
 		if offer.objective >= 0:
 			_diplomacy_terms_label.text = "%s 愿给你 %d 格，合围 %s 60 秒\n请在 %.1f 秒内答复" % [
 				_faction_name(incoming), offer.cells, _faction_name(offer.objective), offer.remaining_ticks / 60.0]
-			lines.append("双方锁定 15 秒，每 6 秒集火 2 秒")
+			lines.append("只结一盟，援军可参战。每 6 秒自动集火 2 秒，前 15 秒锁盟。")
 			if _counter_btn.visible:
 				_counter_btn.disabled = _diplomacy_accept_btn.disabled
 				_counter_btn.text = "要 %d 格" % ceili(offer.cells * 1.5)
@@ -1288,8 +1288,22 @@ func _on_diplomacy_respond(accept: bool, counter: bool = false) -> void:
 		if outcome.get("accepted", false) and _campaign_row != null:
 			_main._confirm_player_action(actor, int(FactionAIState.Controller.HUMAN), "缔约")
 		if accept and not outcome.get("accepted", false):
-			_reply = "对方拒绝加价，谈判结束" if outcome.reason == "counter_refused" else "战况已变，提案失效"
+			_reply = proposal_failure(outcome.reason)
+	else:
+		_reply = "提案已结束"
 	_refresh()
+
+
+static func proposal_failure(reason: String) -> String:
+	match reason:
+		"counter_refused": return "对方拒绝加价，谈判结束"
+		"expired": return "提案已过期"
+		"no_proposal": return "提案已结束"
+		"terms_changed": return "补偿地块已变化，需重新议价"
+		"has_ally": return "一方已有盟友，不能重复结盟"
+		"dead": return "参战方已出局，提案失效"
+		"two_left": return "仅余两方，无法结盟"
+		_: return "当前无法签约"
 
 
 func _on_diplomacy_betray() -> void:

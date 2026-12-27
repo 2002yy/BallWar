@@ -317,6 +317,8 @@ func _apply_board_transform() -> void:
 		chamber_layer.transform = xf
 		_fit_court_cabinets(xf)
 	board_root.transform = _arena_transform(xf)
+	if is_instance_valid(runtime.event_view) and runtime.event_view.has_method("setup"):
+		runtime.event_view.setup(_view_size, runtime.current_layout, is_mobile_layout)
 	if player_view != null:
 		player_view.queue_redraw()
 
@@ -621,6 +623,8 @@ func _ready() -> void:
 	audio_manager.name = "AudioManager"
 	add_child(audio_manager)
 	audio_manager.bind_presentation(presentation_events)
+	if get_tree().current_scene == self and OS.has_feature("pc") and DisplayServer.get_name() != "headless":
+		bind_desktop_close()
 	_apply_audio_settings()
 	_apply_performance_setting()
 	_load_menu_preferences()
@@ -672,8 +676,6 @@ func _apply_view_size(new_size: Vector2) -> void:
 		# _layout_top_bar_segments resets default card names; restore custom map
 		# names, statuses and own/observed highlights after every layout pass.
 		_on_scores_changed(current_score_counts)
-	if runtime.event_view != null and is_instance_valid(runtime.event_view) and runtime.event_view.has_method("setup"):
-		runtime.event_view.setup(_view_size, runtime.current_layout, is_mobile_layout)
 	# V07-0: update add-ball buttons in place. Recreating the CanvasLayer on
 	# every resize left the old nodes alive until the end of the frame (duplicate
 	# visuals/flicker) and re-ran signal wiring; in-place layout keeps identity,
@@ -1076,6 +1078,27 @@ func _on_gate_multiplier_sfx(faction_id = null, multiplier = null, pending = nul
 			int(faction_id) if faction_id != null else 0,
 			int(multiplier) if multiplier != null else 0,
 			int(pending) if pending != null else 0)
+
+
+func bind_desktop_close() -> void:
+	var window := get_window()
+	if not window.close_requested.is_connected(quit_after_audio):
+		window.close_requested.connect(quit_after_audio)
+		get_tree().auto_accept_quit = false
+
+
+var _quitting := false
+
+func quit_after_audio() -> void:
+	if _quitting:
+		return
+	_quitting = true
+	var tree := get_tree()
+	tree.paused = true
+	audio_manager.set_enabled(false)
+	# Allow the mixer to release synchronized stems before the players leave the tree.
+	await tree.create_timer(0.16, true, false, true).timeout
+	tree.quit()
 
 
 func _apply_audio_settings() -> void:
@@ -2856,7 +2879,7 @@ func _buy_add_ball(faction_id: int, actor: int = 0) -> bool:
 			economy.add_ball_cost(), chamber.balls.size()
 		], 0, {"cost": economy.add_ball_cost(), "balls": chamber.balls.size()})
 		_show_center_banner(
-			"购买加球",
+			GameConfig.faction_name(faction_id) + " · 购买加球",
 			"储备 -%d；控制球 %d/%d" % [economy.add_ball_cost(), chamber.balls.size(), GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER],
 			GameConfig.faction_color(faction_id),
 			true
@@ -2975,7 +2998,8 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 	if eliminated:
 		presentation_events.eliminated.emit(faction_id)
 	_war_review_record("turret_destroyed", faction_id, "entity=%d" % entity_id, entity_id, {
-		"primary": runtime.turrets.get(faction_id) == source,
+		"primary": entity_id == faction_id + 1,
+		"shooter": source.final_shooter if is_instance_valid(source) else -1,
 		"eliminated": eliminated,
 	})
 	if eliminated:
@@ -3093,10 +3117,18 @@ func _end_match(result: Dictionary) -> void:
 	if runtime.contest is Royal:
 		var teams: String = runtime.contest.reveal()
 		var title := "我方胜利" if runtime.human_faction in result.winners else "我方落败"
+		var keep = runtime.turret_roster.entity(1)
+		var decisive: String = result.sub_text
+		if keep.is_destroyed and keep.final_shooter >= 0:
+			decisive += "  ·  %s最后一击" % GameConfig.faction_name(keep.final_shooter)
+		var victors := PackedStringArray()
+		for f in result.winners:
+			victors.append(GameConfig.faction_name(f))
+		var credit := "、".join(victors) + (" 共同获胜" if victors.size() > 1 else " 独胜")
 		_war_review_record("end", result.winner, Royal.MODE, 0, {"draw": false, "court": true,
-			"winners": result.winners, "teams": teams, "sub_text": result.sub_text})
+			"winners": result.winners, "teams": teams, "sub_text": decisive, "fallen": keep.is_destroyed})
 		presentation_events.finished.emit(result.winner)
-		GameStateCoordinator._apply_game_over(self, _hud_ref("winner_label"), title, result.sub_text + "\n" + teams, Color("#ffda8b"))
+		GameStateCoordinator._apply_game_over(self, _hud_ref("winner_label"), title, decisive + "\n" + credit + "\n" + teams, Color("#ffda8b"))
 		return
 	if runtime.contest != null and runtime.contest.mode == Contest.CAPITALS:
 		var c = runtime.contest
@@ -3286,7 +3318,9 @@ func _on_scores_changed(counts: Dictionary) -> void:
 
 func _update_battle_meta() -> void:
 	var clock = _hud_ref("timer_label")
-	RuntimeHudController.update_meta(clock, _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count, _faction_display_names())
+	RuntimeHudController.update_meta(clock, _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count, _faction_display_names(), runtime.turrets)
+	if runtime.contest is Royal and is_instance_valid(_hud_ref("leader_label")):
+		_hud_ref("leader_label").text = _hud_ref("leader_label").text.replace("领先：", "领土 ").replace("并列：", "领土并列 ")
 	if is_instance_valid(clock) and runtime.fire_system != null and runtime.fire_system.opening_ticks_left > 0:
 		clock.text = "首轮 %d秒" % ceili(float(runtime.fire_system.opening_ticks_left) / MatchClock.TICKS_PER_SECOND)
 
@@ -3438,7 +3472,7 @@ func _format_war_feed_record(entry: Dictionary) -> String:
 	var fname: String = _v07_short_faction_name(fid)
 	match kind:
 		"diplomacy":
-			var partner: int = int(entry.get("entity_id", -1))
+			var partner: int = int(payload.get("ally", payload.get("b", entry.get("entity_id", -1))))
 			if payload.has("partner"):
 				partner = int(payload.get("partner", partner))
 			var foe := int(payload.get("objective", -1))
@@ -3472,6 +3506,13 @@ func _format_war_feed_record(entry: Dictionary) -> String:
 			if detail.contains("expire"):
 				return "一项结盟提案已过期"
 			if detail.contains("reject"):
+				var reason := str(payload.get("reason", ""))
+				if reason.begins_with("terms_changed"):
+					return "补偿地块已变化，提案失效"
+				if reason == "two_left":
+					return "仅余两方，无法结盟"
+				if reason == "counter_refused":
+					return "对方拒绝加价"
 				return "一项结盟提案被拒绝"
 			return "外交关系发生变化"
 		"build":
@@ -5578,7 +5619,7 @@ func open_war_review() -> bool:
 	var meta: Dictionary = {
 		"compacted": runtime.war_review.compacted_count(),
 		"match_tick": match_tick,
-		"seed": match_seed,
+		"seed": int(runtime.match_random.root_seed) if runtime.match_random != null else match_seed,
 		"play_mode_label": FormalMatchConfigScript.play_mode_label(str(runtime.formal_config.get("play_mode", "")))
 			if runtime.formal_mode else "经典战争",
 		"map_label": MapRules.display_name(runtime.map_id),
@@ -5603,7 +5644,15 @@ func open_war_review() -> bool:
 	_war_review_page.name = "WarReviewPage"
 	layer.add_child(_war_review_page)
 	_war_review_page.setup(summary, meta, Callable(self, "close_war_review"))
+	if is_game_over and runtime.formal_mode:
+		_war_review_page.offer_rematch(_rematch_from_review)
 	return true
+
+
+func _rematch_from_review() -> void:
+	if is_game_over and runtime.formal_mode and is_instance_valid(_war_review_page):
+		close_war_review()
+		restart_formal_match()
 
 
 func close_war_review() -> void:
@@ -5722,6 +5771,8 @@ func _war_review_summary(tick: int) -> void:
 	var best: int = -1
 	var tied: bool = false
 	for faction in range(runtime.faction_count):
+		if faction_records[str(faction)].live <= 0:
+			continue
 		var territory: int = int(faction_records[str(faction)].get("territory", 0))
 		if territory > best:
 			best = territory

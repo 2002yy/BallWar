@@ -1,6 +1,9 @@
 extends RefCounted
 class_name BannerController
 
+const Royal = preload("res://scripts/RoyalCourt.gd")
+const Art = preload("res://scripts/render/ArtStyle.gd")
+
 static func show(owner, ui_canvas, old_banner, view_size: Vector2, current_layout: Dictionary, title_text: String, sub_text: String, accent: Color, auto_hide: bool):
     if ui_canvas == null:
         return old_banner
@@ -45,7 +48,12 @@ static func show(owner, ui_canvas, old_banner, view_size: Vector2, current_layou
         title.position.x += shift
         sub.position.x += shift
         holder.pivot_offset.x += shift
+    var royal_result: bool = not auto_hide and owner.get("runtime") != null and owner.runtime.contest is Royal and owner.is_game_over
     if not auto_hide:
+        if royal_result:
+            sub.size.x = 560
+            sub.position.x = holder.pivot_offset.x - 280
+            sub.add_theme_font_size_override("font_size", 18)
         # The centre banner presents the saved result. Keep the backing
         # label's text for serialization without painting over the controls.
         if ui_canvas.get("winner_label") != null and ui_canvas.winner_label.text == title_text:
@@ -71,6 +79,8 @@ static func show(owner, ui_canvas, old_banner, view_size: Vector2, current_layou
     holder.scale = Vector2(0.96, 0.96)
     holder.modulate = Color(1, 1, 1, 0)
     var tween = holder.create_tween().set_pause_mode(Tween.TWEEN_PAUSE_STOP)
+    if royal_result and owner.battle_fx_enabled and not Art.low_effect():
+        tween.tween_interval(0.76)
     tween.tween_property(holder, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
     tween.parallel().tween_property(holder, "modulate", Color(1, 1, 1, 1), 0.24)
     if auto_hide:

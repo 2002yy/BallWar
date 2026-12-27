@@ -249,8 +249,9 @@ func advance(live: Array) -> void:
 
 func verdict(rt) -> Dictionary:
 	if mode == CAPITALS:
-		var east: bool = rt.turrets[0].is_destroyed
-		var west: bool = rt.turrets[3].is_destroyed
+		# A surviving auxiliary represents its faction, never its capital.
+		var east: bool = rt.turret_roster.entity(1).is_destroyed
+		var west: bool = rt.turret_roster.entity(4).is_destroyed
 		if not east and not west:
 			return {"ended": false}
 		return {"ended": true, "draw": east and west, "winner": -1 if east and west else (3 if east else 0),

@@ -98,6 +98,14 @@ func statement(f: int) -> String:
 	return "讨伐" + GameConfig.faction_name(t)
 
 
+func proof_label(f: int, tick: int) -> String:
+	if words[f].proof or words[f].at < 0:
+		return evidence(f)
+	if not speaking(f, tick):
+		return "到期未兑现"
+	return "待命中%d秒" % ceili((words[f].at + TERM - tick) / float(MatchClock.TICKS_PER_SECOND))
+
+
 func evidence(f: int) -> String:
 	match words[f].proof:
 		-2: return "转火失信"

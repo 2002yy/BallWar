@@ -677,16 +677,16 @@ func _bargain_card() -> void:
 		warning.text = "未成交  ·  没有支出"
 		send.hide()
 	elif q.has("grant"):
-		warning.text = ("邀你攻城" if foe == 0 else "邀你护驾") + "  ·  " + name_from + action
+		warning.text = name_from + action
 		if q.grant > 0:
-			warning.text += "\n对方付 %d 储备，你得 %d 火力。" % [q.grant, q.grant]
+			warning.text += "\n对方付%d储备，你得%d火力" % [q.grant, q.grant]
 		else:
 			warning.text += "\n双方共同出兵，不付援金。"
 		var delay := Court.Volley.delay(court, ally, foe, main.match_tick)
 		send.text = ("收援" if q.grant else "应约") + "  ·  %d 秒后齐射" % ceili(delay / 60.0)
-		note.text = blocked if not blocked.is_empty() else "蓄火等齐射，缺弹最多再等 5 秒。" + ("首炮前撤令或改攻会失信。" if q.grant else "")
+		note.text = blocked if not blocked.is_empty() else "缺弹最多再等 5 秒" + ("\n首炮前撤令或改攻会失信" if q.grant else "")
 		if foe == 0 and blocked.is_empty():
-			warning.text += "\n首轮穿透领土，同击一墙可破甲。"
+			warning.text += "\n首轮穿境，同击一墙破甲"
 		return
 	elif q.gate >= 0:
 		var gate: String = Court.GATES[q.gate]
@@ -974,9 +974,7 @@ func refresh() -> void:
 		title.text = panel._faction_name(focus_id) + "  ·  " + court.clue(focus_id) + "  /  攻城 %d 次" % court.sieges[focus_id]
 		var env = court.diplomacy
 		if env.words[focus_id].at >= 0:
-			var proof: String = env.evidence(focus_id)
-			if not env.speaking(focus_id, main.match_tick) and not env.words[focus_id].proof:
-				proof = "未证"
+			var proof: String = env.proof_label(focus_id, main.match_tick)
 			warning.text += "\n上次宣言   " + env.statement(focus_id) + " · " + proof
 		court_fire.disabled = not court.ready(main, me) or not main._diplomacy_faction_alive(focus_id)
 		var target := "辅助塔" if main.runtime.turrets[focus_id].is_destroyed else "主炮"
@@ -1091,6 +1089,12 @@ func _place() -> void:
 	# under the pointer until the command is cancelled or released.
 	if armed and raid.button_pressed and hold_start >= 0:
 		return
+	var width := 276.0
+	if mode == Mode.BARGAIN and main.runtime.current_layout.has("court_cabinets"):
+		for cabinet in main.runtime.current_layout.court_cabinets.values():
+			width = minf(width, maxf(206, size.x - 16 - cabinet.end.x))
+	warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if width < 276 else TextServer.AUTOWRAP_OFF
+	card.custom_minimum_size.x = width
 	card.reset_size()
 	var points := _anchors()
 	if not points.has(focus_id):

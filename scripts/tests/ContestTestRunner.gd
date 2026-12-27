@@ -222,7 +222,16 @@ func _capitals(draw: bool) -> void:
 		_t.that(c.pending == Rules.NONE and c.called == -Rules.CYCLE, "new ally cancels queued attack for free")
 	_main.runtime.turrets[2].take_damage(999)
 	_t.that(not _main.is_game_over, "lost supporter keeps watching")
-	_main.runtime.turrets[foe].take_damage(999)
+	var rt = _main.runtime
+	var state: Dictionary = rt.development.export_state()
+	state.material_balances[foe] = 50
+	state.modes[foe] = int(DevelopmentState.Mode.CONSTRUCTION)
+	rt.development.import_state(state)
+	_main._apply_development_derived(foe)
+	var cell: Vector2i = _main._find_default_construction_cell(foe)
+	_t.that(_main._try_build_auxiliary(foe, cell, int(rt.ai_state.controller_kind[foe])), "capital builds auxiliary")
+	rt.turrets[foe].take_damage(999)
+	_t.that(not rt.turrets[foe].is_destroyed and rt.turret_roster.entity(foe + 1).is_destroyed, "capital lost with live representative")
 	_t.that(not _main.is_game_over, "wait for all hits")
 	if draw:
 		_main.runtime.turrets[home].take_damage(999)

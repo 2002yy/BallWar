@@ -111,7 +111,7 @@ func setup(battle) -> void:
 		UI.apply_label(row, 16, GOLD if i == 0 else Color("#d5e3ee"))
 		box.add_child(row)
 		rows.append(row)
-	rows[0].text = "公开线索   ·   最近宣言与集火令   ·   出局亮身份"
+	rows[0].text = "宣言 32 秒内集火命中才算兑现 · 出局亮身份"
 	rows[8].text = "君主与两禁卫消灭三叛军，叛军要破城。"
 	rows[9].text = "野心家存活且占两门，破城时独胜。"
 	_process(0)
@@ -224,6 +224,13 @@ func _gate_warning(me: int) -> void:
 		gate_alert.reset_size()
 		var board: Rect2 = main._board_screen_rect()
 		var y := board.position.y + 4
+		if main.runtime.current_layout.has("court_column"):
+			y = maxf(y, 94)
+			for turret in main.runtime.turrets.values():
+				if is_instance_valid(turret) and not turret.is_destroyed:
+					var pos: Vector2 = turret.get_global_transform_with_canvas().origin
+					if absf(pos.x - board.get_center().x) < gate_alert.size.x / 2 + 28 and pos.y < board.get_center().y - 80:
+						y = maxf(y, pos.y + 38)
 		var banner = main._hud_ref("opening_banner")
 		if is_instance_valid(banner) and banner.get_child_count() >= 2:
 			var sub: Control = banner.get_child(1)
@@ -372,7 +379,7 @@ func _process(_delta: float) -> void:
 			var env = c.diplomacy
 			var claim: String = env.statement(f)
 			if env.words[f].at >= 0:
-				claim += "·" + (env.evidence(f) if env.words[f].proof or env.speaking(f, main.match_tick) else "未证")
+				claim += "·" + env.proof_label(f, main.match_tick)
 			var action: String = "无令" if c.targets[f] < 0 else c.clue(f)
 			rows[f + 1].text = "%s %s%s   /   %s   /   %s  攻城%d次" % [GameConfig.faction_name(f),
 				"" if live else "亡·", ident, claim, action, c.sieges[f]]
@@ -510,6 +517,12 @@ func _draw_volley() -> void:
 			blocked = siege.follow_wall
 		if blocked > 0:
 			_outline_wall(field, xf, blocked, Color("#ff9065") if field.fortress.is_wall_active(blocked) else Color("#96f4de"))
+		if chase and not core and field.fortress != null and v.armed(rt, p.partner):
+			var ally: Vector2 = field.to_local(rt.turrets[p.partner].global_position)
+			var path: Vector2 = field.to_local(gun.global_position) - ally
+			var obstruction: int = field.fortress.first_contact(ally, path).get("wall_id", 0)
+			if obstruction > 0 and obstruction != blocked and obstruction != wall:
+				_outline_wall(field, xf, obstruction, GameConfig.faction_color(p.partner).lightened(0.32))
 		if active and siege.state.paired >= 0 and not low:
 			_draw_rounds(rt, siege, xf, tick)
 		if core:
@@ -593,6 +606,20 @@ func _draw() -> void:
 		draw_polyline(path, INK, 5, true)
 		draw_polyline(path, GOLD if c.owners[i] < 0 else GameConfig.faction_color(c.owners[i]).lightened(0.4), 2, true)
 	var pos: Vector2 = xf * (Vector2.ONE * 36 * field.cell_size) + Vector2(0, -34)
+	if main.is_game_over:
+		return
+	var keep = main.runtime.turret_roster.entity(1)
+	if is_instance_valid(keep) and keep.health > 0 and keep.health * 4 <= keep.max_health:
+		var center := pos + Vector2(0, 34)
+		var strength := 0.9 if ArtStyle.low_effect() or not main.battle_fx_enabled else 0.75 + 0.25 * sin(main.match_tick * 0.11)
+		for i in 4:
+			var a := PI * 0.5 * i + 0.23
+			draw_arc(center, 31, a, a + 1.1, 12, INK, 5, true)
+			draw_arc(center, 31, a, a + 1.1, 12, Color("#ff6949", strength), 3, true)
+		var text := "王城危急 · %d" % keep.health
+		var at := center + Vector2(-75, -52)
+		draw_string_outline(ThemeDB.fallback_font, at, text, HORIZONTAL_ALIGNMENT_CENTER, 150, 18, 5, INK)
+		draw_string(ThemeDB.fallback_font, at, text, HORIZONTAL_ALIGNMENT_CENTER, 150, 18, Color("#ffae82"))
 	_draw_volley()
 	if _study:
 		front.draw_locator(self, xf)

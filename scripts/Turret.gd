@@ -15,6 +15,9 @@ var salvo_kick := 0.0
 signal destroyed(faction_id)
 signal damaged(faction_id, amount)
 signal projectile_landed(attacker: int, victim: int)
+
+# Assigned only for the projectile that actually deals lethal damage.
+var final_shooter := -1
 signal burst_lock_changed(faction_id, locked)
 signal burst_progress(faction_id, remaining)
 # G4-A: a neutral facility asks the owner (Main) to run the claim transaction.
@@ -391,6 +394,8 @@ func receive_projectile_hit(attacker: int, damage: int, tick: int) -> bool:
 		return true
 	if damage > 0 and not is_destroyed:
 		projectile_landed.emit(attacker, faction_id)
+		if not is_destroyed and damage >= health:
+			final_shooter = attacker
 	take_damage(damage)
 	return true
 

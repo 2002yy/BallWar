@@ -136,7 +136,7 @@ static func _faction_label(faction_names: Dictionary, faction_id: int) -> String
 	return GameConfig.faction_name(faction_id)
 
 
-static func update_meta(timer_label, stage_label, leader_label, current_score_counts: Dictionary, game_elapsed_time: float, total_cells: int = 0, faction_count: int = 4, faction_names: Dictionary = {}) -> void:
+static func update_meta(timer_label, stage_label, leader_label, current_score_counts: Dictionary, game_elapsed_time: float, total_cells: int = 0, faction_count: int = 4, faction_names: Dictionary = {}, representatives: Dictionary = {}) -> void:
 	if timer_label != null and is_instance_valid(timer_label):
 		timer_label.text = format_time_text(game_elapsed_time)
 	if stage_label != null and is_instance_valid(stage_label):
@@ -148,10 +148,13 @@ static func update_meta(timer_label, stage_label, leader_label, current_score_co
 			var c: int = int(current_score_counts.get(faction_id, 0))
 			if total_cells <= 0:
 				total += c
-			best_count = maxi(best_count, c)
+			if not representatives.has(faction_id) or not representatives[faction_id].is_destroyed:
+				best_count = maxi(best_count, c)
 
 		var leaders: Array = []
 		for faction_id in range(faction_count):
+			if representatives.has(faction_id) and representatives[faction_id].is_destroyed:
+				continue
 			if int(current_score_counts.get(faction_id, 0)) == best_count:
 				leaders.append(faction_id)
 
@@ -159,7 +162,9 @@ static func update_meta(timer_label, stage_label, leader_label, current_score_co
 		if total > 0:
 			percent = int(round(territory_ratio(best_count, total_cells, total) * 100.0))
 
-		if leaders.size() == 1:
+		if leaders.is_empty():
+			leader_label.text = ""
+		elif leaders.size() == 1:
 			var leader_id: int = int(leaders[0])
 			leader_label.text = "领先：%s %d%%" % [_faction_label(faction_names, leader_id), percent]
 			leader_label.add_theme_color_override("font_color", GameConfig.faction_color(leader_id).lightened(0.42))

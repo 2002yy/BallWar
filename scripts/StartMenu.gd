@@ -985,6 +985,9 @@ func _on_quit_confirmed() -> void:
 	# 先落一次偏好，再退出：玩家在设置页改过的选项不该因为退出而丢。
 	if _owner != null and _owner.has_method("_save_menu_preferences"):
 		_owner._save_menu_preferences()
+	if _owner != null and _owner.has_method("quit_after_audio"):
+		_owner.quit_after_audio()
+		return
 	get_tree().quit()
 
 

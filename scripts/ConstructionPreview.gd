@@ -41,10 +41,12 @@ func _draw() -> void:
 		draw_line(center, tip, Color(color, 0.55), 1.0)
 	var text := "可建" if issue.is_empty() else issue
 	var font := ThemeDB.fallback_font
-	var font_size := 14
+	var font_size := 16
+	var rotation_angle := get_global_transform_with_canvas().get_rotation()
+	draw_set_transform(center, -rotation_angle)
 	var text_width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-	var field_width := map_size
-	var label_x := clampf(center.x - text_width / 2.0, 5.0, field_width - text_width - 5.0)
-	var label_y := square.position.y - 8.0 if square.position.y >= 28.0 else square.end.y + 18.0
+	var relative := (center - map_center).rotated(rotation_angle)
+	var label_x := clampf(-text_width / 2.0, 5.0 - map_center.x - relative.x, map_center.x - relative.x - text_width - 5.0)
+	var label_y := -24.0 if relative.y > 0 else 40.0
 	draw_rect(Rect2(Vector2(label_x - 4.0, label_y - 14.0), Vector2(text_width + 8.0, 19.0)), Color(0.04, 0.07, 0.10, 0.95))
 	draw_string(font, Vector2(label_x, label_y), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, color)

@@ -154,6 +154,7 @@ static func build(records: Array, meta: Dictionary = {}) -> Dictionary:
 					end["winners"] = payload.winners.duplicate()
 					if payload.get("court", false):
 						end["court"] = true
+						end["fallen"] = payload.get("fallen", end.sub_text.begins_with("王城陷落"))
 						end["teams"] = str(payload.get("teams", ""))
 
 	var has_history: bool = not records.is_empty()
