@@ -20,6 +20,10 @@ config/version="2.1.11.1"
 run/main_scene="res://scenes/Main.tscn"
 config/features=PackedStringArray("4.7")
 
+[autoload]
+
+InterfaceFonts="*res://scripts/ui/InterfaceFonts.gd"
+
 [display]
 
 window/size/viewport_width=1120

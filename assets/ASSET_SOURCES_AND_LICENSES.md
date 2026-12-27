@@ -156,6 +156,20 @@ Local source and license evidence:
 - saved source pages and license snapshots:
   - `art_reference/asset_gap_downloads/licenses/`
 
+### Interface fonts / 界面字体
+
+The two variable TTFs in `assets/ui/fonts/` are unmodified upstream files.
+Both use the SIL Open Font License 1.1. The export presets include the two
+copyright and license files alongside the imported fonts.
+
+| Local file | Distribution and upstream filename | License | SHA-256 of TTF |
+| --- | --- | --- | --- |
+| Inter.ttf | [Google Fonts](https://github.com/google/fonts/tree/main/ofl/inter) · `Inter[opsz,wght].ttf` | Inter-OFL.txt | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` |
+| NotoSansSC.ttf | [Google Fonts](https://github.com/google/fonts/tree/main/ofl/notosanssc) · `NotoSansSC[wght].ttf` | NotoSansSC-OFL.txt | `a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da` |
+
+`Body.tres` and `Strong.tres` select weights at runtime. `Headline.tres`
+requests a local Chinese serif face when available. No system font file is redistributed.
+
 ## 6. Feature Mapping / 功能映射建议
 
 - menu background

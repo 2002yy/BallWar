@@ -8,8 +8,8 @@ const PAPER := Color("#f0f4f7")
 const QUIET := Color("#b1c5d4")
 const MINT := Color("#92e2ce")
 const RULE := Color("#455968")
-var body := SystemFont.new()
-var title := SystemFont.new()
+var body := preload("res://assets/ui/fonts/Body.tres")
+var title := preload("res://assets/ui/fonts/Strong.tres")
 var _state := []
 var _icons := []
 var _panels := {}
@@ -74,9 +74,6 @@ func _on_shot(gun, _origin: Vector2, _heading: Vector2, _weight: int, _wave: int
 func _init() -> void:
 	name = "CourtBriefing"
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	for face in [body, title]:
-		face.font_names = PackedStringArray(["Noto Sans SC", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC"])
-	title.font_weight = 650
 	_back.bg_color = Color("#101d28", 0.96)
 	_back.set_corner_radius_all(8)
 	_back.corner_radius_top_left = 0
@@ -308,7 +305,8 @@ func _draw_column() -> void:
 	var progress: float = _state[5][1]
 	if progress > 0:
 		draw_rect(Rect2(pad, 424, span * progress, 4), Color("#ff9878") if role == Court.REBEL else ink)
-	_line(_state[3], pad, 450, 15, MINT, false, pad)
+	if not _state[13] or _state[3] != "点门楼或敌炮":
+		_line(_state[3], pad, 448, 15, MINT, false, pad)
 	if _state[13]:
 		return # Incoming letters use the news area.
 	var y := size.y - 146

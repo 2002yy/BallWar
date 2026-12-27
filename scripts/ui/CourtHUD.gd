@@ -26,6 +26,8 @@ var _last_pair := -1
 var tactic := Button.new()
 var book := preload("res://scripts/ui/CourtNotebook.gd").new()
 var help := Button.new()
+var shade := ColorRect.new()
+var notebook_layer := CanvasLayer.new()
 var markers := []
 var _study := false
 var _gate_owner := [-2, -2, -2]
@@ -87,6 +89,13 @@ func setup(battle) -> void:
 	for index in 2:
 		var letter := Button.new()
 		UI.apply_button(letter, 14)
+		letter.add_theme_constant_override("line_spacing", 0)
+		for state in ["normal", "pressed", "hover", "hover_pressed", "disabled"]:
+			var style := letter.get_theme_stylebox(state)
+			style.content_margin_top = 2
+			style.content_margin_bottom = 2
+			style.content_margin_left = 5
+			style.content_margin_right = 5
 		letter.focus_mode = Control.FOCUS_NONE
 		letter.pressed.connect(func(): get_parent().field_orders.read_offer(index))
 		letter.hide()
@@ -107,8 +116,17 @@ func setup(battle) -> void:
 	help.tooltip_text = "三步上手 · 查看当前身份的打法"
 	help.focus_mode = FOCUS_NONE
 	help.pressed.connect(_teach)
-	add_child(book)
+	# Above both the command panel (2) and the score/banner canvas (3).
+	notebook_layer.layer = 4
+	add_child(notebook_layer)
+	visibility_changed.connect(_sync_notebook)
+	shade.color = Color("#060e18cf")
+	shade.hide()
+	shade.gui_input.connect(_dismiss)
+	notebook_layer.add_child(shade)
+	notebook_layer.add_child(book)
 	book.setup(self)
+	_sync_notebook()
 	_process(0)
 
 
@@ -119,6 +137,10 @@ func _change_style() -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if book.is_visible_in_tree() and event.is_action_pressed("ui_cancel"):
+		clues.button_pressed = false
+		get_viewport().set_input_as_handled()
+		return
 	if not (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F7):
 		return
 	if not is_visible_in_tree() or not is_instance_valid(main) or main.runtime.contest != c:
@@ -172,8 +194,23 @@ func _teach() -> void:
 func _toggle(open: bool) -> void:
 	if open:
 		book.select_page(false)
+	shade.visible = open
 	book.visible = open
+	_sync_notebook()
+	# A timed letter can be opened directly from the guide.
+	for letter in letters:
+		letter.reparent(notebook_layer if open else self, false)
 	clues.text = "收起线索" if open else "查看线索"
+
+
+func _sync_notebook() -> void:
+	notebook_layer.visible = is_visible_in_tree() and book.visible
+
+
+func _dismiss(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		shade.accept_event()
+		clues.button_pressed = false
 
 
 func _news(me: int, tick: int, width: float) -> void:
@@ -284,8 +321,9 @@ func _show_letters(tick: int, docked: bool, inspecting: bool, orders) -> void:
 			price = "付 %d 储备" % q.aid
 		b.text = "%s来信 %d秒\n%s · %s" % [GameConfig.faction_name(bid[0]), seconds, action, price if not b.disabled else "已失效"]
 		b.add_theme_color_override("font_color", Color("#ffbb92") if bid[1] == 0 else Color("#94e8d6"))
-		b.position = Vector2(x, y + 51 * index - 8)
-		b.size = Vector2(w, 49)
+		b.position = Vector2(x, y + 50 * index - 8)
+		b.size = Vector2(w, 44)
+		b.modulate.a = 0.65 if book.visible and not b.is_hovered() else 1.0
 
 
 func _process(_delta: float) -> void:
@@ -367,19 +405,18 @@ func _process(_delta: float) -> void:
 	if c.trained:
 		tactic.visible = clues.visible
 		tactic.disabled = rt.turrets[me].is_destroyed or main.is_simulation_frozen()
-		clues.text = "收起" if book.visible else "线索"
+		clues.text = "线索"
 		var row_width := clues.size.x
 		clues.size.x = floorf((row_width - 5) * 0.46)
 		tactic.position = clues.position + Vector2(clues.size.x + 5, 0)
 		tactic.size = Vector2(row_width - clues.size.x - 5, clues.size.y)
-		tactic.text = Court.Build.STYLES[c.style] + " ⇄"
+		tactic.text = Court.Build.STYLES[c.style] + (" ⇄" if row_width >= 150 else "")
 		tactic.tooltip_text = "点击切换攻门射法，下一发起生效。\n铺射抢空门，夺格优先打敌方占格。\n本局专长 · " + Court.Build.title(rt.formal_config.training)
 	if book.visible:
+		shade.size = main._view_size
 		book.refresh(me, main.match_tick)
 		book.reset_size()
-		var area: Rect2 = main._board_screen_rect()
-		var x := clampf(area.get_center().x - book.size.x * 0.5, column.end.x + 8 if docked else 10.0, main._view_size.x - book.size.x - 10)
-		book.position = Vector2(x, area.get_center().y - book.size.y * 0.5).round()
+		book.position = ((shade.size - book.size) * 0.5).round()
 	var field = rt.battlefield
 	var xf: Transform2D = get_global_transform_with_canvas().affine_inverse() * field.get_global_transform_with_canvas()
 	for i in 3:

@@ -143,7 +143,7 @@ func _draw() -> void:
 		_text("门楼争夺", 15, 30, 19, PAPER, true)
 		var age: int = tick - c.times[me]
 		var duration: int = c.player_duration(me)
-		var label := "点击集火"
+		var label := "点选集火"
 		var tint := MINT if age >= Court.RESET else QUIET
 		if main.runtime.turrets[me].is_destroyed:
 			label = "主炮已毁"
@@ -160,7 +160,7 @@ func _draw() -> void:
 			_draw_gate(i, me, c.pending == Court.FIRST_GATE + i or (age < duration and c.targets[me] == Court.FIRST_GATE + i))
 	draw_style_box(_surface, Rect2(0, ROSTER_Y, size.x, size.y - ROSTER_Y))
 	_text("各方动向", 15, ROSTER_Y + 29, 19, PAPER, true)
-	_text("点击交涉", 100, ROSTER_Y + 28, 15, MINT, false, true)
+	_text("点选交涉", 100, ROSTER_Y + 28, 15, QUIET, false, true)
 	var mail: Dictionary = c.diplomacy.letter(me, me, tick)
 	for f in factions:
 		_draw_faction(f, me, tick, mail)
@@ -245,7 +245,7 @@ func _draw_faction(f: int, me: int, tick: int, mail: Dictionary) -> void:
 			relation = c.public_read(f, tick)
 	var named: String = faction + " " + hud.main.commander_name(f)
 	var available := size.x - 78.0 - maxf(clue.length() * 15.0, relation.length() * 14.0)
-	if hud.briefing.title.get_string_size(named, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x <= available:
+	if size.x >= 230 and hud.briefing.title.get_string_size(named, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x <= available:
 		faction = named
 	_text(faction, 52, y + 25, 16, tint, true)
 	if not relation.is_empty():

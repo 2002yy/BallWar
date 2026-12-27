@@ -829,6 +829,7 @@ func _sync_home_navigation(page_key: String) -> void:
 		action_column.get_node(item).visible = not home
 	battle_entry.choices.visible = home
 	battle_entry.utilities.visible = home
+	battle_entry.navigation.visible = home
 
 
 func _on_page_shown(page_key: String) -> void:

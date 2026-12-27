@@ -253,7 +253,7 @@ static func build() -> Theme:
 	theme.set_stylebox("panel", "CardPanel", _padded(Color("#223140"), Color("#36495C"), 1, 9.0, 8.0, 10))
 
 	theme.set_type_variation("MottoPanel", "PanelContainer")
-	theme.set_stylebox("panel", "MottoPanel", _top_rule(Color.TRANSPARENT, Color("#6a5d44"), 1, 0, 6))
+	theme.set_stylebox("panel", "MottoPanel", _padded(Color.TRANSPARENT, Color.TRANSPARENT, 0, 0, 4))
 	theme.set_type_variation("BriefPanel", "PanelContainer")
 	theme.set_stylebox("panel", "BriefPanel", _top_rule(Color("#131f2b"), Color("#536071"), 1, 6, 9))
 	theme.set_type_variation("BriefFirst", "PanelContainer")
@@ -300,11 +300,16 @@ static func build() -> Theme:
 	_register_label_variant(theme, "StageCaptionLabel", TEXT_DIM, 13)
 	_register_label_variant(theme, "ModeTipLabel", TEXT_DIM, 13)
 
-	_register_label_variant(theme, "LogoWordLabel", Color("#ffebbc"), 40, 4, Color("#06090C"))
-	_register_label_variant(theme, "LogoLatinLabel", GOLD, 15, 1, Color("#06090C"))
+	_register_label_variant(theme, "LogoWordLabel", Color("#ffebbc"), 40)
+	_register_label_variant(theme, "LogoLatinLabel", GOLD, 15)
+	for kind in ["LogoWordLabel", "PageTitleLabel", "PageHeadLabel"]:
+		theme.set_font("font", kind, preload("res://assets/ui/fonts/Headline.tres"))
+	for kind in ["LogoLatinLabel", "HelpHeadLabel", "SectionLabel", "DeployButton", "PrimaryButton"]:
+		theme.set_font("font", kind, preload("res://assets/ui/fonts/Strong.tres"))
+	theme.set_constant("line_spacing", "HelpBodyLabel", 5)
 	_register_label_variant(theme, "LogoKickerLabel", Color("#bdd7e5"), 13, 2, Color("#06090C"))
 
-	_register_label_variant(theme, "TaglineLabel", Color("#F6F1E5"), 15)
+	_register_label_variant(theme, "TaglineLabel", Color("#c6d3df"), 15)
 	_register_label_variant(theme, "SummaryCaptionLabel", TEXT_DIM, 14)
 	_register_label_variant(theme, "SummaryValueLabel", TEXT, 16)
 

@@ -28,6 +28,10 @@ func _run() -> void:
 	main.audio_manager.set_enabled(false)
 	await process_frame
 	var menu = main.menu_layer
+	var body := preload("res://assets/ui/fonts/Body.tres")
+	t.eq(ThemeDB.fallback_font, body, "draw strings and controls share the UI font")
+	t.eq(body.get_font_name(), "Inter", "bundled Latin numerals")
+	t.that(body.fallbacks[0].has_char("城".unicode_at(0)), "bundled CJK fallback covers 王城")
 	await _check_navigation(t, menu)
 	var entry = menu.battle_entry
 	t.eq(entry.preview.map_id, MapRules.ROYAL_COURT, "court is featured")
@@ -252,6 +256,12 @@ func _check_navigation(t: Checks, menu) -> void:
 	var mark: TextureRect = menu.action_column.get_node("LogoBlock/Emblem")
 	t.that(not nav.visible and menu.battle_entry.choices.visible, "home presents routes instead of the legacy catalogue")
 	t.that(menu.mobile_hint_label.text.contains("退出"), "home explains quit confirmation")
+	var rail: Rect2 = menu.action_column.get_global_rect()
+	var first: Rect2 = menu.battle_entry.tabs[0].get_global_rect()
+	var last: Rect2 = menu.battle_entry.tabs[4].get_global_rect()
+	var actions: Rect2 = menu.battle_entry.utilities.get_global_rect()
+	t.that(first.position.x >= rail.position.x + 16 and first.end.x <= rail.end.x - 16, "inset both sides of the home rail")
+	t.that(actions.position.y >= last.end.y + 18 and actions.end.y <= rail.end.y - 10, "separate utilities from maps and footer")
 	menu.battle_entry.utilities.get_child(2).pressed.emit()
 	t.that(nav.visible and not menu.battle_entry.choices.visible, "secondary navigation on classic page")
 	t.eq(nav.get_child_count(), 6, "full menu includes home")
@@ -271,6 +281,7 @@ func _check_navigation(t: Checks, menu) -> void:
 		t.that(not mark.get_global_rect().intersects(menu.brand_title.get_global_rect()), "title clear of emblem")
 		t.that(bounds.encloses(menu.brand_title.get_global_rect()), "title inside column")
 		t.that(bounds.encloses(nav.get_global_rect()), "navigation fits the column")
+		t.that(bounds.grow_individual(-16, 0, -16, 0).encloses(nav.get_global_rect()), "secondary navigation keeps the gutter")
 		t.that(not bounds.intersects(menu.footer_bar.get_global_rect()), "summary clear of footer")
 		for button in nav.get_children():
 			t.eq(button.scale, Vector2.ONE, "click targets stay still")

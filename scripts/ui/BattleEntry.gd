@@ -12,14 +12,14 @@ const SCENARIOS := ["court", "", "throne", "capitals", ""]
 const ROUTES := ["七方王城", "八方外交", "中央王座", "双都暗战", "四方入门"]
 const THEMES := ["身份推理", "远交近攻", "破门夺位", "秘密援军", "弹道练习"]
 const OBJECTIVES := [
-	"守住王城，或联手推翻君主。野心家若在破城时活着并占两座门楼，就能独胜。",
+	"守住王城，或联手推翻君主。\n破城时，若野心家仍活着并占两座门楼，就由他独胜。",
 	"每方都有一块中央飞地。找远邻做盟友，夹击身边的对手，消灭敌方炮塔。",
 	"攻破两重城门，抢下中央 9 格。守住至少 4 格，连续 30 秒即可获胜。",
 	"两座首都各有两名暗卫。击毁敌都主炮，全队获胜，阵亡也能赢。",
 	"弹珠供火，炮弹夺地。击毁其余三方的炮塔，守住自己的主炮。"
 ]
 const OPENINGS := [
-	"先看谁在攻城，再决定接谁的来信。",
+	"先看谁在攻城，再选盟友。",
 	"点远邻炮塔谈结盟，再点近敌发起合围。",
 	"破门后敌人也能借道。\n先清侧翼，还是抢先进城？",
 	"观察谁在替首都拦截火力，别急着暴露立场。",
@@ -41,6 +41,7 @@ var watch := Button.new()
 var opening := Label.new()
 var choices := VBoxContainer.new()
 var utilities := GridContainer.new()
+var navigation := MarginContainer.new()
 var thumbnails: Array[MapPreview] = []
 var resume := Button.new()
 var match_seed := Setup.random_setup_seed()
@@ -53,7 +54,7 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	choices.name = "FeaturedRoutes"
 	choices.size_flags_vertical = SIZE_EXPAND_FILL
-	choices.add_theme_constant_override("separation", 7)
+	choices.add_theme_constant_override("separation", 10)
 	for i in MAPS.size():
 		var tab := Button.new()
 		tab.name = "Route%d" % i
@@ -62,9 +63,10 @@ func _ready() -> void:
 		tab.custom_minimum_size.y = 42
 		tab.text = ROUTES[i]
 		MenuTheme.apply_button(tab, 19)
+		tab.add_theme_font_override("font", preload("res://assets/ui/fonts/Strong.tres"))
 		tab.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		for state in ["normal", "hover", "pressed", "disabled"]:
-			tab.get_theme_stylebox(state).content_margin_left = 72
+			tab.get_theme_stylebox(state).content_margin_left = 74
 		tab.add_theme_color_override("font_pressed_color", Color("#ffda8b"))
 		tab.add_theme_color_override("font_hover_pressed_color", Color("#ffda8b"))
 		var miniature := MapPreview.new()
@@ -94,6 +96,10 @@ func _ready() -> void:
 		add_child(label)
 		label.mouse_filter = MOUSE_FILTER_IGNORE
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	title.add_theme_font_override("font", preload("res://assets/ui/fonts/Headline.tres"))
+	side.add_theme_font_override("font", preload("res://assets/ui/fonts/Strong.tres"))
+	tip.add_theme_constant_override("line_spacing", 5)
+	opening.add_theme_constant_override("line_spacing", 4)
 	opening.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	for button in [command, watch, resume]:
 		add_child(button)
@@ -109,18 +115,27 @@ func _ready() -> void:
 
 
 func _fit_choice(tab: Button, miniature: MapPreview, subtitle: Label) -> void:
-	var extent := minf(56, tab.size.y - 4)
-	_place(miniature, 8, (tab.size.y - extent) / 2, extent, extent)
-	subtitle.visible = tab.size.x >= 245
-	_place(subtitle, tab.size.x - 80, (tab.size.y - 24) / 2, 72, 24)
+	var extent := minf(50, tab.size.y - 10)
+	_place(miniature, 38 - extent / 2, (tab.size.y - extent) / 2, extent, extent)
+	subtitle.visible = tab.size.x >= 242
+	_place(subtitle, tab.size.x - 86, (tab.size.y - 24) / 2, 72, 24)
 
 
 func install_navigation(column: VBoxContainer, actions: Dictionary) -> void:
-	column.add_child(choices)
+	# Inset the controls inside the existing rail. The divider and the
+	# playable preview stay at their layout coordinates.
+	navigation.size_flags_vertical = SIZE_EXPAND_FILL
+	column.add_child(navigation)
+	var groups := VBoxContainer.new()
+	groups.add_theme_constant_override("separation", 20)
+	navigation.add_child(groups)
+	groups.add_child(choices)
 	utilities.columns = 2
-	utilities.add_theme_constant_override("h_separation", 8)
-	utilities.add_theme_constant_override("v_separation", 7)
-	column.add_child(utilities)
+	utilities.add_theme_constant_override("h_separation", 12)
+	utilities.add_theme_constant_override("v_separation", 10)
+	groups.add_child(utilities)
+	column.resized.connect(_fit_navigation.bind(column))
+	_fit_navigation(column)
 	for caption in actions:
 		var utility := Button.new()
 		utility.text = caption
@@ -129,6 +144,19 @@ func install_navigation(column: VBoxContainer, actions: Dictionary) -> void:
 		MenuTheme.apply_button(utility, 16)
 		utility.pressed.connect(actions[caption])
 		utilities.add_child(utility)
+
+
+func _fit_navigation(column: VBoxContainer) -> void:
+	var pad := clampi(roundi(column.size.x * 0.065), 16, 28)
+	for name_ in ["NavList", "SummaryPanel"]:
+		var group := column.get_node_or_null(name_) as Control
+		if group:
+			group.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			group.custom_minimum_size.x = maxf(0, column.size.x - pad * 2)
+	navigation.add_theme_constant_override("margin_left", pad)
+	navigation.add_theme_constant_override("margin_right", pad)
+	navigation.add_theme_constant_override("margin_top", 6 if column.size.y >= 575 else 2)
+	navigation.add_theme_constant_override("margin_bottom", 18 if column.size.y >= 575 else 10)
 
 
 func refresh_palette(chosen: String, quality: String) -> void:

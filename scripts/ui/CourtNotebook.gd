@@ -12,7 +12,6 @@ var tabs: Array[Button] = []
 var factions: Array[Button] = []
 var facts := []
 var mission := Label.new()
-var supply := Label.new()
 var lesson := []
 var live_tip := Label.new()
 var card := Label.new()
@@ -40,9 +39,15 @@ func _button(parent, text: String, pressed: Callable) -> Button:
 func setup(owner_hud) -> void:
 	hud = owner_hud
 	hide()
-	UI.apply_panel(self, false, 10, 16)
+	var surface := UI.panel_style(false, 14, 30)
+	surface.bg_color = Color("#152331")
+	surface.content_margin_top = 18
+	surface.shadow_size = 16
+	add_theme_stylebox_override("panel", surface)
+	custom_minimum_size.x = 540
+	mouse_filter = MOUSE_FILTER_STOP
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 13)
+	box.add_theme_constant_override("separation", 20)
 	add_child(box)
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 9)
@@ -50,26 +55,46 @@ func setup(owner_hud) -> void:
 	for name_ in ["战场线索", "三步上手"]:
 		var tab := _button(head, name_, select_page.bind(tabs.size() == 1))
 		tab.toggle_mode = true
-		tab.custom_minimum_size.x = 116
+		tab.custom_minimum_size = Vector2(94, 40)
+		tab.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+		tab.add_theme_color_override("font_color", MUTED)
+		tab.add_theme_color_override("font_pressed_color", MINT)
+		tab.add_theme_color_override("font_hover_pressed_color", MINT)
+		for state in ["pressed", "hover_pressed"]:
+			var underline := StyleBoxFlat.new()
+			underline.draw_center = false
+			underline.border_width_bottom = 2
+			underline.border_color = MINT
+			tab.add_theme_stylebox_override(state, underline)
 		tabs.append(tab)
 	_label(head, clock, 15, MUTED)
 	clock.size_flags_horizontal = SIZE_EXPAND_FILL
 	clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_button(head, "收起", _close)
+	_button(head, "收起", _close).flat = true
 	box.add_child(ledger)
 	box.add_child(guide)
-	guide.add_theme_constant_override("separation", 9)
-	_label(guide, mission, 21, MINT)
-	_label(guide, supply, 16, MUTED)
-	supply.text = "左侧弹珠落进右门会补充火力。火力用完，主炮就得等装填。"
+	guide.add_theme_constant_override("separation", 20)
+	_label(guide, mission, 26, UI.TEXT)
+	mission.add_theme_font_override("font", preload("res://assets/ui/fonts/Headline.tres"))
 	for i in 3:
+		var step := HBoxContainer.new()
+		step.add_theme_constant_override("separation", 14)
+		guide.add_child(step)
+		var number := Label.new()
+		_label(step, number, 17, MINT, 25)
+		number.text = "%02d" % (i + 1)
+		number.size_flags_vertical = SIZE_SHRINK_BEGIN
+		var copy := VBoxContainer.new()
+		copy.add_theme_constant_override("separation", 5)
+		step.add_child(copy)
 		var title := Label.new()
 		var body := Label.new()
-		_label(guide, title, 18, AMBER)
-		_label(guide, body, 17, UI.TEXT)
+		_label(copy, title, 18, UI.TEXT)
+		title.add_theme_font_override("font", preload("res://assets/ui/fonts/Strong.tres"))
+		_label(copy, body, 17, MUTED)
 		lesson.append([title, body])
-	_label(guide, live_tip, 16, MINT)
-	ledger.add_theme_constant_override("separation", 5)
+	_label(guide, live_tip, 16, AMBER)
+	ledger.add_theme_constant_override("separation", 8)
 	for i in range(-1, 7):
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 10)
@@ -111,38 +136,42 @@ func select_page(show_guide: bool) -> void:
 	for i in 2:
 		var active := i == int(show_guide)
 		tabs[i].set_pressed_no_signal(active)
-		tabs[i].add_theme_color_override("font_pressed_color", MINT)
-		tabs[i].add_theme_stylebox_override("pressed", UI.card_style(MINT))
 	reset_size()
 
 
 func _teach(c, me: int, tick: int) -> void:
 	var role: String = c.roles[me]
-	mission.text = "你是%s  ·  %s" % [role, c.mission(me)]
-	var first := "点正在攻城的炮塔，再点「集火主炮」。别只凭宣言认人。"
-	var last := "守住中央主炮，消灭三名叛军。出局才会亮明身份。"
+	mission.text = c.role(me)
+	var target := "拦截攻城者"
+	var first := "点正在攻城的敌炮，选「集火主炮」自动开火。"
+	var finish := "认清敌友"
+	var last := "看谁真在攻城。身份要等对方出局才会揭晓。"
 	if role == Court.REBEL:
-		first = "点中央王城，再点「集火主炮」。先破墙，才能打到主炮。"
-		last = "王城陷落就赢。但野心家若活着占两门，胜利会被夺走。"
+		target = "先破城墙"
+		first = "点中央王城，选「集火主炮」，炮塔会自动开火。"
+		finish = "防止夺胜"
+		last = "破城时，若野心家仍活着并占两门，就由他独胜。"
 	elif role == Court.CLAIMANT:
-		first = "点甲、乙或丙门集火。九格占五格就能拿下这座门楼。"
-		last = "先保住王城争取时间。活着占两门，再让王城陷落就独胜。"
-	var talk := "点另一方炮塔选「密约」，再点共同目标。口头承诺可能是假的。"
-	if c.ai_level == Court.STRATEGIC:
-		talk = "点另一方炮塔选「谈密约」，再点共同目标。看清条件再答应。"
+		target = "抢下门楼"
+		first = "点门楼集火，占下九格中的五格就能夺门。"
+		finish = "把握破城时机"
+		last = "先护城争取时间。活着占两门，再让王城陷落。"
+	var deal := "找个盟友"
+	var talk := "点其他炮塔，选「%s」，再点共同目标。" % ("谈密约" if c.ai_level == Court.STRATEGIC else "密约")
 	if c.offers.left(tick) > 0:
-		talk = "点来信比较目标和代价。答应一方，就会放弃另一方。" if c.offers.bids.size() > 1 else "点来信看条件。可以拒绝，不会自动成交。"
-		if not hud.letters[0].visible:
-			talk = "收起本页，" + talk
+		deal = "比较来信" if c.offers.bids.size() > 1 else "查看来信"
+		var where := "点左侧来信" if hud.letters[0].visible else "收起后点来信"
+		talk = where + ("，只能答应其中一方。" if c.offers.bids.size() > 1 else "看条件，不合适可以拒绝。")
 	elif c.diplomacy.remaining(tick) > 0 and c.diplomacy.pact.status == Court.Envoys.AGREED:
-		talk = "密约已生效。看左侧密信核对命中，别把共同目标当成停火。"
-	var lines := [["01   选目标，炮塔自动开火", first], ["02   找人一起打", talk], ["03   盯住胜负条件", last]]
+		deal = "核对密约"
+		talk = "看左侧密信，确认盟友有没有命中共同目标。"
+	var lines := [[target, first], [deal, talk], [finish, last]]
 	for i in 3:
 		lesson[i][0].text = lines[i][0]
 		lesson[i][1].text = lines[i][1]
-	live_tip.text = "切到「战场线索」，对照对方说了什么、实际打谁。"
+	live_tip.text = "火力不足时，让左侧弹珠落进右门补充火力。"
 	if c.offers.bids.any(_paid_siege):
-		live_tip.text = "攻城援金可以全收或平分。盟友缺弹时，平分更容易齐射。"
+		live_tip.text = "盟友缺弹时，平分攻城援金更容易打出齐射。"
 
 
 func _paid_siege(bid: Array) -> bool:
