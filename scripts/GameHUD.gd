@@ -9,6 +9,7 @@ var _neutral_styled: bool = false
 
 # O2: real gap between the four faction cards, not a drawn separator.
 const CARD_GAP: float = 6.0
+const CARD_HINT := "点击查看阵营详情（不改变控制权限）"
 
 @onready var top_panel: Panel = get_node("TopPanel")
 @onready var top_panel_bg: ColorRect = get_node("TopPanel/Bg")
@@ -85,7 +86,7 @@ func _wire_card_click(segment: Panel, faction_id: int) -> void:
 		if child is ColorRect or child is Label:
 			child.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	segment.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	segment.tooltip_text = "点击查看阵营详情（不改变控制权限）"
+	segment.tooltip_text = CARD_HINT
 	var cb: Callable = Callable(self, "_on_card_gui_input").bind(faction_id)
 	if not segment.gui_input.is_connected(cb):
 		segment.gui_input.connect(cb)
@@ -102,11 +103,37 @@ func setup_static(controller_ref, view_size: Vector2, current_layout: Dictionary
 	var layout: Dictionary = current_layout if not current_layout.is_empty() else LayoutProfiles.get_profile(40)
 	var hud_positions: Dictionary = layout.get("hud_positions", {})
 	_collect_top_bar_nodes()
+	layout_scores(view_size, layout, mobile_mode)
+	_layout_side_buttons(view_size, mobile_mode, layout)
+	_layout_bottom_hud(view_size, mobile_mode, layout)
+	_try_attach_event_log(layout, view_size, mobile_mode)
+	_layout_pause_overlay(view_size)
+
+	var winner_label_rect: Rect2 = hud_positions.get("winner_label_rect", Rect2(Vector2(0.0, float(layout.get("winner_y", 666.0))), Vector2(view_size.x, 34.0)))
+	winner_label.position = winner_label_rect.position
+	winner_label.size = winner_label_rect.size
+
+	_connect_if_available(settings_button, controller_ref, "_toggle_settings_panel")
+	_connect_if_available(pause_button, controller_ref, "_toggle_pause")
+	_connect_if_available(exit_button, controller_ref, "_save_and_exit_to_menu")
+	_connect_if_available(resume_button, controller_ref, "_toggle_pause")
+	_connect_if_available(save_exit_button, controller_ref, "_save_and_exit_to_menu")
+
+
+func layout_scores(view_size: Vector2, layout: Dictionary, mobile_mode: bool) -> void:
+	var hud_positions: Dictionary = layout.get("hud_positions", {})
+	var strip: bool = layout.get("court_strip", false)
 
 	var top_panel_rect: Rect2 = hud_positions.get(
 		"top_panel_rect",
 		Rect2(Vector2((view_size.x - 710.0) * 0.5, 8.0), Vector2(710.0, 98.0 if mobile_mode else 90.0))
 	)
+	if strip:
+		# Keep the event buttons clear on the 1120 px desktop.
+		var inset := maxf(0, 184 - top_panel_rect.position.x)
+		top_panel_rect = top_panel_rect.grow_individual(-inset, 0, -inset, 0)
+		top_panel_rect.position.y = roundf(top_panel_rect.get_center().y - 29)
+		top_panel_rect.size.y = 58
 	top_panel.position = top_panel_rect.position
 	top_panel.size = top_panel_rect.size
 	top_panel_bg.position = Vector2(4.0, 4.0)
@@ -117,10 +144,18 @@ func setup_static(controller_ref, view_size: Vector2, current_layout: Dictionary
 	top_panel_header.size = Vector2(top_panel.size.x - 20.0, 22.0)
 
 	var leader_label_rect: Rect2 = hud_positions.get("leader_label_rect", Rect2(top_panel.position + Vector2(16.0, 4.0), Vector2(176.0, 24.0)))
+	if strip:
+		leader_label_rect = Rect2(top_panel.position + Vector2(4, 30), Vector2(94, 22))
+	leader_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER if strip else HORIZONTAL_ALIGNMENT_LEFT
+	leader_label.mouse_filter = Control.MOUSE_FILTER_PASS if strip else Control.MOUSE_FILTER_IGNORE
+	leader_label.tooltip_text = "按存活阵营实际占地格数排名，百分比会取整。王城胜负由身份目标决定。" if strip else ""
+	leader_label.add_theme_font_size_override("font_size", 14 if strip else 15)
 	leader_label.position = leader_label_rect.position - top_panel.position
 	leader_label.size = leader_label_rect.size
 
 	var timer_label_rect: Rect2 = hud_positions.get("timer_label_rect", Rect2(top_panel.position + Vector2((top_panel.size.x - 110.0) * 0.5, 1.0), Vector2(110.0, 26.0)))
+	if strip:
+		timer_label_rect = Rect2(top_panel.position + Vector2(4, 4), Vector2(94, 26))
 	timer_label.position = timer_label_rect.position - top_panel.position
 	timer_label.size = timer_label_rect.size
 
@@ -140,6 +175,8 @@ func setup_static(controller_ref, view_size: Vector2, current_layout: Dictionary
 		"bar_bg_rect",
 		Rect2(top_panel.position + Vector2(18.0, 31.0), Vector2(top_panel.size.x - 36.0, float(layout.get("bar_h", 36.0))))
 	)
+	if strip:
+		bar_bg_rect = Rect2(top_panel.position + Vector2(100, 7), Vector2(top_panel.size.x - 112, 44))
 	top_bar_shell.position = bar_bg_rect.position - top_panel.position
 	top_bar_shell.size = bar_bg_rect.size
 
@@ -147,26 +184,42 @@ func setup_static(controller_ref, view_size: Vector2, current_layout: Dictionary
 		"bar_inner_rect",
 		Rect2(bar_bg_rect.position + Vector2(3.0, 3.0), bar_bg_rect.size - Vector2(6.0, 6.0))
 	)
+	if strip:
+		bar_inner_rect = bar_bg_rect
+	top_bar_inner.self_modulate.a = 0.0 if strip else 1.0
 	top_bar_inner.position = bar_inner_rect.position - bar_bg_rect.position
 	top_bar_inner.size = bar_inner_rect.size
 	top_bar_total_width = top_bar_inner.size.x
 	_ensure_faction_segments(int(layout.get("faction_count", 4)))
-	_layout_top_bar_segments(mobile_mode)
+	_layout_top_bar_segments(strip)
 
-	_layout_side_buttons(view_size, mobile_mode, layout)
-	_layout_bottom_hud(view_size, mobile_mode, layout)
-	_try_attach_event_log(layout, view_size, mobile_mode)
-	_layout_pause_overlay(view_size)
 
-	var winner_label_rect: Rect2 = hud_positions.get("winner_label_rect", Rect2(Vector2(0.0, float(layout.get("winner_y", 666.0))), Vector2(view_size.x, 34.0)))
-	winner_label.position = winner_label_rect.position
-	winner_label.size = winner_label_rect.size
+func update_court_strip(counts: Dictionary, me: int, eliminated: Dictionary, observed: int) -> void:
+	# Compare actual cells, including ties. Territory is not the court victory condition.
+	var rank := 1
+	var tied := false
+	var own := int(counts.get(me, 0))
+	for f in top_bar_segments:
+		var out: bool = eliminated.get(f, false)
+		if not out and f != me:
+			var cells := int(counts.get(f, 0))
+			if cells > own:
+				rank += 1
+			elif cells == own:
+				tied = true
+		var segment: Panel = top_bar_segments[f]
+		var label: Label = top_bar_name_labels[f]
+		var state: Label = top_bar_state_labels[f]
+		var share: Label = top_bar_labels[f]
+		segment.tooltip_text = "%s  ·  %d 格  ·  %s\n点击查看阵营详情" % [label.text, counts.get(f, 0), state.text]
+		segment.get_node("CardBg").visible = f == me or (f == observed and not out)
+		if out:
+			share.text = "出局"
+		elif f == me:
+			label.text = "我方"
+	leader_label.text = "已出局" if eliminated.get(me, false) else ("领土并列第 %d" if tied else "领土第 %d") % rank
+	leader_label.add_theme_color_override("font_color", NeutralThemeScript.TEXT_MUTED)
 
-	_connect_if_available(settings_button, controller_ref, "_toggle_settings_panel")
-	_connect_if_available(pause_button, controller_ref, "_toggle_pause")
-	_connect_if_available(exit_button, controller_ref, "_save_and_exit_to_menu")
-	_connect_if_available(resume_button, controller_ref, "_toggle_pause")
-	_connect_if_available(save_exit_button, controller_ref, "_save_and_exit_to_menu")
 
 func get_static_parts() -> Dictionary:
 	return {
@@ -276,7 +329,7 @@ func _ensure_faction_segments(faction_count: int) -> void:
 		_wire_card_click(seg, faction_id)
 
 
-func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
+func _layout_top_bar_segments(strip: bool = false) -> void:
 	# O2 contract: equal, independent cards with a real 6 px gap. The old
 	# version sized each segment by its territory share, which is exactly what
 	# forced the fake minimum width - a card must not change size when a faction
@@ -292,12 +345,14 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 	var dense := count >= 7
 	var compact := count > 4
 	var pad_x := 4.0 if dense else (5.0 if compact else 8.0)
+	if strip:
+		pad_x = 5.0
 	var track_w := maxf(0.0, card_w - pad_x * 2.0)
-	var value_w := minf(58.0, floorf(track_w * 0.54))
+	var value_w := 42.0 if strip else minf(58.0, floorf(track_w * 0.54))
 	var name_w := maxf(0.0, track_w - value_w - 1.0)
 	var track_h := clampf(card_h - 39.0, 5.0, 9.0)
-	var track_y := ceilf((card_h - track_h) * 0.5)
-	var name_h := track_y
+	var track_y := 31.0 if strip else ceilf((card_h - track_h) * 0.5)
+	var name_h := 24.0 if strip else track_y
 	var state_y := track_y + track_h
 	var state_h := card_h - state_y
 	var name_px := mini(14, floori(name_w * 0.5))
@@ -308,9 +363,13 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 			continue
 		segment.position = Vector2(x, 0.0)
 		segment.size = Vector2(card_w, card_h)
+		segment.self_modulate.a = 0.0 if strip else 0.9
+		if not strip:
+			segment.tooltip_text = CARD_HINT
 
 		var card_bg: ColorRect = segment.get_node_or_null("CardBg") as ColorRect
 		if card_bg != null:
+			card_bg.visible = not strip
 			card_bg.position = Vector2.ZERO
 			card_bg.size = Vector2(card_w, card_h)
 			card_bg.color = Color(0.137, 0.188, 0.243, 0.94)
@@ -337,24 +396,25 @@ func _layout_top_bar_segments(mobile_mode: bool = false) -> void:
 
 		var name_label: Label = top_bar_name_labels.get(faction_id, null)
 		if name_label != null:
-			name_label.position = Vector2(pad_x, -1.0)
+			name_label.position = Vector2(pad_x, 5.0 if strip else -1.0)
 			name_label.size = Vector2(name_w, name_h)
 			name_label.text = GameConfig.faction_name(faction_id)
 			name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment
 			name_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP as VerticalAlignment
-			name_label.add_theme_font_size_override("font_size", maxi(11, name_px))
+			name_label.add_theme_font_size_override("font_size", 15 if strip else maxi(11, name_px))
 			name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.42))
 
 		var value_label: Label = top_bar_labels.get(faction_id, null)
 		if value_label != null:
-			value_label.position = Vector2(maxf(0.0, card_w - pad_x - value_w), -1.0)
+			value_label.position = Vector2(maxf(0.0, card_w - pad_x - value_w), 5.0 if strip else -1.0)
 			value_label.size = Vector2(value_w, name_h)
 			value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT as HorizontalAlignment
 			value_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP as VerticalAlignment
-			value_label.add_theme_font_size_override("font_size", 14 if dense else 16)
+			value_label.add_theme_font_size_override("font_size", 15 if strip else (14 if dense else 16))
 
 		var state_label: Label = top_bar_state_labels.get(faction_id, null)
 		if state_label != null:
+			state_label.visible = not strip
 			state_label.position = Vector2(pad_x, state_y)
 			state_label.size = Vector2(maxf(0.0, card_w - pad_x * 2.0), state_h)
 			state_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment

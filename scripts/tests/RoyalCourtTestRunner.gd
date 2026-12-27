@@ -826,7 +826,10 @@ func _cabinet_layouts() -> void:
 			var panel: Rect2 = _main._player_side_panel_rect(size)
 			var front = hud.front
 			_t.eq(front.visible, not panel.has_area(), "shortcuts only occupy a vacant console")
+			var scores = _main._hud_ref("ui_canvas")
+			_t.eq(scores.top_bar_state_labels[me].visible, not front.visible, "one live source of opponent orders")
 			if front.visible:
+				_check_score_strip(scores, me)
 				_t.eq(front.factions.size(), 6, "exactly six other sides")
 				_t.that(not front.factions.has(me), "own gun stays in the left column")
 				_t.that(Rect2(Vector2.ZERO, size).encloses(front.get_rect()), "front fits on screen")
@@ -871,10 +874,25 @@ func _cabinet_layouts() -> void:
 		hud._process(0)
 		_t.that(not rt.current_layout.has("court_cabinets"), "original layout restored")
 		_t.that(not hud.front.visible, "original layout hides shortcuts")
+		_t.that(_main._hud_ref("ui_canvas").top_bar_state_labels[me].visible, "F7 restores status rows")
 		_t.that(not _main.audio_manager.court_mix, "F7 restores the original sound mix")
 		for f in rt.chambers:
 			_t.eq(rt.chambers[f].position, _main._board_layout.chamber_positions[f], "original slot restored")
 			_t.eq(rt.chambers[f].scale, Vector2.ONE * _main.chamber_scale, "original scale restored")
+
+
+func _check_score_strip(scores, me: int) -> void:
+	_t.eq(scores.top_panel.size.y, 58.0, "compact scores leave room above the court")
+	_t.that(not scores.top_panel.get_rect().intersects(_panel()._top_left_buttons.get_rect()), "scores clear event controls")
+	_t.eq(scores.top_bar_name_labels[me].text, "我方", "own seat stays identifiable without an order row")
+	var previous: Rect2 = scores.timer_label.get_global_rect()
+	for f in 7:
+		var card: Panel = scores.top_bar_segments[f]
+		var area := card.get_global_rect()
+		_t.that(scores.top_panel.get_rect().encloses(area) and area.position.x >= previous.end.x, "independent score click regions")
+		_t.that(card.mouse_filter == Control.MOUSE_FILTER_STOP and not scores.top_bar_state_labels[f].visible, "card still accepts inspection")
+		_t.eq(card.get_node("CardBg").visible, f == me or f == _main.runtime.observed_faction, "own and observed cards keep their highlights")
+		previous = area
 
 
 func _check_front(hud, me: int) -> void:
@@ -882,6 +900,21 @@ func _check_front(hud, me: int) -> void:
 	var front = hud.front
 	var rival := (me + 1) % 7
 	var c = hud.c
+	var scores = _main._hud_ref("ui_canvas")
+	var old_counts: Dictionary = _main.current_score_counts.duplicate()
+	_main._on_scores_changed({me: 12, rival: 12})
+	_t.eq(scores.leader_label.text, "领土并列第 1", "exact ties share rank")
+	_main._on_scores_changed({me: 12, rival: 13})
+	_main._update_battle_meta()
+	_t.eq(scores.leader_label.text, "领土第 2", "unrounded territory rank survives clock updates")
+	var previous_observer: int = _main.runtime.observed_faction
+	_main.set_observed_faction(rival)
+	_t.that(scores.top_bar_segments[rival].get_node("CardBg").visible and scores.top_bar_name_labels[me].text == "我方", "observation does not move the player")
+	_main.set_observed_faction(previous_observer)
+	scores.update_court_strip({me: 12, rival: 13}, me, {rival: true}, previous_observer)
+	_t.eq(scores.leader_label.text, "领土第 1", "eliminated territory cannot outrank a survivor")
+	_t.eq(scores.top_bar_labels[rival].text, "出局", "elimination is distinct from no territory")
+	_main._on_scores_changed(old_counts)
 	panel._on_expand_pressed()
 	hud._process(0)
 	_t.that(not front.visible, "details replace shortcuts")
@@ -899,6 +932,11 @@ func _check_front(hud, me: int) -> void:
 	panel.select_faction(me)
 	hud._process(0)
 	_t.that(panel._popup_title.text.contains(_main.commander_name(me)), "detail shows commander name")
+	_t.that(panel._popup_body.text.contains(c.roles[me]), "score details reveal the player's own role")
+	panel.select_faction(rival)
+	_t.that(panel._popup_body.text.contains("君主" if rival == 0 else "身份未明"), "living opponents retain private roles")
+	_t.that(panel._faction_popup.position.x >= _main._court_notice_rect().position.x, "score details replace roster beside the arena")
+	_t.that(panel._faction_popup.get_rect().end.x <= _main._view_size.x, "score details fit the right column")
 	_t.that(not hud.markers[0].visible and hud.markers[0].mouse_filter == Control.MOUSE_FILTER_IGNORE, "gate cannot cover or receive a popup click")
 	panel.close_faction_popup()
 	hud._process(0)

@@ -1340,7 +1340,6 @@ func select_faction(faction_id: int) -> void:
 	_info_faction = faction_id
 	_faction_popup.visible = true
 	_refresh_popup()
-	_refit_popup()
 
 
 func close_faction_popup() -> void:
@@ -1360,14 +1359,27 @@ func _on_popup_observe() -> void:
 	_refresh()
 
 
-func _refit_popup() -> void:
-	if _faction_popup == null or not is_instance_valid(_faction_popup) or not _faction_popup.visible:
-		return
-	var w: float = 300.0
-	_faction_popup.custom_minimum_size = Vector2(w, 0.0)
+func _refit_popup(docked: bool) -> void:
+	var w := 300.0
+	var pos := Vector2((_view_size.x - w) * 0.5, 92)
+	if docked:
+		# The roster yields its column to the selected score card.
+		var left: float = _main._court_notice_rect().position.x + 14
+		w = minf(248, floorf(_view_size.x - left - 10))
+		pos = Vector2(_view_size.x - w - 10, 94)
+		var diplomacy = _main.runtime.diplomacy
+		if diplomacy != null and joint_banner.reserves_notice(diplomacy, _ff(), _main.match_tick):
+			pos.y += 228
+	if _faction_popup.custom_minimum_size.x != w:
+		_popup_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if docked else TextServer.AUTOWRAP_OFF
+		_popup_body.add_theme_font_size_override("font_size", 15 if docked else 14)
+		_popup_body.add_theme_constant_override("line_spacing", 6 if docked else 3)
+		_popup_title.add_theme_font_size_override("font_size", 17 if docked else 15)
+		_faction_popup.custom_minimum_size = Vector2(w, 0)
 	_faction_popup.reset_size()
-	var top: float = 92.0
-	_faction_popup.position = Vector2((_view_size.x - w) * 0.5, top)
+	if docked:
+		pos.y = minf(pos.y, _view_size.y - _faction_popup.size.y - 50)
+	_faction_popup.position = pos
 
 
 func _refresh_popup() -> void:
@@ -1384,6 +1396,7 @@ func _refresh_popup() -> void:
 	var shares: int = int(counts.get(f, 0))
 	var pct: float = 0.0 if total <= 0 else 100.0 * float(shares) / float(total)
 	var alive: bool = not _is_eliminated(f)
+	var docked: bool = runtime.current_layout.get("court_strip", false)
 	var controller: String = "AI"
 	if runtime.ai_state != null:
 		var kind: int = int(runtime.ai_state.controller_kind[f])
@@ -1399,14 +1412,22 @@ func _refresh_popup() -> void:
 	_popup_title.text = "%s · %s%s" % [_faction_name(f), _main.commander_name(f), role]
 	_popup_title.add_theme_color_override("font_color", GameConfig.faction_color(f).lightened(0.35))
 	var lines: Array[String] = []
-	lines.append("控制：%s · 领土：%d%%（%d/%d）" % [controller, int(round(pct)), shares, total])
-	lines.append("状态：%s" % ("存活" if alive else "已淘汰"))
+	if docked:
+		var identity: String = runtime.contest.visible_role(f, _ff(), alive)
+		if identity == "未明":
+			identity = "身份未明"
+		lines.append("%s  ·  %s  ·  %s" % [controller, "存活" if alive else "出局", identity])
+		lines.append("领土 %s   %d/%d" % [RuntimeHudController.format_share(pct), shares, total])
+	else:
+		lines.append("控制：%s · 领土：%d%%（%d/%d）" % [controller, int(round(pct)), shares, total])
+		lines.append("状态：%s" % ("存活" if alive else "已淘汰"))
 	if runtime.development != null:
 		var mode: int = clampi(int(runtime.development.mode(f)), 0, 2)
 		lines.append("发展方向：%s" % DIRECTION_LABELS[mode])
 	var chamber = runtime.chambers.get(f)
 	var balls: int = chamber.balls.size() if chamber != null and is_instance_valid(chamber) else 0
-	lines.append("火力 %d · 储备 %d · 建材 %d · 球 %d/%d" % [
+	var inventory := "火力 %d     储备 %d\n建材 %d     弹珠 %d/%d" if docked else "火力 %d · 储备 %d · 建材 %d · 球 %d/%d"
+	lines.append(inventory % [
 		_main.get_faction_fire_inventory(f),
 		int(runtime.development.reserve_balance(f)) if runtime.development != null else 0,
 		int(runtime.development.material_balance(f)) if runtime.development != null else 0,
@@ -1421,7 +1442,8 @@ func _refresh_popup() -> void:
 	if aux_id > 0:
 		var aux = runtime.combat_turrets.get(aux_id)
 		aux_text = "Lv.%d" % (int(aux.upgrade_level) + 1) if aux != null and is_instance_valid(aux) and not bool(aux.is_destroyed) else "已毁"
-	lines.append("主炮台：%s · 副炮台：%s" % [primary_text, aux_text])
+	var guns := "主炮 %s   副炮 %s" if docked else "主炮台：%s · 副炮台：%s"
+	lines.append(guns % [primary_text, aux_text])
 	if runtime.diplomacy != null:
 		var dsum: Dictionary = _main.get_diplomacy_summary(f)
 		var ally: int = int(dsum.get("ally", -1))
@@ -1447,12 +1469,16 @@ func _refresh_popup() -> void:
 		elif str(gs.get("block", "")) == "reserve":
 			gtext = "储备不足"
 		lines.append("局部引力：%s" % gtext)
-	lines.append("仅查看信息，不改变控制权限。" if f != _ff() or _ui_mode == "spectate" else "己方操作请使用指挥区。")
+	if docked:
+		lines.append("仅查看信息" if f != _ff() else "在指挥区操作我方")
+	else:
+		lines.append("仅查看信息，不改变控制权限。" if f != _ff() or _ui_mode == "spectate" else "己方操作请使用指挥区。")
 	_popup_body.text = "\n".join(lines)
 	var can_observe: bool = f != _ff() or _ui_mode == "spectate"
 	_popup_observe_btn.visible = can_observe
 	_popup_observe_btn.disabled = (int(_main.runtime.observed_faction) == f)
 	_popup_observe_btn.text = "当前观察" if _popup_observe_btn.disabled else "设为观察"
+	_refit_popup(docked)
 
 
 func _set_action(key: String, title: String, cost_text: String, detail: String, blocked: bool, reason_text: String = "") -> void:

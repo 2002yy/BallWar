@@ -96,6 +96,8 @@ func refresh(available: bool) -> void:
 		button.mouse_default_cursor_shape = CURSOR_ARROW if button.disabled else CURSOR_POINTING_HAND
 		var gun = main.runtime.turrets[f]
 		var info := "出局" if button.disabled else "查看炮塔与外交"
+		if f == 0 and not button.disabled:
+			info = "君主"
 		button.tooltip_text = "%s · %s · %s\n主炮耐久 %d / %d" % [GameConfig.faction_name(f), main.commander_name(f), info, maxi(0, gun.health), gun.max_health]
 		var portrait: Node2D = button.get_child(0)
 		var state := [gun.health, gun.max_health, gun.upgrade_level]
@@ -215,7 +217,7 @@ func _draw_faction(f: int, me: int, tick: int, mail: Dictionary) -> void:
 	var ink := QUIET
 	_highlight(button, false)
 	if button.disabled:
-		clue = "亡 · " + c.visible_role(f, me, false)
+		clue = "出局 · " + c.visible_role(f, me, false)
 		tint = QUIET
 	elif gun.is_destroyed:
 		clue = "主炮已毁"
@@ -230,12 +232,14 @@ func _draw_faction(f: int, me: int, tick: int, mail: Dictionary) -> void:
 	var relation := ""
 	var d = hud.main.runtime.diplomacy
 	if not button.disabled:
-		if mail.get("status") == Court.Envoys.AGREED and f in [mail.partner, mail.foe]:
+		if d.goal(f) == me:
+			relation = "围攻我方"
+		elif mail.get("status") == Court.Envoys.AGREED and f in [mail.partner, mail.foe]:
 			relation = "密约" if f == mail.partner else "共攻目标"
 			if f == mail.partner and c.volley.launch >= 0:
 				relation = "弹药就绪" if c.volley.armed(hud.main.runtime, f) else "装填中"
 		elif d.are_allies(me, f):
-			relation = "盟友"
+			relation = "援军" if d.support[f] >= 0 else "盟友"
 		elif d.goal(me) == f:
 			relation = "合围目标"
 		elif f != 0 and (c.owners.count(f) >= 2 or c.target_is_cover(f, tick) or c._intercepting(f, tick)):
@@ -243,16 +247,19 @@ func _draw_faction(f: int, me: int, tick: int, mail: Dictionary) -> void:
 		elif f != 0 and c.diplomacy.speaking(f, tick) and c.diplomacy.words[f].target == Court.Envoys.PROTECT \
 				and c.targets[f] >= Court.FIRST_GATE and tick - c.times[f] < Court.DURATION:
 			relation = c.public_read(f, tick)
-	var named: String = faction + " " + hud.main.commander_name(f)
+	var named: String = faction + " " + ("君主" if f == 0 else hud.main.commander_name(f))
 	var available := size.x - 78.0 - maxf(clue.length() * 15.0, relation.length() * 14.0)
-	if size.x >= 230 and hud.briefing.title.get_string_size(named, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x <= available:
+	if (f == 0 or size.x >= 230) and hud.briefing.title.get_string_size(named, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x <= available:
 		faction = named
-	_text(faction, 52, y + 25, 16, tint, true)
+	var hurt: bool = not button.disabled and gun.health < gun.max_health
+	_text(faction, 52, y + (25 if hurt else 29), 16, tint, true)
 	if not relation.is_empty():
-		var alert := relation.ends_with("目标") or relation.contains("却") or relation == "手握两门"
+		var alert := relation.ends_with("目标") or relation.contains("却") or relation in ["手握两门", "围攻我方"]
 		_text(relation, 100, y + 40, 14, ALERT if alert else MINT, false, true)
 	_text(clue, 94, y + (19 if relation else 28), 15, ink, false, true)
-	var bar := Rect2(52, y + 33, size.x - 150, 3)
+	if not hurt and not button.is_hovered():
+		return
+	var bar := Rect2(52, y + 35, size.x - 150, 3)
 	draw_rect(bar, Color("#31404d"))
 	bar.size.x *= clampf(float(gun.health) / maxi(1, gun.max_health), 0, 1)
 	draw_rect(bar, tint.darkened(0.15))

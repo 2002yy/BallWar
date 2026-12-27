@@ -281,6 +281,8 @@ func _fit_court_cabinets(xf: Transform2D) -> void:
 	if _court_dock_active():
 		cabinets = PlayerView.court_cabinets(slots, runtime.human_faction, _view_size)
 	var docked := not cabinets.is_empty()
+	# Only this layout has the six live opponents alongside the board.
+	layout["court_strip"] = docked and not _player_side_panel_rect(_view_size).has_area()
 	if not docked:
 		layout.erase("court_cabinets")
 		layout.erase("court_column")
@@ -3257,6 +3259,8 @@ func _on_scores_changed(counts: Dictionary) -> void:
 	if runtime.formal_mode:
 		for faction_id in range(runtime.faction_count):
 			var alive: bool = runtime.turret_roster == null or not runtime.turret_roster.live_ids(faction_id).is_empty()
+			if runtime.current_layout.get("court_strip", false) and runtime.turret_roster != null:
+				turret_states[faction_id] = not alive
 			var label_text: String = "存活"
 			if not alive:
 				label_text = "已淘汰"
@@ -3313,14 +3317,19 @@ func _on_scores_changed(counts: Dictionary) -> void:
 		int(runtime.human_faction) if runtime.formal_mode else -1,
 		int(runtime.observed_faction) if runtime.formal_mode else -1
 	)
+	if runtime.current_layout.get("court_strip", false):
+		var canvas = _hud_ref("ui_canvas")
+		if is_instance_valid(canvas):
+			canvas.update_court_strip(counts, runtime.human_faction, turret_states, runtime.observed_faction)
 	_update_battle_meta()
 
 
 func _update_battle_meta() -> void:
 	var clock = _hud_ref("timer_label")
-	RuntimeHudController.update_meta(clock, _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count, _faction_display_names(), runtime.turrets)
-	if runtime.contest is Royal and is_instance_valid(_hud_ref("leader_label")):
-		_hud_ref("leader_label").text = _hud_ref("leader_label").text.replace("领先：", "领土 ").replace("并列：", "领土并列 ")
+	var leader = null if runtime.current_layout.get("court_strip", false) else _hud_ref("leader_label")
+	RuntimeHudController.update_meta(clock, _hud_ref("stage_label"), leader, current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count, _faction_display_names(), runtime.turrets)
+	if runtime.contest is Royal and is_instance_valid(leader):
+		leader.text = leader.text.replace("领先：", "领土 ").replace("并列：", "领土并列 ")
 	if is_instance_valid(clock) and runtime.fire_system != null and runtime.fire_system.opening_ticks_left > 0:
 		clock.text = "首轮 %d秒" % ceili(float(runtime.fire_system.opening_ticks_left) / MatchClock.TICKS_PER_SECOND)
 

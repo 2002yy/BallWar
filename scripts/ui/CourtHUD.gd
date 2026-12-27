@@ -163,6 +163,10 @@ func _sync_markers(study: bool) -> void:
 	main._sync_runtime_context(main._runtime_grid_size())
 	main._apply_board_transform()
 	main._refresh_chassis()
+	var canvas = main._hud_ref("ui_canvas")
+	if is_instance_valid(canvas):
+		canvas.layout_scores(main._view_size, main.runtime.current_layout, main.is_mobile_layout)
+		main._on_scores_changed(main.current_score_counts)
 	briefing.set_study(study, self)
 	for marker in markers:
 		UI.apply_button(marker, 15)
