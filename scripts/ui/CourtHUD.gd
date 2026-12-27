@@ -469,7 +469,8 @@ func _draw_volley() -> void:
 	var impact: bool = active and siege.state.hit >= 0 and tick - siege.state.hit < 75
 	var core: bool = active and siege.core_at >= 0 and tick - siege.core_at < 75
 	var piercing: bool = active and siege.state.paired >= 0 and tick - siege.state.paired <= 120
-	if not aiming and not (chase or impact or piercing or core) and (v.signature != p.at or (not gains and not paired and (v.released < 0 or tick - v.released > 60))):
+	var split_fire: bool = v.signature == p.at and v.paired < 0 and v.released >= 0 and tick - v.released < 150 and not v.release_shortage.is_empty()
+	if not aiming and not split_fire and not (chase or impact or piercing or core) and (v.signature != p.at or (not gains and not paired and (v.released < 0 or tick - v.released > 60))):
 		return
 	var rt = main.runtime
 	var gun = rt.turrets[p.foe]
@@ -540,6 +541,8 @@ func _draw_volley() -> void:
 			label = "城墙耐久 %d" % field.fortress.wall_hp(wall)
 		elif piercing:
 			label = "合击 · 穿透"
+	if split_fire:
+		label = v.release_shortage + " · 各自开火"
 	if aiming:
 		label = "合击  %d" % ceili(left / 60.0) if left > 0 else "等待装填"
 		if left <= 0:
@@ -554,7 +557,7 @@ func _draw_volley() -> void:
 		var angle := PI * index + 0.10
 		draw_arc(center, radius, angle, angle + PI - 0.20, 32, INK, 6, true)
 		draw_arc(center, radius, angle, angle + PI - 0.20, 32, tint, 3, true)
-		if low or chase or impact or (not paired and not aiming and (gains or piercing)) or left > Court.Volley.AIM or (paired and pulse >= 1.0) or source.distance_to(aim_center) < 2 * radius + 12:
+		if low or split_fire or chase or impact or (not paired and not aiming and (gains or piercing)) or left > Court.Volley.AIM or (paired and pulse >= 1.0) or source.distance_to(aim_center) < 2 * radius + 12:
 			continue
 		var start := source + ray * radius
 		var end := aim_center - ray * (radius if center == aim_center else 7.0)
@@ -577,7 +580,7 @@ func _draw_volley() -> void:
 	if p.foe == 0:
 		anchor.y -= 55
 	var font := ThemeDB.fallback_font
-	var width := 190 if core else 148
+	var width := 218 if split_fire else (190 if core else 148)
 	var at := (anchor - Vector2(width * 0.5, 0)).round()
 	var px := 22 if core else (24 if paired and not chase else 19)
 	draw_string_outline(font, at, label, HORIZONTAL_ALIGNMENT_CENTER, width, px, 6, INK)

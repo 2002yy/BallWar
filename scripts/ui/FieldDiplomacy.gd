@@ -683,8 +683,15 @@ func _bargain_card() -> void:
 		else:
 			warning.text += "\n双方共同出兵，不付援金。"
 		var delay := Court.Volley.delay(court, ally, foe, main.match_tick)
-		send.text = ("收援" if q.grant else "应约") + "  ·  %d 秒后齐射" % ceili(delay / 60.0)
-		note.text = blocked if not blocked.is_empty() else "缺弹最多再等 5 秒" + ("\n首炮前撤令或改攻会失信" if q.grant else "")
+		var missing := ""
+		if not court.volley.armed(rt, ally):
+			missing = name_from + "缺弹"
+		if not q.grant and not court.volley.armed(rt, rt.human_faction):
+			missing = "我方缺弹" if missing.is_empty() else "双方缺弹"
+		var timing := "%d 秒后列阵" if not missing.is_empty() else "%d 秒后齐射"
+		send.text = ("收援" if q.grant else "应约") + "  ·  " + (timing % ceili(delay / 60.0))
+		var hint := "缺弹最多再等 5 秒" if missing.is_empty() else missing + "，最多等 5 秒"
+		note.text = blocked if not blocked.is_empty() else hint + ("\n首炮前撤令或改攻会失信" if q.grant else "")
 		if foe == 0 and blocked.is_empty():
 			warning.text += "\n首轮穿境，同击一墙破甲"
 		return

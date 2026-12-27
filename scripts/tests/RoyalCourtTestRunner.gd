@@ -237,6 +237,7 @@ func _invitations() -> void:
 		c.volley.prepare(c, _main)
 		_t.that(c.volley.launch < 0 and d.holding.is_empty(), "empty gun cannot block partner indefinitely")
 		_t.eq(c.volley.paired, -1, "deadline alone never counts as a volley")
+		_t.eq(c.volley.release_shortage, GameConfig.faction_name(1) + "缺弹", "identify the unarmed partner at release")
 		c.aim(_main)
 		var direction := Vector2.from_angle(d.orders[1].angle)
 		c.volley.observe(c, rt.turrets[1], -direction)

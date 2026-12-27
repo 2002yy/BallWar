@@ -13,6 +13,9 @@ var confirmed := -1
 var shots := {}
 var captures := {}
 var signature := -1
+# Transient explanation only. Keep the release-time observation even if a
+# waiting cannon receives ammunition on the next simulation tick.
+var release_shortage := ""
 
 
 static func delay(c, partner: int, target: int, tick: int) -> int:
@@ -31,6 +34,7 @@ func schedule(c, main) -> void:
 	if c.diplomacy.remaining(now) <= wait + SECOND:
 		return
 	launch = now + wait
+	release_shortage = ""
 	released = -1
 	paired = -1
 	confirmed = -1
@@ -88,6 +92,11 @@ func prepare(c, main) -> void:
 	launch = -1
 	released = now
 	signature = p.at
+	release_shortage = ""
+	if not armed(rt, ally):
+		release_shortage = GameConfig.faction_name(ally) + "缺弹" if armed(rt, me) else "双方缺弹"
+	elif not armed(rt, me):
+		release_shortage = "我方缺弹"
 	if c.ready(main, ally):
 		c._commit(ally, p.foe, now)
 
@@ -116,6 +125,7 @@ func observe(c, gun, heading: Vector2) -> void:
 		paired = -1
 		confirmed = -1
 		released = -1
+		release_shortage = ""
 		signature = p.at
 	shots[side] = now
 	var other: int = p.partner if side == me else me
