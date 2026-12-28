@@ -2,6 +2,8 @@ extends Control
 
 const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
 const CourtArt = preload("res://scripts/render/CourtArt.gd")
+const Glass = preload("res://scripts/ui/CourtGlass.gd")
+var glass_mode := Glass.FROST
 const Court = preload("res://scripts/RoyalCourt.gd")
 const UI = preload("res://scripts/ui/NeutralTheme.gd")
 const GOLD := Color("#ffda8b")
@@ -121,7 +123,7 @@ func setup(battle) -> void:
 	add_child(help)
 	UI.apply_button(help, 17)
 	help.text = "?"
-	help.tooltip_text = "三步上手 · 查看当前身份的打法"
+	help.tooltip_text = "三步上手 · 查看当前身份的打法\nF6 切换磨砂、液态玻璃与哑光"
 	help.focus_mode = FOCUS_NONE
 	help.pressed.connect(_teach)
 	# Above both the command panel (2) and the score/banner canvas (3).
@@ -149,9 +151,19 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		clues.button_pressed = false
 		get_viewport().set_input_as_handled()
 		return
-	if not (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F7):
+	if not (event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_F6, KEY_F7]):
 		return
 	if not is_visible_in_tree() or not is_instance_valid(main) or main.runtime.contest != c:
+		return
+	if event.keycode == KEY_F6:
+		if not _study or not main.runtime.current_layout.has("court_column"):
+			return
+		glass_mode = (glass_mode + 1) % Glass.LABELS.size()
+		main.board_chassis.refresh_glass(glass_mode)
+		main._hud_ref("ui_canvas").set_score_material(glass_mode)
+		front.refresh(not get_parent().field_orders.card.visible)
+		front.queue_redraw()
+		get_viewport().set_input_as_handled()
 		return
 	main.runtime.battlefield.toggle_court_art()
 	for gun in main.runtime.turrets.values():
@@ -173,6 +185,7 @@ func _sync_markers(study: bool) -> void:
 	main._refresh_chassis()
 	var canvas = main._hud_ref("ui_canvas")
 	if is_instance_valid(canvas):
+		canvas.glass_mode = glass_mode
 		canvas.layout_scores(main._view_size, main.runtime.current_layout, main.is_mobile_layout)
 		main._on_scores_changed(main.current_score_counts)
 	briefing.set_study(study, self)
@@ -180,7 +193,9 @@ func _sync_markers(study: bool) -> void:
 	# resizing the window. Only move the existing controls.
 	var panel = get_parent()
 	var side: Rect2 = main._player_side_panel_rect(main._view_size)
-	if side.has_area() and is_instance_valid(panel._command_panel):
+	if panel._compact == side.has_area() and is_instance_valid(panel._command_panel):
+		panel.refit(main._view_size)
+	elif side.has_area() and is_instance_valid(panel._command_panel):
 		panel._command_panel.position = side.position
 		panel._command_panel.custom_minimum_size = side.size
 		panel._command_panel.size = side.size
@@ -315,7 +330,7 @@ func _show_letters(tick: int, docked: bool, inspecting: bool, orders) -> void:
 	var display: bool = seconds > 0 and main.runtime.diplomacy != null and (docked or not book.visible) and (not inspecting or orders.terms_shown.has("sent"))
 	var x: float = clues.position.x if docked else main._view_size.x - 182.0
 	var w := clues.size.x if docked else 172.0
-	var y := clues.position.y - 94.0 if docked else 154.0
+	var y := clues.position.y - 98.0 if docked else 154.0
 	var p: Dictionary = c.diplomacy.pact
 	var me: int = main.runtime.human_faction
 	join.visible = c.ai_level == Court.STRATEGIC and not inspecting and not book.visible and main.runtime.diplomacy != null \
@@ -350,7 +365,7 @@ func _show_letters(tick: int, docked: bool, inspecting: bool, orders) -> void:
 			price = "付 %d 储备" % q.aid
 		b.text = "%s来信 %d秒\n%s · %s" % [GameConfig.faction_name(bid[0]), seconds, action, price if not b.disabled else "已失效"]
 		b.add_theme_color_override("font_color", Color("#ffbb92") if bid[1] == 0 else Color("#94e8d6"))
-		b.position = Vector2(x, y + 50 * index - 8)
+		b.position = Vector2(x, y + (52 if docked else 50) * index - 8)
 		b.size = Vector2(w, 44)
 		b.modulate.a = 0.65 if book.visible and not b.is_hovered() else 1.0
 
@@ -403,10 +418,10 @@ func _process(_delta: float) -> void:
 	brief.text = "%s  ·  %d 门\n%s\n%s" % [c.roles[me], c.owners.count(me), c.mission(me), status]
 	var column: Rect2 = rt.current_layout.get("court_column", Rect2())
 	var docked := _study and column.has_area()
-	help.visible = docked and not inspecting and column.size.x >= 137 and main.first_siege == null
+	help.visible = docked and not inspecting and column.size.x >= 132 and main.first_siege == null
 	if help.visible:
 		help.size = Vector2(32, 34)
-		help.position = Vector2(column.end.x - help.size.x - 6, column.position.y + 11)
+		help.position = Vector2(column.end.x - help.size.x - 10, column.position.y + 15)
 	front.refresh(docked and not inspecting)
 	# Resizing can fit or remove the column without an F7 toggle.
 	if is_instance_valid(main.audio_manager):
@@ -423,8 +438,9 @@ func _process(_delta: float) -> void:
 	clues.size = Vector2(maxf(102, width), 38)
 	if docked:
 		briefing.position = column.position
-		clues.position = Vector2(column.position.x + 7, column.end.y - 45)
-		clues.size = Vector2(column.size.x - 14, 38)
+		var inset := 11 if column.size.x < 158 else 15
+		clues.position = Vector2(column.position.x + inset, column.end.y - 49)
+		clues.size = Vector2(column.size.x - inset * 2, 36)
 	_show_letters(main.match_tick, docked, inspecting, orders)
 	var pact: Dictionary = c.diplomacy.pact
 	if join.visible:
@@ -454,10 +470,13 @@ func _process(_delta: float) -> void:
 		tactic.disabled = rt.turrets[me].is_destroyed or main.is_simulation_frozen()
 		clues.text = "线索"
 		var row_width := clues.size.x
-		clues.size.x = floorf((row_width - 5) * 0.46)
-		tactic.position = clues.position + Vector2(clues.size.x + 5, 0)
-		tactic.size = Vector2(row_width - clues.size.x - 5, clues.size.y)
-		tactic.text = Court.Build.STYLES[c.style] + (" ⇄" if row_width >= 150 else "")
+		var icon_ok := _study and row_width >= 150
+		if icon_ok != (clues.icon != null):
+			briefing._button(clues, 7, icon_ok)
+		clues.size.x = floorf((row_width - 8) * (0.50 if row_width < 150 else 0.47))
+		tactic.position = clues.position + Vector2(clues.size.x + 8, 0)
+		tactic.size = Vector2(row_width - clues.size.x - 8, clues.size.y)
+		tactic.text = Court.Build.STYLES[c.style] + (" ⇄" if row_width >= 145 else "")
 		tactic.tooltip_text = "点击切换攻门射法，下一发起生效。\n铺射抢空门，夺格优先打敌方占格。\n本局专长 · " + Court.Build.title(rt.formal_config.training)
 	if book.visible:
 		shade.size = main._view_size

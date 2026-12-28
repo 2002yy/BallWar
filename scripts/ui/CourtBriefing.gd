@@ -277,16 +277,13 @@ func update_column(hud, extent: Vector2, me: int, status: String) -> void:
 	if hud.c.diplomacy.speaking(me, tick):
 		news.append([hud.pledge.text, Color("#ffc590")])
 	if hud.public_line.visible:
-		# On the shortest desktop, keep the recipient, target and countdown
-		# on two lines. The public declaration can fit on one line.
-		var claim: String = hud.public_line.text
-		if news.size() == 2 and extent.y < 630:
-			claim = claim.replace("宣言\n", " · ")
-		news.append([claim, Color("#a4c9ea")])
+		news.append([hud.public_line.text, Color("#a4c9ea")])
 	var pulse := 0
 	var hint: String = hud.c.card_hint(rt, tick) if hud.c.card >= 0 else ""
 	if hud.join.visible or hud.load_round.visible:
-		news = [[hud.private_line.text, MINT]]
+		var pact: Dictionary = hud.c.diplomacy.pact
+		var focus := "%s → %s" % [GameConfig.faction_name(pact.partner), GameConfig.faction_name(pact.foe)]
+		news = [[focus + "\n" + status, MINT]]
 	elif hud.c.card in Court.Cards.TRIAL and news.size() < 2 and not news.is_empty():
 		news.push_front([Court.Cards.CARDS[hud.c.card][0] + "\n" + hint, MINT])
 	if _main.battle_fx_enabled and not hud.ArtStyle.low_effect():
@@ -296,7 +293,8 @@ func update_column(hud, extent: Vector2, me: int, status: String) -> void:
 	if _main.first_siege != null and status == "点门楼或敌炮":
 		status = "教学 · 跟随亮框"
 	var next := [role, rt.development.mode(me), hud.c.mission(me), status, news, _objective(hud, role),
-		_main.get_faction_fire_inventory(me), notice, pulse, tick < _receipt_until, hud.c.card, hud.c.spent, hint, letters, coach]
+		_main.get_faction_fire_inventory(me), notice, pulse, tick < _receipt_until, hud.c.card, hud.c.spent, hint, letters, coach,
+		hud.join.visible or hud.load_round.visible]
 	if _column and _state == next and size == extent:
 		return
 	_column = true
@@ -306,59 +304,59 @@ func update_column(hud, extent: Vector2, me: int, status: String) -> void:
 
 
 func _draw_column() -> void:
-	var narrow := size.x < 145
+	var narrow := size.x < 160
 	var role: String = _state[0]
-	var mode: int = _state[1]
 	var messages: Array = _state[4]
 	var ink := GameConfig.faction_color(_me).lightened(0.44)
-	var pad := 8.0 if narrow else 12.0
+	var pad := 11.0 if narrow else 16.0
 	var span := size.x - 2 * pad
-	var badge := 32.0 if narrow else 37.0
-	draw_texture_rect(_icons[ROLES.find(role)], Rect2(pad, 27 - badge / 2, badge, badge), false)
-	# Leave the last 38 px for the role-specific help button.
-	var header_x := pad + badge + (4 if size.x < 160 else 7)
-	_line(role, header_x, 26, 22 if narrow else 24, PAPER, true, 40)
-	var side := GameConfig.faction_name(_me)
-	_line(side if size.x < 169 else side + " · 我方", header_x, 45, 15, ink, false, 40)
+	var badge := 26.0 if narrow else 34.0
+	draw_texture_rect(_icons[ROLES.find(role)], Rect2(pad, 32 - badge / 2, badge, badge), false)
+	var header_x := pad + badge + (5 if narrow else 9)
+	_line(role, header_x, 31, 21 if narrow else 23, PAPER, true, 45)
+	_line(GameConfig.faction_name(_me), header_x, 51, 15, ink, false, 45)
 
-	# The live cabinet and peg effects occupy y=57..309 below this transparent HUD.
+	# The cabinet fills y=66..318. The command bar already carries production
+	# mode and ammunition, so reserve one line here for the chamber itself.
 	var flash: float = _state[8] / 12.0
 	if flash > 0:
-		draw_rect(Rect2(pad - 3, 317, span + 6, 26), Color("#ff9b57", 0.24 * flash))
-	draw_texture_rect(_icons[4 + mode], Rect2(pad, 321, 16, 16), false)
-	_line(["生产", "储备", "建设"][mode], pad + 20, 335, 15, QUIET)
-	var ammo := "%d 火力" % _state[6]
-	var point := 15 if narrow else 17
-	var x := maxf(pad + 53, size.x - pad - title.get_string_size(ammo, HORIZONTAL_ALIGNMENT_LEFT, -1, point).x)
-	_line(ammo, x, 335, point, PAPER.lerp(Color("#ffbd82"), flash), true, pad)
-	_line(_state[7], pad, 358, 16, Color("#ffbe85") if _state[9] else ink, true, pad)
-	draw_line(Vector2(pad, 370), Vector2(size.x - pad, 370), RULE, 1)
-	_line(_state[2], pad, 395, 17 if narrow else 19, PAPER, true, pad)
-	_line(_state[5][0], pad, 416, 15, QUIET, false, pad)
+		draw_rect(Rect2(pad, 326, span, 28), Color("#ff9b57", 0.19 * flash))
+	var receipt: String = _state[7]
+	var pt := 15 if narrow else 16
+	var offset := maxf(pad, floorf((size.x - title.get_string_size(receipt, HORIZONTAL_ALIGNMENT_LEFT, -1, pt).x) / 2))
+	_line(receipt, offset, 346, pt, Color("#ffbe85") if _state[9] else ink, true, pad)
+	draw_line(Vector2(pad, 363), Vector2(size.x - pad, 363), RULE, 1)
+	_line(_state[2], pad, 391, 17 if narrow else 19, PAPER, true, pad)
+	_line(_state[5][0], pad, 415, 15, QUIET, false, pad)
 	draw_rect(Rect2(pad, 424, span, 4), RULE)
 	var progress: float = _state[5][1]
 	if progress > 0:
 		draw_rect(Rect2(pad, 424, span * progress, 4), Color("#ff9878") if role == Court.REBEL else ink)
-	var coach: Array = _state[14]
-	if not coach.is_empty() and _state[3] == "点门楼或敌炮":
-		_line("下一步", pad, 458, 15, MINT, true, pad)
-	elif not _state[13] or _state[3] != "点门楼或敌炮":
-		_line(_state[3], pad, 448, 15, MINT, false, pad)
 	if _state[13]:
-		return # Incoming letters use the news area.
-	var y := size.y - 146
+		return # The action area now belongs to the two letters.
+	var coach: Array = _state[14]
+	var status: String = _state[3]
+	if not coach.is_empty() and status == "点门楼或敌炮":
+		status = "下一步"
+	if not _state[15] and (status != "点门楼或敌炮" or messages.is_empty()):
+		_line(status, pad, 457, 15, MINT, true, pad)
 	if messages.is_empty() and _state[10] >= 0:
 		var info: Array = Court.Cards.CARDS[_state[10]]
-		_line(("已用 " if _state[11] else "锦囊 ") + info[0], pad, y + 43, 16, MINT, true, pad)
-		_line(_state[12], pad, y + 66, 15, QUIET, false, pad)
+		_line(("已用 " if _state[11] else "锦囊 ") + info[0], pad, 492, 16, PAPER, true, pad)
+		_line(_state[12], pad, 516, 15, QUIET, false, pad)
 	elif not coach.is_empty():
-		_line(coach[0], pad, 485, 16, PAPER, true, pad)
-		_line(coach[1], pad, 509, 15, QUIET, false, pad)
-	if messages.size() == 3 and size.y >= 630:
-		y -= 20
+		_line(coach[0], pad, 489, 16, PAPER, true, pad)
+		_line(coach[1], pad, 513, 15, QUIET, false, pad)
+	# Keep the private deal and own promise ahead of a public declaration.
+	# Opponent orders are also visible in the roster and clues.
+	var y := 467.0 if messages.size() > 1 else 479.0
+	if _state[15]:
+		y = 455
 	for message in messages:
 		var lines: PackedStringArray = message[0].split("\n", true, 1)
-		_line(lines[0], pad, y + 15, 14, message[1], false, pad)
+		if y + 35 > size.y - 57:
+			break
+		_line(lines[0], pad, y + 14, 15, message[1], false, pad)
 		if lines.size() == 2:
-			_line(lines[1], pad, y + 33, 15, PAPER, false, pad)
-		y += 39
+			_line(lines[1], pad, y + 35, 15, PAPER, false, pad)
+		y += 43

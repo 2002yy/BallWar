@@ -157,7 +157,9 @@ func _player_side_panel_enabled() -> bool:
 func _player_side_panel_rect(view: Vector2) -> Rect2:
 	if not _player_side_panel_enabled() or is_mobile_layout:
 		return Rect2()
-	if view.x < 1240.0:
+	# Reserve a permanent command console only when the court can still fit
+	# beside it. At 16:9 use the same Details drawer at 720p and 1080p.
+	if view.x < (1400.0 if _court_dock_active() else 1240.0):
 		return Rect2()
 	var physical_h: int = 1080
 	if DisplayServer.get_name().to_lower() != "headless":
@@ -266,10 +268,12 @@ func _court_frame(base: Transform2D) -> Rect2:
 	var rail: float = _board_layout.chamber_size.x * base.get_scale().x * 1.2 + 4
 	var a := maxf(0, square.position.x - rail - 150)
 	var b := maxf(0, right - square.end.x - rail)
-	var top := 82.0 if compact else 96.0
-	var bottom := _view_size.y - 47
+	var top := 66.0 if compact else 96.0
+	if first_siege != null:
+		top = maxf(top, 76.0)
+	var bottom := _view_size.y - 45
 	var height_limit := (bottom - top) / 0.89
-	var target := minf(square.size.x * 1.14, height_limit)
+	var target := minf(square.size.x * 1.20, height_limit)
 	var extra := clampf(target - square.size.x, 0, a + b)
 	var left := clampf(extra * 0.5, extra - b, a)
 	var frame := square.grow_individual(left, extra * 0.5, extra - left, extra * 0.5)
@@ -306,10 +310,12 @@ func _fit_court_cabinets(xf: Transform2D) -> void:
 				rail_start = minf(rail_start, r.position.x)
 				cabinets[id] = r
 		var own: Rect2 = cabinets[runtime.human_faction]
-		own.position.x = minf(own.position.x, roundf((rail_start - own.size.x) * 0.5))
+		var column_width := minf(202, floorf(rail_start) - 14)
+		own.position.x = roundf(6 + (column_width - own.size.x) * 0.5)
+		own.position.y = 135
 		cabinets[runtime.human_faction] = own
 		layout["court_cabinets"] = cabinets
-		layout["court_column"] = Rect2(5, 69, roundf(own.get_center().x * 2) - 10, _view_size.y - 117)
+		layout["court_column"] = Rect2(6, 69, column_width, _view_size.y - 117)
 	var inverse := xf.affine_inverse()
 	for id in cabinets:
 		var rect: Rect2 = cabinets[id]
@@ -1139,7 +1145,7 @@ func _refresh_chassis() -> void:
 		var frame := _court_frame(_board_transform())
 		well.position.x = frame.position.x + 4
 		well.size.x = frame.size.x - 8
-		well.position.y = 86 if design.court_strip else 98
+		well.position.y = (79 if first_siege != null else 70) if design.court_strip else 98
 		well.size.y = _view_size.y - 50 - well.position.y
 		design["battlefield_rect"] = well
 	board_chassis.setup(
@@ -5945,6 +5951,8 @@ func _start_first_siege() -> bool:
 	first_siege = Lesson.new()
 	game_layer.add_child(first_siege)
 	first_siege.setup(self)
+	_apply_board_transform()
+	_refresh_chassis()
 	return true
 
 

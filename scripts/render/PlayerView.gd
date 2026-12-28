@@ -195,12 +195,15 @@ func _draw() -> void:
 	var resting := "蓄火" if _fire != null and _fire.is_stockpiling(faction) else "我方"
 	draw_string(ThemeDB.fallback_font, tag + Vector2(-10, 6), _label if pulse > 0.1 else resting,
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 16, IVORY)
-	if is_instance_valid(chamber):
+	# The court's isolated cabinet already marks the player. Keep the
+	# corner cue for damage and confirmed actions instead of a fixed frame.
+	if is_instance_valid(chamber) and (not study or warning > 0.0 or pulse > 0.0):
 		var xf: Transform2D = get_global_transform_with_canvas().affine_inverse() * chamber.get_global_transform_with_canvas()
 		draw_set_transform_matrix(xf)
 		var s: Vector2 = chamber.chamber_size
 		for p in [Vector2.ZERO, Vector2(s.x, 0), s, Vector2(0, s.y)]:
 			var sign_x := 1 if p.x == 0 else -1
 			var sign_y := 1 if p.y == 0 else -1
-			draw_polyline(PackedVector2Array([p + Vector2(20 * sign_x, 0), p, p + Vector2(0, 20 * sign_y)]), tint, 4.0, true)
+			var cue := Color(tint, maxf(warning, pulse)) if study else tint
+			draw_polyline(PackedVector2Array([p + Vector2(20 * sign_x, 0), p, p + Vector2(0, 20 * sign_y)]), cue, 3.0 if study else 4.0, true)
 	draw_set_transform_matrix(Transform2D.IDENTITY)

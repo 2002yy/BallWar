@@ -5,6 +5,11 @@ signal faction_card_clicked(faction_id: int)
 
 const SettingsPanelScene = preload("res://scenes/ui/SettingsPanel.tscn")
 const NeutralThemeScript = preload("res://scripts/ui/NeutralTheme.gd")
+const Glass = preload("res://scripts/ui/CourtGlass.gd")
+var _score_glass: Glass
+var _plain_scores: StyleBox
+var _strip := false
+var glass_mode := Glass.FROST
 var _neutral_styled: bool = false
 
 # O2: real gap between the four faction cards, not a drawn separator.
@@ -120,6 +125,20 @@ func setup_static(controller_ref, view_size: Vector2, current_layout: Dictionary
 	_connect_if_available(save_exit_button, controller_ref, "_save_and_exit_to_menu")
 
 
+func set_score_material(mode: int) -> void:
+	glass_mode = mode
+	var enabled := _strip and mode != Glass.MATTE
+	if enabled and not is_instance_valid(_score_glass):
+		_plain_scores = top_panel.get_theme_stylebox("panel")
+		_score_glass = Glass.new()
+		top_panel.add_child(_score_glass)
+		top_panel.move_child(_score_glass, 0)
+	if is_instance_valid(_score_glass):
+		top_panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new() if enabled else _plain_scores)
+		top_panel_bg.visible = not enabled
+		_score_glass.fit(Rect2(Vector2.ZERO, top_panel.size), mode if enabled else Glass.MATTE)
+
+
 func layout_scores(view_size: Vector2, layout: Dictionary, mobile_mode: bool) -> void:
 	var hud_positions: Dictionary = layout.get("hud_positions", {})
 	var strip: bool = layout.get("court_strip", false)
@@ -132,10 +151,12 @@ func layout_scores(view_size: Vector2, layout: Dictionary, mobile_mode: bool) ->
 		# Keep the event buttons clear on the 1120 px desktop.
 		var inset := maxf(0, 184 - top_panel_rect.position.x)
 		top_panel_rect = top_panel_rect.grow_individual(-inset, 0, -inset, 0)
-		top_panel_rect.position.y = roundf(top_panel_rect.get_center().y - 29)
+		top_panel_rect.position.y = 4
 		top_panel_rect.size.y = 58
 	top_panel.position = top_panel_rect.position
 	top_panel.size = top_panel_rect.size
+	_strip = strip
+	set_score_material(glass_mode)
 	top_panel_bg.position = Vector2(4.0, 4.0)
 	top_panel_bg.size = top_panel.size - Vector2(8.0, 8.0)
 	top_panel_accent.position = Vector2(12.0, 4.0)

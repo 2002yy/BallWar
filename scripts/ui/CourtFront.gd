@@ -17,6 +17,9 @@ var gates: Array[Button] = []
 var factions := {}
 var _surface := StyleBoxFlat.new()
 var _reserved := false
+const Glass = preload("res://scripts/ui/CourtGlass.gd")
+var _gates_bg := Glass.new()
+var _roster_bg := Glass.new()
 
 
 func setup(parent) -> void:
@@ -25,6 +28,9 @@ func setup(parent) -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
 	_surface.bg_color = Color("#101d28", 0.96)
 	_surface.set_corner_radius_all(8)
+	for bg in [_gates_bg, _roster_bg]:
+		bg.show_behind_parent = true
+		add_child(bg)
 	for i in 3:
 		var button := _row(45 + i * GATE_HEIGHT, GATE_HEIGHT)
 		button.tooltip_text = "首炮起集火%s %d 秒，待发时再点撤销。九格占五格即可控制。" % [Court.GATES[i], hud.c.gate_duration() / 60]
@@ -83,6 +89,10 @@ func refresh(available: bool) -> void:
 	size = Vector2(width, ROSTER_Y + 42 + ROW_HEIGHT * 6 + 9)
 	position = Vector2(main._view_size.x - width - 10, 94)
 	_reserved = panel.joint_banner.reserves_notice(main.runtime.diplomacy, me, main.match_tick)
+	if _gates_bg.size.x != width or _gates_bg.mode != hud.glass_mode:
+		_gates_bg.fit(Rect2(0, 0, width, ROSTER_Y - 10), hud.glass_mode)
+		_roster_bg.fit(Rect2(0, ROSTER_Y, width, size.y - ROSTER_Y), hud.glass_mode)
+	_gates_bg.visible = not _reserved and hud.glass_mode != Glass.MATTE
 	var ready: bool = hud.c.ready(main, me)
 	for button in gates:
 		button.visible = not _reserved
@@ -141,7 +151,8 @@ func _draw() -> void:
 	var tick: int = main.match_tick
 	var c = hud.c
 	if not _reserved:
-		draw_style_box(_surface, Rect2(0, 0, size.x, ROSTER_Y - 10))
+		if hud.glass_mode == Glass.MATTE:
+			draw_style_box(_surface, Rect2(0, 0, size.x, ROSTER_Y - 10))
 		_text("门楼争夺", 15, 30, 19, PAPER, true)
 		var age: int = tick - c.times[me]
 		var duration: int = c.player_duration(me)
@@ -161,7 +172,8 @@ func _draw() -> void:
 		_text(label, 100, 29, 15, tint, false, true)
 		for i in 3:
 			_draw_gate(i, me, c.pending == Court.FIRST_GATE + i or (age < duration and c.targets[me] == Court.FIRST_GATE + i))
-	draw_style_box(_surface, Rect2(0, ROSTER_Y, size.x, size.y - ROSTER_Y))
+	if hud.glass_mode == Glass.MATTE:
+		draw_style_box(_surface, Rect2(0, ROSTER_Y, size.x, size.y - ROSTER_Y))
 	_text("各方动向", 15, ROSTER_Y + 29, 19, PAPER, true)
 	_text("点选交涉", 100, ROSTER_Y + 28, 15, QUIET, false, true)
 	var mail: Dictionary = c.diplomacy.letter(me, me, tick)

@@ -1087,7 +1087,7 @@ func _cabinet_layouts() -> void:
 		var own = rt.chambers[me]
 		if me == 2:
 			_check_coach(hud)
-		for size in [Vector2(1120, 720), Vector2(1152, 720), Vector2(1200, 720), Vector2(1240, 720), Vector2(1280, 720), Vector2(1366, 720), Vector2(1120, 840)]:
+		for size in [Vector2(1120, 720), Vector2(1152, 720), Vector2(1200, 720), Vector2(1240, 720), Vector2(1280, 720), Vector2(1366, 720), Vector2(1440, 810), Vector2(1120, 840)]:
 			_main._apply_view_size(size)
 			hud._process(0)
 			var rects: Dictionary = rt.current_layout.get("court_cabinets", {})
@@ -1106,7 +1106,24 @@ func _cabinet_layouts() -> void:
 			if size == Vector2(1200, 720):
 				_t.that(frame.size.x >= 660, "compact court uses available height")
 			if size == Vector2(1280, 720):
-				_t.that(frame.size.x >= 594, "court grows beside permanent console")
+				_t.that(frame.size.x >= 680 and front.visible, "16:9 uses the full height with optional details")
+				_t.that(hud.briefing.size.x >= 190, "identity column gets the spare width")
+			var inset: Rect2 = rt.current_layout.court_column.grow(-10)
+			_t.that(inset.encloses(hud.clues.get_rect()), "buttons clear the outer edge")
+			_t.that(inset.encloses(rects[me]) and rects[me].position.y >= hud.help.get_rect().end.y + 12, "room around local cabinet")
+			if size == Vector2(1280, 720) and me == 2:
+				var key := InputEventKey.new()
+				key.keycode = KEY_F6
+				key.pressed = true
+				var original: Rect2 = hud.clues.get_rect()
+				for surface in [1, 2, 0]:
+					hud._unhandled_key_input(key)
+					_t.eq(hud.glass_mode, surface, "cycle court surface")
+					_t.eq(scores._score_glass.mode, surface, "score material in sync")
+					_t.eq(_main.board_chassis.court_glass.mode, surface, "cabinet material in sync")
+					_t.eq(front._roster_bg.mode, surface, "roster material in sync")
+					_t.eq(hud.clues.get_rect(), original, "no movement on style change")
+					_t.eq(_main.board_chassis.court_glass.mouse_filter, Control.MOUSE_FILTER_IGNORE, "glass passes clicks")
 			_t.eq(scores.top_bar_state_labels[me].visible, not front.visible, "one live source of opponent orders")
 			if panel.has_area():
 				_panel().select_faction((me + 1) % 7)

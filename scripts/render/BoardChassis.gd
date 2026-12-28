@@ -2,6 +2,23 @@ extends Node2D
 class_name BoardChassis
 
 const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
+const Glass = preload("res://scripts/ui/CourtGlass.gd")
+var court_glass: Glass
+var glass_mode := Glass.FROST
+
+
+func refresh_glass(mode: int) -> void:
+	glass_mode = mode
+	if _layout.has("court_column"):
+		if not is_instance_valid(court_glass):
+			court_glass = Glass.new()
+			add_child(court_glass)
+		court_glass.fit(_layout.court_column, mode)
+	elif is_instance_valid(court_glass):
+		court_glass.hide()
+	queue_redraw()
+
+
 const LEGACY_CHASSIS_ENV: String = "BALLWAR_LEGACY_CHASSIS"
 
 # Full-screen mechanical chassis behind the board. Presentation only.
@@ -94,6 +111,7 @@ func setup(
 	_chambers = chamber_rects.duplicate()
 	_low = low_effect
 	_layout = layout.duplicate(true)
+	refresh_glass(glass_mode)
 	setup_count += 1
 	_update_transform()
 	queue_redraw()
@@ -119,7 +137,7 @@ func _draw() -> void:
 		return
 	if ArtStyle.miniature_enabled():
 		_draw_miniature()
-		if _layout.has("court_column"):
+		if _layout.has("court_column") and glass_mode == Glass.MATTE:
 			var paper := StyleBoxFlat.new()
 			paper.bg_color = Color("#101e29")
 			paper.set_corner_radius_all(7)
