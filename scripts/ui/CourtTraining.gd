@@ -29,7 +29,34 @@ var board := Control.new()
 var reset := Button.new()
 var cancel := Button.new()
 const Glass = preload("res://scripts/ui/CourtGlass.gd")
+const ActionSkin = preload("res://scripts/ui/CommandSkin.gd")
 var _plate: Glass
+var _pulse: Tween
+var _lane := -1
+var _progress := 0.0
+
+
+func style_actions() -> void:
+	confirm.text = "应用方案"
+	ActionSkin.mark(confirm, ActionSkin.Mark.APPLY, 22)
+	ActionSkin.dress(cancel, ActionSkin.Kind.QUIET, ActionSkin.Mark.BACK)
+	ActionSkin.dress(reset, ActionSkin.Kind.QUIET, ActionSkin.Mark.RESET)
+	ActionSkin.reveal(board)
+	hidden.connect(_stop_pulse)
+
+
+func _stop_pulse() -> void:
+	if _pulse != null:
+		_pulse.kill()
+		_pulse = null
+	if _lane >= 0:
+		_lane = -1
+		board.queue_redraw()
+
+
+func _travel(t: float) -> void:
+	_progress = t
+	board.queue_redraw()
 
 
 func set_surface(mode: int) -> void:
@@ -136,9 +163,16 @@ func _choose(i: int, tier: int) -> void:
 	elif prev > 0 or Build.spent(draft) < budget:
 		draft.points[i] = 1
 	_refresh()
+	if _plate != null and draft.points[i] > prev and ActionSkin.motion_enabled():
+		_lane = i
+		_progress = 0
+		_pulse = create_tween()
+		_pulse.tween_method(_travel, 0.0, 1.0, 0.30 if tier == 2 else 0.19)
+		_pulse.tween_callback(_stop_pulse)
 
 
 func _refresh() -> void:
+	_stop_pulse()
 	var free := budget - Build.spent(draft)
 	reset.disabled = free == budget
 	for i in SKILLS.size():
@@ -219,6 +253,13 @@ func _draw_tree() -> void:
 			var p := Vector2(x, 302)
 			board.draw_colored_polygon(PackedVector2Array([p + Vector2(0,-6), p + Vector2(6,0),
 				p + Vector2(0,6), p + Vector2(-6,0)]), TINT[i] if ranks == 2 else Color("#7791a4"))
+			if i == _lane and lit:
+				var t := _progress * (1.5 if ranks == 2 else 1.0)
+				var pt := path[mini(30, roundi(t * 30))]
+				if t > 1:
+					pt = Vector2(x, lerpf(282, 338, 2 * (t - 1)))
+				board.draw_circle(pt, 9, Color(TINT[i], 0.32), true, -1, true)
+				board.draw_circle(pt, 4, Color.WHITE, true, -1, true)
 	board.draw_circle(origin, 48, INK, true, -1, true)
 	board.draw_arc(origin, 48, 0, TAU, 80, Color("#557589"), 1.5, true)
 	board.draw_texture_rect_region(CREST, Rect2(origin - Vector2(42,42), Vector2(84,84)), Rect2(0,0,384,384))
@@ -250,6 +291,8 @@ func _draw_node(btn: Button, i: int, tier: int) -> void:
 	var tint: Color = TINT[i]
 	var center := Vector2(floorf(btn.size.x * 0.5), 46)
 	var radius := 38.0 if tier == 0 else 34.0
+	if _plate != null and btn.is_pressed() and not locked:
+		radius -= 2.0
 	var rim := tint if active or hot else (Color("#55677d") if locked else tint.darkened(0.32))
 	if active or hot:
 		for ring in range(1, 5):

@@ -44,6 +44,17 @@ func _run() -> void:
 		t.eq(menu.surface_picker.selected, main.court_surface(), "selector follows saved preference")
 		t.that(menu.footer_bar.get_global_rect().encloses(menu.surface_picker.get_global_rect()), "material selector fits footer")
 	var entry = menu.battle_entry
+	if menu.surface_picker != null:
+		var action: Button = entry.quick
+		var normal := action.get_theme_stylebox("normal") as StyleBoxTexture
+		var down := action.get_theme_stylebox("pressed") as StyleBoxTexture
+		t.that(normal != null and down != null and down.region_rect != normal.region_rect, "primary has a pressed face")
+		t.eq(normal.get_minimum_size(), down.get_minimum_size(), "press does not resize the button")
+		t.that(action.get_node("CommandFeedback") is not Control, "effects own no hit area")
+		var symbols := []
+		for utility in entry.utilities.get_children():
+			t.that(utility.icon is AtlasTexture and not symbols.has(utility.icon.region), "distinct menu glyph")
+			symbols.append(utility.icon.region)
 	t.eq(entry.preview.map_id, MapRules.ROYAL_COURT, "court is featured")
 	t.eq(entry.tabs.size(), 5, "five featured games")
 	t.that(entry.preview.seat > 0, "default court seat has a hidden role")
@@ -323,8 +334,11 @@ func _check_training(t: Checks, court) -> void:
 		t.that(not page.skills[2 * i].disabled and page.skills[2 * i + 1].disabled, "first tier only")
 	page.skills[0].pressed.emit()
 	page.skills[4].pressed.emit()
+	if page._plate != null:
+		t.eq(page._lane, 2 if page.ActionSkin.motion_enabled() else -1, "pulse follows the latest selection")
 	t.eq(page.draft.points, [0, 0, 1, 0, 0], "one point can switch paths")
 	page.cancel.pressed.emit()
+	t.eq(page._lane, -1, "cancel stops the skill pulse")
 	t.eq(court._profile.build.points, [0, 0, 0, 0, 0], "cancel discards draft")
 	court._profile.budget = 2
 	court._training_button.pressed.emit()

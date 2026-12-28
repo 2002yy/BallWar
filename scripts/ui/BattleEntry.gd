@@ -9,6 +9,8 @@ signal lesson_requested
 const Preview = preload("res://scripts/ui/WarTable.gd")
 const Setup = preload("res://scripts/FormalPlaySetupPanel.gd")
 const MenuTheme = preload("res://scripts/ui/NeutralTheme.gd")
+const ActionSkin = preload("res://scripts/ui/CommandSkin.gd")
+var _styled := ActionSkin.enabled()
 const MAPS := [MapRules.ROYAL_COURT, MapRules.BRIDGEHEADS, MapRules.THRONE, MapRules.HEXAGON_6, MapRules.CLASSIC_PLAINS]
 const SCENARIOS := ["court", "", "throne", "capitals", ""]
 const ROUTES := ["七方王城", "八方外交", "中央王座", "双都暗战", "四方入门"]
@@ -73,6 +75,8 @@ func _ready() -> void:
 			tab.get_theme_stylebox(state).content_margin_left = 74
 		tab.add_theme_color_override("font_pressed_color", Color("#ffda8b"))
 		tab.add_theme_color_override("font_hover_pressed_color", Color("#ffda8b"))
+		if _styled:
+			ActionSkin.dress(tab, ActionSkin.Kind.ROUTE)
 		var miniature := MapPreview.new()
 		miniature.capitals = SCENARIOS[i] == "capitals"
 		miniature.set_map(MAPS[i], MapRules.default_grid_size(MAPS[i]))
@@ -113,6 +117,21 @@ func _ready() -> void:
 	quick.pressed.connect(func(): quick_requested.emit(MAPS[_index], preview.seat, match_seed, SCENARIOS[_index]))
 	command.text = "自定义部署"
 	watch.text = "AI 观战"
+	if not _styled:
+		Setup.paint_action(quick)
+	else:
+		MenuTheme.apply_button(quick, 17)
+	MenuTheme.apply_button(command, 16)
+	MenuTheme.apply_button(watch, 16)
+	MenuTheme.apply_button(lesson, 16, true)
+	MenuTheme.apply_button(resume, 16, true)
+	if _styled:
+		ActionSkin.dress(quick, ActionSkin.Kind.PRIMARY, ActionSkin.Mark.START)
+		ActionSkin.dress(command)
+		ActionSkin.dress(watch, ActionSkin.Kind.QUIET, ActionSkin.Mark.WATCH)
+		ActionSkin.dress(lesson, ActionSkin.Kind.QUIET, ActionSkin.Mark.LEARN)
+		ActionSkin.dress(resume, ActionSkin.Kind.QUIET, ActionSkin.Mark.RESUME)
+		lesson.add_theme_color_override("font_color", ActionSkin.COOL)
 	resume.hide()
 	resume.pressed.connect(func(): resume_requested.emit())
 	command.pressed.connect(_open.bind(1))
@@ -150,6 +169,10 @@ func install_navigation(column: VBoxContainer, actions: Dictionary) -> void:
 		utility.custom_minimum_size.y = 39
 		utility.size_flags_horizontal = SIZE_EXPAND_FILL
 		MenuTheme.apply_button(utility, 16)
+		if _styled:
+			var marks := {"继续与存档": ActionSkin.Mark.SAVE, "玩法说明": ActionSkin.Mark.RULES,
+				"经典对局": ActionSkin.Mark.CLASSIC, "退出游戏": ActionSkin.Mark.EXIT}
+			ActionSkin.dress(utility, ActionSkin.Kind.QUIET, marks.get(caption, -1))
 		utility.pressed.connect(actions[caption])
 		utilities.add_child(utility)
 
@@ -204,6 +227,8 @@ func select_route(index: int) -> void:
 	watch.visible = SCENARIOS[index].is_empty()
 	lesson.visible = index == 0
 	quick.text = "快速开局 · 谋略   ▶" if index == 0 else "快速开局   ▶"
+	if _styled:
+		quick.text = quick.text.trim_suffix("   ▶")
 	quick.tooltip_text = "使用空存档槽。自定义部署可选择难度和锦囊。" if index == 0 else "按当前地图和阵营开战，使用空存档槽。"
 	_fit()
 	for i in tabs.size():
@@ -292,14 +317,14 @@ func _fit() -> void:
 	else:
 		_place(side, left, actions_y - 44, 58, 32)
 		_place(number, left + 60, actions_y - 44, info_w - 60, 32)
-	Setup.paint_action(quick)
 	_place(quick, left, actions_y, info_w, action_h)
 	var sub_w := floorf((info_w - 8) * 0.5) if watch.visible or lesson.visible else info_w
-	MenuTheme.apply_button(command, 16)
+	if _styled:
+		var icon_size := 18 if sub_w >= 124 else (15 if sub_w >= 113 else 0)
+		var current := command.get_theme_constant("icon_max_width") if command.icon != null else 0
+		if current != icon_size:
+			ActionSkin.mark(command, ActionSkin.Mark.DEPLOY if icon_size else -1, icon_size)
 	_place(command, left, actions_y + action_h + 8, sub_w, action_h)
-	MenuTheme.apply_button(watch, 16)
 	_place(watch, left + info_w - sub_w, actions_y + action_h + 8, sub_w, action_h)
-	MenuTheme.apply_button(lesson, 16, true)
 	_place(lesson, left + info_w - sub_w, actions_y + action_h + 8, sub_w, action_h)
-	MenuTheme.apply_button(resume, 16, true)
 	_place(resume, left, bottom - action_h, info_w, action_h)

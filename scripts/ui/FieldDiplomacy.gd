@@ -192,6 +192,14 @@ func setup(command_panel) -> void:
 			action.add_theme_stylebox_override(state, box_style)
 			action.add_theme_color_override("font_color" if state == "normal" else "font_" + state + "_color", INK)
 	UI.apply_panel(hint, true, 9, 7)
+	const ActionSkin = preload("res://scripts/ui/CommandSkin.gd")
+	if ActionSkin.enabled() and main.runtime.contest is Court:
+		ActionSkin.reveal(card, box)
+		ActionSkin.reveal(panel._command_panel)
+		ActionSkin.dress(send, ActionSkin.Kind.PRIMARY)
+		ActionSkin.dress(court_fire, ActionSkin.Kind.PRIMARY, ActionSkin.Mark.AIM)
+		for reply in [share_letter, counter_letter, decline_letter]:
+			ActionSkin.dress(reply)
 	add_child(hint)
 	var row := HBoxContainer.new()
 	hint.add_child(row)
@@ -791,7 +799,7 @@ func _bargain_card() -> void:
 			warning.add_theme_color_override("font_color", FOE)
 	elif q.aid > 0:
 		stats.text += "\n我方储备 %d" % rt.development.reserve_balance(panel._ff())
-		warning.text = "给我 %d 火力，一起打%s。" % [q.aid, target]
+		warning.text = "你付%d储备，对方得%d火力" % [q.aid, q.aid]
 		if q.aid == 4:
 			warning.text += "\n合作价  ·  少付 4 储备"
 		send.text = "确认增援  ·  支付 %d 储备" % q.aid

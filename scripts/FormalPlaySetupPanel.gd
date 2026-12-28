@@ -601,6 +601,10 @@ func _sync_seats() -> void:
 
 static func paint_action(button: Button) -> void:
 	NeutralThemeScript.apply_button(button, 17, true)
+	const ActionSkin = preload("res://scripts/ui/CommandSkin.gd")
+	if ActionSkin.enabled():
+		ActionSkin.dress(button, ActionSkin.Kind.PRIMARY)
+		return
 	for state in ["normal", "hover", "pressed"]:
 		var frame := NeutralThemeScript.card_style(Color("#ffe0a1"))
 		frame.set_corner_radius_all(5)
@@ -964,10 +968,11 @@ func _build() -> void:
 	_training_button.add_theme_color_override("font_color", Color("#9be6d6"))
 	add_child(_training)
 	_training.setup()
+	paint_action(_training.confirm)
 	if OS.get_environment("BALLWAR_COURT_STUDY") == "1" and _main.has_method("court_surface") and not _main.is_mobile_layout:
 		_training.set_surface(_main.court_surface())
 		_main.court_surface_changed.connect(_training.set_surface)
-	paint_action(_training.confirm)
+		_training.style_actions()
 	_training.applied.connect(func(build): _profile.build = build; _sync_seats())
 	_training.hidden.connect(func(): _panel.show())
 	NeutralThemeScript.apply_button(_draft_button, 16)

@@ -75,6 +75,7 @@ func _bargains() -> void:
 				await process_frame
 			_t.that(f.counter_letter.get_global_rect().has_point(pos), "counter remains under pointer")
 			_t.that(f.send.disabled and f.terms_shown.aid == 12, "counter costs 12 reserve")
+			_check_aid_label(f, 12)
 			f.close()
 			_t.that(field.owner_counts == before and c.diplomacy.pact.is_empty(), "cancel costs nothing")
 			field.claim_cell(a, foe)
@@ -105,6 +106,11 @@ func _bargains() -> void:
 			_t.that(c.bargain(_main, broker, foe).has("reason"), "broken trust")
 			c.diplomacy.private_trust[broker] = 1
 			_t.eq(c.bargain(_main, broker, foe).aid, 4, "earned discount")
+			f.inspect_gun(broker)
+			f.whisper.pressed.emit()
+			f._review_letter(foe)
+			_check_aid_label(f, 4)
+			f.close()
 			c.diplomacy.private_trust[broker] = 0
 			var keep = rt.turret_roster.entity(1)
 			keep.health = 60
@@ -114,6 +120,7 @@ func _bargains() -> void:
 			f.inspect_gun(broker)
 			f.whisper.pressed.emit()
 			f._review_letter(foe)
+			_check_aid_label(f, 8)
 			f.send.pressed.emit()
 			_t.eq(rt.development.reserve_balance(me), 4, "aid charged")
 			_t.eq(rt.fire_system.inventory[broker], stock + 8, "aid delivered")
@@ -133,6 +140,14 @@ func _bargains() -> void:
 			_t.eq(c.owners.count(broker), 2, "gate persisted")
 		else:
 			_t.eq(rt.development.reserve_balance(me), 4, "load never pays again")
+
+
+func _check_aid_label(field, amount: int) -> void:
+	var line: String = field.warning.text.get_slice("\n", 0)
+	_t.eq(line, "你付%d储备，对方得%d火力" % [amount, amount], "aid explains both balances")
+	var label: Label = field.warning
+	var width := label.get_theme_font("font").get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, label.get_theme_font_size("font_size")).x
+	_t.that(width <= 190, "aid fits the 1120px letter inset")
 
 
 func _invitations() -> void:

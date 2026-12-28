@@ -216,6 +216,7 @@ func _test_performance_toggle(t: TestAssert) -> void:
 	print("  [P2] performance panel -> persisted setting -> runtime HUD")
 	var prefs := PlayerSettingsStore.default_settings()
 	prefs["show_performance_info"] = false
+	prefs["low_effect_mode"] = true
 	PlayerSettingsStore.save_settings(prefs)
 	var main = load("res://scripts/Main.gd").new()
 	get_root().add_child(main)
@@ -229,6 +230,12 @@ func _test_performance_toggle(t: TestAssert) -> void:
 	main._toggle_settings_panel()
 	var panel = main.runtime.hud_ref("settings_panel")
 	t.that(panel.visible, "settings button opens the real panel")
+	t.that(not main.CommandSkin.motion_enabled(), "stored low effects skip action tweens")
+	panel.low_effect_check.button_pressed = false
+	t.that(not main.CommandSkin.reduced_motion, "unchecking restores command feedback")
+	panel.low_effect_check.button_pressed = true
+	t.that(main.CommandSkin.reduced_motion, "live low effects skip action tweens")
+	panel.low_effect_check.button_pressed = false
 	var checkbox: CheckButton = panel.get_node("PanelMargin/MainVBox/PerformanceCheck")
 	t.that(not checkbox.button_pressed, "panel reloads saved preference")
 	checkbox.button_pressed = true

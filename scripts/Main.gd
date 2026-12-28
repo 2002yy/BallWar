@@ -50,6 +50,7 @@ const FORTRESS_BREAKABLE_WALL_IDS: Array[int] = [2, 3]
 const BoardChassisScript = preload("res://scripts/render/BoardChassis.gd")
 const FortressLayoutsScript = preload("res://scripts/FortressLayouts.gd")
 const ArtStyleScript = preload("res://scripts/render/ArtStyle.gd")
+const CommandSkin = preload("res://scripts/ui/CommandSkin.gd")
 const AudioManagerScript = preload("res://scripts/AudioManager.gd")
 const PresentationEventsScript = preload("res://scripts/presentation/PresentationEvents.gd")
 
@@ -632,6 +633,7 @@ func _ready() -> void:
 		dev_speed.setup(self)
 		dev_speed.clock.step_completed.connect(_flush_battle_view)
 	player_settings = PlayerSettingsStore.load_settings()
+	CommandSkin.reduced_motion = player_settings.low_effect_mode
 	DisplaySettings.apply(player_settings)
 	# V07-0: real desktop launches default to maximized and honour an explicit
 	# saved display mode; headless/test/probe runs are skipped inside.
@@ -3499,6 +3501,7 @@ func _on_player_settings_changed(settings: Dictionary) -> void:
 	var event_log_changed: bool = bool(player_settings.get("show_event_log", true)) != bool(settings.get("show_event_log", true))
 	var previous_window_mode: String = DisplaySettings.window_mode_from_settings(player_settings)
 	player_settings = settings.duplicate()
+	CommandSkin.reduced_motion = bool(player_settings.get("low_effect_mode", false))
 	if previous_surface != court_surface():
 		court_surface_changed.emit(court_surface())
 	# Volume moves the bus graph immediately; the panel already wrote the value

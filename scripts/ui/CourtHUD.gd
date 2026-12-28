@@ -3,6 +3,7 @@ extends Control
 const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
 const CourtArt = preload("res://scripts/render/CourtArt.gd")
 const Glass = preload("res://scripts/ui/CourtGlass.gd")
+const ActionSkin = preload("res://scripts/ui/CommandSkin.gd")
 var glass_mode := Glass.FROST
 const Court = preload("res://scripts/RoyalCourt.gd")
 const UI = preload("res://scripts/ui/NeutralTheme.gd")
@@ -118,6 +119,11 @@ func setup(battle) -> void:
 	load_round.pressed.connect(c.load_one.bind(main))
 	load_round.hide()
 	add_child(load_round)
+	if ActionSkin.enabled():
+		ActionSkin.dress(join, ActionSkin.Kind.PRIMARY, ActionSkin.Mark.JOINT)
+		ActionSkin.dress(load_round, ActionSkin.Kind.QUIET, ActionSkin.Mark.LOAD)
+		for letter in letters:
+			ActionSkin.dress(letter, ActionSkin.Kind.LETTER)
 	add_child(tactic)
 	tactic.visible = c.trained
 	UI.apply_button(tactic, 16)
@@ -349,7 +355,7 @@ func _show_letters(tick: int, docked: bool, inspecting: bool, orders) -> void:
 		and p.get("status") == Envoys.AGREED and c.pending == Court.NONE and c.ready(main, me) \
 		and c.diplomacy.remaining(tick) > Court.Volley.delay(c, p.partner, p.foe, tick) + 60
 	if join.visible:
-		join.text = "发起合击  ▶"
+		join.text = "发起合击" if join.icon != null else "发起合击  ▶"
 		join.tooltip_text = "点此共攻%s，最快 %d 秒开火。缺弹最多再等 5 秒。" % [GameConfig.faction_name(p.foe), ceili(Court.Volley.delay(c, p.partner, p.foe, tick) / 60.0)]
 		if p.foe != 0:
 			join.tooltip_text += "\n首轮穿境，命中后队友可追击一发。城墙仍会挡炮。"
@@ -367,6 +373,8 @@ func _show_letters(tick: int, docked: bool, inspecting: bool, orders) -> void:
 		var bid: Array = c.offers.bids[index]
 		var q: Dictionary = c.offers.quote(c, main, index)
 		b.disabled = q.is_empty()
+		if b.has_node("CommandFeedback") and (b.icon != null) != (w >= 152):
+			ActionSkin.mark(b, ActionSkin.Mark.MAIL if w >= 152 else -1, 18)
 		var action := "攻城" if bid[1] == 0 else "护驾"
 		var price := "并肩出战"
 		if bid[2] > 0:
