@@ -110,7 +110,7 @@ func setup(battle) -> void:
 	UI.apply_button(load_round, 16, true)
 	load_round.focus_mode = Control.FOCUS_NONE
 	load_round.text = "抢装 1 发"
-	load_round.tooltip_text = "从待发中提前装填 1 发。消耗 1 待发，弹珠仓进入正常冷却。"
+	load_round.tooltip_text = "抢装消耗 1 待发，弹珠仓进入冷却。\n等右门可整批装填，但可能错过齐射。"
 	load_round.pressed.connect(c.load_one.bind(main))
 	load_round.hide()
 	add_child(load_round)
@@ -424,7 +424,7 @@ func _process(_delta: float) -> void:
 	if join.visible:
 		status = "最快 %d 秒开火" % ceili(Court.Volley.delay(c, pact.partner, pact.foe, main.match_tick) / 60.0)
 	elif load_round.visible:
-		status = "待发可提前装填"
+		status = "耗1待发 · 仓冷却"
 	elif main.runtime.diplomacy != null and pact.get("status") == Envoys.AGREED and c.diplomacy.remaining(main.match_tick) > 0:
 		if c.pending == pact.foe and not c.volley.armed(rt, me):
 			status = "点己炮解除蓄火" if rt.fire_system.is_stockpiling(me) else "等弹珠落右门"
@@ -652,7 +652,7 @@ func _draw_volley() -> void:
 			var who: int = rt.human_faction if not v.armed(rt, rt.human_faction) else p.partner
 			label = "等" + GameConfig.faction_name(who) + "装填"
 			if who == rt.human_faction and load_round.visible:
-				label = "缺弹  ·  点左侧抢装"
+				label = "缺弹  ·  抢装或等右门"
 	var sides := [rt.human_faction, p.partner]
 	for index in 2:
 		var side: int = sides[index]
