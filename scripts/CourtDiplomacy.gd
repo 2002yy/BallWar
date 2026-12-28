@@ -12,6 +12,15 @@ const FINISHED := 4
 
 var words := []
 var pact := {}
+# Private, presentation only. Older saves retain proof bits but no damage
+# totals. Never show a partial sum as the whole pact after continuing.
+var losses := [0, 0]
+var exact := true
+var last_hit := -1
+var hit_point := Vector2.INF
+var hitter := -1
+var last_loss := 0
+var breach := ""
 # Identifies the winning public appeal for the current decision only.
 var last_speaker := -1
 var private_trust := [0, 0, 0, 0, 0, 0, 0]
@@ -24,6 +33,7 @@ func _init(data := {}) -> void:
 	else:
 		words = data.words.duplicate(true)
 		pact = data.pact.duplicate()
+		exact = pact.get("proof", 0) == 0
 		private_trust = data.private_trust.duplicate()
 
 
@@ -148,6 +158,13 @@ func offer(court, me: int, partner: int, foe: int, tick: int) -> void:
 
 
 func reply(partner: int, foe: int, tick: int, refuse: bool) -> void:
+	losses = [0, 0]
+	exact = true
+	last_hit = -1
+	hit_point = Vector2.INF
+	hitter = -1
+	last_loss = 0
+	breach = ""
 	pact = {"partner": partner, "foe": foe, "at": tick, "status": DECLINED if refuse else AGREED, "proof": 0}
 
 
@@ -162,7 +179,7 @@ func maintain(main) -> void:
 		pact.at = main.match_tick
 
 
-func hit(court, me: int, attacker: int, victim: int, tick: int) -> void:
+func hit(court, me: int, attacker: int, victim: int, tick: int, loss := 0, point := Vector2.INF) -> void:
 	if attacker < 0 or attacker >= 7 or victim < 0 or victim >= 7 or victim == attacker:
 		return
 	if court.targets[attacker] != victim or tick - court.times[attacker] >= court.DURATION:
@@ -188,6 +205,47 @@ func hit(court, me: int, attacker: int, victim: int, tick: int) -> void:
 			private_trust[partner] = maxi(-2, private_trust[partner] - 2)
 	elif victim == pact.foe:
 		credit(me, attacker)
+		record_loss(me, attacker, tick, loss, point)
+
+
+func record_loss(me: int, attacker: int, tick: int, loss: int, point := Vector2.INF) -> void:
+	if loss <= 0:
+		exact = false
+		return
+	losses[int(attacker != me)] += loss
+	last_loss = loss
+	last_hit = tick
+	hit_point = point
+	hitter = attacker
+
+
+func contribution(ended := false) -> String:
+	if not pact.get("proof", 0):
+		if not breach.is_empty():
+			return breach + " · 未伤主炮"
+		return "双方均未命中" if ended else "主炮尚未命中"
+	if not exact:
+		return ["", "我方命中", "对方命中", "双方命中"][pact.proof]
+	var partner := GameConfig.faction_name(pact.partner)
+	if losses[0] == 0 and breach == "我方破墙":
+		return "我破墙 · %s −%d" % [partner, losses[1]]
+	if losses[1] == 0 and breach == partner + "破墙":
+		return "%s破墙 · 我 −%d" % [partner, losses[0]]
+	return "我方 %d · %s %d" % [losses[0], partner, losses[1]]
+
+
+func receipt(tick: int) -> String:
+	if pact.is_empty() or pact.status == DECLINED:
+		return ""
+	var ended: bool = pact.status != AGREED or remaining(tick) == 0
+	var status := "密约结束" if ended else "密约中"
+	if pact.status == BROKEN:
+		status = "密约破裂"
+	var partner := GameConfig.faction_name(pact.partner)
+	var result := contribution(ended)
+	if pact.proof and exact:
+		result = (breach + "  ·  " if not breach.is_empty() else "") + "伤害  我方 %d · %s %d" % [losses[0], partner, losses[1]]
+	return "%s  ·  与%s攻%s  ·  %s" % [status, partner, GameConfig.faction_name(pact.foe), result]
 
 
 func credit(me: int, attacker: int) -> void:

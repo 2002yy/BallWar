@@ -108,8 +108,10 @@ func setup(command_panel) -> void:
 		treaty_buttons[kind] = btn
 	box.add_child(actions)
 	_button(actions, truce, "谈停火", _quote_truce)
-	_button(actions, enlist, "邀其合围", _pick.bind(false))
-	_button(actions, surround, "合围此方", _pick.bind(true))
+	_button(actions, enlist, "邀他参战", _pick.bind(false))
+	_button(actions, surround, "围攻他", _pick.bind(true))
+	enlist.tooltip_text = "与这方结盟，再选共同目标。"
+	surround.tooltip_text = "把这方定为目标，再邀请邻国一起打。"
 	_button(box, court_fire, "集火主炮", _court_attack)
 	court_fire.hide()
 	box.add_child(court_actions)
@@ -119,7 +121,7 @@ func setup(command_panel) -> void:
 	_button(court_actions, whisper, "密约", _secret)
 	protect.tooltip_text = "公开承诺护驾。集火命中攻城者可取信，反攻君主会失信。"
 	denounce.tooltip_text = "公开号召讨伐此方，不自动开炮。32 秒内集火命中可取信。"
-	whisper.tooltip_text = "点选共同目标。谋略档先看条件，确认才成交。密约 32 秒，不自动停火。"
+	whisper.tooltip_text = "选共同目标，谈妥后共攻 32 秒。密约不保停火，结盟才会停火。"
 	whisper.add_theme_color_override("font_color", FRIEND)
 	_button(box, policy, "", toggle_policy)
 	policy.add_theme_color_override("font_color", GOLD)
@@ -657,7 +659,7 @@ func _split_card(court, q: Dictionary, blocked: String, delay: int) -> void:
 	if send.disabled and share_letter.disabled:
 		note.text = blocked
 		return
-	warning.text += "\n%d 秒后列阵，合击可穿境" % ceili(delay / 60.0)
+	warning.text += "\n自动列阵，最快 %d 秒开火" % ceili(delay / 60.0)
 	var fs = main.runtime.fire_system
 	var available: int = fs.available(ally) + fs.emit_accum[ally]
 	var hint := "对方余 %d 火力" % available if available else "对方缺弹，平分可补弹"
@@ -719,7 +721,7 @@ func _bargain_card() -> void:
 			missing = name_from + "缺弹"
 		if not q.grant and not court.volley.armed(rt, rt.human_faction):
 			missing = "我方缺弹" if missing.is_empty() else "双方缺弹"
-		var timing := "%d 秒后列阵" if not missing.is_empty() else "%d 秒后齐射"
+		var timing := "自动列阵 %d 秒"
 		send.text = ("收援" if q.grant else "应约") + "  ·  " + (timing % ceili(delay / 60.0))
 		var hint := "缺弹最多再等 5 秒" if missing.is_empty() else missing + "，最多等 5 秒"
 		note.text = blocked if not blocked.is_empty() else hint + ("\n首炮前撤令或改攻会失信" if q.grant else "")
@@ -735,7 +737,7 @@ func _bargain_card() -> void:
 			warning.add_theme_color_override("font_color", FOE)
 	elif q.aid > 0:
 		stats.text += "\n我方储备 %d" % rt.development.reserve_balance(panel._ff())
-		warning.text = "援我 %d 火力，我就%s。" % [q.aid, "助你攻城" if foe == 0 else "帮你打" + target]
+		warning.text = "给我 %d 火力，一起打%s。" % [q.aid, target]
 		if q.aid == 4:
 			warning.text += "\n合作价  ·  少付 4 储备"
 		send.text = "确认增援  ·  支付 %d 储备" % q.aid
@@ -744,9 +746,9 @@ func _bargain_card() -> void:
 	if not blocked.is_empty():
 		note.text = blocked
 		return
-	note.text = name_from + action + "，不自动停火。"
+	note.text = name_from + action + "，不停火。\n签约后点「发起合击」"
 	if q.gate >= 0 or q.aid > 0:
-		note.text += "成交即付，不退还。"
+		note.text += "\n成交即付，不退还。"
 
 
 func _court_attack() -> void:
@@ -1079,7 +1081,7 @@ func refresh() -> void:
 			if not surround.disabled:
 				note.text += "   ·   可邀请邻国反击"
 		elif not surround.disabled and not terms.ok:
-			note.text = "无法直接结盟 · 可邀请邻国合围此方"
+			note.text = "不能结盟，仍可谈密约共攻" if whisper.visible and not whisper.disabled else "不能结盟，可邀邻国围攻他"
 	elif mode == Mode.BARGAIN:
 		_bargain_card()
 	elif mode == Mode.QUOTE:

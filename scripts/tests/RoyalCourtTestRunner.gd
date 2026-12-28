@@ -249,11 +249,16 @@ func _invitations() -> void:
 		_t.eq(c.volley.paired, _main.match_tick, "two on-axis shots within the window")
 		c.volley.confirm_hits(c.diplomacy.pact, _main.match_tick)
 		_t.eq(c.volley.confirmed, -1, "launch does not imply damage")
-		_main._court_hit(1, 0)
+		rt.turrets[0].receive_projectile_hit(1, 1, _main.match_tick)
 		_t.eq(c.volley.confirmed, -1, "single impact does not imply both hit")
 		c._commit(me, 0, _main.match_tick)
-		_main._court_hit(me, 0)
+		rt.turrets[0].receive_projectile_hit(me, 2, _main.match_tick)
 		_t.eq(c.volley.confirmed, _main.match_tick, "both hits confirmed by impact events")
+		var env = c.diplomacy
+		_t.eq(env.losses, [2, 1], "private damage split follows real impacts")
+		_t.eq(env.hit_point, rt.battlefield.to_local(rt.turrets[0].global_position), "ring stays on the actual impact")
+		_t.that(env.receipt(start + Court.Envoys.TERM).contains("密约结束"), "expired contract retains receipt")
+		_t.eq(Court.Envoys.new(env.save()).contribution(), "双方命中", "reload never invents totals")
 		var shell := Bullet.new()
 		shell.capture_feedback = c.volley._mark.bind(_main, _main.match_tick, c.volley.signature)
 		shell.capture_feedback.call(Vector2i(11, 11), me)
@@ -262,6 +267,26 @@ func _invitations() -> void:
 		shell.deactivate()
 		_t.that(not shell.capture_feedback.is_valid(), "pool cannot pass feedback to an unrelated shell")
 		shell.free()
+		env.reply(1, 0, _main.match_tick, false)
+		_t.eq(env.losses, [0, 0], "fresh pact clears previous receipt")
+		c.pending = Court.NONE
+		c.times[me] = -Court.RESET
+		var fs = rt.fire_system
+		fs.inventory[me] = 0
+		fs.emit_accum[me] = 0
+		var ch = rt.chambers[me]
+		ch.settle_reserve_fire(1)
+		_t.that(not c.load_one(_main), "no quick load without an order")
+		_t.that(c.command(_main, 0), "order another attack")
+		_t.that(not c.load_one(_main), "cannot spend the chamber floor")
+		ch.apply_pending_bonus(3)
+		fs.set_stockpile(me, true)
+		_t.that(not c.load_one(_main), "respect stockpile")
+		fs.set_stockpile(me, false)
+		_t.that(c.load_one(_main), "chamber can save a dry salvo")
+		_t.eq(ch.pending_count, 3, "spend one pending")
+		_t.eq(fs.inventory[me], 1, "receive exactly one shot")
+		_t.that(ch.is_submit_blocked() and not c.load_one(_main), "normal cooldown, no double spend")
 
 
 func _shared_attack() -> void:
@@ -369,6 +394,8 @@ func _breach() -> void:
 	_t.eq(terrain.wall_hp(wall), 0, "two one-point shells plus one crossfire point")
 	_t.eq(siege.bonus_at, d.combat_tick, "second impact triggers breach")
 	_t.eq(keep.health, hp, "both opening shells spent on wall")
+	_t.eq(c.diplomacy.breach, "我方破墙", "wall opener gets credit distinct from core damage")
+	_t.eq(c.diplomacy.losses, [0, 0], "a breach alone never deals core damage")
 	_t.eq(siege.remaining(d.combat_tick), 300, "five seconds of pursuit")
 	var start: Vector2 = rt.turrets[1].global_position
 	var follow = pool.spawn_bullet(1, start, start.direction_to(keep.global_position), field, rt.combat_turrets)
@@ -383,6 +410,8 @@ func _breach() -> void:
 		follow.step_tick(MatchClock.STEP_SECONDS)
 	_t.eq(keep.health, hp - 1, "third live projectile traverses real opening")
 	_t.eq(siege.core_loss, 1, "actual damage, not nominal fire")
+	_t.eq(c.diplomacy.losses, [0, 1], "late pursuit counted once")
+	_t.that(c.diplomacy.receipt(now + Court.Envoys.TERM).contains("我方破墙"), "retain the opener in the private recap")
 	_t.eq(siege.core_side, 1, "credit the gun that hit the keep")
 	_t.eq(c.diplomacy.pact.proof, 2, "tracked partner impact counts without an active focus")
 	_t.eq(cues, [[&"stone", 1, wall], [&"breach", 2, wall], [&"keep", 1, 0]], "real impacts drive distinct cues in order")

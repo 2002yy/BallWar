@@ -14,7 +14,7 @@ var salvo_kick := 0.0
 
 signal destroyed(faction_id)
 signal damaged(faction_id, amount)
-signal projectile_landed(attacker: int, victim: int)
+signal projectile_landed(attacker: int, victim: int, loss: int)
 
 # Assigned only for the projectile that actually deals lethal damage.
 var final_shooter := -1
@@ -393,7 +393,7 @@ func receive_projectile_hit(attacker: int, damage: int, tick: int) -> bool:
 	if tick >= 0 and claim_guard_tick == tick:
 		return true
 	if damage > 0 and not is_destroyed:
-		projectile_landed.emit(attacker, faction_id)
+		projectile_landed.emit(attacker, faction_id, mini(damage, health))
 		if not is_destroyed and damage >= health:
 			final_shooter = attacker
 	take_damage(damage)

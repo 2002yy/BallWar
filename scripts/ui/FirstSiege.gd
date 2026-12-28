@@ -49,6 +49,7 @@ var leave := Button.new()
 var _held := false
 var _letter := -1
 var _release_tick := -1
+var _redirect_until := 0
 
 
 static func config(slot: int) -> Dictionary:
@@ -91,6 +92,7 @@ func setup(battle) -> void:
 		review.hide()
 	guide.pause = canvas.pause_button
 	add_child(guide)
+	guide.gui_input.connect(_redirect)
 	guide.add_child(guide.outline)
 	guide.outline.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var line := UI.card_style(Color("#87f4d7"))
@@ -109,6 +111,11 @@ func setup(battle) -> void:
 	leave.pressed.connect(main._save_and_exit_to_menu)
 	action.pressed.connect(_act)
 	_process(0)
+
+
+func _redirect(event: InputEvent) -> void:
+	if (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT) or (event is InputEventScreenTouch and event.pressed):
+		_redirect_until = Time.get_ticks_msec() + 2400
 
 
 func _act() -> void:
@@ -221,7 +228,7 @@ func _process(_delta: float) -> void:
 				tip.text = "点「平分火力」。全收能多拿弹药，盟友却可能缺弹。"
 				target = orders.share_letter
 		Step.READY:
-			title.text = "3 / 3    与%s结盟 32 秒    ·    各得 %d 火力" % [name_, court.diplomacy.pact.shared]
+			title.text = "3 / 3    与%s共攻 32 秒    ·    各得 %d 火力" % [name_, court.diplomacy.pact.shared]
 			tip.text = "点「联合开火」，看两门炮一起打向城墙。"
 			action.text = "联合开火"
 			target = action
@@ -238,11 +245,21 @@ func _process(_delta: float) -> void:
 			title.text = "教学完成    ·    联合破墙"
 			tip.text = "破墙后沿缺口追击，才能伤到王城主炮。"
 			if court.siege.core_total > 0:
-				tip.text = "合击打掉王城 %d 点耐久。实战中，选对盟友再平分火力。" % court.siege.core_total
+				tip.text = "王城主炮受损！实战中，选对盟友再平分火力。"
+				if court.siege.opener == ME and court.siege.core_side == PARTNER:
+					title.text = "破城接力！    你破墙，%s补炮" % name_
+					tip.text = "平分火力，让盟友有弹药从缺口打中主炮。"
 			leave.text = "回到首页"
 		Step.RETRY:
 			title.text = "这次合击没能破墙"
 			tip.text = "点「再练一次」重新部署。练习不占存档。"
+	if Time.get_ticks_msec() < _redirect_until:
+		if step == Step.FOCUS:
+			tip.text = "这一步只练甲门。实战可以直接点王城攻打主炮。"
+		elif step == Step.FIRING:
+			tip.text = "教学先看甲门战果。实战中集火冷却后就能换目标。"
+		elif step == Step.LETTER and orders.share_letter.is_visible_in_tree():
+			tip.text = "这次练平分，让盟友也能开火。实战可自行选全收。"
 	_layout()
 	guide.mark(target, alternative)
 

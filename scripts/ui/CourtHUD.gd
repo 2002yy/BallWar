@@ -22,6 +22,7 @@ var private_line := Label.new()
 var clues := Button.new()
 var letters: Array[Button] = []
 var join := Button.new()
+var load_round := Button.new()
 var _last_pair := -1
 var tactic := Button.new()
 var book := preload("res://scripts/ui/CourtNotebook.gd").new()
@@ -101,11 +102,18 @@ func setup(battle) -> void:
 		letter.hide()
 		add_child(letter)
 		letters.append(letter)
-	UI.apply_button(join, 16)
+	UI.apply_button(join, 16, true)
 	join.focus_mode = Control.FOCUS_NONE
 	join.pressed.connect(_join_volley)
 	join.hide()
 	add_child(join)
+	UI.apply_button(load_round, 16, true)
+	load_round.focus_mode = Control.FOCUS_NONE
+	load_round.text = "抢装 1 发"
+	load_round.tooltip_text = "从待发中提前装填 1 发。消耗 1 待发，弹珠仓进入正常冷却。"
+	load_round.pressed.connect(c.load_one.bind(main))
+	load_round.hide()
+	add_child(load_round)
 	add_child(tactic)
 	tactic.visible = c.trained
 	UI.apply_button(tactic, 16)
@@ -248,12 +256,14 @@ func _news(me: int, tick: int, width: float) -> void:
 		match mail.status:
 			Envoys.AGREED:
 				detail = "共攻" + GameConfig.faction_name(mail.foe)
-				if mail.proof:
-					detail = ["", "我已命中", "对方命中", "双方命中"][mail.proof]
-					partner += "→" + GameConfig.faction_name(mail.foe)
 			Envoys.BROKEN: detail = "密约破裂"
 			Envoys.FINISHED: detail = "密约结束"
 		private_line.text = "密信 %s\n%s %d秒" % [partner, detail, seconds]
+		if mail.status == Envoys.AGREED and (mail.proof or not env.breach.is_empty()):
+			private_line.text = "共攻%s %d秒\n%s" % [GameConfig.faction_name(mail.foe), seconds, env.contribution()]
+	elif env.pact.get("status") == Envoys.AGREED and tick - env.pact.at < Envoys.TERM + 8 * MatchClock.TICKS_PER_SECOND:
+		private_line.visible = true
+		private_line.text = "密约结束 · %s\n%s" % [GameConfig.faction_name(env.pact.foe), env.contribution(true)]
 	for line in [public_line, pledge, private_line]:
 		line.add_theme_font_size_override("font_size", 14 if width < 134 else 16)
 	dispatch.reset_size()
@@ -312,9 +322,14 @@ func _show_letters(tick: int, docked: bool, inspecting: bool, orders) -> void:
 		and p.get("status") == Envoys.AGREED and c.pending == Court.NONE and c.ready(main, me) \
 		and c.diplomacy.remaining(tick) > Court.Volley.delay(c, p.partner, p.foe, tick) + 60
 	if join.visible:
-		join.text = "合击" + GameConfig.faction_name(p.foe) + " · " + str(ceili(Court.Volley.delay(c, p.partner, p.foe, tick) / 60.0)) + "秒"
+		join.text = "发起合击  ▶"
+		join.tooltip_text = "点此共攻%s，最快 %d 秒开火。缺弹最多再等 5 秒。" % [GameConfig.faction_name(p.foe), ceili(Court.Volley.delay(c, p.partner, p.foe, tick) / 60.0)]
 		join.position = Vector2(x, y + 49)
 		join.size = Vector2(w, 40)
+	load_round.visible = not display and not inspecting and not book.visible and main.runtime.diplomacy != null and c.can_load_one(main)
+	if load_round.visible:
+		load_round.position = Vector2(x, y + 49)
+		load_round.size = Vector2(w, 40)
 	for index in 2:
 		var b := letters[index]
 		b.visible = display and index < c.offers.bids.size()
@@ -326,7 +341,7 @@ func _show_letters(tick: int, docked: bool, inspecting: bool, orders) -> void:
 		var action := "攻城" if bid[1] == 0 else "护驾"
 		var price := "并肩出战"
 		if bid[2] > 0:
-			price = ("分 %d 火力" if bid[1] == 0 else "收 %d 火力") % bid[2]
+			price = "获%d火力" % bid[2]
 		elif q.get("gate", -1) >= 0:
 			price = "让出" + Court.GATES[q.gate]
 		elif q.get("aid", 0) > 0:
@@ -364,7 +379,7 @@ func _process(_delta: float) -> void:
 		status = "主炮已毁"
 	elif c.volley.launch >= 0:
 		var left: int = c.volley.launch - main.match_tick
-		status = "齐射倒计时 %d秒" % ceili(left / 60.0) if left > 0 else "等候装填"
+		status = "列阵中 · %d秒" % ceili(left / 60.0) if left > 0 else "等候装填"
 	elif c.pending != Court.NONE:
 		status = "待发·" + c.target_label(c.pending)
 	elif age < c.player_duration(me):
@@ -405,6 +420,18 @@ func _process(_delta: float) -> void:
 		clues.position = Vector2(column.position.x + 7, column.end.y - 45)
 		clues.size = Vector2(column.size.x - 14, 38)
 	_show_letters(main.match_tick, docked, inspecting, orders)
+	var pact: Dictionary = c.diplomacy.pact
+	if join.visible:
+		status = "最快 %d 秒开火" % ceili(Court.Volley.delay(c, pact.partner, pact.foe, main.match_tick) / 60.0)
+	elif load_round.visible:
+		status = "待发可提前装填"
+	elif main.runtime.diplomacy != null and pact.get("status") == Envoys.AGREED and c.diplomacy.remaining(main.match_tick) > 0:
+		if c.pending == pact.foe and not c.volley.armed(rt, me):
+			status = "点己炮解除蓄火" if rt.fire_system.is_stockpiling(me) else "等弹珠落右门"
+		elif c.pending == Court.NONE and age < Court.RESET and not c._attacking(me, pact.foe, main.match_tick):
+			var ready_at: int = main.match_tick + Court.RESET - age
+			if c.diplomacy.remaining(ready_at) > Court.Volley.delay(c, pact.partner, pact.foe, ready_at) + 60:
+				status = "%d秒后可合击" % ceili((Court.RESET - age) / 60.0)
 	if docked:
 		briefing.update_column(self, column.size, me, status)
 	elif briefing.visible:
@@ -496,6 +523,19 @@ func _outline_wall(field, xf: Transform2D, wall: int, tint: Color) -> void:
 	draw_polyline(path, tint, 2.5, true)
 
 
+func _impact_ring(point: Vector2, radius: float, age: int, tint: Color) -> void:
+	if age < 0 or age >= 30:
+		return
+	var fade := 1.0 - age / 30.0
+	var expand := 1.0 - fade * fade * fade
+	var r := radius + expand * 27
+	draw_arc(point, r, 0, TAU, 40, Color(tint, fade), 1 + fade * 4, true)
+	for i in 12:
+		var dir := Vector2.RIGHT.rotated(i * TAU / 12 + 0.12)
+		var tip := point + dir * (r + (16 + 9 * (i % 3)) * expand)
+		draw_line(tip - dir * (12 * fade), tip, Color(tint.lerp(Color.WHITE, fade), fade), 3 * fade, true)
+
+
 func _draw_volley() -> void:
 	var v = c.volley
 	var tick: int = main.match_tick
@@ -503,6 +543,8 @@ func _draw_volley() -> void:
 	if p.get("status") != Envoys.AGREED or c.diplomacy.remaining(tick) == 0 or book.visible:
 		return
 	var aiming: bool = v.launch >= 0
+	var strike_age: int = tick - c.diplomacy.last_hit
+	var strike: bool = c.diplomacy.last_hit >= 0 and strike_age < 54
 	var hit: bool = v.confirmed >= 0 and tick - v.confirmed < 84
 	var paired: bool = hit or (v.paired >= 0 and tick - v.paired < 84)
 	var gains: bool = v.paired >= 0 and tick - v.paired < 220 and not v.captures.is_empty()
@@ -513,7 +555,7 @@ func _draw_volley() -> void:
 	var core: bool = active and siege.core_at >= 0 and tick - siege.core_at < 105
 	var piercing: bool = active and siege.state.paired >= 0 and tick - siege.state.paired <= 120
 	var split_fire: bool = v.signature == p.at and v.paired < 0 and v.released >= 0 and tick - v.released < 150 and not v.release_shortage.is_empty()
-	if not aiming and not split_fire and not (chase or impact or piercing or core) and (v.signature != p.at or (not gains and not paired and (v.released < 0 or tick - v.released > 60))):
+	if not strike and not aiming and not split_fire and not (chase or impact or piercing or core) and (v.signature != p.at or (not gains and not paired and (v.released < 0 or tick - v.released > 60))):
 		return
 	var rt = main.runtime
 	var gun = rt.turrets[p.foe]
@@ -523,6 +565,8 @@ func _draw_volley() -> void:
 		return
 	var inv := get_global_transform_with_canvas().affine_inverse()
 	var center: Vector2 = inv * gun.get_global_transform_with_canvas().origin
+	if strike and not aiming and c.diplomacy.hit_point.is_finite():
+		center = inv * rt.battlefield.get_global_transform_with_canvas() * c.diplomacy.hit_point
 	var aim_center := center
 	var left: int = v.launch - tick
 	var low: bool = not main.battle_fx_enabled or ArtStyle.low_effect()
@@ -555,7 +599,9 @@ func _draw_volley() -> void:
 			blocked = field.fortress.first_contact(origin, ray).get("wall_id", 0)
 		if wall > 0 and field.fortress != null and (chase or impact or piercing or aiming):
 			_outline_wall(field, xf, wall, Color("#96f4de") if chase else GOLD)
-			if not chase:
+			if chase and not low:
+				_impact_ring(xf * field.fortress.wall_rect(wall).get_center(), 8, tick - siege.state.opened, GOLD)
+			elif not chase:
 				aim_center = xf * field.fortress.wall_rect(wall).get_center()
 		if second:
 			blocked = siege.follow_wall
@@ -592,11 +638,21 @@ func _draw_volley() -> void:
 			label = "合击 · 穿透"
 	if split_fire:
 		label = v.release_shortage + " · 各自开火"
+	if strike and not aiming:
+		if not low:
+			_impact_ring(center, radius, strike_age, GameConfig.faction_color(c.diplomacy.hitter).lightened(0.45))
+		if not core:
+			var who := "我方" if c.diplomacy.hitter == rt.human_faction else GameConfig.faction_name(c.diplomacy.hitter)
+			label = "%s命中  −%d" % [who, c.diplomacy.last_loss]
+			if hit and c.diplomacy.exact:
+				label = "双方命中  −%d" % (c.diplomacy.losses[0] + c.diplomacy.losses[1])
 	if aiming:
-		label = "合击  %d" % ceili(left / 60.0) if left > 0 else "等待装填"
+		label = "合击倒计时  %d" % ceili(left / 60.0) if left > 0 else "等待装填"
 		if left <= 0:
 			var who: int = rt.human_faction if not v.armed(rt, rt.human_faction) else p.partner
 			label = "等" + GameConfig.faction_name(who) + "装填"
+			if who == rt.human_faction and load_round.visible:
+				label = "缺弹  ·  点左侧抢装"
 	var sides := [rt.human_faction, p.partner]
 	for index in 2:
 		var side: int = sides[index]
@@ -629,11 +685,14 @@ func _draw_volley() -> void:
 	if p.foe == 0:
 		anchor.y -= 55
 	var font := ThemeDB.fallback_font
-	var width := 218 if split_fire else (276 if core else 148)
+	var px := 22 if core or strike else (24 if paired and not chase else 19)
+	if strike and not low and not aiming:
+		px += maxi(0, 6 - strike_age / 2)
+		anchor.y -= minf(10, strike_age * 0.35)
+	var width := ceilf(font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x) + 6
 	var at := (anchor - Vector2(width * 0.5, 0)).round()
-	var px := 22 if core else (24 if paired and not chase else 19)
 	draw_string_outline(font, at, label, HORIZONTAL_ALIGNMENT_CENTER, width, px, 6, INK)
-	draw_string(font, at, label, HORIZONTAL_ALIGNMENT_CENTER, width, px, GOLD if paired or core else Color.WHITE)
+	draw_string(font, at, label, HORIZONTAL_ALIGNMENT_CENTER, width, px, GOLD if paired or core or strike else Color.WHITE)
 
 
 func _capture_pulse(i: int) -> float:

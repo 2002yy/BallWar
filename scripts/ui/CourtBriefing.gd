@@ -262,7 +262,7 @@ func update_column(hud, extent: Vector2, me: int, status: String) -> void:
 	var ch = rt.chambers[me]
 	var notice: String = _receipt if tick < _receipt_until else "待发 %d" % ch.pending_count
 	if tick >= _receipt_until:
-		notice = ["待发 %d · 右门发射" % ch.pending_count, "左门得储备", "左门得建材"][rt.development.mode(me)]
+		notice = ["待发%d · 右门装弹" % ch.pending_count, "左门得储备", "左门得建材"][rt.development.mode(me)]
 	if ch.is_damaged:
 		notice = "仓室损坏"
 	elif ch.jammed_time_left > 0:
@@ -285,7 +285,7 @@ func update_column(hud, extent: Vector2, me: int, status: String) -> void:
 		news.append([claim, Color("#a4c9ea")])
 	var pulse := 0
 	var hint: String = hud.c.card_hint(rt, tick) if hud.c.card >= 0 else ""
-	if hud.join.visible:
+	if hud.join.visible or hud.load_round.visible:
 		news = [[hud.private_line.text, MINT]]
 	elif hud.c.card in Court.Cards.TRIAL and news.size() < 2 and not news.is_empty():
 		news.push_front([Court.Cards.CARDS[hud.c.card][0] + "\n" + hint, MINT])

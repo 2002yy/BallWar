@@ -16,6 +16,7 @@ var lesson := []
 var live_tip := Label.new()
 var card := Label.new()
 var clock := Label.new()
+var receipt := Label.new()
 
 
 func _label(parent, node: Label, px: int, tint: Color, width := 0) -> void:
@@ -116,6 +117,7 @@ func setup(owner_hud) -> void:
 	_label(ledger, tip, 15, MUTED)
 	tip.text = "点阵营交涉  ·  宣言后 32 秒内集火命中才算兑现  ·  出局亮身份"
 	_label(ledger, card, 16, MINT)
+	_label(ledger, receipt, 16, AMBER)
 	select_page(false)
 
 
@@ -164,12 +166,12 @@ func _teach(c, me: int, tick: int) -> void:
 		talk = where + ("，比较目标和报酬。只能选一方。" if c.offers.bids.size() > 1 else "，看目标和报酬，不合适就拒绝。")
 	elif c.diplomacy.remaining(tick) > 0 and c.diplomacy.pact.status == Court.Envoys.AGREED:
 		deal = "核对密约"
-		talk = "看左侧密信，确认盟友有没有命中共同目标。"
+		talk = "需要下令时点「发起合击」。打开战场线索看密约战果。"
 	var lines := [[target, first], [deal, talk], [finish, last]]
 	for i in 3:
 		lesson[i][0].text = lines[i][0]
 		lesson[i][1].text = lines[i][1]
-	live_tip.text = "火力不足时，让左侧弹珠落进右门补充火力。"
+	live_tip.text = "右门补火力。合击缺弹时，待发至少 2 可提前装 1 发。"
 	if c.offers.bids.any(_paid_siege):
 		live_tip.text = "盟友缺弹时，平分攻城援金更容易打出齐射。"
 
@@ -188,6 +190,8 @@ func refresh(me: int, tick: int) -> void:
 	if guide.visible:
 		_teach(c, me, tick)
 		return
+	receipt.text = env.receipt(tick)
+	receipt.visible = not receipt.text.is_empty()
 	for f in 7:
 		var live: bool = hud.main._diplomacy_faction_alive(f)
 		var btn := factions[f]

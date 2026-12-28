@@ -1638,19 +1638,21 @@ func _create_development_panel() -> void:
 		panel.refit(_view_size)
 
 
-func _court_hit(attacker: int, victim: int) -> void:
+func _court_hit(attacker: int, victim: int, loss := 0, gun: Turret = null) -> void:
 	if runtime.contest is Royal and not is_game_over and not _restore_barrier_active:
 		var court = runtime.contest
 		var pact: Dictionary = court.diplomacy.pact
 		var proof: int = pact.get("proof", 0)
-		court.diplomacy.hit(court, runtime.human_faction, attacker, victim, match_tick)
+		var point: Vector2 = runtime.battlefield.to_local(gun.global_position) if gun != null else Vector2.INF
+		court.diplomacy.hit(court, runtime.human_faction, attacker, victim, match_tick, loss, point)
 		if proof != 3 and pact.get("proof") == 3:
 			court.volley.confirm_hits(pact, match_tick)
 
 
 func _bind_multi_turret_signals(turret: Turret, connect_sfx: bool) -> void:
-	if not turret.projectile_landed.is_connected(_court_hit):
-		turret.projectile_landed.connect(_court_hit)
+	var hit_cb := _court_hit.bind(turret)
+	if not turret.projectile_landed.is_connected(hit_cb):
+		turret.projectile_landed.connect(hit_cb)
 	var destroyed_cb: Callable = Callable(self, "_on_turret_destroyed")
 	if turret.destroyed.is_connected(destroyed_cb):
 		turret.destroyed.disconnect(destroyed_cb)
@@ -3410,13 +3412,23 @@ func _toggle_pause() -> void:
 		get_tree(),
 		_hud_ref("pause_overlay"),
 		_hud_ref("pause_button"),
-		Callable(self, "_save_game_progress")
+		Callable(self, "_save_on_pause")
 	)
 	_set_formal_panel_paused(get_tree().paused)
 	# Pausing must not leave battle sounds ringing, and resuming must not replay
 	# a backlog: events are played immediately, so stopping is the whole story.
 	if audio_manager != null:
 		audio_manager.on_pause_changed(get_tree().paused)
+
+func _save_on_pause() -> void:
+	var hint := "教学不存档，退出后可重新练习。"
+	if first_siege == null:
+		var result := _save_game_progress()
+		hint = "进度已保存，可以继续或退出。" if result.get("ok", false) else "保存失败，请稍后重试。"
+	var canvas = _hud_ref("ui_canvas")
+	if is_instance_valid(canvas):
+		canvas.pause_panel.get_node("PauseHintLabel").text = hint
+
 
 func _set_formal_panel_paused(paused_now: bool) -> void:
 	if game_layer == null:

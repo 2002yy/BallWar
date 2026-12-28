@@ -786,6 +786,8 @@ func _build_quick_bar() -> void:
 	_tighten_quick_button(_quick_incoming_btn)
 	_quick_incoming_btn.add_theme_color_override("font_color", NeutralThemeScript.WARN)
 	row1.add_child(_quick_incoming_btn)
+	# Incoming proposals use the flexible space, never shift the three mode buttons.
+	row1.move_child(_quick_incoming_btn, _quick_direction_buttons[0].get_index())
 	_quick_expand_btn = Button.new()
 	_quick_expand_btn.name = "QuickExpandButton"
 	_quick_expand_btn.text = "详情 ▲"

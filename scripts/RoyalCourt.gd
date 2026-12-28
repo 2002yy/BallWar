@@ -67,6 +67,7 @@ func _init(config: Dictionary, state := {}) -> void:
 		phase = state.get("phase", phase).duplicate()
 		gate_extra = Build.rank(config, Build.SKIRMISH) * MatchClock.TICKS_PER_SECOND
 	diplomacy = Envoys.new(state.get("envoys", {}))
+	siege.feedback.connect(_siege_feedback)
 	siege.keep_landed.connect(_keep_landed)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(config.seed) ^ 0x723AF181
@@ -79,6 +80,14 @@ func _init(config: Dictionary, state := {}) -> void:
 		sieges = state.sieges.duplicate()
 
 
+func _siege_feedback(kind: StringName, side: int, wall: int) -> void:
+	if kind != &"breach" or siege.state.get("gap") != wall:
+		return
+	var p: Dictionary = diplomacy.pact
+	if p.get("foe") == 0 and p.status == Envoys.AGREED and p.at == siege.state.stamp and p.partner == siege.ally:
+		diplomacy.breach = ("我方" if side == siege.me else GameConfig.faction_name(side)) + "破墙"
+
+
 # A tracked pursuit shell can land after the gun's focus ends. It still
 # fulfils this specific pact, but is not evidence for a new public pledge.
 func _keep_landed(side: int, tick: int) -> void:
@@ -87,6 +96,9 @@ func _keep_landed(side: int, tick: int) -> void:
 		return
 	if p.at != siege.state.stamp or p.partner != siege.ally:
 		return
+	# During focus, Turret.projectile_landed has already credited this impact.
+	if not _attacking(side, 0, tick):
+		diplomacy.record_loss(siege.me, side, tick, siege.core_loss)
 	diplomacy.credit(siege.me, side)
 	volley.confirm_hits(p, tick)
 
@@ -360,6 +372,30 @@ func ready(main, f: int) -> bool:
 	return not main.is_game_over and not main.is_simulation_frozen() and not main._restore_barrier_active \
 		and main._construction_faction < 0 and main._local_gravity_target_faction < 0 \
 		and not main.runtime.turrets[f].is_destroyed and main.match_tick - times[f] >= RESET
+
+
+func can_load_one(main) -> bool:
+	var rt = main.runtime
+	var me: int = rt.human_faction
+	var p: Dictionary = diplomacy.pact
+	if ai_level != STRATEGIC or volley.launch < 0 or p.get("status") != Envoys.AGREED or pending != p.foe \
+			or diplomacy.remaining(main.match_tick) <= 0 or main.first_siege != null or rt.contest != self \
+			or not _can_speak(main) or not _possible(rt, me, p.foe) or not _possible(rt, p.partner, p.foe):
+		return false
+	var ch = rt.chambers[me]
+	var fs = rt.fire_system
+	# One pending unit is the permanent floor, never a free refill. Respect
+	# the chamber's real cooldown and a player's deliberate stockpile.
+	return ch.pending_count >= 2 and not ch.is_locked and not ch.is_damaged and ch.jammed_time_left <= 0 \
+		and not ch.is_submit_blocked() and ch.release_ball == null and not fs.is_stockpiling(me) \
+		and fs.inventory[me] == 0 and not volley.armed(rt, me) and rt.turrets[me].can_accept_shots()
+
+
+func load_one(main) -> bool:
+	if not can_load_one(main):
+		return false
+	var me: int = main.runtime.human_faction
+	return main._on_chamber_release_requested(me, 1, main.runtime.chambers[me])
 
 
 func _possible(rt, f: int, t: int) -> bool:
