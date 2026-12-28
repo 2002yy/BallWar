@@ -833,6 +833,10 @@ func _check_coach(hud) -> void:
 	c.roles[me] = Court.LORD
 	_t.eq(br._next_move(c, me, tick + Court.DURATION)[0], "先看谁在攻城", "expired siege no longer identifies a target")
 	c.roles[me] = Court.REBEL
+	var diplomacy = _main.runtime.diplomacy
+	_main.runtime.diplomacy = null
+	_t.eq(br._next_move(c, me, tick), [], "defer advice while diplomacy is restoring")
+	_main.runtime.diplomacy = diplomacy
 	_t.eq(br._next_move(c, me, tick)[0], "点中央王城", "rebel opening")
 	c.owners[0] = 1
 	c.owners[1] = 1

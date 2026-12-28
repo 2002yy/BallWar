@@ -229,7 +229,8 @@ func _objective(hud, role: String) -> Array:
 # not proof of identity. Never suggest firing at an ally.
 func _next_move(c, me: int, tick: int) -> Array:
 	var rt = _main.runtime
-	if not _main._diplomacy_faction_alive(me):
+	# On continue the HUD is created before the diplomacy state is restored.
+	if rt.diplomacy == null or not _main._diplomacy_faction_alive(me):
 		return []
 	if c.pending != Court.NONE:
 		return ["已选目标", "炮塔装填后开火"]
