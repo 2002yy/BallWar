@@ -179,8 +179,7 @@ func _test_full_save_continue_cycle() -> void:
 
 	_assert.eq(GameConfig.get_game_mode_name(), GameConfig.GAME_MODE_OCCUPATION, "continue: mode=OCCUPATION")
 
-	await main.audio_manager.drain_for_exit()
-	Fixtures.cleanup_node(main)
+	await Fixtures.cleanup_main(main)
 
 
 # ======================================================================
@@ -225,8 +224,7 @@ func _test_save_structure() -> void:
 			_assert.that(fs.has("chamber_pending_count"), "struct: faction %d pending" % fid)
 			_assert.that(fs.has("turret_health"), "struct: faction %d hp" % fid)
 
-	await main.audio_manager.drain_for_exit()
-	Fixtures.cleanup_node(main)
+	await Fixtures.cleanup_main(main)
 
 
 # ======================================================================
@@ -302,5 +300,4 @@ func _test_continue_restores_subsystems() -> void:
 			"subsys: last_event_effect")
 		_assert.that(main.runtime.event_controller.event_roulette_enabled, "subsys: event enabled")
 
-	await main.audio_manager.drain_for_exit()
-	Fixtures.cleanup_node(main)
+	await Fixtures.cleanup_main(main)

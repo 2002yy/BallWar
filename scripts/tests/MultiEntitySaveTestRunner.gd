@@ -131,7 +131,7 @@ func _test_roundtrip(t: TestAssert) -> void:
 	var save_result: Dictionary = first._save_game_progress()
 	t.that(bool(save_result.get("ok", false)), "fortress_multi save succeeds")
 	_saved_payload = _read_saved(first)
-	Fixtures.cleanup_node(first)
+	await Fixtures.cleanup_main(first)
 	await _flush()
 
 	var second: Node2D = _make_main()
@@ -156,7 +156,7 @@ func _test_roundtrip(t: TestAssert) -> void:
 	t.that(bool(after["multi"]) and bool(after["fortress"]), "combined mode restored")
 	t.eq(second.runtime.combat_turrets.size(), 8, "eight entities restored")
 	t.eq(second.runtime.chambers.size(), 4, "four chambers restored")
-	Fixtures.cleanup_node(second)
+	await Fixtures.cleanup_main(second)
 	await _flush()
 	SaveFlowController._remove_if_exists(save_path)
 
@@ -192,7 +192,7 @@ func _test_lifecycle_roundtrip(t: TestAssert) -> void:
 	var save_path: String = first._get_save_path(2)
 	var save_result: Dictionary = first._save_game_progress()
 	t.that(bool(save_result.get("ok", false)), "lifecycle save succeeds")
-	Fixtures.cleanup_node(first)
+	await Fixtures.cleanup_main(first)
 	await _flush()
 
 	var second: Node2D = _make_main()
@@ -220,7 +220,7 @@ func _test_lifecycle_roundtrip(t: TestAssert) -> void:
 			break
 	t.that(not destroyed_row.is_empty() and bool(destroyed_row[3]) and int(destroyed_row[2]) == 0,
 		"destroyed entity is still present with zero HP")
-	Fixtures.cleanup_node(second)
+	await Fixtures.cleanup_main(second)
 	await _flush()
 	SaveFlowController._remove_if_exists(save_path)
 
@@ -285,7 +285,7 @@ func _test_facility_roundtrip(t: TestAssert) -> void:
 	t.that(bool(save_result.get("ok", false)), "facility save succeeds")
 	var read_result: Dictionary = SaveFlowController._read_save_dictionary(save_path)
 	_facility_payload = read_result.get("data", {}) if read_result is Dictionary else {}
-	Fixtures.cleanup_node(first)
+	await Fixtures.cleanup_main(first)
 	await _flush()
 
 	var second: Node2D = _make_main()
@@ -330,7 +330,7 @@ func _test_facility_roundtrip(t: TestAssert) -> void:
 	t.eq(int(green_rep.health), health_before, "restore does not replay damage or claims")
 	t.eq(int(green_rep.faction_id), faction_before, "restore does not reassign ownership")
 
-	Fixtures.cleanup_node(second)
+	await Fixtures.cleanup_main(second)
 	await _flush()
 	SaveFlowController._remove_if_exists(save_path)
 
@@ -440,7 +440,7 @@ func _test_facility_neutral_restore(t: TestAssert) -> void:
 	t.that(bool(save_result.get("ok", false)), "unclaimed facility save succeeds")
 	var read_result: Dictionary = SaveFlowController._read_save_dictionary(save_path)
 	_neutral_facility_payload = read_result.get("data", {}) if read_result is Dictionary else {}
-	Fixtures.cleanup_node(first)
+	await Fixtures.cleanup_main(first)
 	await _flush()
 
 	var second: Node2D = _make_main()
@@ -502,7 +502,7 @@ func _test_facility_neutral_restore(t: TestAssert) -> void:
 	neutral_target._physics_process(MatchClock.STEP_SECONDS)
 	t.eq(int(neutral_target.shots_fired_total), neutral_shots, "neutral facility never spawns bullets")
 
-	Fixtures.cleanup_node(second)
+	await Fixtures.cleanup_main(second)
 	await _flush()
 	SaveFlowController._remove_if_exists(save_path)
 
@@ -643,7 +643,7 @@ func _test_facility_continuity(t: TestAssert) -> void:
 	_freeze_engine_sim(control)
 	_advance_facility(control, 0, end_tick, claim_tick, {s1: 4, s2: 5})
 	var reference: Dictionary = _sim_digest(control)
-	Fixtures.cleanup_node(control)
+	await Fixtures.cleanup_main(control)
 	await _flush()
 
 	var restored_before: Dictionary = await _restore_facility_run(4, s1, claim_tick, end_tick)
@@ -676,7 +676,7 @@ func _restore_facility_run(slot: int, start_tick: int, claim_tick: int, end_tick
 	paused = false
 	_advance_facility(main, start_tick, end_tick, claim_tick, {})
 	var digest: Dictionary = _sim_digest(main)
-	Fixtures.cleanup_node(main)
+	await Fixtures.cleanup_main(main)
 	await _flush()
 	return digest
 
@@ -712,7 +712,7 @@ func _test_restore_abort(t: TestAssert) -> void:
 	t.that(main.menu_status_label != null and str(main.menu_status_label.text).contains("恢复失败"),
 		"aborted restore surfaces the failure on the menu")
 	t.that(FileAccess.file_exists(save_path), "aborted restore keeps the original save")
-	Fixtures.cleanup_node(main)
+	await Fixtures.cleanup_main(main)
 	await _flush()
 	SaveFlowController._remove_if_exists(save_path)
 
@@ -788,7 +788,7 @@ func _test_destroyed_wall_entity_restore(t: TestAssert) -> void:
 			t.that(restored_local.distance_to(destroyed_center) <= 0.5,
 				"T0 restored entity 1 keeps its position on the destroyed wall footprint (%.2f, %.2f vs %.2f, %.2f)" % [restored_local.x, restored_local.y, destroyed_center.x, destroyed_center.y])
 	SaveFlowController._remove_if_exists(save_path)
-	Fixtures.cleanup_node(main)
+	await Fixtures.cleanup_main(main)
 	await _flush()
 
 
