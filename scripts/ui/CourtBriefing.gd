@@ -225,6 +225,35 @@ func _objective(hud, role: String) -> Array:
 	return ["叛军出局 %d/3" % fallen, fallen / 3.0]
 
 
+# Use the player's own mission and public orders only. A siege is evidence,
+# not proof of identity. Never suggest firing at an ally.
+func _next_move(c, me: int, tick: int) -> Array:
+	var rt = _main.runtime
+	if not _main._diplomacy_faction_alive(me):
+		return []
+	if c.pending != Court.NONE:
+		return ["已选目标", "炮塔装填后开火"]
+	var role: String = c.roles[me]
+	if role == Court.CLAIMANT:
+		var held: int = c.owners.count(me)
+		if held >= 2:
+			return ["守住两座门楼", "活到破城就独胜"]
+		return ["点门楼抢占地格" if held == 0 else "再夺一座门楼", "九格占五格夺门"]
+	if role == Court.REBEL:
+		for holder in c.owners:
+			if holder > 0 and holder != me and c.owners.count(holder) >= 2:
+				return ["先抢对方一座门", "防野心家夺胜"]
+		if not c._possible(rt, me, 0):
+			return ["暂时不能攻城", "留意两门归属"]
+		if c._attacking(me, 0, tick):
+			return ["先破墙再打主炮", "找人一起攻城"]
+		return ["点中央王城", "选「集火主炮」"]
+	for side in range(1, 7):
+		if c._attacking(side, 0, tick) and c._possible(rt, me, side):
+			return [GameConfig.faction_name(side) + "正在攻城", "点其主炮拦截"]
+	return ["先看谁在攻城", "点敌炮选集火"]
+
+
 func update_column(hud, extent: Vector2, me: int, status: String) -> void:
 	var rt = _main.runtime
 	var tick: int = _main.match_tick
@@ -261,8 +290,10 @@ func update_column(hud, extent: Vector2, me: int, status: String) -> void:
 		news.push_front([Court.Cards.CARDS[hud.c.card][0] + "\n" + hint, MINT])
 	if _main.battle_fx_enabled and not hud.ArtStyle.low_effect():
 		pulse = clampi(12 - (tick - _shot_at), 0, 12)
+	var letters: bool = hud.c.offers.left(tick) > 0
+	var coach := _next_move(hud.c, me, tick) if not letters and news.is_empty() and hud.c.card < 0 else []
 	var next := [role, rt.development.mode(me), hud.c.mission(me), status, news, _objective(hud, role),
-		_main.get_faction_fire_inventory(me), notice, pulse, tick < _receipt_until, hud.c.card, hud.c.spent, hint, hud.c.offers.left(tick) > 0]
+		_main.get_faction_fire_inventory(me), notice, pulse, tick < _receipt_until, hud.c.card, hud.c.spent, hint, letters, coach]
 	if _column and _state == next and size == extent:
 		return
 	_column = true
@@ -305,7 +336,10 @@ func _draw_column() -> void:
 	var progress: float = _state[5][1]
 	if progress > 0:
 		draw_rect(Rect2(pad, 424, span * progress, 4), Color("#ff9878") if role == Court.REBEL else ink)
-	if not _state[13] or _state[3] != "点门楼或敌炮":
+	var coach: Array = _state[14]
+	if not coach.is_empty() and _state[3] == "点门楼或敌炮":
+		_line("下一步", pad, 458, 15, MINT, true, pad)
+	elif not _state[13] or _state[3] != "点门楼或敌炮":
 		_line(_state[3], pad, 448, 15, MINT, false, pad)
 	if _state[13]:
 		return # Incoming letters use the news area.
@@ -314,9 +348,9 @@ func _draw_column() -> void:
 		var info: Array = Court.Cards.CARDS[_state[10]]
 		_line(("已用 " if _state[11] else "锦囊 ") + info[0], pad, y + 43, 16, MINT, true, pad)
 		_line(_state[12], pad, y + 66, 15, QUIET, false, pad)
-	elif messages.is_empty():
-		_line("点己炮护驾", pad, y + 43, 15, QUIET, false, pad)
-		_line("点敌炮讨伐、密约", pad, y + 66, 15, QUIET, false, pad)
+	elif not coach.is_empty():
+		_line(coach[0], pad, 485, 16, PAPER, true, pad)
+		_line(coach[1], pad, 509, 15, QUIET, false, pad)
 	if messages.size() == 3 and size.y >= 630:
 		y -= 20
 	for message in messages:

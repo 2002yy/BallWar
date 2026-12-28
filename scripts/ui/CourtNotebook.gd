@@ -143,25 +143,25 @@ func _teach(c, me: int, tick: int) -> void:
 	var role: String = c.roles[me]
 	mission.text = c.role(me)
 	var target := "拦截攻城者"
-	var first := "点正在攻城的敌炮，选「集火主炮」自动开火。"
+	var first := "看谁正在攻城。点他的炮塔，选「集火主炮」。"
 	var finish := "认清敌友"
-	var last := "看谁真在攻城。身份要等对方出局才会揭晓。"
+	var last := "攻城者也可能是野心家。出局后才会公开身份。"
 	if role == Court.REBEL:
 		target = "先破城墙"
-		first = "点中央王城，选「集火主炮」，炮塔会自动开火。"
+		first = "点中央王城，选「集火主炮」。先破墙，才能打中主炮。"
 		finish = "防止夺胜"
 		last = "破城时，若野心家仍活着并占两门，就由他独胜。"
 	elif role == Court.CLAIMANT:
 		target = "抢下门楼"
 		first = "点门楼集火，占下九格中的五格就能夺门。"
 		finish = "把握破城时机"
-		last = "先护城争取时间。活着占两门，再让王城陷落。"
+		last = "没拿到两门就先护城。破城时活着占两门，你就独胜。"
 	var deal := "找个盟友"
 	var talk := "点其他炮塔，选「%s」，再点共同目标。" % ("谈密约" if c.ai_level == Court.STRATEGIC else "密约")
 	if c.offers.left(tick) > 0:
 		deal = "比较来信" if c.offers.bids.size() > 1 else "查看来信"
 		var where := "点左侧来信" if hud.letters[0].visible else "收起后点来信"
-		talk = where + ("，只能答应其中一方。" if c.offers.bids.size() > 1 else "看条件，不合适可以拒绝。")
+		talk = where + ("，比较目标和报酬。只能选一方。" if c.offers.bids.size() > 1 else "，看目标和报酬，不合适就拒绝。")
 	elif c.diplomacy.remaining(tick) > 0 and c.diplomacy.pact.status == Court.Envoys.AGREED:
 		deal = "核对密约"
 		talk = "看左侧密信，确认盟友有没有命中共同目标。"

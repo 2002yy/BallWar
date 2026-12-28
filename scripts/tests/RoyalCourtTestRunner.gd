@@ -814,6 +814,40 @@ func _court_bounds(field, center: Vector2) -> Rect2:
 	return bounds
 
 
+func _check_coach(hud) -> void:
+	var c = hud.c
+	var br = hud.briefing
+	var me := 2
+	var tick := 30
+	var original = c.roles.duplicate()
+	var before = c.owners.duplicate()
+	var old_target: int = c.targets[1]
+	var old_time: int = c.times[1]
+	c.roles[me] = Court.GUARD
+	c.targets[1] = 0
+	c.times[1] = tick
+	var public_hint: Array = br._next_move(c, me, tick)
+	_t.that(public_hint[0].contains(GameConfig.faction_name(1)), "guard can spot an active siege")
+	c.roles[1] = Court.CLAIMANT
+	_t.eq(br._next_move(c, me, tick), public_hint, "changing a hidden role cannot change the advice")
+	c.roles[me] = Court.LORD
+	_t.eq(br._next_move(c, me, tick + Court.DURATION)[0], "先看谁在攻城", "expired siege no longer identifies a target")
+	c.roles[me] = Court.REBEL
+	_t.eq(br._next_move(c, me, tick)[0], "点中央王城", "rebel opening")
+	c.owners[0] = 1
+	c.owners[1] = 1
+	_t.eq(br._next_move(c, me, tick)[0], "先抢对方一座门", "rebel denies a possible theft")
+	c.roles[me] = Court.CLAIMANT
+	c.owners[0] = me
+	_t.eq(br._next_move(c, me, tick)[0], "再夺一座门楼", "one gate is not a win")
+	c.owners[1] = me
+	_t.eq(br._next_move(c, me, tick)[0], "守住两座门楼", "defend both gates")
+	c.roles.assign(original)
+	c.owners.assign(before)
+	c.targets[1] = old_target
+	c.times[1] = old_time
+
+
 func _cabinet_layouts() -> void:
 	for me in 7:
 		if not await _boot(MapRules.ROYAL_COURT, "command", me):
@@ -825,6 +859,8 @@ func _cabinet_layouts() -> void:
 			rt.battlefield.toggle_court_art()
 			hud._process(0)
 		var own = rt.chambers[me]
+		if me == 2:
+			_check_coach(hud)
 		for size in [Vector2(1120, 720), Vector2(1152, 720), Vector2(1200, 720), Vector2(1240, 720), Vector2(1280, 720), Vector2(1366, 720), Vector2(1120, 840)]:
 			_main._apply_view_size(size)
 			hud._process(0)

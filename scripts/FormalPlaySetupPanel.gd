@@ -10,6 +10,7 @@ const FormalMatchConfigScript = preload("res://scripts/FormalMatchConfig.gd")
 const MapPreviewScript = preload("res://scripts/MapPreview.gd")
 const CALLSIGN_PATH := "user://commander.cfg"
 const Build = preload("res://scripts/CourtBuild.gd")
+const Court = preload("res://scripts/RoyalCourt.gd")
 var _training = preload("res://scripts/ui/CourtTraining.gd").new()
 var _training_button := Button.new()
 const Cards = preload("res://scripts/CourtCards.gd")
@@ -1126,6 +1127,13 @@ func _on_drill() -> void:
 		_overwrite_dialog.popup_centered()
 	else:
 		_start_with_config(config)
+
+
+func start_quick(slot: int) -> void:
+	_slot_option.select(_slot_option.get_item_index(slot))
+	if _scenario == "court":
+		_court_ai.select(Court.STRATEGIC)
+	_on_start()
 
 
 func _on_start() -> void:

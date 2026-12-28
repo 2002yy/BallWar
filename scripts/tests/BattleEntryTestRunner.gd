@@ -6,9 +6,15 @@ const Checks = preload("res://scripts/tests/TestAssert.gd")
 # Keep the test independent of the developer's save slots.
 class MenuHost extends MainScene:
 	var loads := 0
+	var free_slot := -1
+	var attempted := {}
 
 	func _has_save_file(_slot: int = -1) -> bool:
-		return true
+		return _slot < 0 or _slot != free_slot
+
+	func _start_formal_from_setup(config: Dictionary) -> bool:
+		attempted = config.duplicate(true)
+		return false # Never write the developer's profile.
 
 	func _get_save_slot_summaries() -> Array:
 		return [{"slot": selected_save_slot, "has_data": true, "state": "corrupt", "is_playable": false}]
@@ -67,13 +73,16 @@ func _run() -> void:
 	entry.tabs[1].pressed.emit()
 	for view in [Vector2(550, 410), Vector2(720, 590), Vector2(960, 660)]:
 		entry.size = view
-		for item in [entry.command, entry.watch, entry.resume, entry.preview, entry.side, entry.number]:
+		for item in [entry.quick, entry.command, entry.watch, entry.resume, entry.preview, entry.side, entry.number]:
 			t.that(Rect2(Vector2.ZERO, view).encloses(item.get_rect()), "control contained at %s" % view)
 		if entry.standard.visible:
 			t.that(not entry.standard.get_rect().intersects(entry.side.get_rect()), "standard clear of faction name")
 			t.that(not entry.standard.get_rect().intersects(entry.number.get_rect()), "standard clear of seat")
 		t.that(not entry.side.get_rect().intersects(entry.command.get_rect()), "identity stays clear")
 		t.that(not entry.resume.get_rect().intersects(entry.watch.get_rect()), "resume stays clear")
+		t.that(not entry.quick.get_rect().intersects(entry.number.get_rect()), "quick clears identity")
+		t.that(not entry.quick.get_rect().intersects(entry.command.get_rect()), "quick clears deployment")
+		t.that(not entry.watch.get_rect().intersects(entry.command.get_rect()), "custom and watch stay separate")
 	menu.nav_help_button.pressed.emit()
 	await process_frame
 	await process_frame
@@ -202,6 +211,26 @@ func _run() -> void:
 	t.eq(entry.preview.seat, 3, "independent four-way seat")
 	t.eq(main.loads, 1, "browsing never resumes")
 	t.that(main.runtime.battlefield == null, "no automatic start")
+	entry.quick.pressed.emit()
+	t.that(main.attempted.is_empty() and main._formal_setup_panel == null, "no start or overwrite when all slots are full")
+	t.that(menu.menu_status_label.text.contains("没有空存档槽"), "full slots explain what to do")
+	main.selected_save_slot = 5
+	main.free_slot = 2
+	for index in entry.tabs.size():
+		entry.select_route(index)
+		main.attempted.clear()
+		entry.quick.pressed.emit()
+		var cfg: Dictionary = main.attempted
+		t.eq(cfg.get("save_slot"), 2, "quick wraps to next empty slot")
+		t.eq(cfg.get("overwrite_confirmed"), false, "quick never grants overwrite")
+		t.eq(cfg.get("play_mode"), "command", "quick starts a player game")
+		t.eq(cfg.get("map_id"), entry.preview.map_id, "quick keeps map")
+		t.eq(cfg.get("human_faction"), entry.preview.seat, "quick keeps preview seat")
+		t.eq(cfg.get("seed"), entry.match_seed, "quick keeps seed")
+		t.eq(cfg.get("scenario", ""), entry.SCENARIOS[index], "quick preserves objective")
+		t.eq(cfg.get("court_ai", -1), 2 if index == 0 else -1, "strategic letters only on the court")
+		main._close_formal_setup()
+		await process_frame
 	main.queue_free()
 	await process_frame
 	t.report("BattleEntryTest")

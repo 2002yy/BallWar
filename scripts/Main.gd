@@ -5882,6 +5882,27 @@ func restart_formal_match() -> bool:
 	return start_formal_match(config)
 
 
+func _quick_slot() -> int:
+	# Keep the selected slot when possible. Even an interrupted save is reserved.
+	for offset in SAVE_SLOT_COUNT:
+		var slot := 1 + posmod(selected_save_slot - 1 + offset, SAVE_SLOT_COUNT)
+		if _has_save_file(slot) or FileAccess.file_exists(SaveFlowController.get_temp_path(_get_save_path(slot))):
+			continue
+		return slot
+	return -1
+
+
+func _quick_start(map_id: String, seat: int, match_seed: int, scenario: String) -> void:
+	if not is_instance_valid(menu_layer) or not menu_layer.visible or is_instance_valid(_formal_setup_panel):
+		return
+	var slot := _quick_slot()
+	if slot < 0:
+		_show_menu_status("没有空存档槽。可继续对局，或在自定义部署中选择要覆盖的存档。")
+		return
+	_show_formal_setup(map_id, 1, seat, match_seed, scenario)
+	_formal_setup_panel.start_quick(slot)
+
+
 func _show_formal_setup(map_id: String = "", mode: int = 1, seat: int = 0, match_seed: int = 0, scenario: String = "") -> void:
 	if _formal_setup_panel != null and is_instance_valid(_formal_setup_panel):
 		_formal_setup_panel.queue_free()

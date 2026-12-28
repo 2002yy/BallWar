@@ -156,6 +156,7 @@ func install_battle_entry() -> void:
 	})
 	_sync_home_navigation(_current_page)
 	battle_entry.deploy_requested.connect(_owner._show_formal_setup)
+	battle_entry.quick_requested.connect(_owner._quick_start)
 	battle_entry.resume_requested.connect(_owner._continue_saved_game)
 	battle_entry.refresh_palette(str(_owner.selected_palette_name), str(_owner.selected_quality_name))
 	battle_entry.refresh_resume(_owner.selected_save_slot, _selected_playable, slot_detail_label.tooltip_text, _selected_route)
@@ -731,6 +732,10 @@ func _refresh_action_labels(has_selected_save: bool) -> void:
 
 
 func _refresh_menu_status_label(has_save_data: bool) -> void:
+	if battle_entry != null and _current_page == PAGE_MAIN:
+		var slot: int = _owner._quick_slot()
+		menu_status_label.text = "快速开局使用空槽 %d  ·  保留已有存档" % slot if slot > 0 else "存档槽已满  ·  继续对局或自定义部署"
+		return
 	menu_status_label.text = StartMenu.build_status_label(_owner.selected_save_slot, has_save_data)
 
 
@@ -825,6 +830,7 @@ func _sync_home_navigation(page_key: String) -> void:
 	if battle_entry == null:
 		return
 	var home := page_key == PAGE_MAIN
+	_refresh_menu_status_label(_owner._has_save_file(_owner.selected_save_slot))
 	for item in ["NavList", "NavSpacer", "SummaryPanel"]:
 		action_column.get_node(item).visible = not home
 	battle_entry.choices.visible = home

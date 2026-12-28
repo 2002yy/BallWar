@@ -1,7 +1,8 @@
 extends Control
 
-# A shortcut prepares the regular setup sheet. Only that sheet can start a match.
+# Both routes use the regular setup sheet's validation and match builder.
 signal deploy_requested(map_id: String, mode: int, seat: int, match_seed: int, scenario: String)
+signal quick_requested(map_id: String, seat: int, match_seed: int, scenario: String)
 signal resume_requested
 
 const Preview = preload("res://scripts/ui/WarTable.gd")
@@ -19,7 +20,7 @@ const OBJECTIVES := [
 	"弹珠供火，炮弹夺地。击毁其余三方的炮塔，守住自己的主炮。"
 ]
 const OPENINGS := [
-	"先看谁在攻城，再选盟友。",
+	"先看谁在攻城，再选盟友。\n点「线索」→「三步上手」。",
 	"点远邻炮塔谈结盟，再点近敌发起合围。",
 	"破门后敌人也能借道。\n先清侧翼，还是抢先进城？",
 	"观察谁在替首都拦截火力，别急着暴露立场。",
@@ -37,6 +38,7 @@ var side := Label.new()
 var number := Label.new()
 var hint := Label.new()
 var command := Button.new()
+var quick := Button.new()
 var watch := Button.new()
 var opening := Label.new()
 var choices := VBoxContainer.new()
@@ -101,9 +103,10 @@ func _ready() -> void:
 	tip.add_theme_constant_override("line_spacing", 5)
 	opening.add_theme_constant_override("line_spacing", 4)
 	opening.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	for button in [command, watch, resume]:
+	for button in [quick, command, watch, resume]:
 		add_child(button)
-	command.text = "部署指挥    ▶"
+	quick.pressed.connect(func(): quick_requested.emit(MAPS[_index], preview.seat, match_seed, SCENARIOS[_index]))
+	command.text = "自定义部署"
 	watch.text = "AI 观战"
 	resume.hide()
 	resume.pressed.connect(func(): resume_requested.emit())
@@ -194,7 +197,8 @@ func select_route(index: int) -> void:
 	headline.text = "%d 方    /    %s" % [MapRules.faction_count(map_id), THEMES[index]]
 	tip.text = OBJECTIVES[index]
 	watch.visible = SCENARIOS[index].is_empty()
-	command.text = "部署" + ROUTES[index] + "    ▶"
+	quick.text = "快速开局 · 谋略   ▶" if index == 0 else "快速开局   ▶"
+	quick.tooltip_text = "使用空存档槽。自定义部署可选择难度和锦囊。" if index == 0 else "按当前地图和阵营开战，使用空存档槽。"
 	_fit()
 	for i in tabs.size():
 		tabs[i].set_pressed_no_signal(i == index)
@@ -248,7 +252,7 @@ func _fit() -> void:
 	var map_w := width - info_w - margin
 	var action_h := 38 if small else 48
 	var bottom := size.y - margin
-	var rows := 1 + int(watch.visible) + int(resume.visible)
+	var rows := 2 + int(resume.visible)
 	var actions_y := bottom - (action_h + 8) * rows + 8
 	var compact := actions_y - top < 224
 	MenuTheme.apply_label(headline, 16, Color("#efc880"))
@@ -282,9 +286,12 @@ func _fit() -> void:
 	else:
 		_place(side, left, actions_y - 44, 58, 32)
 		_place(number, left + 60, actions_y - 44, info_w - 60, 32)
-	Setup.paint_action(command)
-	_place(command, left, actions_y, info_w, action_h)
+	Setup.paint_action(quick)
+	_place(quick, left, actions_y, info_w, action_h)
+	var sub_w := floorf((info_w - 8) * 0.5) if watch.visible else info_w
+	MenuTheme.apply_button(command, 16)
+	_place(command, left, actions_y + action_h + 8, sub_w, action_h)
 	MenuTheme.apply_button(watch, 16)
-	_place(watch, left, actions_y + action_h + 8, info_w, action_h)
+	_place(watch, left + info_w - sub_w, actions_y + action_h + 8, sub_w, action_h)
 	MenuTheme.apply_button(resume, 16, true)
 	_place(resume, left, bottom - action_h, info_w, action_h)
