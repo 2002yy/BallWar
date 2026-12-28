@@ -20,6 +20,9 @@ var _on_close: Callable = Callable()
 
 
 func _faction_label(faction: int) -> String:
+	var sides: Dictionary = _meta.get("court_sides", {})
+	if sides.has(faction):
+		return sides[faction]
 	var names = _meta.get("faction_names", {})
 	if names is Dictionary:
 		if (names as Dictionary).has(faction):
@@ -326,9 +329,14 @@ func _faction_card(entry: Dictionary) -> Control:
 	var card := Panel.new()
 	card.add_theme_stylebox_override("panel", _card_style(color))
 	card.custom_minimum_size = Vector2(276.0, 100.0)
-	var name := _label(_faction_label(int(entry.get("faction", 0))), 15, color)
+	var faction := int(entry.get("faction", 0))
+	var identity := _faction_label(faction)
+	if _meta.has("court_sides"):
+		identity += " · " + str(_meta.faction_names[faction])
+	var name := _label(identity, 15, color)
 	name.position = Vector2(12.0, 6.0)
-	name.size = Vector2(120.0, 20.0)
+	name.size = Vector2(180.0, 20.0)
+	name.clip_text = true
 	card.add_child(name)
 
 	var sampled: bool = bool(entry.get("sampled", false))

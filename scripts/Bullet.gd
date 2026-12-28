@@ -557,10 +557,14 @@ func _try_hit_enemy_turret() -> bool:
 				if joint:
 					damage = DiplomacyState.Joint.hit(diplomacy, faction_id, turret.faction_id, int(target_id),
 						diplomacy.combat_tick, direction, damage, turret.health)
-				var siege = diplomacy.court_siege if diplomacy is DiplomacyState and turret is Turret and turret.faction_id == 0 and int(target_id) == 1 else null
+				var siege = diplomacy.court_siege if diplomacy is DiplomacyState and turret is Turret else null
+				if siege != null and (siege.objective != turret.faction_id or (siege.objective == 0 and int(target_id) != 1)):
+					siege = null
 				var hp: int = turret.health if siege != null else 0
 				consumed = bool(turret.receive_projectile_hit(faction_id, damage, tick))
-				if siege != null:
+				if siege != null and siege.objective != 0:
+					siege.raid_hit(faction_id, spawn_serial, diplomacy.combat_tick, hp - turret.health)
+				elif siege != null:
 					siege.core_hit(faction_id, spawn_serial, diplomacy.combat_tick, hp - turret.health)
 				if joint:
 					diplomacy.lethal_attacker = -1

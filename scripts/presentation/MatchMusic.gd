@@ -17,6 +17,7 @@ var _enabled := true
 var _held := false
 var _players := {}
 var _battle := AudioStreamSynchronized.new()
+var _voices: Array[WeakRef] = []
 
 
 func _ready() -> void:
@@ -44,6 +45,20 @@ func _voice(id: Cue, stream: AudioStream) -> void:
 	_players[id] = player
 
 
+func has_live_voices() -> bool:
+	for i in range(_voices.size() - 1, -1, -1):
+		if _voices[i].get_ref() == null:
+			_voices.remove_at(i)
+	return not _voices.is_empty()
+
+
+func _play_voice(player: AudioStreamPlayer) -> void:
+	has_live_voices()
+	player.play()
+	if player.has_stream_playback():
+		_voices.append(weakref(player.get_stream_playback()))
+
+
 func select(next: Cue) -> void:
 	if cue == next:
 		return
@@ -57,7 +72,7 @@ func select(next: Cue) -> void:
 		return
 	var player: AudioStreamPlayer = _players[cue]
 	player.volume_db = -60.0
-	player.play()
+	_play_voice(player)
 	set_process(true)
 
 
@@ -77,7 +92,7 @@ func set_enabled(value: bool) -> void:
 		# Never replay a result after unmuting.
 		var player: AudioStreamPlayer = _players[cue]
 		player.volume_db = -60.0
-		player.play()
+		_play_voice(player)
 		player.stream_paused = _held
 		set_process(true)
 

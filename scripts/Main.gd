@@ -1112,9 +1112,7 @@ func quit_after_audio() -> void:
 	_quitting = true
 	var tree := get_tree()
 	tree.paused = true
-	audio_manager.set_enabled(false)
-	# Allow the mixer to release synchronized stems before the players leave the tree.
-	await tree.create_timer(0.16, true, false, true).timeout
+	await audio_manager.drain_for_exit()
 	tree.quit()
 
 
@@ -3011,6 +3009,29 @@ func _on_turret_burst_lock_changed(faction_id, locked, source: Turret = null) ->
 			chamber.set_locked(locked)
 	_refresh_add_ball_button(faction_id)
 
+func _court_finish(victim: int, source: Turret, eliminated: bool) -> void:
+	if not runtime.contest is Royal or not is_instance_valid(source):
+		return
+	var me: int = runtime.human_faction
+	var killer := source.final_shooter
+	var env = runtime.contest.diplomacy
+	var p: Dictionary = env.pact
+	var joined: bool = p.get("foe") == victim and p.status == Royal.Envoys.AGREED and env.remaining(match_tick) > 0 and killer in [me, p.partner]
+	if me < 0 or (killer != me and not joined):
+		return
+	var together: bool = joined and p.proof == 3
+	var who := "我方" if killer == me else GameConfig.faction_name(killer)
+	var title := "联手击溃" if together else who + "击溃"
+	if not eliminated:
+		title = "联手拆炮" if together else who + "拆炮"
+	var detail := GameConfig.faction_name(victim) + ("出局" if eliminated else "仍有炮塔存活")
+	if together:
+		detail += "  ·  " + who + "最后一击"
+	_show_center_banner(title, detail, GameConfig.faction_color(killer).lightened(0.4), true)
+	if is_instance_valid(battle_fx) and battle_fx_enabled and (eliminated or together):
+		battle_fx.joint_win(source, [me, p.partner] if together else [killer])
+
+
 func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 	# A neutral facility can be destroyed only through a state that should not
 	# occur in v1 (no re-claim, no neutral damage). Keep the handler safe anyway:
@@ -3023,6 +3044,7 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 	var eliminated: bool = runtime.turret_roster == null or runtime.turret_roster.live_ids(faction_id).is_empty()
 	if eliminated:
 		presentation_events.eliminated.emit(faction_id)
+	_court_finish(faction_id, source, eliminated)
 	_war_review_record("turret_destroyed", faction_id, "entity=%d" % entity_id, entity_id, {
 		"primary": entity_id == faction_id + 1,
 		"shooter": source.final_shooter if is_instance_valid(source) else -1,
@@ -5669,6 +5691,8 @@ func open_war_review() -> bool:
 		"map_label": MapRules.display_name(runtime.map_id),
 		"faction_names": _faction_display_names(true),
 	}
+	if runtime.contest is Royal:
+		meta.court_sides = _faction_display_names()
 	var summary: Dictionary = WarReviewSummaryScript.build(runtime.war_review.records, meta)
 	_war_review_paused_before = get_tree().paused
 	if not _war_review_paused_before:

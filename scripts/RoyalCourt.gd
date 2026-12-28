@@ -92,12 +92,12 @@ func _siege_feedback(kind: StringName, side: int, wall: int) -> void:
 # fulfils this specific pact, but is not evidence for a new public pledge.
 func _keep_landed(side: int, tick: int) -> void:
 	var p: Dictionary = diplomacy.pact
-	if p.get("foe") != 0 or p.status != Envoys.AGREED or diplomacy.remaining(tick) == 0:
+	if p.get("foe") != siege.objective or p.status != Envoys.AGREED or diplomacy.remaining(tick) == 0:
 		return
 	if p.at != siege.state.stamp or p.partner != siege.ally:
 		return
 	# During focus, Turret.projectile_landed has already credited this impact.
-	if not _attacking(side, 0, tick):
+	if not _attacking(side, p.foe, tick):
 		diplomacy.record_loss(siege.me, side, tick, siege.core_loss)
 	diplomacy.credit(siege.me, side)
 	volley.confirm_hits(p, tick)
@@ -379,6 +379,7 @@ func can_load_one(main) -> bool:
 	var me: int = rt.human_faction
 	var p: Dictionary = diplomacy.pact
 	if ai_level != STRATEGIC or volley.launch < 0 or p.get("status") != Envoys.AGREED or pending != p.foe \
+			or main.match_tick < volley.launch or not volley.armed(rt, p.partner) \
 			or diplomacy.remaining(main.match_tick) <= 0 or main.first_siege != null or rt.contest != self \
 			or not _can_speak(main) or not _possible(rt, me, p.foe) or not _possible(rt, p.partner, p.foe):
 		return false

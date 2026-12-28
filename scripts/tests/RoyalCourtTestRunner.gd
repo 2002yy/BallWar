@@ -19,6 +19,7 @@ func _run() -> void:
 	await _invitations()
 	await _shared_attack()
 	await _breach()
+	await _relay()
 	await _training()
 	await _cards()
 	await _trials()
@@ -257,6 +258,9 @@ func _invitations() -> void:
 		var env = c.diplomacy
 		_t.eq(env.losses, [2, 1], "private damage split follows real impacts")
 		_t.eq(env.hit_point, rt.battlefield.to_local(rt.turrets[0].global_position), "ring stays on the actual impact")
+		_t.eq([env.streak, env.streak_loss], [2, 3], "combo uses actual damage from both guns")
+		env.record_loss(me, me, _main.match_tick + 121, 1)
+		_t.eq([env.streak, env.streak_loss], [1, 1], "stale hit never extends a combo")
 		_t.that(env.receipt(start + Court.Envoys.TERM).contains("密约结束"), "expired contract retains receipt")
 		_t.eq(Court.Envoys.new(env.save()).contribution(), "双方命中", "reload never invents totals")
 		var shell := Bullet.new()
@@ -278,6 +282,16 @@ func _invitations() -> void:
 		ch.settle_reserve_fire(1)
 		_t.that(not c.load_one(_main), "no quick load without an order")
 		_t.that(c.command(_main, 0), "order another attack")
+		fs.inventory[1] = 1
+		ch.apply_pending_bonus(3)
+		_t.that(not c.load_one(_main), "save pending during long preparation")
+		_main.match_tick = c.volley.launch - 1
+		_t.that(not c.load_one(_main), "normal submission wins through the last preparation tick")
+		_main.match_tick = c.volley.launch
+		fs.inventory[1] = 0
+		_t.that(not c.load_one(_main), "wait while both guns lack ammo")
+		fs.inventory[1] = 1
+		ch.settle_reserve_fire(1)
 		_t.that(not c.load_one(_main), "cannot spend the chamber floor")
 		ch.apply_pending_bonus(3)
 		fs.set_stockpile(me, true)
@@ -334,6 +348,67 @@ func _shared_attack() -> void:
 	_t.that(not rt.diplomacy.holding.has(1), "surplus still available for defence")
 	c._commit(3, 0, now)
 	_t.that(not c.diplomacy.pact.has("shared"), "order releases both shares")
+
+
+func _relay() -> void:
+	if not await _boot(MapRules.ROYAL_COURT, "command", 0):
+		_t.that(false, "relay fixture")
+		return
+	var cfg := _config(MapRules.ROYAL_COURT, "command", 0)
+	cfg.court_ai = Court.STRATEGIC
+	cfg.seed = 1797220813965
+	_t.that(_main.start_formal_match(cfg), "start field volley")
+	await process_frame
+	var rt = _main.runtime
+	var c = rt.contest
+	var tick: int = _main.match_tick
+	c.diplomacy.reply(5, 4, tick, false)
+	c.siege.sync(c, _main)
+	var hp: int = rt.turrets[4].health
+	var ids := []
+	for side in [0, 5]:
+		var start: Vector2 = rt.turrets[side].global_position
+		var shell = rt.bullet_pool.spawn_bullet(side, start, start.direction_to(rt.turrets[4].global_position), rt.battlefield, rt.combat_turrets)
+		ids.append(shell.spawn_serial)
+		c.siege.fire(side, shell.spawn_serial, tick)
+		if side == 0:
+			_t.that(not c.siege.pierces(0, ids[0], tick), "solo fire consumes land")
+	_t.that(c.siege.pierces(5, ids[1], tick), "partner gets direct flight only on real pair")
+	_t.that(not c.siege.pierces(0, ids[1], tick), "cannot borrow partner serial")
+	_t.that(not c.siege.can_relay(0, tick), "no relay without first hit")
+	await _roundtrip()
+	rt = _main.runtime
+	c = rt.contest
+	_t.eq(c.siege.state.get("rounds"), ids, "field shots survive save and restore")
+	for i in 160:
+		await physics_frame
+		if c.siege.state.get("hit", -1) >= 0:
+			break
+	_t.eq(rt.turrets[4].health, hp - 1, "partner reaches turret, keep shell hits wall")
+	_t.eq(c.diplomacy.losses, [0, 1], "do not count the blocked shot")
+	_t.that(not Court.Siege.valid_links(c.siege.state, {"next_spawn_serial": ids.max() + 1,
+		"fortress": {"wall_health": []}, "bullets": [{"spawn_serial": ids[1], "faction_id": 5}]}, 0, 5),
+		"already credited projectile cannot be restored alive")
+	_t.that(c.siege.can_relay(0, _main.match_tick), "opposite gun may follow")
+	_t.that(not c.siege.can_relay(5, _main.match_tick), "first hitter cannot follow itself")
+	_t.that(not c.siege.can_relay(0, c.siege.state.hit + Court.Siege.PURSUIT), "relay deadline exclusive")
+	var start: Vector2 = rt.turrets[0].global_position
+	var round_ = rt.bullet_pool.spawn_bullet(0, start, start.direction_to(rt.turrets[4].global_position), rt.battlefield, rt.combat_turrets)
+	c.siege.fire(0, round_.spawn_serial, _main.match_tick)
+	var serial: int = round_.spawn_serial
+	_t.that(not c.siege.can_relay(0, _main.match_tick), "one pursuit shot")
+	var bad: Dictionary = c.save()
+	bad.envoys.pact.proof = 0
+	_t.that(not Court.valid_court(bad, _main.match_tick, 0, false, -1, Court.STRATEGIC), "no relay from an unconfirmed first shot")
+	bad = c.save()
+	bad.siege.follow.reverse()
+	_t.that(not Court.valid_court(bad, _main.match_tick, 0, false, -1, Court.STRATEGIC), "reject swapped relay")
+	await _roundtrip()
+	c = _main.runtime.contest
+	_t.that(c.siege.pierces(0, serial, _main.match_tick), "live relay restored")
+	c.siege.deflect(serial)
+	_t.that(not c.siege.pierces(0, serial, _main.match_tick), "rebound loses bypass")
+	_t.that(not c.siege.can_relay(0, _main.match_tick), "deflection cannot replenish the link")
 
 
 func _breach() -> void:

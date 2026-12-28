@@ -67,8 +67,8 @@ func _run() -> void:
 	m._create_start_menu()
 	t.that(menu.playing and not battle.playing, "return to menu")
 	await create_timer(0.15).timeout
-	manager.stop_all()
-	await create_timer(0.15).timeout
+	await manager.drain_for_exit()
+	t.that(not score.has_live_voices(), "exit drains every decoded voice including interrupted fades")
 	m.queue_free()
 	await create_timer(0.15).timeout
 	t.report("MatchMusic")

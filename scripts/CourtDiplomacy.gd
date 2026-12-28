@@ -21,6 +21,8 @@ var hit_point := Vector2.INF
 var hitter := -1
 var last_loss := 0
 var breach := ""
+var streak := 0
+var streak_loss := 0
 # Identifies the winning public appeal for the current decision only.
 var last_speaker := -1
 var private_trust := [0, 0, 0, 0, 0, 0, 0]
@@ -165,6 +167,8 @@ func reply(partner: int, foe: int, tick: int, refuse: bool) -> void:
 	hitter = -1
 	last_loss = 0
 	breach = ""
+	streak = 0
+	streak_loss = 0
 	pact = {"partner": partner, "foe": foe, "at": tick, "status": DECLINED if refuse else AGREED, "proof": 0}
 
 
@@ -213,6 +217,11 @@ func record_loss(me: int, attacker: int, tick: int, loss: int, point := Vector2.
 		exact = false
 		return
 	losses[int(attacker != me)] += loss
+	if last_hit < 0 or tick - last_hit > 2 * MatchClock.TICKS_PER_SECOND:
+		streak = 0
+		streak_loss = 0
+	streak += 1
+	streak_loss += loss
 	last_loss = loss
 	last_hit = tick
 	hit_point = point

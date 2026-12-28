@@ -3,8 +3,9 @@ extends RefCounted
 signal feedback(kind: StringName, side: int, wall: int)
 signal keep_landed(side: int, tick: int)
 
-# A private attack on the keep. Track the two real pool serials, never a
-# reusable bullet instance. Each signatory may also spend one follow-up.
+# Track two real pool serials, never a reusable bullet instance. A keep
+# breach allows one pursuit shot per gun. Outside the keep the first
+# confirmed hit gives only the opposite gun one follow-up.
 const SECOND := MatchClock.TICKS_PER_SECOND
 const Envoys = preload("res://scripts/CourtDiplomacy.gd")
 const PURSUIT := 5 * SECOND
@@ -13,6 +14,11 @@ const FLIGHT := 3 * SECOND
 var state := {}
 var me := -1
 var ally := -1
+var objective := 0
+var blocked_at := -1
+var blocked_wall := 0
+var relay_at := -1
+var broken_walls := {}
 var focus := 0
 var bonus_at := -1
 var core_at := -1
@@ -30,7 +36,7 @@ var _contacts := -1
 
 
 static func valid(s, p: Dictionary, tick: int, human: int) -> bool:
-	if not s is Dictionary or human <= 0 or p.get("foe") != 0 or p.status != Envoys.AGREED:
+	if not s is Dictionary or human < 0 or not p.has("foe") or human == p.foe or p.status != Envoys.AGREED:
 		return false
 	var keys := ["stamp", "paired", "hit", "side", "wall", "opened", "gap"]
 	if s.size() != keys.size() + 3:
@@ -62,6 +68,19 @@ static func valid(s, p: Dictionary, tick: int, human: int) -> bool:
 			return false
 	elif s.fired.min() < 0 or s.paired != s.fired.max() or s.paired - s.fired.min() > SECOND:
 		return false
+	# Outside the keep, hit/side mark the first turret impact. Only the
+	# opposite gun can follow it. Wall and door state must remain absent.
+	if p.foe != 0:
+		if s.wall != 0 or s.opened != -1 or s.gap != 0:
+			return false
+		if s.hit == -1:
+			return s.side == -1 and s.follow == [0, 0]
+		if s.paired < 0 or s.side not in [human, p.partner] or s.hit < s.paired or s.hit > mini(tick, s.paired + FLIGHT):
+			return false
+		var first := int(s.side == p.partner)
+		var follow: int = s.follow[1 - first]
+		return s.rounds[first] > 0 and (p.proof & (1 << first)) != 0 and s.follow[first] == 0 \
+			and (follow <= 0 or follow > s.rounds.max())
 	if s.hit == -1:
 		if s.wall != 0 or s.side != -1:
 			return false
@@ -97,13 +116,15 @@ static func valid_links(s: Dictionary, save: Dictionary, me: int, partner: int) 
 		if bullet is Dictionary and owners.has(bullet.get("spawn_serial")):
 			if owners[bullet.spawn_serial] != bullet.get("faction_id") or bullet.get("is_flood", false):
 				return false
+			if s.hit >= 0 and s.wall == 0 and bullet.spawn_serial == s.rounds[int(s.side == partner)]:
+				return false # A round that already hit the target must be consumed.
 	return true
 
 
 func sync(c, main) -> void:
 	var rt = main.runtime
 	var p: Dictionary = c.diplomacy.pact
-	if p.get("foe") != 0 or p.status != c.Envoys.AGREED or c.diplomacy.remaining(main.match_tick) == 0:
+	if p.get("status") != c.Envoys.AGREED or c.diplomacy.remaining(main.match_tick) == 0:
 		rt.diplomacy.court_siege = null
 		state.clear()
 		if _plan_stamp >= 0:
@@ -114,16 +135,17 @@ func sync(c, main) -> void:
 	rt.diplomacy.court_siege = self
 	me = rt.human_faction
 	ally = p.partner
+	objective = p.foe
 	# Hold only the last drawable round during the sweep to the wall.
 	# Manual sectors, campaigns and the ordinary inventory limits still win.
-	if state.get("paired", -1) >= 0 and state.opened < 0 and main.match_tick - state.paired < IMPACT:
+	if objective == 0 and state.get("paired", -1) >= 0 and state.opened < 0 and main.match_tick - state.paired < IMPACT:
 		for side in [me, ally]:
 			if not rt.diplomacy.orders.has(side) and c._attacking(side, 0, main.match_tick) \
 					and rt.fire_system.available(side) <= rt.fire_system.aggregation_weight:
 				rt.diplomacy.holding[side] = rt.turrets[side].get_instance_id()
 	if _plan_stamp == p.at:
 		var terrain = rt.battlefield.fortress
-		if state.get("paired", -1) < 0 and terrain != null and _contacts != terrain.total_absorbed:
+		if objective == 0 and state.get("paired", -1) < 0 and terrain != null and _contacts != terrain.total_absorbed:
 			_plan(rt)
 		return
 	_plan_stamp = p.at
@@ -138,6 +160,10 @@ func sync(c, main) -> void:
 
 
 func _reset_feedback() -> void:
+	blocked_at = -1
+	blocked_wall = 0
+	relay_at = -1
+	broken_walls.clear()
 	bonus_at = -1
 	follow_hit = -1
 	follow_wall = 0
@@ -150,6 +176,9 @@ func _reset_feedback() -> void:
 
 
 func _plan(rt) -> void:
+	if objective != 0:
+		focus = 0
+		return
 	var terrain = rt.battlefield.fortress
 	_contacts = terrain.total_absorbed if terrain != null else -1
 	focus = common_wall(rt.battlefield, rt.turrets[me].global_position, rt.turrets[ally].global_position)
@@ -205,8 +234,13 @@ func fire(side: int, serial: int, tick: int) -> void:
 		state.fired[i] = tick
 		if state.fired[1 - i] >= 0 and tick - state.fired[1 - i] <= SECOND:
 			state.paired = tick
-	elif remaining(tick) > 0 and state.follow[i] == 0:
+	elif state.follow[i] == 0 and (remaining(tick) > 0 or can_relay(side, tick)):
 		state.follow[i] = serial
+
+
+func can_relay(side: int, tick: int) -> bool:
+	return objective != 0 and state.get("hit", -1) >= 0 and side in [me, ally] and side != state.side \
+		and tick >= state.hit and tick < state.hit + PURSUIT and state.follow[int(side == ally)] == 0
 
 
 func remaining(tick: int) -> int:
@@ -217,8 +251,9 @@ func pierces(side: int, serial: int, tick: int) -> bool:
 	if serial <= 0 or state.is_empty() or state.paired < 0 or side not in [me, ally]:
 		return false
 	var i := int(side == ally)
-	return (serial == state.rounds[i] and tick - state.paired <= FLIGHT) or \
-		(serial == state.follow[i] and tick - state.opened <= PURSUIT + FLIGHT)
+	var start: int = state.opened if objective == 0 else state.hit
+	return (serial == state.rounds[i] and tick >= state.paired and tick - state.paired <= FLIGHT) or \
+		(serial == state.follow[i] and start >= 0 and tick >= start and tick - start <= PURSUIT + FLIGHT)
 
 
 func deflect(serial: int) -> void:
@@ -228,8 +263,20 @@ func deflect(serial: int) -> void:
 			state[key][i] = -1
 
 
+func raid_hit(side: int, serial: int, tick: int, loss: int) -> void:
+	if objective == 0 or loss <= 0 or not pierces(side, serial, tick):
+		return
+	if state.hit < 0:
+		state.hit = tick
+		state.side = side
+	elif state.follow.has(serial):
+		relay_at = tick
+	core_loss = loss
+	keep_landed.emit(side, tick)
+
+
 func core_hit(side: int, serial: int, tick: int, loss: int) -> void:
-	if loss > 0 and pierces(side, serial, tick):
+	if objective == 0 and loss > 0 and pierces(side, serial, tick):
 		core_side = side
 		core_loss = loss
 		core_total += loss
@@ -240,6 +287,11 @@ func core_hit(side: int, serial: int, tick: int, loss: int) -> void:
 
 
 func strike(terrain, wall: int, side: int, damage: int, tick: int, serial: int) -> void:
+	if objective != 0:
+		terrain.damage_wall(wall, damage)
+		blocked_at = tick
+		blocked_wall = wall
+		return
 	var crossfire: bool = state.hit >= 0 and state.wall == wall and state.side != side and tick - state.hit <= IMPACT
 	var result: Dictionary = terrain.damage_wall(wall, damage + int(crossfire))
 	if not result.ok:
@@ -253,6 +305,8 @@ func strike(terrain, wall: int, side: int, damage: int, tick: int, serial: int) 
 		opener = side
 		state.opened = tick
 		state.gap = wall
+	if result.hp == 0:
+		broken_walls[wall] = [tick, side]
 	if serial == state.follow[0]:
 		follow_hit = tick
 		follow_wall = wall

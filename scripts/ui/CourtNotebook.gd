@@ -167,11 +167,14 @@ func _teach(c, me: int, tick: int) -> void:
 	elif c.diplomacy.remaining(tick) > 0 and c.diplomacy.pact.status == Court.Envoys.AGREED:
 		deal = "核对密约"
 		talk = "需要下令时点「发起合击」。打开战场线索看密约战果。"
+		if c.ai_level == Court.STRATEGIC and c.diplomacy.pact.foe != 0:
+			deal = "接力追击"
+			talk = "合击首轮穿过领地。先命中的一方给队友 5 秒追击一发。"
 	var lines := [[target, first], [deal, talk], [finish, last]]
 	for i in 3:
 		lesson[i][0].text = lines[i][0]
 		lesson[i][1].text = lines[i][1]
-	live_tip.text = "右门补火力。合击缺弹时，待发至少 2 可提前装 1 发。"
+	live_tip.text = "右门补火力。齐射只差我方装弹时，待发满 2 可抢装。"
 	if c.offers.bids.any(_paid_siege):
 		live_tip.text = "盟友缺弹时，平分攻城援金更容易打出齐射。"
 

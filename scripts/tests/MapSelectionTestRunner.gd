@@ -296,6 +296,7 @@ func _test_m16c_initial_fire(t: TestAssert) -> void:
 		"M1-6C central initial 256 unchanged")
 
 	# Fresh classic start: exact 32 inventory, not accepted production, gap 0.
+	await _dispose_async()
 	GameConfig.reset_runtime_defaults()
 	_main = MainScene.new()
 	_main.name = "MapSelectionInitialFire"
@@ -385,9 +386,8 @@ func _test_m16c_initial_fire(t: TestAssert) -> void:
 func _dispose_async() -> void:
 	if _main != null and is_instance_valid(_main):
 		var audio = _main.get("audio_manager")
-		if audio != null and is_instance_valid(audio) and audio.has_method("stop_all"):
-			audio.stop_all()
-		await create_timer(0.1).timeout
+		if is_instance_valid(audio):
+			await audio.drain_for_exit()
 		if _main.get_parent() != null:
 			_main.get_parent().remove_child(_main)
 		_main.free()

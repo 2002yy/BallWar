@@ -230,6 +230,7 @@ func _test_performance_toggle(t: TestAssert) -> void:
 	t.that(RuntimeHudController.performance_visible, "panel signal applies performance=true")
 	t.that(main.runtime.hud_ref("fps_label").visible, "performance label visible after toggle")
 	t.that(bool(PlayerSettingsStore.load_settings()["show_performance_info"]), "panel choice persisted")
+	await main.audio_manager.drain_for_exit()
 	main.queue_free()
 	await _flush()
 
@@ -285,6 +286,7 @@ func _test_event_log_toggle(t: TestAssert) -> void:
 		t.that(log_label.visible, "explicit event preference change shows the log again")
 		t.eq(ec.event_history.size(), recorded, "collapse and preference edits preserve history")
 	_cleanup_save_slot(9)
+	await main.audio_manager.drain_for_exit()
 	main.queue_free()
 	await _flush()
 

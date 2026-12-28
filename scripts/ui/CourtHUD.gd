@@ -324,6 +324,8 @@ func _show_letters(tick: int, docked: bool, inspecting: bool, orders) -> void:
 	if join.visible:
 		join.text = "发起合击  ▶"
 		join.tooltip_text = "点此共攻%s，最快 %d 秒开火。缺弹最多再等 5 秒。" % [GameConfig.faction_name(p.foe), ceili(Court.Volley.delay(c, p.partner, p.foe, tick) / 60.0)]
+		if p.foe != 0:
+			join.tooltip_text += "\n首轮穿境，命中后队友可追击一发。城墙仍会挡炮。"
 		join.position = Vector2(x, y + 49)
 		join.size = Vector2(w, 40)
 	load_round.visible = not display and not inspecting and not book.visible and main.runtime.diplomacy != null and c.can_load_one(main)
@@ -428,6 +430,8 @@ func _process(_delta: float) -> void:
 	elif main.runtime.diplomacy != null and pact.get("status") == Envoys.AGREED and c.diplomacy.remaining(main.match_tick) > 0:
 		if c.pending == pact.foe and not c.volley.armed(rt, me):
 			status = "点己炮解除蓄火" if rt.fire_system.is_stockpiling(me) else "等弹珠落右门"
+			if c.volley.launch >= 0 and not c.volley.armed(rt, pact.partner) and not rt.fire_system.is_stockpiling(me):
+				status = "双方等待装弹"
 		elif c.pending == Court.NONE and age < Court.RESET and not c._attacking(me, pact.foe, main.match_tick):
 			var ready_at: int = main.match_tick + Court.RESET - age
 			if c.diplomacy.remaining(ready_at) > Court.Volley.delay(c, pact.partner, pact.foe, ready_at) + 60:
@@ -550,12 +554,14 @@ func _draw_volley() -> void:
 	var gains: bool = v.paired >= 0 and tick - v.paired < 220 and not v.captures.is_empty()
 	var siege = c.siege
 	var active: bool = p.foe == 0 and siege.state.get("stamp") == p.at
+	var raid: bool = p.foe != 0 and siege.state.get("stamp") == p.at and siege.state.paired >= 0
+	var tracking: bool = raid and (tick <= siege.state.paired + siege.FLIGHT or (siege.state.hit >= 0 and tick <= siege.state.hit + siege.PURSUIT + siege.FLIGHT))
 	var chase: int = siege.remaining(tick) if active else 0
 	var impact: bool = active and siege.state.hit >= 0 and tick - siege.state.hit < 75
 	var core: bool = active and siege.core_at >= 0 and tick - siege.core_at < 105
 	var piercing: bool = active and siege.state.paired >= 0 and tick - siege.state.paired <= 120
 	var split_fire: bool = v.signature == p.at and v.paired < 0 and v.released >= 0 and tick - v.released < 150 and not v.release_shortage.is_empty()
-	if not strike and not aiming and not split_fire and not (chase or impact or piercing or core) and (v.signature != p.at or (not gains and not paired and (v.released < 0 or tick - v.released > 60))):
+	if not tracking and not strike and not aiming and not split_fire and not (chase or impact or piercing or core) and (v.signature != p.at or (not gains and not paired and (v.released < 0 or tick - v.released > 60))):
 		return
 	var rt = main.runtime
 	var gun = rt.turrets[p.foe]
@@ -599,10 +605,18 @@ func _draw_volley() -> void:
 			blocked = field.fortress.first_contact(origin, ray).get("wall_id", 0)
 		if wall > 0 and field.fortress != null and (chase or impact or piercing or aiming):
 			_outline_wall(field, xf, wall, Color("#96f4de") if chase else GOLD)
-			if chase and not low:
-				_impact_ring(xf * field.fortress.wall_rect(wall).get_center(), 8, tick - siege.state.opened, GOLD)
-			elif not chase:
+			if not chase:
 				aim_center = xf * field.fortress.wall_rect(wall).get_center()
+		if active and not low:
+			for broken in siege.broken_walls:
+				var mark: Array = siege.broken_walls[broken]
+				var elapsed: int = tick - mark[0]
+				if elapsed < 42:
+					var tint := GameConfig.faction_color(mark[1]).lightened(0.42)
+					var spot: Vector2 = xf * field.fortress.wall_rect(broken).get_center()
+					_impact_ring(spot, 8, elapsed, GOLD if broken == wall else tint)
+					if broken != wall:
+						_outline_wall(field, xf, broken, tint)
 		if second:
 			blocked = siege.follow_wall
 		if blocked > 0:
@@ -626,7 +640,9 @@ func _draw_volley() -> void:
 				label = "%s · 王城 −%d" % [attacker, siege.core_total]
 		elif chase:
 			label = "破墙 · 追击 %d秒" % ceili(chase / 60.0)
-			if second:
+			if siege.broken_walls.size() >= 2 and tick - siege.state.hit < 75:
+				label = "连破 %d 面墙！" % siege.broken_walls.size()
+			elif second:
 				label = "追击 · 再破一墙" if field.fortress.wall_hp(blocked) == 0 else "追击 · 墙余%d" % field.fortress.wall_hp(blocked)
 			elif siege.bonus_at == siege.state.opened and tick - siege.bonus_at < 38:
 				label = "合力破甲！"
@@ -638,6 +654,22 @@ func _draw_volley() -> void:
 			label = "合击 · 穿透"
 	if split_fire:
 		label = v.release_shortage + " · 各自开火"
+	if tracking and not aiming:
+		var field = rt.battlefield
+		var xf: Transform2D = inv * field.get_global_transform_with_canvas()
+		if not low:
+			_draw_rounds(rt, siege, xf, tick)
+		var next: int = p.partner if siege.state.side == rt.human_faction else rt.human_faction
+		if siege.blocked_at >= 0 and tick - siege.blocked_at < 60 and field.fortress != null:
+			_outline_wall(field, xf, siege.blocked_wall, Color("#ff9065"))
+			label = "炮弹被城墙拦截"
+		elif siege.can_relay(next, tick):
+			var runner := "我方" if next == rt.human_faction else GameConfig.faction_name(next)
+			label = "%s可追击  %d秒" % [runner, ceili((siege.state.hit + siege.PURSUIT - tick) / 60.0)]
+		elif siege.state.hit < 0 and paired:
+			label = "合击 · 穿境"
+		elif not strike and not hit and not gains:
+			return
 	if strike and not aiming:
 		if not low:
 			_impact_ring(center, radius, strike_age, GameConfig.faction_color(c.diplomacy.hitter).lightened(0.45))
@@ -646,6 +678,10 @@ func _draw_volley() -> void:
 			label = "%s命中  −%d" % [who, c.diplomacy.last_loss]
 			if hit and c.diplomacy.exact:
 				label = "双方命中  −%d" % (c.diplomacy.losses[0] + c.diplomacy.losses[1])
+		if c.diplomacy.streak >= 2:
+			label = "%d 连击  ·  −%d" % [c.diplomacy.streak, c.diplomacy.streak_loss]
+		if raid and siege.relay_at == c.diplomacy.last_hit:
+			label = "接力命中！  −%d" % c.diplomacy.last_loss
 	if aiming:
 		label = "合击倒计时  %d" % ceili(left / 60.0) if left > 0 else "等待装填"
 		if left <= 0:
@@ -662,7 +698,7 @@ func _draw_volley() -> void:
 		var angle := PI * index + 0.10
 		draw_arc(center, radius, angle, angle + PI - 0.20, 32, INK, 6, true)
 		draw_arc(center, radius, angle, angle + PI - 0.20, 32, tint, 3, true)
-		if low or split_fire or chase or impact or (not paired and not aiming and (gains or piercing)) or left > Court.Volley.AIM or (paired and pulse >= 1.0) or source.distance_to(aim_center) < 2 * radius + 12:
+		if low or split_fire or chase or impact or (not paired and not aiming and (gains or piercing or tracking or strike)) or left > Court.Volley.AIM or (paired and pulse >= 1.0) or source.distance_to(aim_center) < 2 * radius + 12:
 			continue
 		var start := source + ray * radius
 		var end := aim_center - ray * (radius if center == aim_center else 7.0)

@@ -189,6 +189,21 @@ func stop_all() -> void:
 		music.select(MatchMusic.Cue.SILENCE)
 
 
+func drain_for_exit() -> void:
+	set_enabled(false)
+	stop_all()
+	if music == null or not is_inside_tree():
+		return
+	# The audio thread mixes in real time even when simulation frames are
+	# accelerated. Keep the stopped voices alive across mixer and main frames.
+	var tree := get_tree()
+	var until := Time.get_ticks_msec() + 600
+	var frames := 0
+	while frames < 3 or (music.has_live_voices() and Time.get_ticks_msec() < until):
+		await tree.process_frame
+		frames += 1
+
+
 func show_menu() -> void:
 	if music != null:
 		music.select(MatchMusic.Cue.COUNCIL)

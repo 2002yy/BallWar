@@ -1,7 +1,7 @@
 extends RefCounted
 
-# Only the appointment affects simulation. Shots and timing feedback are
-# observed locally and never award damage, proof, fire or extra turns.
+# CourtSiege owns the serialized flight links. These local observations
+# drive presentation only and never award damage or extra ammunition.
 const SECOND := MatchClock.TICKS_PER_SECOND
 const AIM := 2 * SECOND
 const GRACE := 5 * SECOND
@@ -142,7 +142,7 @@ func observe(c, gun, heading: Vector2) -> void:
 	if gun.bullet_container is BulletPool:
 		var active: Array = gun.bullet_container.active_bullets
 		if not active.is_empty() and active.back().faction_id == side:
-			if rt.diplomacy.court_siege != null and p.foe == 0:
+			if rt.diplomacy.court_siege != null and c.siege.objective == p.foe:
 				c.siege.fire(side, active.back().spawn_serial, now)
 			if paired < 0 or now <= paired + SECOND:
 				active.back().capture_feedback = _mark.bind(main, now, signature)
