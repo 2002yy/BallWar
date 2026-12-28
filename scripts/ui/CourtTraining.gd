@@ -28,6 +28,18 @@ var scroll := ScrollContainer.new()
 var board := Control.new()
 var reset := Button.new()
 var cancel := Button.new()
+const Glass = preload("res://scripts/ui/CourtGlass.gd")
+var _plate: Glass
+
+
+func set_surface(mode: int) -> void:
+	mode = Glass.resolve(mode, false)
+	if _plate == null:
+		_plate = Glass.new()
+		_plate.show_behind_parent = true
+		board.add_child(_plate)
+	_plate.fit(Rect2(Vector2.ZERO, board.size), mode)
+	board.queue_redraw()
 
 
 func setup() -> void:
@@ -84,6 +96,8 @@ func refit(view: Vector2) -> void:
 	scroll.custom_minimum_size = page.min(view - Vector2(12, 12))
 	board.custom_minimum_size = page
 	board.size = page
+	if _plate != null:
+		_plate.fit(Rect2(Vector2.ZERO, page), _plate.mode)
 	var lane := (width - 44) / 5.0
 	for i in skills.size():
 		skills[i].position = Vector2(24 + (i / 2) * lane, ROWS[i % 2]).round()
@@ -180,7 +194,9 @@ func _draw_tree() -> void:
 	var w := board.size.x
 	var mid := w * 0.5
 	var origin := Vector2(mid, 61)
-	board.draw_texture_rect_region(ATLAS, Rect2(0, 0, w, HEIGHT), Rect2(0, 256, 1280, 640))
+	var themed := _plate != null and _plate.mode != Glass.MATTE
+	board.draw_texture_rect_region(ATLAS, Rect2(0, 0, w, HEIGHT), Rect2(0, 256, 1280, 640),
+		Color(1, 1, 1, 0.18 if themed else 1.0))
 	# Each route starts at the same crest. Active paths are painted last.
 	for lit in [false, true]:
 		for i in SKILLS.size():
@@ -213,7 +229,10 @@ func _draw_tree() -> void:
 	_text(board, "剩余专长点", Vector2(w - 364, 53), 17, MUTED)
 	_text(board, "%d / %d" % [left, budget], Vector2(w - 255, 55), 23, MINT)
 	_text(board, "点击已选节点可退点", Vector2(w - 364, 82), 15, MUTED)
-	board.draw_rect(Rect2(0, 479, w, HEIGHT - 479), Color("#0d1a29ef"))
+	if themed:
+		board.draw_rect(Rect2(6, 479, w - 12, HEIGHT - 485), Color("#07132040"))
+	else:
+		board.draw_rect(Rect2(0, 479, w, HEIGHT - 479), Color("#0d1a29ef"))
 	for y in [479, 572]:
 		board.draw_line(Vector2(28, y), Vector2(w - 28, y), Color("#344d62"), 1)
 	_text(board, "攻门射法", Vector2(30, 523), 19, UI.TEXT)

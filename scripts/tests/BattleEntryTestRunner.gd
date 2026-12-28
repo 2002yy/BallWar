@@ -39,6 +39,10 @@ func _run() -> void:
 	t.eq(body.get_font_name(), "Inter", "bundled Latin numerals")
 	t.that(body.fallbacks[0].has_char("城".unicode_at(0)), "bundled CJK fallback covers 王城")
 	await _check_navigation(t, menu)
+	if menu.surface_picker != null:
+		t.eq(menu.surface_picker.item_count, PlayerSettingsStore.SURFACES.size(), "all surface preferences available")
+		t.eq(menu.surface_picker.selected, main.court_surface(), "selector follows saved preference")
+		t.that(menu.footer_bar.get_global_rect().encloses(menu.surface_picker.get_global_rect()), "material selector fits footer")
 	var entry = menu.battle_entry
 	t.eq(entry.preview.map_id, MapRules.ROYAL_COURT, "court is featured")
 	t.eq(entry.tabs.size(), 5, "five featured games")
@@ -176,6 +180,8 @@ func _run() -> void:
 	menu._handle_back()
 	t.that(court._panel.visible and court._card == -1, "back cancels without closing deployment")
 	court._draft_button.pressed.emit()
+	t.eq(draft.trial, OS.get_environment("BALLWAR_TRIAL_CARDS") == "1", "reopen on configured card page")
+	draft.tabs[0].pressed.emit()
 	t.eq(draft.hand, hand, "no reroll on reopen")
 	draft.tabs[1].pressed.emit()
 	t.eq(draft.hand, draft.Cards.TRIAL, "new cards have a separate page")

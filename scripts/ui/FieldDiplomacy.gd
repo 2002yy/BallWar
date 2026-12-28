@@ -37,6 +37,9 @@ var cells: Array = []
 var pressed_cells: Array = []
 var message := ""
 var card := PanelContainer.new()
+const Glass = preload("res://scripts/ui/CourtGlass.gd")
+var _surface := Glass.MATTE
+var _plate: Glass
 var title := Label.new()
 var stats := Label.new()
 var warning := Label.new()
@@ -74,6 +77,32 @@ var hint := PanelContainer.new()
 var instruction := Label.new()
 
 
+func set_surface(mode: int) -> void:
+	_surface = mode
+	if not card.is_inside_tree():
+		return
+	# The card keeps its 12 px text inset, independent of the 18 px texture slices.
+	var frame := UI.panel_style(true, 10, 12)
+	if mode != Glass.MATTE:
+		frame.border_color = Color.TRANSPARENT
+		frame.bg_color = Color("#08121eea")
+		if _plate == null:
+			var mount := Control.new()
+			mount.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			card.add_child(mount)
+			card.move_child(mount, 0)
+			_plate = Glass.new()
+			mount.add_child(_plate)
+			card.resized.connect(_fit_plate)
+	card.add_theme_stylebox_override("panel", frame)
+	_fit_plate()
+
+
+func _fit_plate() -> void:
+	if _plate != null:
+		_plate.fit(Rect2(Vector2(-12, -12), card.size), _surface)
+
+
 func setup(command_panel) -> void:
 	panel = command_panel
 	main = panel._main
@@ -83,6 +112,8 @@ func setup(command_panel) -> void:
 	card.custom_minimum_size.x = 276
 	card.minimum_size_changed.connect(_fit_visible_card)
 	add_child(card)
+	if _surface != Glass.MATTE:
+		set_surface(_surface)
 	var box := VBoxContainer.new()
 	card.add_child(box)
 	box.add_theme_constant_override("separation", 6)
@@ -168,6 +199,24 @@ func setup(command_panel) -> void:
 	row.add_child(instruction)
 	_button(row, Button.new(), "取消", close)
 	close()
+	var settings = main._hud_ref("settings_panel")
+	if is_instance_valid(settings):
+		settings.visibility_changed.connect(_settings_visibility.bind(settings))
+		_settings_visibility(settings)
+
+
+func _settings_visibility(settings: Control) -> void:
+	# Keep live terms updating, but never expose a partial Accept/Decline row.
+	if not is_instance_valid(main) or not main._court_dock_active():
+		show()
+		return
+	if visible == (not settings.visible):
+		return
+	visible = not settings.visible
+	if not visible and armed:
+		close()
+	elif visible and mode != Mode.CLOSED:
+		refresh()
 
 
 func _button(parent: Control, b: Button, text: String, action: Callable) -> void:
@@ -275,6 +324,8 @@ func _anchors() -> Dictionary:
 
 
 func handle(event: InputEvent) -> bool:
+	if not visible:
+		return false
 	if not _available():
 		if mode != Mode.CLOSED or hover >= 0:
 			close()
@@ -616,7 +667,7 @@ func _review_letter(id: int) -> void:
 
 
 func read_offer(index: int) -> void:
-	if not _available() or not main.runtime.contest is Court:
+	if not visible or not _available() or not main.runtime.contest is Court:
 		return
 	var court = main.runtime.contest
 	var q: Dictionary = court.offers.quote(court, main, index)

@@ -40,6 +40,8 @@ var _taken_at := [-60, -60, -60]
 func setup(battle) -> void:
 	name = "Objective"
 	main = battle
+	glass_mode = Glass.resolve(main.court_surface(), true)
+	main.court_surface_changed.connect(_surface_changed)
 	c = main.runtime.contest
 	mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(briefing)
@@ -123,7 +125,7 @@ func setup(battle) -> void:
 	add_child(help)
 	UI.apply_button(help, 17)
 	help.text = "?"
-	help.tooltip_text = "三步上手 · 查看当前身份的打法\nF6 切换磨砂、液态玻璃与哑光"
+	help.tooltip_text = "三步上手 · 查看当前身份的打法\nF6 切换界面材质，设置中可选"
 	help.focus_mode = FOCUS_NONE
 	help.pressed.connect(_teach)
 	# Above both the command panel (2) and the score/banner canvas (3).
@@ -158,11 +160,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if event.keycode == KEY_F6:
 		if not _study or not main.runtime.current_layout.has("court_column"):
 			return
-		glass_mode = (glass_mode + 1) % Glass.LABELS.size()
-		main.board_chassis.refresh_glass(glass_mode)
-		main._hud_ref("ui_canvas").set_score_material(glass_mode)
-		front.refresh(not get_parent().field_orders.card.visible)
-		front.queue_redraw()
+		main.select_court_surface((glass_mode + 1) % Glass.PLATES.size())
 		get_viewport().set_input_as_handled()
 		return
 	main.runtime.battlefield.toggle_court_art()
@@ -174,6 +172,18 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
+func _surface_changed(mode: int) -> void:
+	mode = Glass.resolve(mode, true)
+	glass_mode = mode
+	if not _study or main.runtime.contest != c or not main.runtime.current_layout.has("court_column"):
+		return
+	main.board_chassis.refresh_glass(mode)
+	main._hud_ref("ui_canvas").set_score_material(mode)
+	get_parent().field_orders.set_surface(mode)
+	front.refresh(not get_parent().field_orders.card.visible)
+	front.queue_redraw()
+
+
 func _sync_markers(study: bool) -> void:
 	if _study == study:
 		return
@@ -182,7 +192,9 @@ func _sync_markers(study: bool) -> void:
 	# comparison would refresh live controls against the next simulation tick.
 	main._sync_runtime_context(main._runtime_grid_size())
 	main._apply_board_transform()
+	main.board_chassis.glass_mode = glass_mode
 	main._refresh_chassis()
+	get_parent().field_orders.set_surface(glass_mode if main._court_dock_active() else Glass.MATTE)
 	var canvas = main._hud_ref("ui_canvas")
 	if is_instance_valid(canvas):
 		canvas.glass_mode = glass_mode
@@ -327,7 +339,7 @@ func _join_volley() -> void:
 func _show_letters(tick: int, docked: bool, inspecting: bool, orders) -> void:
 	var seconds := ceili(c.offers.left(tick) / 60.0)
 	# The HUD is created before diplomacy when continuing a saved battle.
-	var display: bool = seconds > 0 and main.runtime.diplomacy != null and (docked or not book.visible) and (not inspecting or orders.terms_shown.has("sent"))
+	var display: bool = orders.visible and seconds > 0 and main.runtime.diplomacy != null and (docked or not book.visible) and (not inspecting or orders.terms_shown.has("sent"))
 	var x: float = clues.position.x if docked else main._view_size.x - 182.0
 	var w := clues.size.x if docked else 172.0
 	var y := clues.position.y - 98.0 if docked else 154.0
@@ -422,7 +434,7 @@ func _process(_delta: float) -> void:
 	if help.visible:
 		help.size = Vector2(32, 34)
 		help.position = Vector2(column.end.x - help.size.x - 10, column.position.y + 15)
-	front.refresh(docked and not inspecting)
+	front.refresh(docked and not inspecting and orders.visible)
 	# Resizing can fit or remove the column without an F7 toggle.
 	if is_instance_valid(main.audio_manager):
 		main.audio_manager.court_mix = docked

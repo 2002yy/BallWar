@@ -964,6 +964,9 @@ func _build() -> void:
 	_training_button.add_theme_color_override("font_color", Color("#9be6d6"))
 	add_child(_training)
 	_training.setup()
+	if OS.get_environment("BALLWAR_COURT_STUDY") == "1" and _main.has_method("court_surface") and not _main.is_mobile_layout:
+		_training.set_surface(_main.court_surface())
+		_main.court_surface_changed.connect(_training.set_surface)
 	paint_action(_training.confirm)
 	_training.applied.connect(func(build): _profile.build = build; _sync_seats())
 	_training.hidden.connect(func(): _panel.show())

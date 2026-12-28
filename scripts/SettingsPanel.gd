@@ -23,6 +23,7 @@ var current_settings: Dictionary = {}
 # deferred until the drag ends (or the panel closes).
 var _volume_save_timer: float = 0.0
 const VOLUME_SAVE_DELAY := 0.35
+var surface_picker: OptionButton
 
 
 func _ready() -> void:
@@ -35,13 +36,29 @@ func _ready() -> void:
 	if close_btn != null:
 		close_btn.self_modulate = Color.WHITE
 	current_settings = PlayerSettingsStoreClass.load_settings()
+	if OS.get_environment("BALLWAR_COURT_STUDY") == "1" and not OS.has_feature("mobile"):
+		surface_picker = preload("res://scripts/ui/CourtGlass.gd").selector()
+		var title := get_node("PanelMargin/MainVBox/TitleLabel") as Label
+		var label := Label.new()
+		label.text = "界面材质"
+		label.add_theme_font_size_override("font_size", 13)
+		label.add_theme_color_override("font_color", NeutralThemeScript.TEXT_MUTED)
+		title.add_child(label)
+		label.set_anchors_preset(PRESET_CENTER_RIGHT)
+		label.position = Vector2(title.size.x - 194, (title.size.y - 20) / 2)
+		title.add_child(surface_picker)
+		NeutralThemeScript.apply_button(surface_picker, 14)
+		surface_picker.set_anchors_preset(PRESET_CENTER_RIGHT)
+		surface_picker.position = Vector2(title.size.x - 128, (title.size.y - 28) / 2)
+		surface_picker.size = Vector2(128, 28)
+		surface_picker.item_selected.connect(_choose_surface)
 	_populate_fps_options()
 	_populate_display_mode_options()
 	_apply_settings_to_controls()
 	# V03.2C: 配色名称从战场顶栏撤下来了，改在这里显示。本局配色是开局选定的，
 	# 战斗中不给切换入口（切换会动到领土/炮台的呈现状态，不在本阶段范围内）。
 	if hint_label != null and is_instance_valid(hint_label):
-		hint_label.text = "当前配色：%s ｜ 音量即时生效并自动保存" % GameConfig.get_palette_name()
+		hint_label.text = "阵营配色：%s ｜ 音量即时生效并自动保存" % GameConfig.get_palette_name()
 
 	performance_check.toggled.connect(_on_setting_toggled)
 	low_effect_check.toggled.connect(_on_setting_toggled)
@@ -117,7 +134,20 @@ func _select_display_mode(mode_value: String) -> void:
 	display_mode_option.select(0)
 
 
+func sync_surface(mode: int) -> void:
+	current_settings.court_surface = PlayerSettingsStoreClass.SURFACES[mode]
+	if surface_picker != null:
+		surface_picker.select(mode)
+
+
+func _choose_surface(mode: int) -> void:
+	sync_surface(mode)
+	PlayerSettingsStoreClass.save_settings(current_settings)
+	settings_changed.emit(current_settings.duplicate())
+
+
 func _apply_settings_to_controls() -> void:
+	sync_surface(PlayerSettingsStoreClass.SURFACES.find(current_settings.court_surface))
 	performance_check.set_pressed_no_signal(bool(current_settings.get("show_performance_info", false)))
 	low_effect_check.set_pressed_no_signal(bool(current_settings.get("low_effect_mode", false)))
 	event_log_check.set_pressed_no_signal(bool(current_settings.get("show_event_log", true)))

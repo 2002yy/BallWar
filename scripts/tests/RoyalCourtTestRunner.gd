@@ -163,6 +163,14 @@ func _invitations() -> void:
 		mail.update(c, _main)
 		var f = _panel().field_orders
 		f.read_offer(0)
+		if _main._court_dock_active():
+			var terms: Dictionary = f.terms_shown.duplicate(true)
+			_main._toggle_settings_panel()
+			_t.that(not f.card.is_visible_in_tree(), "settings covers the whole offer including actions")
+			f.read_offer(1)
+			_main._toggle_settings_panel()
+			_t.that(f.card.is_visible_in_tree(), "valid offer returns on settings close")
+			_t.eq(f.terms_shown, terms, "no switching hidden terms")
 		if me == 0:
 			_t.eq(mail.bids, [[3, 4, Court.Offers.ASK]], "broker asks to intercept siege")
 			_t.eq(f.terms_shown.get("gate"), 0, "asks for gate")
@@ -1116,12 +1124,15 @@ func _cabinet_layouts() -> void:
 				key.keycode = KEY_F6
 				key.pressed = true
 				var original: Rect2 = hud.clues.get_rect()
-				for surface in [1, 2, 0]:
+				_main.select_court_surface(5)
+				_t.eq(hud.glass_mode, 4, "paired uses titanium in battle")
+				for surface in [0, 1, 2, 3, 4]:
 					hud._unhandled_key_input(key)
 					_t.eq(hud.glass_mode, surface, "cycle court surface")
 					_t.eq(scores._score_glass.mode, surface, "score material in sync")
 					_t.eq(_main.board_chassis.court_glass.mode, surface, "cabinet material in sync")
 					_t.eq(front._roster_bg.mode, surface, "roster material in sync")
+					_t.eq(hud.get_parent().field_orders._surface, surface, "diplomacy surface in sync")
 					_t.eq(hud.clues.get_rect(), original, "no movement on style change")
 					_t.eq(_main.board_chassis.court_glass.mouse_filter, Control.MOUSE_FILTER_IGNORE, "glass passes clicks")
 			_t.eq(scores.top_bar_state_labels[me].visible, not front.visible, "one live source of opponent orders")

@@ -127,6 +127,8 @@ var _slot_buttons: Dictionary = {}
 var _selected_playable := false
 var _selected_route := ""
 var battle_entry: Control
+const Glass = preload("res://scripts/ui/CourtGlass.gd")
+var surface_picker: OptionButton
 var _mode_cards: Dictionary = {}
 var _view_size: Vector2 = Vector2(1120.0, 720.0)
 var _fitting: bool = false
@@ -161,6 +163,35 @@ func install_battle_entry() -> void:
 	battle_entry.resume_requested.connect(_owner._continue_saved_game)
 	battle_entry.refresh_palette(str(_owner.selected_palette_name), str(_owner.selected_quality_name))
 	battle_entry.refresh_resume(_owner.selected_save_slot, _selected_playable, slot_detail_label.tooltip_text, _selected_route)
+	if OS.get_environment("BALLWAR_COURT_STUDY") == "1" and not _owner.is_mobile_layout:
+		var shell := root_panel.get_theme_stylebox("panel").duplicate() as StyleBoxFlat
+		shell.set_border_width_all(0)
+		root_panel.add_theme_stylebox_override("panel", shell)
+		var row := version_label.get_parent()
+		var caption := Label.new()
+		caption.text = "界面   F6"
+		caption.theme_type_variation = &"FooterLabel"
+		row.add_child(caption)
+		row.move_child(caption, 1)
+		surface_picker = Glass.selector()
+		surface_picker.flat = true
+		for state in ["normal", "hover", "pressed", "focus"]:
+			var trim := StyleBoxFlat.new()
+			trim.bg_color = Color.TRANSPARENT if state == "normal" else Color("#354c60")
+			trim.set_corner_radius_all(4)
+			trim.content_margin_left = 6
+			trim.content_margin_right = 6
+			surface_picker.add_theme_stylebox_override(state, trim)
+		row.add_child(surface_picker)
+		row.move_child(surface_picker, 2)
+		surface_picker.item_selected.connect(_owner.select_court_surface)
+		_owner.court_surface_changed.connect(_surface_changed)
+		_surface_changed(_owner.court_surface())
+
+
+func _surface_changed(mode: int) -> void:
+	surface_picker.select(mode)
+	%ShellArt.set_surface(mode)
 
 
 # ------------------------------------------------------------------ 静态文案
@@ -1037,6 +1068,12 @@ func _notification(what: int) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if surface_picker != null and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F6:
+		if visible or (is_instance_valid(_owner._formal_setup_panel) and _owner._formal_setup_panel._training.visible):
+			var current := Glass.resolve(_owner.court_surface(), false)
+			_owner.select_court_surface((current + 1) % Glass.PLATES.size())
+			get_viewport().set_input_as_handled()
+			return
 	if event.is_action_pressed("ui_cancel"):
 		if _handle_back():
 			get_viewport().set_input_as_handled()

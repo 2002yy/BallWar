@@ -444,7 +444,7 @@ var runtime = GameRuntimeContextScript.new()
 var current_score_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
 var is_mobile_layout: bool = false
 var player_settings: Dictionary = {}
-
+signal court_surface_changed(mode: int)
 var menu_layer
 var game_layer
 var _formal_setup_panel = null
@@ -3479,10 +3479,28 @@ func _set_formal_panel_paused(paused_now: bool) -> void:
 		panel.visible = not paused_now
 
 
+func court_surface() -> int:
+	return maxi(0, PlayerSettingsStore.SURFACES.find(player_settings.get("court_surface", "frost")))
+
+
+func select_court_surface(mode: int) -> void:
+	if mode < 0 or mode >= PlayerSettingsStore.SURFACES.size() or mode == court_surface():
+		return
+	player_settings.court_surface = PlayerSettingsStore.SURFACES[mode]
+	var settings = _hud_ref("settings_panel")
+	if is_instance_valid(settings):
+		settings.sync_surface(mode)
+	PlayerSettingsStore.save_settings(player_settings)
+	court_surface_changed.emit(mode)
+
+
 func _on_player_settings_changed(settings: Dictionary) -> void:
+	var previous_surface := court_surface()
 	var event_log_changed: bool = bool(player_settings.get("show_event_log", true)) != bool(settings.get("show_event_log", true))
 	var previous_window_mode: String = DisplaySettings.window_mode_from_settings(player_settings)
 	player_settings = settings.duplicate()
+	if previous_surface != court_surface():
+		court_surface_changed.emit(court_surface())
 	# Volume moves the bus graph immediately; the panel already wrote the value
 	# through, so a restart is not needed for any of these.
 	_apply_audio_settings()

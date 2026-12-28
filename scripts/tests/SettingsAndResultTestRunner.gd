@@ -110,13 +110,18 @@ func _test_frame_rate_settings(t: TestAssert) -> void:
 	var loaded := PlayerSettingsStore.load_settings()
 	t.eq(int(loaded["fps_limit"]), 60, "legacy settings default fps_limit=60")
 	t.eq(bool(loaded["vsync_enabled"]), true, "legacy settings default vsync=on")
+	t.eq(loaded.court_surface, "paired", "old files get contextual surfaces")
+	for invalid in [true, 3, null, {}, "unrecognized"]:
+		t.eq(PlayerSettingsStore.sanitize_settings({"court_surface": invalid}).court_surface, "paired", "unknown surface falls back")
 
 	var prefs := PlayerSettingsStore.default_settings()
 	prefs["fps_limit"] = 120
+	prefs.court_surface = "crystal"
 	prefs["vsync_enabled"] = false
 	PlayerSettingsStore.save_settings(prefs)
 	var back := PlayerSettingsStore.load_settings()
 	t.eq(int(back["fps_limit"]), 120, "persist fps_limit=120")
+	t.eq(back.court_surface, "crystal", "surface choice survives a settings reload")
 	t.eq(bool(back["vsync_enabled"]), false, "persist vsync=off")
 
 	t.eq(int(PlayerSettingsStore.sanitize_settings({"fps_limit": 999})["fps_limit"]), 60, "invalid fps falls back to 60")

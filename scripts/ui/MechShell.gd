@@ -6,6 +6,23 @@ extends Control
 const MechThemeScript = preload("res://scripts/ui/MechTheme.gd")
 
 var divider_x := 0.0
+const Glass = preload("res://scripts/ui/CourtGlass.gd")
+var _plate: Glass
+
+
+func set_surface(mode: int) -> void:
+	mode = Glass.resolve(mode, false)
+	if _plate == null:
+		_plate = Glass.new()
+		_plate.show_behind_parent = true
+		add_child(_plate)
+		resized.connect(_fit_surface)
+	_plate.fit(Rect2(Vector2.ZERO, size).grow(-inset), mode)
+	queue_redraw()
+
+
+func _fit_surface() -> void:
+	_plate.fit(Rect2(Vector2.ZERO, size).grow(-inset), _plate.mode)
 
 @export var corner_cut: float = 30.0
 @export var inset: float = 3.0
@@ -49,6 +66,14 @@ func _draw() -> void:
 	if size.x < 8.0 || size.y < 8.0:
 		return
 	var outer := Rect2(Vector2(inset, inset), size - Vector2(inset, inset) * 2.0)
+	if _plate != null:
+		if _plate.mode == Glass.MATTE:
+			draw_rect(outer, MechThemeScript.PLATE)
+		if divider_x > 0:
+			var line := roundf(divider_x)
+			draw_rect(Rect2(12, 12, line - 12, size.y - 58), Color("#070f1d48"))
+			draw_line(Vector2(line, 18), Vector2(line, size.y - 48), Color("#abdbef40"))
+		return
 	var radius: float = clampf(corner_cut * 0.55, 10.0, 20.0)
 	var style := StyleBoxFlat.new()
 	style.bg_color = MechThemeScript.PLATE
