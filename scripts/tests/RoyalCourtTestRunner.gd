@@ -20,6 +20,7 @@ func _run() -> void:
 	await _shared_attack()
 	await _breach()
 	await _relay()
+	await _breakthrough()
 	await _training()
 	await _cards()
 	await _trials()
@@ -409,6 +410,123 @@ func _relay() -> void:
 	c.siege.deflect(serial)
 	_t.that(not c.siege.pierces(0, serial, _main.match_tick), "rebound loses bypass")
 	_t.that(not c.siege.can_relay(0, _main.match_tick), "deflection cannot replenish the link")
+
+
+func _breakthrough() -> void:
+	if not await _boot(MapRules.ROYAL_COURT, "command", 0):
+		_t.that(false, "breakthrough fixture")
+		return
+	var rt = _main.runtime
+	var c = rt.contest
+	var field = rt.battlefield
+	var gate: Vector2i = MapRules.COURT_GATES[0].position
+	_t.that(not c.direct_rush(_main, gate), "no rush on the gate")
+	var before: Dictionary = field.owner_counts.duplicate()
+	var walls: Array = field.fortress.export_wall_health()
+	_t.that(c.release_land(rt, 4).is_empty() and c.release_land(rt, 0).is_empty(), "live gun and king immune")
+	rt.turrets[4].receive_projectile_hit(0, 999, _main.match_tick)
+	_t.eq(field.neutral_count, 75 + before[4], "vacant tiles immediately available")
+	_t.eq(field.owner_counts[4], 0, "no ghost empire")
+	_t.eq(field.owner_counts[0], before[0], "no land granted to the killer")
+	_t.that(c.release_land(rt, 4).is_empty(), "no duplicate payout")
+	_t.eq(field.fortress.export_wall_health(), walls, "no free breach")
+	var victim: Vector2i = field.world_to_cell(rt.turrets[4].global_position)
+	_t.that(c.open_ground(field, victim) and not c.clear_line(rt, victim), "fallen gun lies beyond keep walls")
+	_t.that(c.direct_rush(_main, victim) and c.rush.is_empty(), "obstructed click never locks the gun")
+	for id in field.fortress.active_wall_ids():
+		if field.fortress.is_wall_breakable(id):
+			field.fortress.damage_wall(id, 999)
+	var spots := []
+	for x in field.grid_size:
+		for y in field.grid_size:
+			var cell := Vector2i(x, y)
+			if not c.open_ground(field, cell):
+				continue
+			if not spots.is_empty() and not c.clear_line(rt, cell):
+				continue
+			if not spots.is_empty() and cell.distance_to(spots[0]) < 6:
+				continue
+			var clear := true
+			for dx in range(-2, 3):
+				for dy in range(-2, 3):
+					if not c.open_ground(field, cell + Vector2i(dx, dy)):
+						clear = false
+			if clear:
+				spots.append(cell)
+				break
+		if spots.size() == 2:
+			break
+	_t.eq(spots.size(), 2, "two open patches")
+	if spots.size() != 2:
+		return
+	var lead := 0
+	var last := 0
+	for side in rt.turret_roster.live_factions():
+		if before[side] > before[lead]:
+			lead = side
+		if before[side] < before[last]:
+			last = side
+	var free: int = field.neutral_count
+	_t.eq(field.apply_bullet(spots[0], lead), "HIT_NEUTRAL_CELL", "original cost is one capture")
+	_t.eq(field.owner_counts[lead] - before[lead], 5, "leader one ring")
+	_t.eq(field.neutral_count, free - 5, "one debit per tile")
+	c.pending = Court.FIRST_GATE
+	_t.that(c.direct_rush(_main, spots[1]) and c.rush.is_empty() and c.pending == Court.FIRST_GATE, "cannot steal a queued focus")
+	c.pending = Court.NONE
+	_t.that(c.direct_rush(_main, spots[1]), "empty magazine can aim at vacant land")
+	var saved: Dictionary = c.rush.duplicate()
+	var fake: Dictionary = c.save()
+	_t.that(Court.valid_court(fake, _main.match_tick, 0), "rush serializes")
+	_t.that(not Court.valid_court(fake, saved.start + Court.RUSH, 0), "expired order rejected")
+	fake.rush.x = 0
+	fake.rush.y = 0
+	_t.that(not Court.valid_court(fake, _main.match_tick, 0), "cannot aim outside the polygon")
+	fake.rush.x = gate.x
+	fake.rush.y = gate.y
+	_t.that(not Court.valid_court(fake, _main.match_tick, 0), "reject forged gate order")
+	await _roundtrip()
+	rt = _main.runtime
+	c = rt.contest
+	field = rt.battlefield
+	_t.eq(c.rush, saved, "rush target and original start restored")
+	_t.eq(field.neutral_count, free - 5, "no repeated rout after reload")
+	_t.that(rt.diplomacy.orders.get(0, {}).get("rush", false), "real primary aims")
+	_t.eq(field.apply_bullet(spots[1], last), "HIT_NEUTRAL_CELL", "trailing faction connects")
+	_t.eq(field.owner_counts[last] - before[last], 13, "underdog gets second ring")
+	_t.eq(field.neutral_count, free - 18, "no duplicate tiles in overlapping paths")
+	_t.eq(field.apply_bullet(gate, last), "HIT_NEUTRAL_CELL", "ordinary gate hit")
+	_t.eq(field.neutral_count, free - 19, "gate remains one cell")
+	_t.that(not c.direct_rush(_main, gate - Vector2i.ONE), "gate buffer remains protected")
+	await physics_frame
+	await physics_frame
+	_t.that(c.rush.is_empty(), "stop aiming at claimed land")
+	var counts: Dictionary = field.owner_counts.duplicate()
+	_t.that(field.rebuild_owner_counts() and counts == field.owner_counts and field.neutral_count == free - 19, "recount agrees")
+	var late := Vector2i(-1,-1)
+	for x in field.grid_size:
+		for y in field.grid_size:
+			if c.open_ground(field, Vector2i(x, y)) and c.clear_line(rt, Vector2i(x, y)):
+				late = Vector2i(x, y)
+				break
+		if late.x >= 0:
+			break
+	field.apply_bullet(late, 4)
+	_t.eq(field.owner_counts[4], 1, "last projectile cannot chain for a dead gun")
+	c.verdict(rt)
+	_t.that(field.is_neutral_cell(late) and field.owner_counts[4] == 0, "stray shot cannot restore a dead empire")
+	_t.that(c.direct_rush(_main, late) and not c.rush.is_empty(), "re-aim at open ground")
+	_t.that(c.direct_rush(_main, late) and c.rush.is_empty(), "click again to resume scanning")
+	c.direct_rush(_main, late)
+	c.rush.start = _main.match_tick - Court.RUSH
+	c._aim_rush(_main)
+	_t.that(c.rush.is_empty(), "hard deadline with or without ammo")
+	var old: int = field.owner_counts[3]
+	rt.diplomacy.talks.append({"foe": 3, "a": 0, "b": 1})
+	rt.turrets[3].take_damage(999)
+	_t.eq(field.owner_counts[3], old, "hold land for allies at the table")
+	rt.diplomacy.talks.clear()
+	c.verdict(rt)
+	_t.eq(field.owner_counts[3], 0, "open remainder once talks end")
 
 
 func _breach() -> void:

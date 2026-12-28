@@ -295,9 +295,12 @@ func handle(event: InputEvent) -> bool:
 		return false
 	var id := _hit(event.position)
 	if mode == Mode.CLOSED and main.runtime.contest is Court:
-		var gate := Court.gate_at(main._construction_cell_at(event.position), 1)
+		var ground: Vector2i = main._construction_cell_at(event.position)
+		var gate := Court.gate_at(ground, 1)
 		if gate >= 0:
 			main.runtime.contest.command(main, Court.FIRST_GATE + gate)
+			return true
+		if id < 0 and main.runtime.contest.direct_rush(main, ground):
 			return true
 	if id < 0:
 		if mode in [Mode.CLOSED, Mode.FRONT]:
@@ -767,7 +770,7 @@ func _screen_cell(cell: Vector2i) -> Vector2:
 	return field.get_global_transform_with_canvas() * ((Vector2(cell) + Vector2.ONE * 0.5) * field.cell_size)
 
 
-func _draw_sector(cell: Vector2i, seconds: float) -> void:
+func _draw_sector(cell: Vector2i, seconds: float, rush := false) -> void:
 	var gun = main.runtime.turrets.get(panel._ff())
 	if not is_instance_valid(gun) or gun.is_destroyed:
 		return
@@ -776,7 +779,7 @@ func _draw_sector(cell: Vector2i, seconds: float) -> void:
 	var axis := a.direction_to(b)
 	var tip := b - axis * 13
 	var waiting: bool = seconds >= 0 and not main.runtime.diplomacy.orders.get(panel._ff(), {}).get("sector", false)
-	var color := GOLD if seconds < 0.0 else (UI.TEXT_MUTED if waiting else FOE)
+	var color := FRIEND if rush else (GOLD if seconds < 0.0 else (UI.TEXT_MUTED if waiting else FOE))
 	if a.distance_to(b) > 56:
 		draw_dashed_line(a + axis * 28, tip, INK, 4, 8)
 		draw_dashed_line(a + axis * 28, tip, color, 2, 8)
@@ -788,7 +791,11 @@ func _draw_sector(cell: Vector2i, seconds: float) -> void:
 	if seconds >= 0:
 		var pos := b + Vector2(-41, 18 if b.y < 140 else -42)
 		draw_rect(Rect2(pos, Vector2(82, 22)), INK)
-		draw_string(ThemeDB.fallback_font, pos + Vector2(7, 16), ("合围优先" if waiting else "进攻 %.1f 秒" % seconds), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
+		var label := "合围优先" if waiting else "进攻 %.1f 秒" % seconds
+		if rush:
+			var stock = main.runtime.fire_system
+			label = ("待弹 %.1f 秒" if stock != null and stock.assignable(panel._ff()) == 0 else "抢地 %.1f 秒") % seconds
+		draw_string(ThemeDB.fallback_font, pos + Vector2(7, 16), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
 
 
 func _quote_truce() -> void:
@@ -952,6 +959,8 @@ func _threat(me: int, id: int) -> void:
 
 func refresh() -> void:
 	var sector := _sector_left()
+	if is_instance_valid(main) and main.runtime.contest is Court and not main.runtime.contest.rush.is_empty():
+		sector = 1
 	if sector > 0 or showing_sector:
 		queue_redraw()
 	showing_sector = sector > 0
@@ -1211,6 +1220,9 @@ func _draw() -> void:
 		return
 	if mode == Mode.FRONT:
 		_draw_sector(target_cell, -1)
+	elif main.runtime.contest is Court and not main.runtime.contest.rush.is_empty():
+		var r: Dictionary = main.runtime.contest.rush
+		_draw_sector(Vector2i(r.x, r.y), (r.start + Court.RUSH - main.match_tick) / 60.0, true)
 	elif _sector_left() > 0:
 		var order: Dictionary = main.runtime.diplomacy.sector
 		_draw_sector(Vector2i(order.x, order.y), _sector_left() / 60.0)

@@ -384,8 +384,12 @@ func _process(_delta: float) -> void:
 		status = "列阵中 · %d秒" % ceili(left / 60.0) if left > 0 else "等候装填"
 	elif c.pending != Court.NONE:
 		status = "待发·" + c.target_label(c.pending)
-	elif age < c.player_duration(me):
+	elif c.focusing(rt, me, main.match_tick):
 		status = "%s %d秒" % [c.clue(me), ceili((c.player_duration(me) - age) / 60.0)]
+	elif not c.rush.is_empty():
+		status = "落后 · 连占两圈" if c.below_average(rt.battlefield, rt.turret_roster.live_factions(), me) else "抢地 · 连占一圈"
+	elif age < c.player_duration(me) and c.targets[me] in range(1, 7) and not main._diplomacy_faction_alive(c.targets[me]):
+		status = "点灰地 · 连占"
 	elif age < Court.RESET:
 		status = "集火冷却 %d秒" % ceili((Court.RESET - age) / 60.0)
 	var width := 166.0

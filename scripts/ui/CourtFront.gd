@@ -155,8 +155,9 @@ func _draw() -> void:
 		elif c.pending != Court.NONE:
 			label = "可改令"
 		elif age < Court.RESET:
-			var remaining: int = (duration if age < duration else Court.RESET) - age
-			label = ("集火 %d秒" if age < duration else "冷却 %d秒") % ceili(remaining / 60.0)
+			var active: bool = c.focusing(main.runtime, me, tick)
+			var remaining: int = (duration if active else Court.RESET) - age
+			label = ("集火 %d秒" if active else "冷却 %d秒") % ceili(remaining / 60.0)
 		_text(label, 100, 29, 15, tint, false, true)
 		for i in 3:
 			_draw_gate(i, me, c.pending == Court.FIRST_GATE + i or (age < duration and c.targets[me] == Court.FIRST_GATE + i))

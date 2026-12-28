@@ -3014,10 +3014,16 @@ func _court_finish(victim: int, source: Turret, eliminated: bool) -> void:
 		return
 	var me: int = runtime.human_faction
 	var killer := source.final_shooter
+	var released := 0
+	if eliminated and victim > 0:
+		var cells: Array = runtime.contest.release_land(runtime, victim, source)
+		released = cells.size()
 	var env = runtime.contest.diplomacy
 	var p: Dictionary = env.pact
 	var joined: bool = p.get("foe") == victim and p.status == Royal.Envoys.AGREED and env.remaining(match_tick) > 0 and killer in [me, p.partner]
 	if me < 0 or (killer != me and not joined):
+		if released > 0 and me >= 0 and victim != me and _diplomacy_faction_alive(me):
+			_show_center_banner(GameConfig.faction_name(victim) + "溃败", "%d 格失守 · 点空地抢占" % released, Color("#ffda8b"), true)
 		return
 	var together: bool = joined and p.proof == 3
 	var who := "我方" if killer == me else GameConfig.faction_name(killer)
@@ -3027,6 +3033,9 @@ func _court_finish(victim: int, source: Turret, eliminated: bool) -> void:
 	var detail := GameConfig.faction_name(victim) + ("出局" if eliminated else "仍有炮塔存活")
 	if together:
 		detail += "  ·  " + who + "最后一击"
+	if released > 0:
+		title += " · " + GameConfig.faction_name(victim)
+		detail = "%s · 点空地连占" % (who + "收尾" if together else "%d 格失守" % released)
 	_show_center_banner(title, detail, GameConfig.faction_color(killer).lightened(0.4), true)
 	if is_instance_valid(battle_fx) and battle_fx_enabled and (eliminated or together):
 		battle_fx.joint_win(source, [me, p.partner] if together else [killer])
@@ -3044,7 +3053,6 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 	var eliminated: bool = runtime.turret_roster == null or runtime.turret_roster.live_ids(faction_id).is_empty()
 	if eliminated:
 		presentation_events.eliminated.emit(faction_id)
-	_court_finish(faction_id, source, eliminated)
 	_war_review_record("turret_destroyed", faction_id, "entity=%d" % entity_id, entity_id, {
 		"primary": entity_id == faction_id + 1,
 		"shooter": source.final_shooter if is_instance_valid(source) else -1,
@@ -3092,6 +3100,8 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 				})
 			if _local_gravity_target_faction == faction_id:
 				_cancel_local_gravity_targeting()
+	# First reserve land for a possible postwar negotiation.
+	_court_finish(faction_id, source, eliminated)
 	if runtime.chambers.has(faction_id):
 		var chamber: ControlChamber = runtime.chambers[faction_id]
 		if eliminated:
@@ -5360,6 +5370,8 @@ func _create_formal_panel() -> void:
 	if runtime.contest != null and not runtime.contest.is_inside_tree():
 		runtime.contest.battle = self
 		game_layer.add_child(runtime.contest)
+		if runtime.contest is Royal:
+			runtime.battlefield.neutral_captured.connect(runtime.contest.spread)
 		if runtime.contest is Royal and (runtime.contest.trained or runtime.contest.ai_level == Royal.STRATEGIC):
 			runtime.contest.bind_guns(runtime)
 			runtime.contest.siege.feedback.connect(presentation_events.siege.emit)

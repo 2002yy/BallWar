@@ -2,6 +2,7 @@
 class_name Battlefield
 
 signal captured(cell: Vector2i, faction: int)
+signal neutral_captured(cell: Vector2i, faction: int)
 signal scores_changed(counts)
 
 const BattlefieldDecorLayerScript = preload("res://scripts/BattlefieldDecorLayer.gd")
@@ -410,7 +411,7 @@ func set_owner_grid(grid: Array, allow_neutral: bool) -> bool:
 	return rebuild_owner_counts()
 
 
-# Territory-only region neutralization for the controlled C2 experiment.
+# Territory-only region neutralization for C2 and fallen court factions.
 # Validates every target first, deduplicates, commits in stable x/y order, then
 # refreshes rendering/scoring once. Invalid input changes nothing.
 func neutralize_region(cells: Array) -> int:
@@ -517,6 +518,8 @@ func apply_bullet(cell: Vector2i, faction_id: int) -> String:
 	_paint_cached_cell(cell, faction_id)
 	_request_visual_update()
 	_request_score_emit()
+	if old == neutral_owner_id():
+		neutral_captured.emit(cell, faction_id)
 	captured.emit(cell, faction_id)
 	return "HIT_NEUTRAL_CELL" if old == neutral_owner_id() else "HIT_ENEMY_CELL"
 

@@ -30,6 +30,8 @@ const GATES := ["甲门", "乙门", "丙门"]
 const FIRST_GATE := 7
 const DURATION := 10 * MatchClock.TICKS_PER_SECOND
 const RESET := 16 * MatchClock.TICKS_PER_SECOND
+const RUSH := 4 * MatchClock.TICKS_PER_SECOND
+var rush := {}
 const INTRO := 0
 const STANDARD := 1
 const STRATEGIC := 2
@@ -46,6 +48,7 @@ var sieges := [0, 0, 0, 0, 0, 0, 0]
 
 func _init(config: Dictionary, state := {}) -> void:
 	super(config, state)
+	rush = state.get("rush", {}).duplicate()
 	ai_level = config.get("court_ai", STANDARD)
 	offers = Offers.new(state.get("offers", {}))
 	volley.launch = state.get("rally", -1)
@@ -108,6 +111,8 @@ func save() -> Dictionary:
 		"envoys": diplomacy.save()})
 	if not offers.bids.is_empty():
 		data.offers = {"at": offers.at, "bids": offers.bids.duplicate(true)}
+	if not rush.is_empty():
+		data.rush = rush.duplicate()
 	if not siege.state.is_empty() and diplomacy.pact.get("status") == Envoys.AGREED and diplomacy.pact.at == siege.state.stamp:
 		data.siege = siege.state.duplicate(true)
 	if volley.launch >= 0 and pending != NONE and diplomacy.pact.get("status") == Envoys.AGREED:
@@ -130,6 +135,14 @@ static func valid_court(state, tick: int, human := -1, trained_match := false, c
 	var extra := int(card_id >= 0) + 2 * int(card_id in [Cards.COUNTER, Cards.LURE])
 	if state is Dictionary and state.has("siege"):
 		extra += 1
+	if state is Dictionary and state.has("rush"):
+		extra += 1
+		var r = state.rush
+		if not r is Dictionary or r.size() != 3 or not r.get("x") is int or not r.get("y") is int \
+				or not r.get("start") is int or r.start < 0 or r.start > tick or tick - r.start >= RUSH \
+				or r.x < 0 or r.x >= 72 or r.y < 0 or r.y >= 72 or gate_at(Vector2i(r.x, r.y), 1) >= 0 \
+				or not MapDefinition.polygon_contains(MapRules.shape_id(MapRules.ROYAL_COURT), MapDefinition.normalized_cell_center(Vector2i(r.x, r.y), 72)):
+			return false
 	if not state is Dictionary or state.size() != 3 + int(state.has("envoys")) + int(state.has("pending")) + int(state.has("offers")) + int(state.has("rally")) + 2 * int(trained_match) + extra or tick < 0:
 		return false
 	if state.has("offers") and (ai != STRATEGIC or not Offers.valid(state.offers, tick, human)):
@@ -203,6 +216,123 @@ static func gate_at(cell: Vector2i, pad := 0) -> int:
 	return -1
 
 
+# Allied border negotiations retain the victim's land until the bids settle.
+# Checking the counters also covers old saves and the last shells in flight.
+func release_land(rt, side: int, source = null) -> Array:
+	var field = rt.battlefield
+	if side <= 0 or field.owner_counts[side] == 0 or not rt.turret_roster.live_ids(side).is_empty():
+		return []
+	for talk in rt.diplomacy.talks:
+		if talk.foe == side:
+			return []
+	var cells := []
+	for x in field.grid_size:
+		for y in field.grid_size:
+			if field.owners[x][y] == side:
+				cells.append(Vector2i(x, y))
+	if field.neutralize_region(cells) != cells.size():
+		return []
+	# A settlement or a restored old save may release land later than the kill.
+	# A single stray shell must not replay the explosion.
+	if (source != null or cells.size() > 1) and is_instance_valid(battle) \
+			and battle.battle_fx_enabled and is_instance_valid(battle.battle_fx):
+		battle.battle_fx.rout(source if source != null else rt.turrets[side], cells)
+	return cells
+
+
+func open_ground(field, cell: Vector2i) -> bool:
+	return field.is_neutral_cell(cell) and gate_at(cell, 1) < 0 \
+		and (field.fortress == null or cell not in field.fortress.blocked_cells())
+
+
+# Only a projectile's direct claim starts a wave. The original five-by-five
+# gate clearings never conduct it. No extra ammo, hits, or siege credit.
+func spread(cell: Vector2i, side: int) -> void:
+	if not is_instance_valid(battle) or battle.runtime.contest != self or gate_at(cell, 1) >= 0:
+		return
+	var rt = battle.runtime
+	var field = rt.battlefield
+	var live: Array = rt.turret_roster.live_factions()
+	if side not in live or live.size() == 7:
+		return
+	var blocked: Array = field.fortress.blocked_cells() if field.fortress != null else []
+	if cell in blocked:
+		return
+	# Compare holdings immediately before this impact, excluding neutral land.
+	var behind := below_average(field, live, side, 1)
+	var front := [cell]
+	var gained := []
+	for layer in (2 if behind else 1):
+		var next := []
+		for point in front:
+			for step in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+				var n: Vector2i = point + step
+				if field.is_neutral_cell(n) and gate_at(n, 1) < 0 and n not in blocked:
+					field.claim_cell(n, side)
+					next.append(n)
+					gained.append(n)
+		front = next
+	if not gained.is_empty() and battle.battle_fx_enabled and is_instance_valid(battle.battle_fx):
+		battle.battle_fx.breakthrough(cell, side, gained)
+
+
+func below_average(field, live: Array, side: int, just_claimed := 0) -> bool:
+	var total := 0
+	for f in live:
+		total += field.owner_counts[f]
+	return (field.owner_counts[side] - just_claimed) * live.size() < total - just_claimed
+
+
+func focusing(rt, f: int, tick: int) -> bool:
+	# The HUD also paints while save restoration is still rebuilding treaties.
+	return rt.diplomacy != null and tick - times[f] < player_duration(f) and _possible(rt, f, targets[f])
+
+
+func clear_line(rt, cell: Vector2i) -> bool:
+	var field = rt.battlefield
+	var origin: Vector2 = field.to_local(rt.turrets[rt.human_faction].global_position)
+	var destination: Vector2 = (Vector2(cell) + Vector2.ONE * 0.5) * field.cell_size
+	return field.fortress == null or field.fortress.first_contact(origin, destination - origin).get("wall_id") == 0
+
+
+func direct_rush(main, cell: Vector2i) -> bool:
+	var rt = main.runtime
+	var me: int = rt.human_faction
+	if not _can_speak(main) or rt.turrets[me].is_destroyed \
+			or not open_ground(rt.battlefield, cell) or rt.turret_roster.live_factions().size() == 7:
+		return false
+	var order: Dictionary = rt.diplomacy.orders.get(me, {})
+	if not rush.is_empty() and cell == Vector2i(rush.x, rush.y):
+		rush.clear()
+		return true
+	if pending != NONE or focusing(rt, me, main.match_tick) \
+			or (not order.is_empty() and not order.get("rush", false) and not order.get("focus", false)):
+		main._show_center_banner("主炮执行命令中", "集火或合围结束后可抢地", Color("#ffda8b"), true)
+		return true
+	if not clear_line(rt, cell):
+		main._show_center_banner("城墙挡住了炮线", "换个方向抢地，或先破墙", Color("#ffda8b"), true)
+		return true
+	rush = {"x": cell.x, "y": cell.y, "start": main.match_tick}
+	return true
+
+
+func _aim_rush(main) -> void:
+	if rush.is_empty():
+		return
+	var rt = main.runtime
+	var me: int = rt.human_faction
+	var cell := Vector2i(rush.x, rush.y)
+	var gun = rt.turrets[me]
+	if main.match_tick - rush.start >= RUSH or gun.is_destroyed or pending != NONE \
+			or not open_ground(rt.battlefield, cell) or not clear_line(rt, cell) or rt.diplomacy.orders.has(me) \
+			or focusing(rt, me, main.match_tick) or rt.turret_roster.live_factions().size() == 7:
+		rush.clear()
+		return
+	var point: Vector2 = rt.battlefield.to_global((Vector2(cell) + Vector2.ONE * 0.5) * rt.battlefield.cell_size)
+	rt.diplomacy.orders[me] = {"gun": gun.get_instance_id(), "angle": gun.global_position.angle_to_point(point),
+		"weight": 1.0, "sector": true, "rush": true}
+
+
 func measure(field, live: Array) -> void:
 	for i in 3:
 		var cells: Rect2i = MapRules.COURT_GATES[i]
@@ -272,6 +402,10 @@ func decide(fallen: bool, live: Array) -> Dictionary:
 
 func verdict(rt) -> Dictionary:
 	var live: Array = rt.turret_roster.live_factions()
+	if live.size() < 7:
+		for side in range(1, 7):
+			if side not in live and rt.battlefield.owner_counts[side] > 0:
+				release_land(rt, side)
 	measure(rt.battlefield, live)
 	# The faction representative switches to a surviving auxiliary on death.
 	# Only the original keep decides a siege, as in CourtBriefing.
@@ -831,6 +965,7 @@ func aim(main) -> void:
 	_check_pending(main)
 	if ai_level == STRATEGIC:
 		volley.prepare(self, main)
+	_aim_rush(main)
 	for f in 7:
 		var gun = rt.turrets[f]
 		if gun.is_destroyed or d.orders.has(f):

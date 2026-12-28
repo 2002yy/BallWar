@@ -193,18 +193,53 @@ func _fall(center: Vector2, winners: Array) -> void:
 	_add(&"joint_win", center, winners[0], 1.12, winners)
 
 
-func _draw_fall(p: Vector2, tiles: PackedVector2Array, t: float) -> void:
+func rout(source, cells: Array) -> void:
+	_dirty_edges = true
+	var points := PackedVector2Array()
+	for cell in cells:
+		points.append((Vector2(cell) + Vector2.ONE * 0.5) * board.cell_size)
+	_add(&"rout", to_local(source.global_position), source.faction_id, 1.12, points)
+
+
+func breakthrough(cell: Vector2i, side: int, gained: Array) -> void:
+	var center: Vector2 = (Vector2(cell) + Vector2.ONE * 0.5) * board.cell_size
+	_add(&"spread", center, side, 0.75, gained, 1)
+
+
+func _draw_spread(p: Vector2, gained: Array, t: float, col: Color, local: bool) -> void:
+	var size := float(board.cell_size)
+	for cell in gained:
+		var end := (Vector2(cell) + Vector2.ONE * 0.5) * size
+		var u := clampf((t - 0.09 * end.distance_to(p) / size) * 1.3, 0.0, 1.0)
+		var point := p.lerp(end, 1.0 - pow(1.0 - u, 4.0))
+		draw_rect(Rect2(point - Vector2.ONE * size * 0.5, Vector2.ONE * size), Color(col.lerp(HOT, 1.0 - u), 0.85 * (1.0 - u)))
+	draw_arc(p, size * (1.0 + sqrt(t) * (2.0 if gained.size() > 4 else 1.0)), 0, TAU, 24, Color(HOT, 1.0 - t), 1.6, true)
+	if local:
+		var xf := get_global_transform_with_canvas()
+		var pos := xf * p - Vector2(15, 20 + 22 * t)
+		var label := "+%d格" % (gained.size() + 1)
+		var alpha := minf(1.0, 4.0 * (1.0 - t))
+		draw_set_transform_matrix(xf.affine_inverse())
+		draw_string_outline(ThemeDB.fallback_font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, 5, Color(INK, alpha))
+		draw_string(ThemeDB.fallback_font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(HOT, alpha))
+		draw_set_transform_matrix(Transform2D.IDENTITY)
+
+
+func _draw_fall(p: Vector2, tiles: PackedVector2Array, t: float, rout_color := Color.TRANSPARENT) -> void:
 	var cell := float(board.cell_size)
-	var front: float = board.map_pixel_size() * 0.75 * t
+	var routed := rout_color.a > 0.0
+	var front: float = board.map_pixel_size() * (1.2 if routed else 0.75) * t
 	for point in tiles:
 		var distance := point.distance_to(p)
 		var u := (front - distance) / (cell * 9.0)
+		if routed and u < 0.0:
+			draw_rect(Rect2(point - Vector2.ONE * cell * 0.5, Vector2.ONE * cell), Color(rout_color, 0.56))
 		if u <= 0.0 or u >= 1.0:
 			continue
 		var size := cell * (1.0 - u)
 		var pos := point + p.direction_to(point) * u * cell * 1.2
 		draw_rect(Rect2(pos - Vector2.ONE * size * 0.5, Vector2.ONE * size), Color("#ffebbc", 0.9 * (1.0 - u)))
-	if t < 0.62:
+	if not routed and t < 0.62:
 		var u := t / 0.62
 		_scatter_armor(p, u, PI / 8, true, Color("#97acc3"))
 		_plume(p, u, 1.0 - u, 1.8)
@@ -431,6 +466,10 @@ func _draw() -> void:
 		match e.kind:
 			&"fall":
 				_draw_fall(p, e.data, t)
+			&"rout":
+				_draw_fall(p, e.data, t, col)
+			&"spread":
+				_draw_spread(p, e.data, t, col, e.f == main.runtime.human_faction)
 			&"recoil":
 				draw_arc(p, 22 + 32 * sqrt(t), 0, TAU, 32, Color(col.lightened(0.32), 1.0 - t), 5.0 - 4.0 * t, true)
 			&"stone":
