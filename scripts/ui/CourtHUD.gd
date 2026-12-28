@@ -350,7 +350,7 @@ func _process(_delta: float) -> void:
 	z_index = -1 if inspecting else 0
 	_sync_markers(main.runtime.battlefield.court_art_enabled())
 	brief.visible = not inspecting and not _study
-	clues.visible = not inspecting
+	clues.visible = not inspecting and main.first_siege == null
 	if inspecting:
 		clues.button_pressed = false
 	var rt = main.runtime
@@ -382,7 +382,7 @@ func _process(_delta: float) -> void:
 	brief.text = "%s  ·  %d 门\n%s\n%s" % [c.roles[me], c.owners.count(me), c.mission(me), status]
 	var column: Rect2 = rt.current_layout.get("court_column", Rect2())
 	var docked := _study and column.has_area()
-	help.visible = docked and not inspecting and column.size.x >= 137
+	help.visible = docked and not inspecting and column.size.x >= 137 and main.first_siege == null
 	if help.visible:
 		help.size = Vector2(32, 34)
 		help.position = Vector2(column.end.x - help.size.x - 6, column.position.y + 11)

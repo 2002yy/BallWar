@@ -19,6 +19,7 @@ var terms_shown := {}
 var counter_letter := Button.new()
 var share_letter := Button.new()
 var decline_letter := Button.new()
+var dismiss := Button.new()
 
 var panel
 var main
@@ -90,7 +91,6 @@ func setup(command_panel) -> void:
 	title.size_flags_horizontal = SIZE_EXPAND_FILL
 	UI.apply_label(title, 19)
 	header.add_child(title)
-	var dismiss := Button.new()
 	_button(header, dismiss, "关闭", close)
 	dismiss.size_flags_horizontal = SIZE_SHRINK_END
 	for line in [stats, warning, note]:

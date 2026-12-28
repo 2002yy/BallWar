@@ -108,6 +108,9 @@ func _run() -> void:
 		t.that(entry.number.text.contains(str(seat + 1)), "one-based seat on standard")
 		t.eq(table.guns.size(), 8, "switching maps reuses the same models")
 		t.eq(entry.watch.visible, variant.is_empty(), "never substitute a different scenario for watch")
+		t.eq(entry.lesson.visible, i == 0, "only the court offers the guided battle")
+		if i == 0:
+			t.that(not entry.lesson.get_rect().intersects(entry.command.get_rect()), "practice clear of setup")
 		for mode in ([0, 1] if entry.watch.visible else [1]):
 			[entry.watch, entry.command][mode].pressed.emit()
 			await process_frame
@@ -231,10 +234,75 @@ func _run() -> void:
 		t.eq(cfg.get("court_ai", -1), 2 if index == 0 else -1, "strategic letters only on the court")
 		main._close_formal_setup()
 		await process_frame
+	await _first_siege(main, entry, t)
 	main.queue_free()
 	await process_frame
 	t.report("BattleEntryTest")
 	quit(0 if t.failures.is_empty() else 1)
+
+
+func _first_siege(main, entry, t) -> void:
+	main.free_slot = -1
+	entry.select_route(0)
+	entry.lesson.pressed.emit()
+	await process_frame
+	var lesson = main.first_siege
+	t.that(lesson != null, "practice starts even with all slots occupied")
+	if lesson == null:
+		return
+	var court = lesson.court
+	var hud = lesson.hud
+	t.eq(court.roles[lesson.ME], "叛军", "guided side is always a rebel")
+	t.that(not main._save_game_progress().ok, "lesson cannot be written to a normal slot")
+	for i in 6:
+		await physics_frame
+	t.eq(main.match_tick, 0, "read the first instruction at leisure")
+	hud.markers[0].pressed.emit()
+	t.eq(court.pending, court.FIRST_GATE, "normal gate command pending")
+	t.eq(lesson.step, lesson.Step.FOCUS, "button alone does not complete focus")
+	for i in 1100:
+		await physics_frame
+		if lesson.step >= lesson.Step.LETTER:
+			break
+	t.eq(lesson.step, lesson.Step.LETTER, "real order and bid open the next step")
+	t.that(court.times[lesson.ME] > 0, "focus shot committed by a live gun")
+	t.eq(court.offers.bids.size(), 2, "opposing offers for comparison")
+	if lesson.step != lesson.Step.LETTER or court.offers.bids.size() != 2:
+		return
+	hud.letters[1 - lesson._letter].pressed.emit()
+	# SceneTree emits process_frame before the guide refreshes its controls.
+	await process_frame
+	await process_frame
+	t.that(lesson.orders.card.visible, "wrong offer opens the real bargaining card")
+	t.eq(lesson.guide.target, lesson.orders.dismiss, "defence explained without accepting")
+	lesson.orders.dismiss.pressed.emit()
+	hud.letters[lesson._letter].pressed.emit()
+	for i in 8:
+		await physics_frame
+	t.eq(main.match_tick, court.Offers.START, "letters do not expire during reading")
+	t.that(court.diplomacy.pact.is_empty(), "reading does not sign")
+	lesson.orders.share_letter.pressed.emit()
+	for i in 4:
+		await physics_frame
+	t.eq(lesson.step, lesson.Step.READY, "signed, waiting for manual launch")
+	t.eq(court.diplomacy.pact.get("shared"), 4, "actual shared grant")
+	t.that(court.siege.state.is_empty(), "not a breach until the shots land")
+	lesson.action.pressed.emit()
+	var flying := false
+	for i in 550:
+		await physics_frame
+		if court.siege.state.get("paired", -1) >= 0 and court.siege.state.opened < 0:
+			flying = lesson.step == lesson.Step.VOLLEY
+		if lesson.step >= lesson.Step.WON:
+			break
+	t.that(flying, "airborne pair is not yet a breach")
+	t.eq(lesson.step, lesson.Step.WON, "real paired attack opens the wall")
+	var wall: int = court.siege.state.get("gap", 0)
+	t.that(wall > 0 and not main.runtime.battlefield.fortress.is_wall_active(wall), "terrain confirms breach")
+	t.that(court.siege.bonus_at > 0, "both sides hit the same wall")
+	lesson.leave.pressed.emit()
+	await process_frame
+	t.that(main.menu_layer != null and main.first_siege == null, "practice cleaned up on exit")
 
 
 func _check_training(t: Checks, court) -> void:

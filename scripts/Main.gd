@@ -443,6 +443,7 @@ var menu_layer
 var game_layer
 var _formal_setup_panel = null
 var _player_command_panel = null
+var first_siege = null
 var _window_pixel_size: Vector2i = Vector2i.ZERO
 var _background_rect: ColorRect = null
 var selected_grid_size: int = 40
@@ -716,6 +717,8 @@ func _apply_view_size(new_size: Vector2) -> void:
 
 
 func _physics_process(_delta: float) -> void:
+	if first_siege != null and first_siege.waiting(self):
+		return
 	# Observation runs on the boundary of the tick that already completed: Main
 	# is processed before its children, so at this point the world is exactly the
 	# state produced by `match_tick` steps. See _observe_battle_tick().
@@ -3691,7 +3694,7 @@ func reset_menu_preferences() -> void:
 	_create_start_menu()
 
 func _save_and_exit_to_menu() -> void:
-	if runtime.battlefield != null:
+	if runtime.battlefield != null and first_siege == null:
 		var save_result: Dictionary = _save_game_progress()
 		if not bool(save_result.get("ok", true)):
 			# 退出是用户明确动作，恢复未完成时只能取消保存；把原因留在菜单上，
@@ -3711,6 +3714,7 @@ func _cleanup_menu() -> void:
 	menu_status_label = null
 
 func _cleanup_game_layer() -> void:
+	first_siege = null
 	if is_instance_valid(battle_fx):
 		battle_fx.free()
 	battle_fx = null
@@ -5873,6 +5877,8 @@ func _formal_war_review_by_default() -> bool:
 
 
 func restart_formal_match() -> bool:
+	if first_siege != null:
+		return _start_first_siege()
 	if not runtime.formal_mode or runtime.formal_config.is_empty():
 		return false
 	var config: Dictionary = runtime.formal_config.duplicate(true)
@@ -5880,6 +5886,18 @@ func restart_formal_match() -> bool:
 		config["seed"] = int(runtime.match_random.root_seed)
 	config["overwrite_confirmed"] = runtime.formal_overwrite_confirmed
 	return start_formal_match(config)
+
+
+func _start_first_siege() -> bool:
+	const Lesson = preload("res://scripts/ui/FirstSiege.gd")
+	if first_siege == null and (not is_instance_valid(menu_layer) or not menu_layer.visible or is_instance_valid(_formal_setup_panel)):
+		return false
+	if not start_formal_match(Lesson.config(selected_save_slot)):
+		return false
+	first_siege = Lesson.new()
+	game_layer.add_child(first_siege)
+	first_siege.setup(self)
+	return true
 
 
 func _quick_slot() -> int:
@@ -6495,6 +6513,8 @@ func _restore_gravity_lens(data, match_tick: int = -1) -> bool:
 
 
 func _save_game_progress() -> Dictionary:
+	if first_siege != null:
+		return {"ok": false, "error_message": "首局教学不占存档"}
 	if _restore_barrier_active or bullet_restore_queue.pending_count() > 0:
 		# 恢复未完成时存档只会写出半个战场，不能覆盖已有的有效存档。
 		return {"ok": false, "error_message": "恢复尚未完成，暂不能保存"}

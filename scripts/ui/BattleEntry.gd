@@ -4,6 +4,7 @@ extends Control
 signal deploy_requested(map_id: String, mode: int, seat: int, match_seed: int, scenario: String)
 signal quick_requested(map_id: String, seat: int, match_seed: int, scenario: String)
 signal resume_requested
+signal lesson_requested
 
 const Preview = preload("res://scripts/ui/WarTable.gd")
 const Setup = preload("res://scripts/FormalPlaySetupPanel.gd")
@@ -20,7 +21,7 @@ const OBJECTIVES := [
 	"弹珠供火，炮弹夺地。击毁其余三方的炮塔，守住自己的主炮。"
 ]
 const OPENINGS := [
-	"先看谁在攻城，再选盟友。\n点「线索」→「三步上手」。",
+	"第一次玩？点「首局教学」。\n练习集火、结盟和联合破墙。",
 	"点远邻炮塔谈结盟，再点近敌发起合围。",
 	"破门后敌人也能借道。\n先清侧翼，还是抢先进城？",
 	"观察谁在替首都拦截火力，别急着暴露立场。",
@@ -39,6 +40,7 @@ var number := Label.new()
 var hint := Label.new()
 var command := Button.new()
 var quick := Button.new()
+var lesson := Button.new()
 var watch := Button.new()
 var opening := Label.new()
 var choices := VBoxContainer.new()
@@ -103,8 +105,11 @@ func _ready() -> void:
 	tip.add_theme_constant_override("line_spacing", 5)
 	opening.add_theme_constant_override("line_spacing", 4)
 	opening.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	for button in [quick, command, watch, resume]:
+	for button in [quick, command, watch, resume, lesson]:
 		add_child(button)
+	lesson.text = "首局教学"
+	lesson.tooltip_text = "扮演叛军，练习集火、结盟和联合破墙。等你操作时停表，不占存档。"
+	lesson.pressed.connect(func(): lesson_requested.emit())
 	quick.pressed.connect(func(): quick_requested.emit(MAPS[_index], preview.seat, match_seed, SCENARIOS[_index]))
 	command.text = "自定义部署"
 	watch.text = "AI 观战"
@@ -197,6 +202,7 @@ func select_route(index: int) -> void:
 	headline.text = "%d 方    /    %s" % [MapRules.faction_count(map_id), THEMES[index]]
 	tip.text = OBJECTIVES[index]
 	watch.visible = SCENARIOS[index].is_empty()
+	lesson.visible = index == 0
 	quick.text = "快速开局 · 谋略   ▶" if index == 0 else "快速开局   ▶"
 	quick.tooltip_text = "使用空存档槽。自定义部署可选择难度和锦囊。" if index == 0 else "按当前地图和阵营开战，使用空存档槽。"
 	_fit()
@@ -288,10 +294,12 @@ func _fit() -> void:
 		_place(number, left + 60, actions_y - 44, info_w - 60, 32)
 	Setup.paint_action(quick)
 	_place(quick, left, actions_y, info_w, action_h)
-	var sub_w := floorf((info_w - 8) * 0.5) if watch.visible else info_w
+	var sub_w := floorf((info_w - 8) * 0.5) if watch.visible or lesson.visible else info_w
 	MenuTheme.apply_button(command, 16)
 	_place(command, left, actions_y + action_h + 8, sub_w, action_h)
 	MenuTheme.apply_button(watch, 16)
 	_place(watch, left + info_w - sub_w, actions_y + action_h + 8, sub_w, action_h)
+	MenuTheme.apply_button(lesson, 16, true)
+	_place(lesson, left + info_w - sub_w, actions_y + action_h + 8, sub_w, action_h)
 	MenuTheme.apply_button(resume, 16, true)
 	_place(resume, left, bottom - action_h, info_w, action_h)

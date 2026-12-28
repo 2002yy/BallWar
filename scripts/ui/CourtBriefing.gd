@@ -292,7 +292,9 @@ func update_column(hud, extent: Vector2, me: int, status: String) -> void:
 	if _main.battle_fx_enabled and not hud.ArtStyle.low_effect():
 		pulse = clampi(12 - (tick - _shot_at), 0, 12)
 	var letters: bool = hud.c.offers.left(tick) > 0
-	var coach := _next_move(hud.c, me, tick) if not letters and news.is_empty() and hud.c.card < 0 else []
+	var coach := _next_move(hud.c, me, tick) if _main.first_siege == null and not letters and news.is_empty() and hud.c.card < 0 else []
+	if _main.first_siege != null and status == "点门楼或敌炮":
+		status = "教学 · 跟随亮框"
 	var next := [role, rt.development.mode(me), hud.c.mission(me), status, news, _objective(hud, role),
 		_main.get_faction_fire_inventory(me), notice, pulse, tick < _receipt_until, hud.c.card, hud.c.spent, hint, letters, coach]
 	if _column and _state == next and size == extent:

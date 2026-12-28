@@ -157,6 +157,7 @@ func install_battle_entry() -> void:
 	_sync_home_navigation(_current_page)
 	battle_entry.deploy_requested.connect(_owner._show_formal_setup)
 	battle_entry.quick_requested.connect(_owner._quick_start)
+	battle_entry.lesson_requested.connect(_owner._start_first_siege)
 	battle_entry.resume_requested.connect(_owner._continue_saved_game)
 	battle_entry.refresh_palette(str(_owner.selected_palette_name), str(_owner.selected_quality_name))
 	battle_entry.refresh_resume(_owner.selected_save_slot, _selected_playable, slot_detail_label.tooltip_text, _selected_route)
