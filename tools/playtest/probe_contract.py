@@ -50,6 +50,23 @@ async def probe(folder, target=4):
                     if not a["public"]["started"]:
                         continue
                 assert a["mail"]["salvos"] == b["mail"]["salvos"]
+                if state == "settled":
+                    salvo = a["mail"]["salvos"][-1]
+                    if salvo["sample"] < 0 or any(r["air"] for r in salvo["totals"].values()):
+                        continue
+                    assert salvo["sample"] == salvo["until"] == salvo["start"] + 600
+                    assert salvo["shots"] == results[-1][0]["salvos"][-1]["shots"]
+                    assert set(salvo["totals"]) == ({"0", "2"} if salvo["traitor"] < 0 else {"2"})
+                    for shot in salvo["shots"]:
+                        row = salvo["totals"][str(shot["side"])]
+                        assert row["rounds"] >= 1 and 0 <= row["held"] <= row["taken"]
+                        if shot["kind"] == "wall":
+                            assert row["wall"] >= shot["loss"]
+                        if shot["kind"] == "turret":
+                            key = "hp" if shot["subject"] == salvo["target"] else "other"
+                            assert row[key] >= shot["loss"]
+                    print(t, "settled", salvo["totals"], flush=True)
+                    return a["mail"]["salvos"]
                 if a["mail"]["phase"] != state or b["mail"]["phase"] != state:
                     continue
                 if cmd:
@@ -88,17 +105,19 @@ async def probe(folder, target=4):
         await step("pending",(2,"counter"))
         await step("pending",(0,"accept"))
         await step("result")
+        original = await step("settled")
         await step("idle",(2,"sponsor"))
         await step("pending",(0,"accept"))
         await step("armed",(2,"betray"))
         await step("result")
+        final = await step("settled")
         first, second = results
         assert first[0]["fired"] == 2 and first[0]["report"] == "双炮齐射"
         assert [s["spent"] for s in first] == [4,0]
         assert second[0]["traitor"] == 2 and second[0]["fired"] == 1
         assert [s["spent"] for s in second] == [0,2]
-        together, betrayal = second[0]["salvos"]
-        assert first[0]["salvos"] == [together]
+        together, betrayal = final
+        assert original == [together] and second[0]["salvos"][0] == together
         assert together["target"] == target and sorted(s["side"] for s in together["shots"]) == [0, 2]
         assert betrayal["target"] == 0 and [s["side"] for s in betrayal["shots"]] == [2]
         assert len({s["serial"] for s in together["shots"] + betrayal["shots"]}) == 3

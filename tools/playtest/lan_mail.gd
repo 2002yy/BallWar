@@ -2,6 +2,7 @@ extends Control
 ## Private drawer. The client selects a proposal, the host prices and settles it.
 signal request(kind: String, target: int, revision: int)
 signal dismiss
+signal refresh
 const GOLD := Color("#ffdc95")
 const MINT := Color("#90ecdb")
 const RED := Color("#ffad98")
@@ -20,6 +21,9 @@ var confirm_until := 0
 var peer := ""
 var target := -1
 var last_press := -1000
+var review := -1
+var first_only := false
+var count := 0
 
 
 func _text(y: int, size_px: int, color: Color) -> Label:
@@ -75,7 +79,23 @@ func _pressed(btn: Button) -> void:
 	var kind: String = btn.get_meta("kind")
 	if kind == "back":
 		confirm_until = 0
+		review = -1
+		last_rev = -1
 		dismiss.emit()
+		return
+	if kind in ["history","previous","toggle","return"]:
+		match kind:
+			"history":
+				review = count-1
+				first_only = false
+			"previous":
+				review = posmod(review-1,count)
+			"toggle":
+				first_only = not first_only
+			"return":
+				review = -1
+				last_rev = -1
+		refresh.emit()
 		return
 	var now := Time.get_ticks_msec()
 	if now-last_press < 180:
@@ -134,12 +154,57 @@ static func summary(data: Dictionary, salvo: Dictionary, brief := false) -> Stri
 	return ("  /  " if brief else "\n").join(lines)
 
 
+static func contribution(who: String, row: Dictionary, sampled: bool) -> String:
+	var line := "%s  ·  %d 发  ·  目标扣血 %d"%[who,row.rounds,row.hp]
+	if row.kill:
+		line += "  ·  击溃"
+	elif row.air > 0:
+		line += "  ·  在途 %d"%row.air
+	var extra := "墙损%d"%row.wall
+	if row.breaches > 0:
+		extra += " 破%d"%row.breaches
+	if row.other > 0:
+		extra += " · 他塔扣%d"%row.other
+	var land := "夺%d格 · 守住%d格"%[row.taken,row.held] if sampled else "地块待结算"
+	return line+"\n"+extra+" · "+land
+
+
+func _review(data: Dictionary, readonly: bool) -> void:
+	var board: Dictionary = data.public
+	var salvo: Dictionary = data.mail.salvos[review]
+	var me := int(data.seat)
+	var dest: String = board.seats[int(salvo.target)].name
+	var label := "倒戈攻" if salvo.traitor>=0 else "合击"
+	title.text = "%s%s  ·  第 %d / %d 轮"%[label,dest,review+1,count]
+	var sampled: bool = salvo.sample>=0
+	if first_only:
+		terms.text = "首发战果"
+		detail.text = summary(data,salvo)
+		note.text = "只看本轮最先对准目标的炮弹。"
+	else:
+		if sampled:
+			terms.text = "终局提前结算" if salvo.sample<salvo.until else "集火 10 秒  ·  地块按结束时统计"
+		else:
+			terms.text = "集火还剩 %d 秒  ·  含首发"%ceili((salvo.until-board.tick)/60.0)
+		detail.text = contribution("我方",salvo.totals[str(me)],sampled) if salvo.totals.has(str(me)) else "我方  ·  原约取消，反击不计入本轮"
+		note.text = contribution(peer,salvo.totals[str(2-me)],sampled) if salvo.totals.has(str(2-me)) else peer+"  ·  原约取消，反击不计入本轮"
+	_configure(main,"toggle","查看整轮战报" if first_only else "只看首发")
+	_configure(other,"previous" if count>1 else "","上一轮" if review>0 else "最近一轮")
+	back.size.x = 350 if readonly else 170
+	_configure(back,"back","返回战场")
+	_configure(later,"" if readonly else "return","返回密约")
+
+
 func update(data: Dictionary, selected: int) -> void:
 	var mail: Dictionary = data.mail
 	var board: Dictionary = data.public
 	var me := int(data.seat)
 	var rev := int(mail.rev)
+	count = mail.salvos.size()
+	var readonly: bool = board.finished or not board.seats[me].alive
 	if rev != last_rev:
+		if mail.phase not in ["idle","result"]:
+			review = -1
 		last_rev = rev
 		confirm_until = 0
 		back.size.x = 350
@@ -158,6 +223,12 @@ func update(data: Dictionary, selected: int) -> void:
 	title.add_theme_color_override("font_color",GOLD)
 	partner.text = "与%s密谈     /     密约额度  %d / 8"%[peer,int(mail.balance)]
 	note.add_theme_color_override("font_color",MINT)
+	if readonly and count>0 and review<0:
+		review = count-1
+		first_only = false
+	if review>=0 and review<count:
+		_review(data,readonly)
+		return
 	match phase:
 		"idle":
 			title.text = "合击  ·  "+name_text if valid else "一起攻打哪座炮塔？"
@@ -227,3 +298,6 @@ func update(data: Dictionary, selected: int) -> void:
 				detail.text = "攻%s  ·  首发战果\n"%board.seats[int(salvo.target)].name+summary(data,salvo)
 			note.text = "%d 秒后可以再次提议。"%seconds if phase=="result" else "等炮弹真正出膛…"
 	_configure(back,"back","返回战场")
+	if phase in ["idle","result"] and count>0 and mail.salvos.back().has("totals") and not mail.salvos.back().get("unknown",false):
+		back.size.x = 170
+		_configure(later,"history","整轮战报")

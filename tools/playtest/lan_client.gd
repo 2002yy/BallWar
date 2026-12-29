@@ -41,6 +41,8 @@ var mail_rev := -1
 var last_summary := ""
 var late_rounds := {}
 var captured_salvos := {}
+var review_probe := 0
+var last_rollup := ""
 var mail_test := false
 var scenario := 0
 var reconnect := 0
@@ -149,6 +151,7 @@ func _open() -> void:
 	guidance.text = "选择炮塔或门楼  ·  也可直接点地图"
 	letter = _button(Rect2(908,366,170,42),"密约",_toggle_mail)
 	mail.dismiss.connect(_toggle_mail)
+	mail.refresh.connect(func(): mail.update(data,selected))
 	mail.request.connect(_send_offer)
 	mail_test = probe!="" and FileAccess.file_exists(probe.get_base_dir().get_base_dir().path_join("pact-test"))
 	for i in 3:
@@ -173,10 +176,13 @@ func _show_mail(value: bool) -> void:
 		node.visible = not value
 	if value:
 		mail.update(data,selected)
+	else:
+		mail.review = -1
+		mail.last_rev = -1
 
 
 func _toggle_mail() -> void:
-	if not data.is_empty() and not stopped and tcp != null:
+	if not data.is_empty() and ((not stopped and tcp != null) or data.public.finished):
 		_show_mail(not mail.visible)
 
 
@@ -230,7 +236,8 @@ func _sync_mail() -> void:
 				overlay.queue_redraw()
 			hint.text = result+"  ·  剩余额度 %d"%int(m.balance)
 	if not m.salvos.is_empty():
-		var summary := Mail.summary(data,m.salvos.back(),true)
+		var last: Dictionary = m.salvos.back()
+		var summary := Mail.summary(data,last,true)
 		if summary != last_summary or (changed and m.phase=="result" and m.fired>0):
 			last_summary = summary
 			hint.text = "首发  "+summary
@@ -241,6 +248,24 @@ func _sync_mail() -> void:
 					late_rounds[shot.serial] = true
 				elif late_rounds.erase(shot.serial) and salvo.rev != m.salvos.back().rev:
 					hint.text = "前约  "+Mail.summary(data,salvo,true)
+		if last.get("sample",-1)>=0 and not last.get("unknown",false):
+			var hp := 0
+			var held := 0
+			var air := 0
+			for row in last.totals.values():
+				hp += int(row.hp)
+				held += int(row.held)
+				air += int(row.air)
+			var text := "攻%s  ·  扣血%d  ·  守住%d格"%[_name(last.target),hp,held]
+			if air>0 and not data.public.finished:
+				text += "  ·  在途%d"%air
+			if text!=last_rollup and m.phase in ["idle","result"]:
+				hint.text = text
+			last_rollup = text
+			if m.phase=="idle":
+				letter.text = "密约  /  战报"
+		else:
+			last_rollup = ""
 	if mail.visible:
 		mail.update(data,selected)
 
@@ -489,16 +514,22 @@ func _render(msg: Dictionary) -> void:
 	_actions()
 	_sync_mail()
 	if not state.started or state.finished or not state.seats[me].alive:
-		_disable()
+		if state.started and not data.mail.salvos.is_empty() and data.mail.salvos.back().has("totals") and not data.mail.salvos.back().get("unknown",false):
+			for b in choices+gates+[focus,declare]:
+				b.disabled = true
+			letter.disabled = false
+			letter.text = "整轮战报"
+		else:
+			_disable()
 	if state.finished:
 		link.text = state.result
-		hint.text = "对局结束  ·  关闭窗口离开" if last_summary.is_empty() else "上次首发  "+last_summary
+		hint.text = "对局结束  ·  关闭窗口离开" if last_rollup.is_empty() else last_rollup
 		for f in 7:
 			choices[f].text = _name(f)+"  "+state.seats[f].role
 		stopped = true
 		tcp.disconnect_from_host()
 	elif not state.seats[me].alive:
-		hint.text = "我方已出局  ·  正在观战" if last_summary.is_empty() else "已出局  ·  "+last_summary
+		hint.text = "我方已出局  ·  正在观战"
 	if probe != "" and state.started:
 		if mail_test:
 			_test_pact(me,state)
@@ -511,7 +542,45 @@ func _test_pact(me: int, state: Dictionary) -> void:
 	var phase: String = data.mail.phase
 	if state.finished:
 		_capture("end")
+		await RenderingServer.frame_post_draw
+		if not mail.visible and not letter.disabled:
+			_click(letter.get_global_rect().get_center())
+			_capture("end-report")
 		return
+	if review_probe==0 and phase=="result" and data.mail.traitor<0 and t>900:
+		_click(mail.later.get_global_rect().get_center())
+		review_probe = 1
+	elif review_probe==1 and phase=="result" and t>980 and mail.review==0:
+		_capture("in-progress")
+		review_probe = 10
+	elif review_probe==10 and t>1040:
+		_click(mail.later.get_global_rect().get_center())
+		review_probe = 2
+	elif review_probe==2 and data.mail.salvos.size()==2 and data.mail.salvos.back().sample>=0:
+		if not mail.visible:
+			_click(letter.get_global_rect().get_center())
+		_click(mail.later.get_global_rect().get_center())
+		review_probe = 3
+	elif review_probe==3 and mail.review==1:
+		_capture("betray-total")
+		review_probe = 4
+	elif review_probe==4:
+		_click(mail.other.get_global_rect().get_center())
+		review_probe = 5
+	elif review_probe==5 and mail.review==0:
+		_capture("total")
+		var file := FileAccess.open(probe.path_join("total.json"),FileAccess.WRITE)
+		file.store_string(JSON.stringify([t,me,data.mail.salvos,mail.detail.text,mail.note.text]))
+		review_probe = 6
+	elif review_probe==6:
+		_click(mail.main.get_global_rect().get_center())
+		review_probe = 7
+	elif review_probe==7:
+		_capture("first-review")
+		review_probe = 8
+	elif review_probe==8:
+		_click(mail.back.get_global_rect().get_center())
+		review_probe = 9
 	if phase=="result" and data.mail.fired>0 and not captured_salvos.has(data.mail.rev):
 		var salvo: Dictionary = data.mail.salvos.back()
 		if salvo.shots.all(func(s): return s.kind!="flying"):

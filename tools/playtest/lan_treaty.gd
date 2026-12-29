@@ -17,6 +17,8 @@ var fired := {}
 # Keep paid salvos across offers and reconnects. At most eight (16 total
 # reserve, minimum two spent). A ricochet can outlive the result screen.
 var salvos := []
+# Per-side sets stay on the host. Only counts enter the private view.
+var footprints := {}
 var cost := {}
 var trace := []
 var allowance := {0:OPENING, 2:OPENING}
@@ -166,17 +168,29 @@ func _release(main) -> bool:
 		if testing:
 			trace.append([main.match_tick,"fund",f,balance,rt.development.reserve_balance(f),inventory,fs.inventory[f],target,allowance[f]])
 	_advance(main,"firing",main.match_tick+3*60)
-	salvos.append({"rev":revision,"target":target,"traitor":traitor,"shots":[]})
+	var totals := {}
+	footprints.clear()
+	for f in sides:
+		footprints[f] = {}
+		totals[str(f)] = {"rounds":0,"air":0,"hp":0,"wall":0,"breaches":0,
+			"other":0,"kill":false,"taken":0,"held":0}
+	salvos.append({"rev":revision,"target":target,"traitor":traitor,"shots":[],
+		"start":main.match_tick,"until":main.match_tick+c.DURATION,"sample":-1,"totals":totals})
 	return true
 
 
 func _shot(gun, _pos, heading: Vector2, _weight, _wave, main) -> void:
 	var f: int = gun.faction_id
-	if stage != "firing" or fired.has(f) or (traitor >= 0 and traitor != f):
+	if salvos.is_empty():
 		return
+	var salvo: Dictionary = salvos.back()
 	var rt = main.runtime
+	# The next negotiation can begin while this focus still owns the guns.
+	if main.match_tick >= salvo.until or not salvo.totals.has(str(f)) \
+			or rt.contest.times[f] != salvo.start:
+		return
 	var order: Dictionary = rt.diplomacy.orders.get(f,{})
-	var target := 2-traitor if traitor >= 0 else foe
+	var target: int = salvo.target
 	if order.get("gun") != gun.get_instance_id() or not order.get("focus",false) \
 			or rt.contest.targets[f] != target or absf(angle_difference(order.angle,heading.angle()))>0.01:
 		return
@@ -188,18 +202,50 @@ func _shot(gun, _pos, heading: Vector2, _weight, _wave, main) -> void:
 	if not bullet.is_active or bullet.faction_id != f or bullet.is_flood \
 			or bullet.spawn_serial != pool.next_spawn_serial-1:
 		return
-	fired[f] = main.match_tick
+	var first: bool = stage=="firing" and revision==salvo.rev and not fired.has(f)
 	var shot := {"side":f,"serial":bullet.spawn_serial,"kind":"flying"}
-	salvos.back().shots.append(shot)
+	if first:
+		fired[f] = main.match_tick
+		salvo.shots.append(shot)
+	var tally: Dictionary = salvo.totals[str(f)]
+	tally.rounds += 1
 	if "impact_feedback" in bullet:
-		bullet.impact_feedback = _impact.bind(shot,main,bullet)
+		tally.air += 1
+		bullet.impact_feedback = _impact.bind(shot,main,bullet,salvo)
+		bullet.capture_feedback = _capture.bind(bullet.capture_feedback,salvo,main)
 	else:
 		shot.kind = "unknown" # Pre-PT-19 development pack.
+		salvo.unknown = true
 	if testing:
-		trace.append([main.match_tick,"shot",f,target,gun.shots_fired_total+1,shot.serial])
+		trace.append([main.match_tick,"shot" if first else "follow",f,target,gun.shots_fired_total+1,shot.serial,salvo.rev])
 
 
-func _impact(serial: int, kind: StringName, subject: int, loss: int, destroyed: bool, shot: Dictionary, main, bullet) -> void:
+func _capture(cell: Vector2i, f: int, previous: Callable, salvo: Dictionary, main) -> void:
+	if previous.is_valid():
+		previous.call(cell,f)
+	if salvo.sample < 0 and main.match_tick <= salvo.until:
+		footprints[f][cell] = true
+
+
+func _sample(main) -> void:
+	if salvos.is_empty():
+		return
+	var salvo: Dictionary = salvos.back()
+	if salvo.sample >= 0 or (main.match_tick < salvo.until and not main.is_game_over):
+		return
+	salvo.sample = main.match_tick
+	for f in footprints:
+		var tally: Dictionary = salvo.totals[str(f)]
+		tally.taken = footprints[f].size()
+		for cell in footprints[f]:
+			if main.runtime.battlefield.owner_at(cell) == f:
+				tally.held += 1
+	footprints.clear()
+	if testing:
+		trace.append([main.match_tick,"snapshot",salvo.rev,salvo.totals.duplicate(true)])
+
+
+func _impact(serial: int, kind: StringName, subject: int, loss: int, destroyed: bool, shot: Dictionary, main, bullet, salvo: Dictionary) -> void:
 	if shot.serial != serial or bullet.spawn_serial != serial or shot.kind != "flying":
 		return
 	# Every capture consumes one fire point. The callback runs before any
@@ -209,12 +255,24 @@ func _impact(serial: int, kind: StringName, subject: int, loss: int, destroyed: 
 	shot.subject = subject
 	shot.loss = loss
 	shot.destroyed = destroyed
+	var tally: Dictionary = salvo.totals[str(shot.side)]
+	tally.air -= 1
+	if kind == &"wall":
+		tally.wall += loss
+		tally.breaches += int(destroyed)
+	elif kind == &"turret":
+		if subject == salvo.target:
+			tally.hp += loss
+			tally.kill = tally.kill or destroyed
+		else:
+			tally.other += loss
 	if testing:
-		trace.append([main.match_tick,"impact",shot.side,serial,kind,subject,loss,destroyed,shot.cells])
+		trace.append([main.match_tick,"impact",shot.side,serial,kind,subject,loss,destroyed,shot.cells,salvo.rev])
 
 
 func tick(main) -> void:
 	var now: int = main.match_tick
+	_sample(main)
 	match stage:
 		"pending","armed":
 			if not _possible(main,foe):
