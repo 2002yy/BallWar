@@ -5,6 +5,19 @@ extends SceneTree
 # auto-selecting these seats' next target stays with the packaged game.
 class TableCourt extends "res://scripts/RoyalCourt.gd":
 	var seats: Array[int] = []
+	var network_orders := false
+
+	func aim(main) -> void:
+		var orders: Dictionary = main.runtime.diplomacy.orders
+		var existing := orders.keys()
+		super.aim(main)
+		if not network_orders:
+			return
+		# Only equalize newly issued focus orders. Leave native AI, rushes
+		# and any earlier diplomatic overrides untouched.
+		for f in seats:
+			if f not in existing and orders.get(f, {}).get("focus", false):
+				orders[f].weight = 1.0
 
 	func _choose(rt, f: int, tick: int) -> int:
 		return -1 if f in seats else super._choose(rt, f, tick)

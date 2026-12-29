@@ -86,6 +86,7 @@ func _send(value) -> bool:
 func _run() -> void:
 	if not await _setup_table():
 		return
+	court.network_orders = true
 	paused = true
 	if link.connect_to_host("127.0.0.1", int(OS.get_environment("BW_PIPE"))) != OK:
 		quit(4)

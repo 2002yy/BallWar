@@ -1,0 +1,61 @@
+import asyncio
+import hashlib
+from pathlib import Path
+import secrets
+import tempfile
+from types import SimpleNamespace
+import unittest
+import zlib
+import base64
+
+import invite
+import lan
+
+
+class Invitations(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        args = SimpleNamespace(folder=Path(folder.name), flash_rounds=0,
+                               digest=hashlib.sha256(b"test pack").hexdigest())
+        self.room = lan.Room(args)
+        context, pem = await asyncio.to_thread(lan.certificate, args.folder)
+        self.net = await asyncio.start_server(self.room.client, "127.0.0.1", 0,
+                                               limit=1024, ssl=context)
+        self.port = self.net.sockets[0].getsockname()[1]
+        self.room.admission = invite.Admission("127.0.0.1", self.port, pem)
+        self.code = self.room.admission.code
+        self.digest = args.digest
+
+    async def asyncTearDown(self):
+        self.net.close()
+        await self.net.wait_closed()
+
+    async def test_single_guest_and_version_check(self):
+        with self.assertRaisesRegex(ValueError, "游戏包"):
+            await invite.join(self.code, "wrong version")
+        ticket = await invite.join(self.code, self.digest)
+        self.assertEqual(self.room.tokens[ticket["token"]], 2)
+        with self.assertRaisesRegex(ValueError, "已使用"):
+            await invite.join(self.code, self.digest)
+
+    async def test_two_simultaneous_guests(self):
+        results = await asyncio.gather(invite.join(self.code, self.digest),
+                                       invite.join(self.code, self.digest), return_exceptions=True)
+        self.assertEqual(sum(isinstance(r, dict) for r in results), 1)
+        self.assertEqual(sum(isinstance(r, ValueError) for r in results), 1)
+
+    async def test_pin_and_credential_checked_separately(self):
+        _, _, pin, secret = invite.unpack(self.code)
+        for fp, key, error in [(secrets.token_bytes(32), secret, "更换"),
+                               (pin, secrets.token_bytes(16), "无效")]:
+            data = invite.FORMAT.pack(bytes([127, 0, 0, 1]), self.port, fp, key)
+            text = base64.urlsafe_b64encode(data + zlib.crc32(data).to_bytes(4, "big")).decode()
+            with self.assertRaisesRegex(ValueError, error):
+                await invite.join("BW1-" + text, self.digest)
+            self.assertFalse(self.room.admission.claimed)
+
+    async def test_corrupt_code_never_connects(self):
+        for text in ("", "BW1-", self.code[:-1], self.code + "x", "BW2-" + self.code[4:]):
+            with self.assertRaises(ValueError):
+                invite.unpack(text)

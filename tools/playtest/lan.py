@@ -111,6 +111,7 @@ class Room:
         self.args = args
         self.tokens = {secrets.token_hex(32): f for f in HUMANS}
         self.pipe_key = secrets.token_hex(32)
+        self.admission = None
         self.engine = None
         self.frame = None
         self.clients = {}
@@ -150,6 +151,12 @@ class Room:
         seat = None
         try:
             hello = await packet(reader)
+            if self.admission and isinstance(hello, list) and hello[:1] == ["redeem-1"]:
+                key = next(k for k, v in self.tokens.items() if v == 2)
+                reply = self.admission.redeem(hello, self.args.digest, key)
+                writer.write(encode(reply))
+                await writer.drain()
+                return
             if not isinstance(hello, list) or len(hello) != 2 or hello[0] != PROTOCOL:
                 return
             seat = self.tokens.get(hello[1]) if isinstance(hello[1], str) else None
@@ -300,7 +307,11 @@ class Room:
                 for token, f in self.tokens.items():
                     publish(folder / f"seat{f}.json", dict(host=self.args.bind, port=net.sockets[0].getsockname()[1],
                             token=token, certificate=cert, protocol=PROTOCOL, pack=self.args.digest))
-                print("Waiting for seat0 and seat2. Keep tickets private.", flush=True)
+                if self.args.action == "room":
+                    from invite import Admission
+                    self.admission = Admission(self.args.bind, net.sockets[0].getsockname()[1], cert)
+                else:
+                    print("Waiting for seat0 and seat2. Keep tickets private.", flush=True)
                 start = time.monotonic()
                 while not self.done.is_set():
                     # Godot may exit while the final frame is still being delivered.
@@ -321,6 +332,8 @@ class Room:
                 if self.windows and not (self.frame and self.frame["public"]["finished"]):
                     (folder / "stop").touch()
                 for writer in list(self.clients.values()):
+                    if not writer.is_closing() and not (self.frame and self.frame["public"]["finished"]):
+                        writer.write(encode({"closed": True}))
                     writer.close()
                 if self.engine and not self.engine.is_closing():
                     self.engine.write(encode("stop"))

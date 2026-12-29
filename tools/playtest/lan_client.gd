@@ -38,6 +38,8 @@ var last_send := -1000
 var probe := OS.get_environment("BW_PROBE")
 var tested := 0
 var captured := false
+var status_file := OS.get_environment("BW_STATUS")
+var previous_status := ""
 var close_file := OS.get_environment("BW_CLOSE")
 var stopped := false
 var interruption := false
@@ -163,7 +165,18 @@ func _connect_room() -> void:
 		_lost()
 
 
+func _status(value: String) -> void:
+	if status_file.is_empty() or previous_status == value:
+		return
+	var file := FileAccess.open(status_file, FileAccess.WRITE)
+	if file:
+		file.store_string(value)
+		file.close()
+		previous_status = value
+
+
 func _lost() -> void:
+	_status("offline")
 	tcp.disconnect_from_host()
 	tcp = null
 	_disable()
@@ -226,7 +239,15 @@ func _process(_delta: float) -> bool:
 		var msg = JSON.parse_string(buffer.slice(0,end).get_string_from_utf8())
 		buffer = buffer.slice(end+1)
 		last_frame = now
-		if msg.has("error"):
+		if msg.has("closed"):
+			_status("closed")
+			_disable()
+			stopped = true
+			link.text = "房间已关闭"
+			hint.text = "关闭战场窗口，返回大厅"
+			tcp.disconnect_from_host()
+			break
+		elif msg.has("error"):
 			hint.text = msg.error
 		else:
 			_render(msg)
@@ -290,6 +311,7 @@ func _actions() -> void:
 
 
 func _render(msg: Dictionary) -> void:
+	_status("finished" if msg.public.finished else "live")
 	var first := data.is_empty()
 	# Godot JSON parses numbers as floats. Array.has requires matching types.
 	for kind in ["focus", "say"]:

@@ -1,0 +1,58 @@
+# PowerShell 7. Local Windows playtest build, never publish room data.
+param(
+    [Parameter(Mandatory)][string]$Destination,
+    [Parameter(Mandatory)][string]$Godot,
+    [Parameter(Mandatory)][string]$Pack
+)
+$ErrorActionPreference = 'Stop'
+if (Test-Path -LiteralPath $Destination) {throw 'Use a new output directory'}
+$engine = (Resolve-Path -LiteralPath $Godot).Path
+if ($engine -like '*_console.exe') {throw 'Use the standalone Godot GUI executable'}
+$pck = (Resolve-Path -LiteralPath $Pack).Path
+$out = (New-Item -ItemType Directory -Path $Destination).FullName
+$bundle = Join-Path $out 'dist/BallWarLAN'
+$extra = foreach ($file in 'lobby.gd','lan_host.gd','lan_client.gd','council.gd') {
+    '--add-data'
+    (Join-Path $PSScriptRoot $file) + ';.'
+}
+py -3.12 -B -m PyInstaller --onedir --windowed --noupx --name BallWarLAN --log-level WARN --distpath "$out/dist" --specpath $out --workpath "$out/work" @extra "$PSScriptRoot/lobby.py"
+if ($LASTEXITCODE) {throw 'PyInstaller build failed'}
+New-Item -ItemType Directory -Path "$bundle/Engine" | Out-Null
+Copy-Item -LiteralPath $engine -Destination "$bundle/Engine/Godot.exe"
+Copy-Item -LiteralPath $pck -Destination "$bundle/Engine/BallWar.pck"
+Copy-Item -LiteralPath "$PSScriptRoot/../../LICENSE","$PSScriptRoot/../../assets/ASSET_SOURCES_AND_LICENSES.md","$PSScriptRoot/LAN.md" -Destination $bundle
+@'
+import importlib.metadata as meta
+import pathlib, shutil, sys
+notices = pathlib.Path(sys.argv[1]) / "Notices"
+notices.mkdir()
+shutil.copyfile(pathlib.Path(sys.base_prefix) / "LICENSE.txt", notices / "Python.txt")
+for name in ("bcrypt", "cffi", "cryptography"):
+    for item in meta.files(name):
+        if item.name.startswith("LICENSE"):
+            shutil.copyfile(item.locate(), notices / (name + "-" + item.name + ".txt"))
+'@ | py -3.12 -B - "$bundle"
+if ($LASTEXITCODE) {throw 'Missing Python notices'}
+$env:BW_NOTICE = "$bundle/Engine/Godot-notices.txt"
+$notice = Join-Path $out 'notices.gd'
+@'
+extends SceneTree
+func _initialize() -> void:
+	var f := FileAccess.open(OS.get_environment("BW_NOTICE"),FileAccess.WRITE)
+	f.store_string(Engine.get_license_text()+"\n"+JSON.stringify(Engine.get_copyright_info(),"  ")+"\n"+JSON.stringify(Engine.get_license_info(),"  "))
+	f.close()
+	quit()
+'@ | Set-Content -LiteralPath $notice -Encoding utf8
+$proc = Start-Process -FilePath $engine -ArgumentList "--headless --script `"$notice`"" -WorkingDirectory $out -WindowStyle Hidden -PassThru -Wait
+if ($proc.ExitCode -or !(Test-Path -LiteralPath $env:BW_NOTICE)) { throw 'Missing engine notices' }
+@'
+双击 BallWarLAN.exe 启动。请保留解压后的整个文件夹。
+
+同一局域网的两台电脑使用同一版本。房主选择当前网络，创建房间，复制邀请码给好友。
+好友粘贴邀请码，点击加入房间。双方自动进入战场。邀请码仅限一人使用。
+仅向信任的好友提供邀请码。房主掌握对局判定与所有身份。
+请保留大厅窗口。关闭战场可在大厅重新加入。房主离开大厅将解散房间。
+单机练习可直接点「本机双窗口练习」。本包使用本地电脑席位，不请求外部模型。
+点击炮塔或门楼，再按「集火」。可公开讨伐或护驾。私约和手动经济尚未开放。
+'@ | Set-Content -LiteralPath "$bundle/开始游戏.txt" -Encoding utf8
+Write-Output $bundle
