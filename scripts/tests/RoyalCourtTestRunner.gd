@@ -66,6 +66,7 @@ func _courier() -> void:
 	var court := {"times": [0, 75, 0, 0, 0, 0, 0], "targets": [-1, 2, -1, -1, -1, -1, -1], "DURATION": 240}
 	env.hit(court, 2, 1, 2, 76)
 	_t.eq(helper.bird.mood, Mood.ANGRY, "partner firing on us interrupts the cheer")
+	_t.that("！\n炮口" in helper._stacked and not "\n" in helper._compact, "break the warning between phrases only in the side lane")
 	_t.eq(env.private_trust[1], 1, "betrayed player pays no trust penalty")
 	env.reply(1, 4, 1100, false)
 	env.break_pact(2, 2, 1110)

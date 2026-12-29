@@ -16,6 +16,8 @@ var _warned := 0
 var _ends := -1
 var _priority := 0
 var _next := -1
+var _compact := ""
+var _stacked := ""
 var _hint: Label
 var _event: Label
 
@@ -42,7 +44,13 @@ func _say(tick: int, mood: int, text: String, priority: int) -> void:
 	_ends = tick + 4 * SECOND
 	_next = tick + 10 * SECOND
 	bird.pose(mood)
-	line.text = text
+	# The narrow notice lane reads as two phrases, the bottom bar as one line.
+	_compact = text
+	var pause := text.find("，")
+	if pause < 0:
+		pause = text.find("！")
+	_stacked = text.insert(pause + 1, "\n") if pause >= 0 and pause < text.length() - 1 else text
+	line.text = _compact
 	var color := Color("#a1f1de")
 	if mood == Courier.Mood.ANGRY or mood == Courier.Mood.SWEAT:
 		color = Color("#ffb499")
@@ -112,6 +120,7 @@ func update(hud, hidden: bool, delta: float) -> void:
 		_hint.self_modulate.a = 0
 		# Keep the live event on the second line. This replaces only the
 		# generic mouse tips, and owns no part of the input surface.
+		line.text = _compact
 		var spoken := line.get_theme_font("font").get_string_size(line.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
 		var width := minf(strip.size.x, maxf(spoken + 50, _event.get_theme_font("font").get_string_size(
 			_event.text, HORIZONTAL_ALIGNMENT_LEFT, -1, _event.get_theme_font_size("font_size")).x + 50))
@@ -137,6 +146,7 @@ func update(hud, hidden: bool, delta: float) -> void:
 		size = Vector2(lane.size.x - 8, 137)
 		bird.size = Vector2(64, 64)
 		bird.position = Vector2((size.x - 64) * 0.5, 0)
+		line.text = _stacked
 		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		line.position = Vector2(0, 70)
 		line.size = Vector2(size.x, 56)
