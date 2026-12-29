@@ -119,11 +119,11 @@ func _board_avail_rect(view: Vector2) -> Rect2:
 		var width: float = maxf(320.0, right_limit - region.position.x)
 		region = Rect2(region.position, Vector2(width, region.size.y))
 	if _court_dock_active():
-		# Leave room for the briefing on the left and the 220 px flyout
-		# plus its gutter on compact desktops. Keep the 16:9 field height.
+		# At 1120 px, cap the base span so even tall windows leave room for
+		# the local cabinet, its 10 px inset and the opposing rail.
 		var compact := not side_rect.has_area()
 		var right := view.x - 245.0 if compact else side_rect.position.x - 134.0
-		var left := minf(245.0, right - 725.0) if compact else 140.0
+		var left := minf(245.0, right - 704.0) if compact else 160.0
 		region.position.x = left
 		region.size.x = right - left
 	return region
@@ -265,14 +265,12 @@ func _court_frame(base: Transform2D) -> Rect2:
 	# court the stepped outline fills just under 89% of the square's height.
 	var panel := _player_side_panel_rect(_view_size)
 	var compact := not panel.has_area()
-	var right := _view_size.x - 230 if compact else panel.position.x - 129
+	var right := _view_size.x - 234 if compact else panel.position.x - 129
 	var rail: float = _board_layout.chamber_size.x * base.get_scale().x * 1.2 + 4
-	var a := maxf(0, square.position.x - rail - 150)
+	var a := maxf(0, square.position.x - rail - 158)
 	var b := maxf(0, right - square.end.x - rail)
-	var top := 66.0 if compact else 96.0
-	if first_siege != null:
-		top = maxf(top, 76.0)
-	var bottom := _view_size.y - 45
+	var top := LayoutCoordinator.COURT_TOP if compact else 96.0
+	var bottom := _view_size.y - (LayoutCoordinator.COURT_BOTTOM if compact else 45.0)
 	var height_limit := (bottom - top) / 0.89
 	var target := minf(square.size.x * 1.20, height_limit)
 	var extra := clampf(target - square.size.x, 0, a + b)
@@ -311,12 +309,14 @@ func _fit_court_cabinets(xf: Transform2D) -> void:
 				rail_start = minf(rail_start, r.position.x)
 				cabinets[id] = r
 		var own: Rect2 = cabinets[runtime.human_faction]
-		var column_width := minf(202, floorf(rail_start) - 14)
-		own.position.x = roundf(6 + (column_width - own.size.x) * 0.5)
+		var inset := LayoutCoordinator.COURT_SIDE
+		var column_width := minf(202, floorf(rail_start) - inset - 8)
+		own.position.x = roundf(inset + (column_width - own.size.x) * 0.5)
 		own.position.y = 135
 		cabinets[runtime.human_faction] = own
 		layout["court_cabinets"] = cabinets
-		layout["court_column"] = Rect2(6, 69, column_width, _view_size.y - 117)
+		var bottom := LayoutCoordinator.COURT_BOTTOM if layout.court_strip else 48.0
+		layout["court_column"] = Rect2(inset, 69, column_width, _view_size.y - 69 - bottom)
 	var inverse := xf.affine_inverse()
 	for id in cabinets:
 		var rect: Rect2 = cabinets[id]
@@ -1148,8 +1148,9 @@ func _refresh_chassis() -> void:
 		design["court_frame"] = frame
 		well.position.x = frame.position.x + 4
 		well.size.x = frame.size.x - 8
-		well.position.y = (79 if first_siege != null else 70) if design.court_strip else 98
-		well.size.y = _view_size.y - 50 - well.position.y
+		well.position.y = LayoutCoordinator.COURT_TOP + 7 if design.court_strip else 98
+		var bottom := LayoutCoordinator.COURT_BOTTOM + 7 if design.court_strip else 50.0
+		well.size.y = _view_size.y - bottom - well.position.y
 		design["battlefield_rect"] = well
 	board_chassis.setup(
 		_view_size,

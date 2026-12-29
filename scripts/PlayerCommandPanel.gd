@@ -172,12 +172,15 @@ func _side_panel_rect(view: Vector2) -> Rect2:
 
 func refit(view_size: Vector2) -> void:
 	_view_size = view_size
+	var court: bool = is_instance_valid(_main) and _main.runtime != null and _main.runtime.current_layout.get("court_strip", false)
+	var edge := LayoutCoordinator.COURT_SIDE if court else 10.0
+	var band := LayoutCoordinator.COURT_EDGE + LayoutCoordinator.COURT_BAR_H if court else BOTTOM_BAND
 	if _root != null and is_instance_valid(_root):
 		_root.position = Vector2.ZERO
 		_root.size = view_size
 	if is_instance_valid(_top_left_buttons):
 		var narrow := view_size.x < 1200
-		_top_left_buttons.position.x = 7 if narrow else 14
+		_top_left_buttons.position.x = (10 if court else 7) if narrow else 14
 		for btn in [_event_button, _war_review_button, _debug_button]:
 			btn.custom_minimum_size.x = 48 if narrow else 58
 		_top_left_buttons.reset_size()
@@ -201,7 +204,7 @@ func refit(view_size: Vector2) -> void:
 							w = minf(w, maxf(220, floorf(view_size.x - rail.end.x - 10)))
 					var h: float = minf(548.0, maxf(300.0, view_size.y - 132.0))
 					var desired := Vector2(w, h)
-					_command_panel.position = Vector2(view_size.x - w - inset, view_size.y - BOTTOM_BAND - h - 4.0)
+					_command_panel.position = Vector2(view_size.x - w - inset, view_size.y - band - h - 4.0)
 					_command_panel.custom_minimum_size = desired
 					_command_panel.size = desired
 				else:
@@ -212,8 +215,8 @@ func refit(view_size: Vector2) -> void:
 	if _quick_bar != null and is_instance_valid(_quick_bar):
 		_quick_bar.visible = _compact and _command_live()
 		if _quick_bar.visible:
-			var qdesired := Vector2(maxf(320.0, view_size.x - 20.0), 38.0)
-			_quick_bar.position = Vector2(10.0, view_size.y - BOTTOM_BAND + 1.0)
+			var qdesired := Vector2(maxf(320.0, view_size.x - 2 * edge), LayoutCoordinator.COURT_BAR_H)
+			_quick_bar.position = Vector2(edge, view_size.y - band + (0 if court else 1))
 			_quick_bar.custom_minimum_size = qdesired
 			_quick_bar.size = qdesired
 		else:

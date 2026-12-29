@@ -151,8 +151,8 @@ func layout_scores(view_size: Vector2, layout: Dictionary, mobile_mode: bool) ->
 		# Keep the event buttons clear on the 1120 px desktop.
 		var inset := maxf(0, 184 - top_panel_rect.position.x)
 		top_panel_rect = top_panel_rect.grow_individual(-inset, 0, -inset, 0)
-		top_panel_rect.position.y = 4
-		top_panel_rect.size.y = 58
+		top_panel_rect.position.y = LayoutCoordinator.COURT_EDGE
+		top_panel_rect.size.y = LayoutCoordinator.COURT_SCORE_H
 	top_panel.position = top_panel_rect.position
 	top_panel.size = top_panel_rect.size
 	_strip = strip

@@ -302,6 +302,9 @@ func _flat_style(bg: Color, border: Color, radius: int) -> StyleBoxFlat:
 
 
 func _miniature_mat_rect() -> Rect2:
+	# The dock already frames the cabinet and the arena separately.
+	if _layout.has("court_column"):
+		return Rect2()
 	var union := Rect2(_board.position, _board.size)
 	var positions: Dictionary = _layout.get("chamber_positions", {})
 	for fid in positions.keys():

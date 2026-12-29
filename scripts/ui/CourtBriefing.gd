@@ -349,7 +349,7 @@ func _draw_column() -> void:
 		_line(coach[1], pad, 513, 15, QUIET, false, pad)
 	# Keep the private deal and own promise ahead of a public declaration.
 	# Opponent orders are also visible in the roster and clues.
-	var y := 467.0 if messages.size() > 1 else 479.0
+	var y := minf(467, size.y - 136) if messages.size() > 1 else 479.0
 	if _state[15]:
 		y = 455
 	for message in messages:

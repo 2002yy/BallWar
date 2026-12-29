@@ -1170,8 +1170,14 @@ func _cabinet_layouts() -> void:
 			if size == Vector2(1200, 720):
 				_t.that(frame.size.x >= 660, "compact court uses available height")
 			if size == Vector2(1280, 720):
-				_t.that(frame.size.x >= 680 and front.visible, "16:9 uses the full height with optional details")
+				_t.that(frame.size.x >= 660 and front.visible, "16:9 fills the space between the inset bars")
 				_t.that(hud.briefing.size.x >= 190, "identity column gets the spare width")
+			if front.visible:
+				var bar := Rect2(_panel()._quick_bar.get_rect())
+				_t.that(scores.top_panel.position.y >= 10 and bar.end.y <= size.y - 10, "outer breathing room above and below")
+				_t.that(bar.position.x >= 14 and bar.end.x <= size.x - 14, "quick bar stays inside both edges")
+				_t.that(rt.current_layout.court_column.position.x >= 14 and front.get_rect().end.x <= size.x - 14, "side panels inset")
+				_t.that(bounds.end.y <= bar.position.y - 6 and bounds.position.y >= scores.top_panel.get_rect().end.y + 6, "live map clears both inset bars at %s seat %d" % [size, me])
 			var inset: Rect2 = rt.current_layout.court_column.grow(-10)
 			_t.that(inset.encloses(hud.clues.get_rect()), "buttons clear the outer edge")
 			_t.that(inset.encloses(rects[me]) and rects[me].position.y >= hud.help.get_rect().end.y + 12, "room around local cabinet")

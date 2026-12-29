@@ -33,6 +33,14 @@ const DESKTOP_BOTTOM_FEEDBACK_H: float = 40.0
 # feedback text band (starts at view.y - 40), so 7/8-faction chambers never
 # touch the bottom band edge.
 const DESKTOP_BOTTOM_RESERVE: float = 42.0
+
+# Court command view, in logical pixels. The well has a 7 px outer rim.
+const COURT_SIDE := 14.0
+const COURT_EDGE := 10.0
+const COURT_SCORE_H := 58.0
+const COURT_BAR_H := 38.0
+const COURT_TOP := COURT_EDGE + COURT_SCORE_H + 8.0
+const COURT_BOTTOM := COURT_EDGE + COURT_BAR_H + 8.0
 const DESKTOP_TOP_PANEL_Y: float = 4.0
 const DESKTOP_TOP_PANEL_H: float = 84.0
 const LEGACY_MOBILE_TOP_RESERVE: float = 100.0

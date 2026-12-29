@@ -75,8 +75,8 @@ func _test_window_rect_geometry() -> void:
 	# 1080p work area minus a 40 px taskbar.
 	var usable := Rect2i(0, 0, 1920, 1040)
 	var centered: Rect2i = DisplaySettingsScript.sanitize_window_rect([], usable)
-	_t.eq(centered.size, Vector2i(1280, 720), "default windowed size is 1280x720")
-	_t.eq(centered.position, Vector2i(320, 160), "default windowed rect centered in work area")
+	_t.eq(centered.size, Vector2i(1440, 810), "default windowed size is 1440x810")
+	_t.eq(centered.position, Vector2i(240, 115), "default windowed rect centered in work area")
 	_t.that(usable.encloses(centered), "default windowed rect stays inside taskbar work area")
 
 	var huge: Rect2i = DisplaySettingsScript.sanitize_window_rect([0, 0, 5000, 4000], usable)
@@ -106,15 +106,15 @@ func _test_window_rect_geometry() -> void:
 	var stored: Rect2i = DisplaySettingsScript.windowed_rect({"windowed_rect": [100, 120, 1366, 768]}, usable)
 	_t.eq(stored, Rect2i(100, 120, 1366, 768), "windowed_rect reads a valid stored rect")
 
-	# Windows DPI scaling: a 150% display gets a 1920x1080 default windowed
-	# client (not a tiny 1280x720 physical window); the rect still clamps to the
+	# Windows DPI scaling: a 150% display gets a 2160x1215 default windowed
+	# client. The rect still clamps to the
 	# DPI-scaled work area instead of assuming 1920x1080 on every machine.
-	_t.eq(DisplaySettingsScript.default_windowed_size(1.0), Vector2i(1280, 720), "100% DPI windowed default 1280x720")
-	_t.eq(DisplaySettingsScript.default_windowed_size(1.5), Vector2i(1920, 1080), "150% DPI windowed default 1920x1080")
+	_t.eq(DisplaySettingsScript.default_windowed_size(1.0), Vector2i(1440, 810), "100% DPI windowed default 1440x810")
+	_t.eq(DisplaySettingsScript.default_windowed_size(1.5), Vector2i(2160, 1215), "150% DPI windowed default 2160x1215")
 	var dpi_usable := Rect2i(0, 0, 2560, 1528)
 	var dpi_rect: Rect2i = DisplaySettingsScript.windowed_rect({}, dpi_usable, DisplaySettingsScript.default_windowed_size(1.5))
-	_t.eq(dpi_rect.size, Vector2i(1920, 1080), "DPI-scaled windowed default size")
-	_t.eq(dpi_rect.position, Vector2i(320, 224), "DPI-scaled windowed default centered in work area")
+	_t.eq(dpi_rect.size, Vector2i(2160, 1215), "DPI-scaled windowed default size")
+	_t.eq(dpi_rect.position, Vector2i(200, 156), "DPI-scaled windowed default centered in work area")
 	_t.that(dpi_usable.encloses(dpi_rect), "DPI-scaled default remains inside work area")
 	var laptop := Rect2i(0, 0, 1920, 1040)
 	var laptop_rect: Rect2i = DisplaySettingsScript.windowed_rect({}, laptop, DisplaySettingsScript.default_windowed_size(1.25))
