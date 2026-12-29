@@ -40,6 +40,7 @@ var court
 var players: Array[int] = []
 var strikes := []
 var step := 0
+var config: Dictionary
 var stop_requested := false
 
 
@@ -166,11 +167,11 @@ func _round() -> bool:
 	return true
 
 
-func _run() -> void:
+func _setup_table() -> bool:
 	if folder.is_empty() or OS.get_environment("APPDATA") != folder.path_join("profile") or not FileAccess.file_exists(folder.path_join("session.json")):
 		quit(2)
-		return
-	var config = _read("session.json")
+		return false
+	config = _read("session.json")
 	for f in config.seats:
 		players.append(int(f))
 	game = TableGame.new()
@@ -190,6 +191,12 @@ func _run() -> void:
 	if court == null or game.runtime.human_faction != 0 or game.runtime.formal_config.seed != config.seed:
 		push_error("Expected a fresh Royal Court game")
 		quit(3)
+		return false
+	return true
+
+
+func _run() -> void:
+	if not await _setup_table():
 		return
 	for gun in game.runtime.turrets.values():
 		gun.projectile_landed.connect(_hit)
