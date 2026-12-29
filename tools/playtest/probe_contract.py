@@ -1,12 +1,12 @@
 """Black-box two-seat probe for a fresh local host --probe session only."""
+import argparse
 import asyncio
 from pathlib import Path
 import ssl
-import sys
 import lan
 
 
-async def probe(folder):
+async def probe(folder, target=4):
     async def connect(f):
         t = lan.read(folder / f"seat{f}.json")
         assert t["host"] == "127.0.0.1" and t["protocol"] == lan.PROTOCOL
@@ -17,16 +17,28 @@ async def probe(folder):
         return reader, writer
 
     peers = {f: await connect(f) for f in lan.HUMANS}
+    async def heartbeat():
+        # Loading the headless match can take longer than the room's read
+        # timeout. Real clients ping even before the first frame arrives.
+        while True:
+            await asyncio.sleep(1)
+            for _, writer in peers.values():
+                if not writer.is_closing():
+                    writer.write(lan.encode("ping"))
+
+    keepalive = asyncio.create_task(heartbeat())
     results = []
     try:
         next_command = 120
+        rejoined = False
         async def step(state, cmd=None):
-            nonlocal next_command
+            nonlocal next_command, rejoined
             while True:
                 a, b = await asyncio.gather(*(lan.packet(r) for r, w in peers.values()))
                 assert "error" not in a and "error" not in b
                 for view in (a,b):
                     assert "mail" not in view["public"] and "private" not in view
+                    assert "salvos" not in view["public"]
                 t = a["public"]["tick"]
                 if not a["public"]["started"] or b["public"]["tick"] != t:
                     # The first peer can receive extra waiting frames.
@@ -37,9 +49,7 @@ async def probe(folder):
                         b = await lan.packet(peers[2][0])
                     if not a["public"]["started"]:
                         continue
-                if t % 60 < 6:
-                    for _, w in peers.values():
-                        w.write(lan.encode("ping"))
+                assert a["mail"]["salvos"] == b["mail"]["salvos"]
                 if a["mail"]["phase"] != state or b["mail"]["phase"] != state:
                     continue
                 if cmd:
@@ -48,11 +58,29 @@ async def probe(folder):
                     next_command = t + 18
                     f, kind = cmd
                     mail = (a if f==0 else b)["mail"]
-                    if 4 not in mail["actions"].get(kind, []):
+                    if target not in mail["actions"].get(kind, []):
                         continue
-                    peers[f][1].write(lan.encode([t, kind, 4, mail["rev"]]))
+                    peers[f][1].write(lan.encode([t, kind, target, mail["rev"]]))
                     print(t, f, kind, flush=True)
                 else:
+                    salvo = a["mail"]["salvos"][-1]
+                    if not rejoined:
+                        # Wait until the host actually observes the disconnect.
+                        peers[2][1].close()
+                        while 2 in (await lan.packet(peers[0][0]))["online"]:
+                            pass
+                        peers[2] = await connect(2)
+                        rejoined = True
+                        print(t, "reconnect seat 2", flush=True)
+                        continue
+                    if any(s["kind"] == "flying" for s in salvo["shots"]):
+                        continue
+                    for s in salvo["shots"]:
+                        assert s["kind"] in ("wall", "land", "turret", "expired")
+                        assert s["serial"] > 0 and s["loss"] >= 0
+                        if s["kind"] == "land":
+                            assert s["cells"] > 0 and not s["loss"] and not s["destroyed"]
+                    print(salvo, flush=True)
                     print(t, state, a["mail"]["report"], a["mail"]["fired"], flush=True)
                     results.append((a["mail"],b["mail"]))
                 return
@@ -69,15 +97,26 @@ async def probe(folder):
         assert [s["spent"] for s in first] == [4,0]
         assert second[0]["traitor"] == 2 and second[0]["fired"] == 1
         assert [s["spent"] for s in second] == [0,2]
+        together, betrayal = second[0]["salvos"]
+        assert first[0]["salvos"] == [together]
+        assert together["target"] == target and sorted(s["side"] for s in together["shots"]) == [0, 2]
+        assert betrayal["target"] == 0 and [s["side"] for s in betrayal["shots"]] == [2]
+        assert len({s["serial"] for s in together["shots"] + betrayal["shots"]}) == 3
         print("PASS")
     finally:
+        keepalive.cancel()
+        await asyncio.gather(keepalive, return_exceptions=True)
         for _, w in peers.values():
             w.close()
 
 
 async def main():
-    async with asyncio.timeout(45):
-        await probe(Path(sys.argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--target", type=int, choices=[1,3,4,5,6], default=4)
+    args = parser.parse_args()
+    async with asyncio.timeout(70):
+        await probe(args.folder, args.target)
 
 
 if __name__ == "__main__":

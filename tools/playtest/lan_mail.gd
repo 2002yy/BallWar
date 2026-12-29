@@ -89,6 +89,51 @@ func _pressed(btn: Button) -> void:
 	request.emit(kind,target,last_rev)
 
 
+static func outcome(shot: Dictionary, salvo: Dictionary, board: Dictionary, brief := false) -> String:
+	var loss := int(shot.get("loss",0))
+	match shot.kind:
+		"flying":
+			return "终局未落弹" if board.finished else "飞行中"
+		"land":
+			return "夺%d格"%int(shot.cells) if brief else "夺地%d格 · 火力耗尽，未命中"%int(shot.cells)
+		"expired":
+			return "已消散"
+		"wall":
+			var wall := "%d号墙"%int(shot.subject)
+			if brief:
+				return "破墙" if shot.destroyed else "撞墙"
+			return ("击破%s" if shot.destroyed else "被%s拦截")%wall+" · 墙损%d"%loss
+		"turret":
+			var victim: String = board.seats[int(shot.subject)].name
+			var blocked: bool = shot.subject != salvo.target
+			if loss == 0:
+				return "未扣血" if brief else victim+"挡下 · 未扣血"
+			if brief:
+				if blocked:
+					return "被拦截"
+				return "击溃" if shot.destroyed else "扣血%d"%loss
+			var verb := "击溃" if shot.destroyed else "命中"
+			if blocked:
+				return "被%s拦截 · 扣血%d"%[victim,loss]+(" · 击溃" if shot.destroyed else "")
+			return verb+victim+" · 扣血%d"%loss
+	return "战果未知"
+
+
+static func summary(data: Dictionary, salvo: Dictionary, brief := false) -> String:
+	var lines := PackedStringArray()
+	var me := int(data.seat)
+	for f in [me,2-me]:
+		if salvo.traitor >= 0 and int(salvo.traitor) != f:
+			continue
+		var who: String = "我方" if f == me else data.public.seats[f].name
+		var text := "待发" if data.mail.phase == "firing" and data.mail.rev == salvo.rev else "未开火"
+		for shot in salvo.shots:
+			if int(shot.side) == f:
+				text = outcome(shot,salvo,data.public,brief)
+		lines.append(who+("" if brief else "  ·  ")+text)
+	return ("  /  " if brief else "\n").join(lines)
+
+
 func update(data: Dictionary, selected: int) -> void:
 	var mail: Dictionary = data.mail
 	var board: Dictionary = data.public
@@ -117,7 +162,10 @@ func update(data: Dictionary, selected: int) -> void:
 		"idle":
 			title.text = "合击  ·  "+name_text if valid else "一起攻打哪座炮塔？"
 			terms.text = "点地图上的第三方炮塔选目标"
-			detail.text = "谈妥后双方各得 2 火力，同时集火。对方可以还价，也能在开火前突然倒戈。"
+			detail.text = "谈妥后双方各得 2 火力，同时集火。\n齐射只看开火时间，夺地也会消耗火力。"
+			if not mail.salvos.is_empty():
+				var last: Dictionary = mail.salvos.back()
+				detail.text = "上次攻%s  ·  首发战果\n"%board.seats[int(last.target)].name+summary(data,last)
 			note.text = "每方每局最多投入 8 储备。"
 			if not online:
 				note.text = "等对方回来，再谈条件。"
@@ -166,7 +214,7 @@ func update(data: Dictionary, selected: int) -> void:
 				title.add_theme_color_override("font_color",RED)
 				title.text = "你突然转火了！" if int(mail.traitor)==me else peer+"背叛了你！"
 			terms.text = "已付 %d 储备  ·  剩余额度 %d"%[int(mail.spent),int(mail.balance)]
-			detail.text = "两门炮在 1 秒内对%s开火。"%name_text if mail.report=="双炮齐射" else "未达到双炮齐射条件。"
+			detail.text = "等炮弹出膛…"
 			if betrayed:
 				detail.text = "原约取消。倒戈方自费，另一方保留储备。"
 				if int(mail.traitor)!=me:
@@ -174,5 +222,8 @@ func update(data: Dictionary, selected: int) -> void:
 					_configure(main,"retaliate","立刻反击  ·  "+peer if ready else "集火冷却中",ready)
 			elif mail.fired == 0 and phase == "result":
 				detail.text = "本次提案已结束。" if mail.spent == 0 else "火力已进弹仓，未观察到开火。"
+			if mail.fired > 0:
+				var salvo: Dictionary = mail.salvos.back()
+				detail.text = "攻%s  ·  首发战果\n"%board.seats[int(salvo.target)].name+summary(data,salvo)
 			note.text = "%d 秒后可以再次提议。"%seconds if phase=="result" else "等炮弹真正出膛…"
 	_configure(back,"back","返回战场")

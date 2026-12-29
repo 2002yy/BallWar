@@ -14,6 +14,9 @@ var deadline := 0
 var traitor := -1
 var report := ""
 var fired := {}
+# Keep paid salvos across offers and reconnects. At most eight (16 total
+# reserve, minimum two spent). A ricochet can outlive the result screen.
+var salvos := []
 var cost := {}
 var trace := []
 var allowance := {0:OPENING, 2:OPENING}
@@ -98,7 +101,7 @@ func view(main, f: int) -> Dictionary:
 	return {"rev":revision,"phase":stage,"sender":sender,"foe":foe,"payer":payer,
 		"traitor":traitor,"until":deadline,"report":report,"fired":fired.size(),
 		"balance":_balance(main,f),"spent":cost.get(f,0),
-		"actions":choices(main,f)}
+		"salvos":salvos,"actions":choices(main,f)}
 
 
 func act(main, f: int, kind: String, target: int, version: int) -> bool:
@@ -163,6 +166,7 @@ func _release(main) -> bool:
 		if testing:
 			trace.append([main.match_tick,"fund",f,balance,rt.development.reserve_balance(f),inventory,fs.inventory[f],target,allowance[f]])
 	_advance(main,"firing",main.match_tick+3*60)
+	salvos.append({"rev":revision,"target":target,"traitor":traitor,"shots":[]})
 	return true
 
 
@@ -176,9 +180,37 @@ func _shot(gun, _pos, heading: Vector2, _weight, _wave, main) -> void:
 	if order.get("gun") != gun.get_instance_id() or not order.get("focus",false) \
 			or rt.contest.targets[f] != target or absf(angle_difference(order.angle,heading.angle()))>0.01:
 		return
+	# Turret emits shot synchronously after the pool appends the new round.
+	var pool = rt.bullet_pool
+	if gun.bullet_container != pool or pool.active_bullets.is_empty():
+		return
+	var bullet = pool.active_bullets.back()
+	if not bullet.is_active or bullet.faction_id != f or bullet.is_flood \
+			or bullet.spawn_serial != pool.next_spawn_serial-1:
+		return
 	fired[f] = main.match_tick
+	var shot := {"side":f,"serial":bullet.spawn_serial,"kind":"flying"}
+	salvos.back().shots.append(shot)
+	if "impact_feedback" in bullet:
+		bullet.impact_feedback = _impact.bind(shot,main,bullet)
+	else:
+		shot.kind = "unknown" # Pre-PT-19 development pack.
 	if testing:
-		trace.append([main.match_tick,"shot",f,target,gun.shots_fired_total+1])
+		trace.append([main.match_tick,"shot",f,target,gun.shots_fired_total+1,shot.serial])
+
+
+func _impact(serial: int, kind: StringName, subject: int, loss: int, destroyed: bool, shot: Dictionary, main, bullet) -> void:
+	if shot.serial != serial or bullet.spawn_serial != serial or shot.kind != "flying":
+		return
+	# Every capture consumes one fire point. The callback runs before any
+	# leftover fire is discarded by a wall, turret, or lifetime limit.
+	shot.cells = bullet.fire_weight - bullet.remaining_fire
+	shot.kind = String(kind)
+	shot.subject = subject
+	shot.loss = loss
+	shot.destroyed = destroyed
+	if testing:
+		trace.append([main.match_tick,"impact",shot.side,serial,kind,subject,loss,destroyed,shot.cells])
 
 
 func tick(main) -> void:

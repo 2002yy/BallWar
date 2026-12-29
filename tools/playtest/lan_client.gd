@@ -38,6 +38,9 @@ var mail := Mail.new()
 var letter: Button
 var guidance: Label
 var mail_rev := -1
+var last_summary := ""
+var late_rounds := {}
+var captured_salvos := {}
 var mail_test := false
 var scenario := 0
 var reconnect := 0
@@ -195,7 +198,7 @@ func _sync_mail() -> void:
 	var now := int(data.public.tick)
 	var changed := int(m.rev) != mail_rev
 	mail_rev = int(m.rev)
-	letter.disabled = not data.public.seats[2-me].alive
+	letter.disabled = not data.public.seats[2-me].alive and m.salvos.is_empty()
 	letter.text = "密约  ·  "+peer
 	letter.theme_type_variation = &"SecondaryButton"
 	if m.phase in ["pending","armed","firing"]:
@@ -226,6 +229,18 @@ func _sync_mail() -> void:
 				_actions()
 				overlay.queue_redraw()
 			hint.text = result+"  ·  剩余额度 %d"%int(m.balance)
+	if not m.salvos.is_empty():
+		var summary := Mail.summary(data,m.salvos.back(),true)
+		if summary != last_summary or (changed and m.phase=="result" and m.fired>0):
+			last_summary = summary
+			hint.text = "首发  "+summary
+		# Late ricochets belong to the original salvo even during a new offer.
+		for salvo in m.salvos:
+			for shot in salvo.shots:
+				if shot.kind=="flying":
+					late_rounds[shot.serial] = true
+				elif late_rounds.erase(shot.serial) and salvo.rev != m.salvos.back().rev:
+					hint.text = "前约  "+Mail.summary(data,salvo,true)
 	if mail.visible:
 		mail.update(data,selected)
 
@@ -477,13 +492,13 @@ func _render(msg: Dictionary) -> void:
 		_disable()
 	if state.finished:
 		link.text = state.result
-		hint.text = "对局结束  ·  关闭窗口离开"
+		hint.text = "对局结束  ·  关闭窗口离开" if last_summary.is_empty() else "上次首发  "+last_summary
 		for f in 7:
 			choices[f].text = _name(f)+"  "+state.seats[f].role
 		stopped = true
 		tcp.disconnect_from_host()
 	elif not state.seats[me].alive:
-		hint.text = "我方已出局  ·  正在观战"
+		hint.text = "我方已出局  ·  正在观战" if last_summary.is_empty() else "已出局  ·  "+last_summary
 	if probe != "" and state.started:
 		if mail_test:
 			_test_pact(me,state)
@@ -494,6 +509,17 @@ func _render(msg: Dictionary) -> void:
 func _test_pact(me: int, state: Dictionary) -> void:
 	var t: int = state.tick
 	var phase: String = data.mail.phase
+	if state.finished:
+		_capture("end")
+		return
+	if phase=="result" and data.mail.fired>0 and not captured_salvos.has(data.mail.rev):
+		var salvo: Dictionary = data.mail.salvos.back()
+		if salvo.shots.all(func(s): return s.kind!="flying"):
+			captured_salvos[data.mail.rev] = true
+			var name := "impact" if salvo.traitor<0 else "betray-impact"
+			_capture(name)
+			var log_file := FileAccess.open(probe.path_join(name+".json"),FileAccess.WRITE)
+			log_file.store_string(JSON.stringify([t,me,salvo,mail.detail.text]))
 	if me == 0:
 		if scenario == 0 and t>=120:
 			_click(field.position + _point(4))

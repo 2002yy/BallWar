@@ -25,6 +25,8 @@ var fire_weight: int = 1
 var remaining_fire: int = 1
 # Transient presentation only, cleared on both sides of pool reuse.
 var capture_feedback := Callable()
+# Optional observer for one physical round. No match or save state depends on it.
+var impact_feedback := Callable()
 # A volley belongs to one treaty, even if a new one names the same foe.
 var siege_start := -1:
 	set(value):
@@ -85,6 +87,7 @@ func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, n
 	fire_weight = 1
 	remaining_fire = 1
 	capture_feedback = Callable()
+	impact_feedback = Callable()
 	siege_start = -1
 	diplomacy = null
 	local_gravity = null
@@ -132,6 +135,8 @@ func deactivate() -> void:
 	var previous_segments: int = get_trail_segment_count()
 	is_active = false
 	capture_feedback = Callable()
+	if impact_feedback.is_valid():
+		_impact(&"recycled")
 	spawn_serial = 0
 	visible = false
 	set_process(false)
@@ -206,6 +211,12 @@ func restore_from_state(state: Dictionary, new_battlefield, new_target_turrets =
 		restored_trail_points.append(global_position)
 	replace_trail_points(restored_trail_points)
 
+func _impact(kind: StringName, subject := -1, loss := 0, destroyed := false) -> void:
+	var notify := impact_feedback
+	impact_feedback = Callable()
+	notify.call(spawn_serial, kind, subject, loss, destroyed)
+
+
 func _despawn() -> void:
 	if pool != null and is_instance_valid(pool):
 		pool.recycle_bullet(self)
@@ -234,6 +245,8 @@ func step_tick(delta: float) -> void:
 
 	age += delta
 	if age >= lifetime:
+		if impact_feedback.is_valid():
+			_impact(&"expired")
 		# F3 explicit sink: any remaining fire dissipates with the expired
 		# shell; it is never returned to the inventory (it was already drawn).
 		remaining_fire = 0
@@ -319,10 +332,14 @@ func step_tick(delta: float) -> void:
 				# wall as damage; the shell is consumed. This also applies when a
 				# permanent wall earlier in the same tick redirected the shell.
 				var damage := GameConfig.BULLET_DAMAGE * maxi(1, remaining_fire)
+				var before: int = terrain.wall_hp(wall_id) if impact_feedback.is_valid() else 0
 				if breach != null:
 					breach.strike(terrain, wall_id, faction_id, damage, diplomacy.combat_tick, spawn_serial)
 				else:
 					terrain.damage_wall(wall_id, damage)
+				if impact_feedback.is_valid():
+					var after: int = terrain.wall_hp(wall_id)
+					_impact(&"wall", wall_id, before - after, before > 0 and after == 0)
 				remaining_fire = 0
 				_despawn()
 				return
@@ -391,6 +408,8 @@ func step_tick(delta: float) -> void:
 		# keeps the shell flying to the next cells. W=1 despawns as before.
 		remaining_fire -= 1
 		if remaining_fire <= 0:
+			if impact_feedback.is_valid():
+				_impact(&"land")
 			remaining_fire = 0
 			_despawn()
 		else:
@@ -560,8 +579,12 @@ func _try_hit_enemy_turret() -> bool:
 				var siege = diplomacy.court_siege if diplomacy is DiplomacyState and turret is Turret else null
 				if siege != null and (siege.objective != turret.faction_id or (siege.objective == 0 and int(target_id) != 1)):
 					siege = null
-				var hp: int = turret.health if siege != null else 0
+				var observe: bool = impact_feedback.is_valid() and turret is Turret
+				var hp: int = turret.health if siege != null or observe else 0
+				var victim: int = turret.faction_id
 				consumed = bool(turret.receive_projectile_hit(faction_id, damage, tick))
+				if observe and consumed:
+					_impact(&"turret", victim, hp - turret.health, hp > 0 and turret.is_destroyed)
 				if siege != null and siege.objective != 0:
 					siege.raid_hit(faction_id, spawn_serial, diplomacy.combat_tick, hp - turret.health)
 				elif siege != null:
