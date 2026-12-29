@@ -46,3 +46,40 @@ py -3.12 -X utf8 tools/playtest/rounds.py "$round" | Set-Content "$round/rounds.
 ```
 
 汇总按 PCK 哈希分组，保留截图和逐步记录链接。缺图会报错。未标注结果的场次不会算作完局。
+
+## 多席同局策略实验
+
+`council.py` 在一个 Windows 游戏包里运行一局七方王城。每 16 秒停表，让各席独立选集火、公开宣言。首轮在第 10 秒。用它测试策略互动。测试新手能否看懂界面时仍走上面的像素试玩，两个实验分开记录。
+
+- 本地裁判只能交给模型经过审查的简短文字。参考该席的 `r00-seatN.json`，一席一个上下文，给出自己身份、目标、公开线索和合法选项。禁止转发整个目录、其他席私人信息、主持人截屏、种子、日志、源码和凭据。各席文件由主持人保管，没有操作系统级访问隔离。
+- `r00.png` 是君主视角，`r00-host.json` 只供本地核对，impacts 是开局主炮收到的炮弹命中记录。last 为最近目标，可能已过期。cells 是甲乙丙三座门中各席格数。以真实集火窗口内的命中判断公开承诺。
+- 先独立收齐各席选择，再由主持人逐项核准并手动录入整数。模型超时可重问或记录弃权，裁判不收模型代码和自由文本。每轮上限 15 分钟，停表时间不计入战斗。无网络调用。仅在获授权的订阅与额度内另行征询模型。
+- 0 号走玩家下令流程，从真正开火时计冷却。其他指定席位在战术 AI 选靶处交接，由引擎提交命令并计冷却。仅替代这些席位的集火和公开喊话，其他 AI、装填、经济、来信与原有自动行为仍按游戏逻辑运行。0 号不自动签约。不能据此比较各席公平性。
+
+```powershell
+$ref = "tools/playtest/council.py"
+$session = "D:/BallWarTrials/council-01"
+py -3.12 -B $ref $session start --godot $godot --pack $pack --seats 0 1 2 5 --seed 1797259265237 --rounds 4
+# 看到 r00-host.json 后，按各席实际 options 核准。每项依次为席位、集火、宣言。
+py -3.12 -B $ref $session approve 0 0:4:7 1:4:7 2:0:-1 5:9:-1
+# 后续轮次依次递增。需要中断时使用以下命令。
+py -3.12 -B $ref $session stop
+```
+
+目标 0 至 6 是阵营，7、8、9 是甲、乙、丙门。宣言 7 表示护驾，0 至 6 表示讨伐。-1 表示本轮不下新令，不能清除旧承诺。冷却时可用选项只有 -1。批次必须覆盖全部席位，缺席、重复、非法或过期的输入不予执行。每轮核对 accepted 文件，结局查看 end.json。只有 ended 代表真实结算，limit 代表轮次用尽。
+
+### 复现与对照
+
+同包、同种子和同席位启动一个新目录，设置更多轮次。对已达到 limit 的短局，extend 先逐轮核对公开态、各席简报和命中记录，重放已核准的指令，再按事先批准的顺序选第一个可打的目标，跳过己方已占门和不可攻击目标，不再主动喊话。若想改某一轮，只重播之前的 N 轮，停下后手动 approve 第 N 轮（从 0 计）。每一次新开局都要用新目录。不要与进行中的游戏窗口交互。
+
+```powershell
+$long = "D:/BallWarTrials/council-long"
+py -3.12 -B $ref $long start --godot $godot --pack $pack --rounds 60
+py -3.12 -B $ref $long extend $session 0:5,4,2,3,6 1:2,3,4,6 2:0,1,5,6,9 5:9,8,7
+$variant = "D:/BallWarTrials/council-variant"
+py -3.12 -B $ref $variant start --godot $godot --pack $pack --rounds 22
+py -3.12 -B $ref $variant replay $long --through 20
+py -3.12 -B -m unittest discover -s tools/playtest -p test_council.py
+```
+
+重放核对的是公开快照与决策输入，不保证每颗在途炮弹相同。复测应另外比对 gate_changes、最后一击、胜方和结束时刻。优先级托管与逐轮模型决策分开计数。
