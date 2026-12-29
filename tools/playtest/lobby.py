@@ -156,6 +156,11 @@ class Lobby:
                     await self.close()
                 else:
                     self.show("finished", "对局已结束" if value == "finished" else "房主已关闭房间")
+            elif value == "timeout":
+                if self.window.poll() is None:
+                    self.show("playing", "主机无回应。关闭战场后可重试或离开。")
+                else:
+                    self.show("resume", "先确认房主仍在线，再尝试重新进入。")
             elif self.window.poll() is not None:
                 self.show("resume", "已离开战场，席位仍为你保留")
             else:

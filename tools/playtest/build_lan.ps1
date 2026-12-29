@@ -11,7 +11,7 @@ if ($engine -like '*_console.exe') {throw 'Use the standalone Godot GUI executab
 $pck = (Resolve-Path -LiteralPath $Pack).Path
 $out = (New-Item -ItemType Directory -Path $Destination).FullName
 $bundle = Join-Path $out 'dist/BallWarLAN'
-$extra = foreach ($file in 'lobby.gd','lan_host.gd','lan_client.gd','council.gd') {
+$extra = foreach ($file in 'lobby.gd','lan_treaty.gd','lan_mail.gd','lan_host.gd','lan_client.gd','council.gd') {
     '--add-data'
     (Join-Path $PSScriptRoot $file) + ';.'
 }
@@ -53,6 +53,6 @@ if ($proc.ExitCode -or !(Test-Path -LiteralPath $env:BW_NOTICE)) { throw 'Missin
 仅向信任的好友提供邀请码。房主掌握对局判定与所有身份。
 请保留大厅窗口。关闭战场可在大厅重新加入。房主离开大厅将解散房间。
 单机练习可直接点「本机双窗口练习」。本包使用本地电脑席位，不请求外部模型。
-点击炮塔或门楼，再按「集火」。可公开讨伐或护驾。私约和手动经济尚未开放。
+点击炮塔或门楼，再按「集火」。可公开讨伐或护驾。点「密约」和另一位玩家约定目标、议价或临阵倒戈。
 '@ | Set-Content -LiteralPath "$bundle/开始游戏.txt" -Encoding utf8
 Write-Output $bundle

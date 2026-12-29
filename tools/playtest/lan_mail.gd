@@ -1,0 +1,178 @@
+extends Control
+## Private drawer. The client selects a proposal, the host prices and settles it.
+signal request(kind: String, target: int, revision: int)
+signal dismiss
+const GOLD := Color("#ffdc95")
+const MINT := Color("#90ecdb")
+const RED := Color("#ffad98")
+const SOFT := Color("#bdccda")
+var partner: Label
+var title: Label
+var terms: Label
+var detail: Label
+var note: Label
+var main: Button
+var other: Button
+var back: Button
+var later: Button
+var last_rev := -1
+var confirm_until := 0
+var peer := ""
+var target := -1
+var last_press := -1000
+
+
+func _text(y: int, size_px: int, color: Color) -> Label:
+	var label := Label.new()
+	label.position = Vector2(0,y)
+	label.size = Vector2(350,size_px+8)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_font_size_override("font_size",size_px)
+	label.add_theme_color_override("font_color",color)
+	add_child(label)
+	return label
+
+
+func _button(y: int, primary := false) -> Button:
+	var btn := Button.new()
+	btn.theme_type_variation = &"PrimaryButton" if primary else &"SecondaryButton"
+	btn.position = Vector2(0,y)
+	btn.size = Vector2(350,50)
+	btn.add_theme_font_size_override("font_size",17)
+	btn.pressed.connect(_pressed.bind(btn))
+	add_child(btn)
+	return btn
+
+
+func _ready() -> void:
+	position = Vector2(728,171)
+	size = Vector2(350,500)
+	partner = _text(0,17,MINT)
+	title = _text(46,24,GOLD)
+	terms = _text(97,18,Color.WHITE)
+	detail = _text(143,16,SOFT)
+	note = _text(220,16,MINT)
+	main = _button(282,true)
+	other = _button(350)
+	back = _button(444)
+	later = _button(444)
+	later.position.x = 180
+	later.size.x = 170
+	_configure(back,"back","返回战场")
+	hide()
+
+
+func _configure(btn: Button, kind: String, text: String, enabled := true) -> void:
+	btn.set_meta("kind",kind)
+	btn.text = text
+	btn.disabled = not enabled
+	btn.visible = kind != ""
+
+
+func _pressed(btn: Button) -> void:
+	if btn.disabled or not visible:
+		return
+	var kind: String = btn.get_meta("kind")
+	if kind == "back":
+		confirm_until = 0
+		dismiss.emit()
+		return
+	var now := Time.get_ticks_msec()
+	if now-last_press < 180:
+		return
+	last_press = now
+	if kind == "betray" and now >= confirm_until:
+		confirm_until = now+3000
+		btn.text = "确认倒戈  ·  攻击"+peer
+		return
+	confirm_until = 0
+	request.emit(kind,target,last_rev)
+
+
+func update(data: Dictionary, selected: int) -> void:
+	var mail: Dictionary = data.mail
+	var board: Dictionary = data.public
+	var me := int(data.seat)
+	var rev := int(mail.rev)
+	if rev != last_rev:
+		last_rev = rev
+		confirm_until = 0
+		back.size.x = 350
+		_configure(later,"","")
+		_configure(main,"","")
+		_configure(other,"","")
+	var phase: String = mail.phase
+	var actions: Dictionary = mail.actions
+	var seconds := maxi(0,ceili((mail.until-board.tick)/60.0))
+	peer = board.seats[2-me].name
+	target = selected if phase == "idle" else int(mail.foe)
+	var valid: bool = target in [1,3,4,5,6] and board.seats[target].alive
+	var name_text := str(board.seats[target].name) if target in range(7) else ""
+	var online: bool = data.online.size()==2
+	var price := "各付 2 储备" if mail.payer<0 else ("我付 4 储备" if int(mail.payer)==me else peer+"付 4 储备")
+	title.add_theme_color_override("font_color",GOLD)
+	partner.text = "与%s密谈     /     密约额度  %d / 8"%[peer,int(mail.balance)]
+	note.add_theme_color_override("font_color",MINT)
+	match phase:
+		"idle":
+			title.text = "合击  ·  "+name_text if valid else "一起攻打哪座炮塔？"
+			terms.text = "点地图上的第三方炮塔选目标"
+			detail.text = "谈妥后双方各得 2 火力，同时集火。对方可以还价，也能在开火前突然倒戈。"
+			note.text = "每方每局最多投入 8 储备。"
+			if not online:
+				note.text = "等对方回来，再谈条件。"
+			elif mail.balance<2:
+				note.text = "额度不足，可以等对方出资。"
+			_configure(main,"offer","提议平摊  ·  各付 2 储备",online and valid and actions.has("offer") and float(target) in actions.offer)
+			_configure(other,"sponsor","我来出资  ·  付 4 储备",online and valid and actions.has("sponsor") and float(target) in actions.sponsor)
+		"pending":
+			var mine: bool = int(mail.sender)==me
+			title.text = "合击%s  ·  %d 秒"%[name_text,seconds]
+			terms.text = price+"，双方各得 2 火力"
+			detail.text = "签约后等待双方冷却，按时扣款集火。\n开火前，双方都能自费倒戈。"
+			note.text = "等%s答复…"%peer if mine else peer+"在等你答复"
+			if not mine and int(mail.payer)==me:
+				note.text = peer+"要你全额出资，接不接？"
+			if not online:
+				note.text = "对方掉线，暂时无法签约"
+			if mine:
+				_configure(other,"withdraw","撤回提案")
+			else:
+				_configure(main,"accept","签约  ·  "+price,online and actions.has("accept"))
+				_configure(other,"counter","还价  ·  请对方付 4 储备",online and actions.has("counter"))
+				if not actions.has("counter"):
+					_configure(other,"","")
+				back.size.x = 170
+				_configure(back,"decline","拒绝提案")
+				_configure(later,"back","稍后再谈")
+				return
+		"armed":
+			title.text = "合击%s  ·  %d 秒"%[name_text,seconds]
+			terms.text = price+"，双方各得 2 火力"
+			detail.text = "已锁定合击。掉线仍按时执行。\n若临阵倒戈，你将自付 2 储备，转火对方。"
+			note.text = "约定尚未兑现，小心对方变卦。"
+			note.add_theme_color_override("font_color",RED)
+			_configure(main,"back","回战场等齐射")
+			var danger := "确认倒戈  ·  攻击"+peer if Time.get_ticks_msec()<confirm_until else "临阵倒戈  ·  自付 2 储备"
+			if not actions.has("betray"):
+				danger = "额度不足，无法倒戈" if mail.balance<2 else "集火冷却中，暂不能倒戈"
+			_configure(other,"betray",danger,actions.has("betray"))
+			_configure(back,"","")
+			return
+		"firing","result":
+			var betrayed: bool = int(mail.traitor)>=0
+			title.text = "炮手就位…" if phase=="firing" else mail.report
+			if betrayed:
+				title.add_theme_color_override("font_color",RED)
+				title.text = "你突然转火了！" if int(mail.traitor)==me else peer+"背叛了你！"
+			terms.text = "已付 %d 储备  ·  剩余额度 %d"%[int(mail.spent),int(mail.balance)]
+			detail.text = "两门炮在 1 秒内对%s开火。"%name_text if mail.report=="双炮齐射" else "未达到双炮齐射条件。"
+			if betrayed:
+				detail.text = "原约取消。倒戈方自费，另一方保留储备。"
+				if int(mail.traitor)!=me:
+					var ready: bool = (2-me) in data.options.focus
+					_configure(main,"retaliate","立刻反击  ·  "+peer if ready else "集火冷却中",ready)
+			elif mail.fired == 0 and phase == "result":
+				detail.text = "本次提案已结束。" if mail.spent == 0 else "火力已进弹仓，未观察到开火。"
+			note.text = "%d 秒后可以再次提议。"%seconds if phase=="result" else "等炮弹真正出膛…"
+	_configure(back,"back","返回战场")

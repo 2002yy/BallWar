@@ -1,5 +1,8 @@
 extends "council.gd"
 ## Private simulation driver. Only the local referee can reach this pipe.
+const Treaty = preload("lan_treaty.gd")
+var pact := Treaty.new()
+var traced := 0
 var link := StreamPeerTCP.new()
 var pending_bytes := PackedByteArray()
 var receipts := []
@@ -7,17 +10,28 @@ var started := false
 var closing := false
 
 
+func _allowed(f: int) -> Dictionary:
+	var options := _options(f)
+	if f in Treaty.SIDES and pact.stage == "armed":
+		options.focus = [-1]
+	return options
+
+
 func _apply(order: Dictionary) -> void:
 	var f := int(order.seat)
 	var target := int(order.target)
 	var kind: String = order.kind
-	var ok: bool = started and f in players and target >= 0 and target in _options(f)[kind]
-	if ok:
+	var ok: bool = started and f in players and target >= 0
+	if ok and kind not in ["focus","say"]:
+		ok = pact.act(game,f,kind,target,int(order.get("rev",-1)))
+	elif ok and target in _allowed(f)[kind]:
 		if kind == "focus":
 			# All network commanders use exactly the same clock and commit path.
 			court._commit(f, target, game.match_tick)
 		else:
 			ok = court.diplomacy.announce(f, target, game.match_tick)
+	else:
+		ok = false
 	receipts.append([f, int(order.id), ok, game.match_tick, kind, target])
 
 
@@ -72,7 +86,9 @@ func _frame() -> Dictionary:
 			row.role = court.roles[f]
 	var private := {}
 	for f in players:
-		private[str(f)] = {"role":court.roles[f], "mission":court.mission(f), "options":_options(f)}
+		private[str(f)] = {"role":court.roles[f], "mission":court.mission(f), "options":_allowed(f)}
+		if f in Treaty.SIDES:
+			private[str(f)].mail = pact.view(game,f)
 	view.result = game.final_verdict.get("sub_text", "")
 	view.finished = game.is_game_over
 	view.started = started
@@ -87,6 +103,7 @@ func _run() -> void:
 	if not await _setup_table():
 		return
 	court.network_orders = true
+	pact.setup(game,OS.get_environment("BW_AUDIT")=="1")
 	paused = true
 	if link.connect_to_host("127.0.0.1", int(OS.get_environment("BW_PIPE"))) != OK:
 		quit(4)
@@ -112,6 +129,10 @@ func _run() -> void:
 		await physics_frame
 		if not _receive():
 			break
+		pact.tick(game)
+		if pact.trace.size() > traced:
+			traced = pact.trace.size()
+			_put("contract-%02d.json" % traced,pact.trace)
 		if game.match_tick >= next or game.is_game_over or not receipts.is_empty():
 			if not _send(_frame()):
 				break

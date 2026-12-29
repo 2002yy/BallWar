@@ -1,5 +1,6 @@
 extends SceneTree
 ## A read-only renderer. No simulation, deck, RNG or match save on this side.
+const Mail = preload("lan_mail.gd")
 const Glass = preload("res://scripts/ui/CourtGlass.gd")
 const Mech = preload("res://scripts/ui/MechTheme.gd")
 const GateArt = preload("res://scripts/render/CourtArt.gd")
@@ -32,6 +33,13 @@ var data := {}
 var authenticated := false
 var last_frame := 0
 var last_ping := 0
+var outage := -1
+var mail := Mail.new()
+var letter: Button
+var guidance: Label
+var mail_rev := -1
+var mail_test := false
+var scenario := 0
 var reconnect := 0
 var last_ack := 0
 var last_send := -1000
@@ -134,7 +142,12 @@ func _open() -> void:
 	mission = _label(Vector2(728,86),350,18,Color.WHITE)
 	link = _label(Vector2(728,129),350,15,MINT)
 	link.text = "正在加入王城…"
-	_label(Vector2(728,174),340,17,MUTED).text = "选择炮塔或门楼  ·  也可直接点地图"
+	guidance = _label(Vector2(728,174),340,17,MUTED)
+	guidance.text = "选择炮塔或门楼  ·  也可直接点地图"
+	letter = _button(Rect2(908,366,170,42),"密约",_toggle_mail)
+	mail.dismiss.connect(_toggle_mail)
+	mail.request.connect(_send_offer)
+	mail_test = probe!="" and FileAccess.file_exists(probe.get_base_dir().get_base_dir().path_join("pact-test"))
 	for i in 3:
 		var gate_name := _label(field.position + _point(7+i) - Vector2(28,77),56,16,GOLD,true)
 		gate_name.text = GATES[i]
@@ -145,13 +158,81 @@ func _open() -> void:
 	hint = _label(Vector2(728,506),350,16,MINT)
 	focus = _button(Rect2(728,551,350,52),"集火",_command.bind("focus"),true)
 	declare = _button(Rect2(728,619,350,49),"公开宣言",_command.bind("say"))
+	root_ui.add_child(mail)
 	_disable()
 	root.close_requested.connect(quit)
 	_connect_room()
 
 
+func _show_mail(value: bool) -> void:
+	mail.visible = value
+	for node in choices+gates+[focus,declare,guidance,hint,letter]:
+		node.visible = not value
+	if value:
+		mail.update(data,selected)
+
+
+func _toggle_mail() -> void:
+	if not data.is_empty() and not stopped and tcp != null:
+		_show_mail(not mail.visible)
+
+
+func _send_offer(kind: String, target: int, rev: int) -> void:
+	if stopped or tcp == null or int(data.mail.rev)!=rev:
+		return
+	if kind=="retaliate":
+		_show_mail(false)
+		_select(2-int(data.seat))
+		_command("focus")
+		return
+	_send([int(data.public.tick),kind,target,rev])
+
+
+func _sync_mail() -> void:
+	var m: Dictionary = data.mail
+	var me := int(data.seat)
+	var peer := _name(2-me)
+	var now := int(data.public.tick)
+	var changed := int(m.rev) != mail_rev
+	mail_rev = int(m.rev)
+	letter.disabled = not data.public.seats[2-me].alive
+	letter.text = "密约  ·  "+peer
+	letter.theme_type_variation = &"SecondaryButton"
+	if m.phase in ["pending","armed","firing"]:
+		var secs := ceili((m.until-now)/60.0)
+		letter.theme_type_variation = &"PrimaryButton"
+		letter.text = ("等待答复" if int(m.sender)==me else "收到密信") if m.phase=="pending" else "约定齐射"
+		if m.phase=="firing":
+			letter.text = "正在开火"
+		letter.text += "  %d 秒"%maxi(0,secs)
+		if changed and m.phase!="firing":
+			var target := int(m.foe)
+			if m.phase=="pending" and int(m.sender)!=me:
+				hint.text = peer+"邀你合击"+_name(target)+"，点「收到密信」"
+			elif m.phase=="armed":
+				selected = target
+				hint.text = "密约已签  ·  合击"+_name(target)
+		if m.phase=="armed":
+			focus.text = "已锁定%s  ·  %d 秒后齐射"%[_name(int(m.foe)),maxi(0,secs)]
+			focus.disabled = true
+	elif m.phase=="result":
+		var result: String = m.report
+		if int(m.traitor)>=0:
+			result = "你已倒戈" if int(m.traitor)==me else peer+"倒戈！"
+		letter.text = result if result.length()<=7 else "密约结果"
+		if changed:
+			if int(m.traitor)>=0:
+				selected = 2-me
+				_actions()
+				overlay.queue_redraw()
+			hint.text = result+"  ·  剩余额度 %d"%int(m.balance)
+	if mail.visible:
+		mail.update(data,selected)
+
+
 func _disable() -> void:
-	for b in choices+gates+[focus,declare]:
+	_show_mail(false)
+	for b in choices+gates+[focus,declare,letter]:
 		b.disabled = true
 
 
@@ -176,6 +257,8 @@ func _status(value: String) -> void:
 
 
 func _lost() -> void:
+	if outage < 0:
+		outage = Time.get_ticks_msec()
 	_status("offline")
 	tcp.disconnect_from_host()
 	tcp = null
@@ -197,6 +280,17 @@ func _process(_delta: float) -> bool:
 	if stopped or not is_instance_valid(link):
 		return false
 	var now := Time.get_ticks_msec()
+	if outage >= 0 and now-outage >= 18000:
+		if tcp != null:
+			tcp.disconnect_from_host()
+		stopped = true
+		_status("timeout")
+		_disable()
+		link.text = "主机长时间无回应，已停止重连"
+		hint.text = "关闭战场回大厅重试，或联系房主。"
+		if probe!="":
+			_capture("timeout")
+		return false
 	if tcp == null:
 		if now >= reconnect:
 			_connect_room()
@@ -221,7 +315,7 @@ func _process(_delta: float) -> bool:
 	if not authenticated:
 		authenticated = true
 		last_ping = now
-		_send(["court-1",invite.token])
+		_send(["court-2",invite.token])
 		return false
 	if now-last_ping > 1600:
 		last_ping = now
@@ -248,6 +342,7 @@ func _process(_delta: float) -> bool:
 			tcp.disconnect_from_host()
 			break
 		elif msg.has("error"):
+			_show_mail(false)
 			hint.text = msg.error
 		else:
 			_render(msg)
@@ -273,6 +368,7 @@ func _select(index: int) -> void:
 	selected = index
 	hint.text = "已选  ·  "+_name(index)
 	_actions()
+	_sync_mail()
 	overlay.queue_redraw()
 
 
@@ -311,6 +407,7 @@ func _actions() -> void:
 
 
 func _render(msg: Dictionary) -> void:
+	outage = -1
 	_status("finished" if msg.public.finished else "live")
 	var first := data.is_empty()
 	# Godot JSON parses numbers as floats. Array.has requires matching types.
@@ -369,8 +466,13 @@ func _render(msg: Dictionary) -> void:
 	shots.queue_redraw()
 	if msg.ack != null and int(msg.ack[0]) > last_ack:
 		last_ack = int(msg.ack[0])
-		hint.text = ("集火令已下达  ·  "+_name(msg.ack[4]) if msg.ack[3]=="focus" else "宣言已发布") if msg.ack[1] else "目标已经失效"
+		if not msg.ack[1]:
+			_show_mail(false)
+			hint.text = "局势已变，请重新选择"
+		elif msg.ack[3] in ["focus","say"]:
+			hint.text = "集火令已下达  ·  "+_name(msg.ack[4]) if msg.ack[3]=="focus" else "宣言已发布"
 	_actions()
+	_sync_mail()
 	if not state.started or state.finished or not state.seats[me].alive:
 		_disable()
 	if state.finished:
@@ -383,7 +485,67 @@ func _render(msg: Dictionary) -> void:
 	elif not state.seats[me].alive:
 		hint.text = "我方已出局  ·  正在观战"
 	if probe != "" and state.started:
-		_test_input(me,state)
+		if mail_test:
+			_test_pact(me,state)
+		else:
+			_test_input(me,state)
+
+
+func _test_pact(me: int, state: Dictionary) -> void:
+	var t: int = state.tick
+	var phase: String = data.mail.phase
+	if me == 0:
+		if scenario == 0 and t>=120:
+			_click(field.position + _point(4))
+			_click(letter.get_global_rect().get_center())
+			_capture("proposal")
+			scenario = 1
+		elif scenario == 1 and t>=180:
+			_click(mail.main.get_global_rect().get_center())
+			scenario = 2
+		elif scenario == 2 and phase=="pending" and data.mail.sender==2 and t>=330:
+			_capture("price")
+			scenario = 3
+		elif scenario == 3 and t>=380:
+			_click(mail.main.get_global_rect().get_center())
+			scenario = 4
+		elif scenario == 4 and phase=="result":
+			_capture("paired")
+			scenario = 5
+		elif scenario == 5 and phase=="pending" and t>1200:
+			_click(mail.main.get_global_rect().get_center())
+			scenario = 6
+		elif scenario == 6 and phase=="result":
+			_capture("betrayed")
+			scenario = 7
+		elif scenario == 7 and t>1770 and not mail.main.disabled:
+			_click(mail.main.get_global_rect().get_center())
+			scenario = 8
+	else:
+		if scenario == 0 and phase=="pending":
+			_capture("letter")
+			scenario = 1
+		elif scenario == 1 and t>=228:
+			_click(letter.get_global_rect().get_center())
+			_capture("counter")
+			scenario = 2
+		elif scenario == 2 and t>=286:
+			_click(mail.other.get_global_rect().get_center())
+			scenario = 3
+		elif scenario == 3 and phase=="armed":
+			_capture("armed")
+			scenario = 4
+		elif scenario == 4 and phase=="idle" and t>1200:
+			_click(field.position + _point(4))
+			_click(mail.other.get_global_rect().get_center())
+			scenario = 5
+		elif scenario == 5 and phase=="armed" and data.mail.actions.has("betray"):
+			_click(mail.other.get_global_rect().get_center())
+			_capture("confirm")
+			scenario = 6
+		elif scenario == 6 and t>1690 and phase=="armed":
+			_click(mail.other.get_global_rect().get_center())
+			scenario = 7
 
 
 func _test_input(me: int, state: Dictionary) -> void:

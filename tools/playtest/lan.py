@@ -16,7 +16,8 @@ from play import publish, read
 HUMANS = (0, 2)
 BOTS = (1, 5)
 HERE = Path(__file__).resolve().parent
-PROTOCOL = "court-1"
+PROTOCOL = "court-2"
+MAIL = ("offer", "sponsor", "withdraw", "decline", "accept", "counter", "betray")
 
 
 def address(value):
@@ -88,10 +89,16 @@ def view_for(frame, seat, connected, ack):
 
 
 def legal(view, message):
-    return (isinstance(message, list) and len(message) == 3 and type(message[0]) is int
+    if not (isinstance(message, list) and len(message) in (3, 4) and type(message[0]) is int
             and 0 <= view["public"]["tick"] - message[0] <= 120
-            and message[1] in ("focus", "say") and type(message[2]) is int
-            and message[2] >= 0 and message[2] in view["options"][message[1]])
+            and type(message[2]) is int and message[2] >= 0):
+        return False
+    kind, target = message[1:3]
+    if kind in MAIL:
+        mail = view.get("mail", {})
+        return (len(message) == 4 and type(message[3]) is int and message[3] == mail.get("rev")
+                and target in mail.get("actions", {}).get(kind, []))
+    return len(message) == 3 and kind in ("focus", "say") and target in view["options"][kind]
 
 
 def fallback(view):
@@ -139,19 +146,24 @@ class Room:
     def order(self, seat, msg, source):
         if not self.frame or not self.started or not legal(self.view(seat), msg):
             return False
+        if msg[1] in MAIL and (source != "client" or seat not in HUMANS):
+            return False
+        if msg[1] in ("offer", "sponsor", "counter", "accept") and len(self.clients) != 2:
+            return False
         key = (seat, msg[1])
         if key in self.sent:
             return False
         self.seq += 1
         self.sent[key] = (self.seq, source)
-        self.engine.write(encode(dict(seat=seat, id=self.seq, kind=msg[1], target=msg[2])))
+        self.engine.write(encode(dict(seat=seat, id=self.seq, kind=msg[1], target=msg[2],
+                                      rev=msg[3] if len(msg)==4 else -1)))
         return True
 
     async def client(self, reader, writer):
         seat = None
         try:
             hello = await packet(reader)
-            if self.admission and isinstance(hello, list) and hello[:1] == ["redeem-1"]:
+            if self.admission and isinstance(hello, list) and hello[:1] == ["redeem-2"]:
                 key = next(k for k, v in self.tokens.items() if v == 2)
                 reply = self.admission.redeem(hello, self.args.digest, key)
                 writer.write(encode(reply))
@@ -214,7 +226,8 @@ class Room:
             if pending[0] != seq:
                 raise ValueError("receipt mismatch")
             self.acks[f] = [seq, ok, tick, kind, target]
-            self.log("receipt", seat=f, id=seq, ok=ok, kind=kind, target=target, source=pending[1])
+            if kind not in MAIL:
+                self.log("receipt", seat=f, id=seq, ok=ok, kind=kind, target=target, source=pending[1])
         for f, writer in list(self.clients.items()):
             if writer.is_closing() or writer.transport.get_write_buffer_size() > 262144:
                 writer.close()
@@ -302,7 +315,8 @@ class Room:
                                          ssl_handshake_timeout=5, limit=1024)
         async with pipe, net:
             proc = launch(self.args, "lan_host.gd", dict(BW_PIPE=str(pipe.sockets[0].getsockname()[1]),
-                          BW_KEY=self.pipe_key, BALLWAR_COUNCIL=folder.as_posix()))
+                          BW_KEY=self.pipe_key, BALLWAR_COUNCIL=folder.as_posix(),
+                          BW_AUDIT="1" if self.args.probe else ""))
             try:
                 for token, f in self.tokens.items():
                     publish(folder / f"seat{f}.json", dict(host=self.args.bind, port=net.sockets[0].getsockname()[1],
