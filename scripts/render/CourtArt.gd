@@ -2,6 +2,7 @@ extends RefCounted
 
 # Runtime pieces for the royal court. Keep light fixed on the screen while
 # the board turns to each seat and the guns traverse independently.
+const SPIRES = preload("res://assets/ui/court_spires.png")
 const INK := Color("#182837")
 const SLATE := Color("#425a70")
 const ASH := Color("#bac3c3")
@@ -114,43 +115,71 @@ static func draw_wall(c: CanvasItem, rect: Rect2, hp: int, low: bool) -> void:
 				_plate(c, Vector2(x, 0) + light * 1.4, Vector2(3.4, 3.0), 0.55, STONE, light * 0.57)
 	else:
 		# Three clay-red leaves expose the remaining strength of a breach.
-		c.draw_rect(bounds, Color("#593b37"))
+		c.draw_rect(bounds, Color("#442c2d"))
+		if not low:
+			for edge in [-1, 1]:
+				var y := width * 0.42 * float(edge)
+				c.draw_line(Vector2(-length * 0.5, y), Vector2(length * 0.5, y), Color("#bc7955"), 1.15, true)
 		for i in 3:
 			var x := (i - 1) * length / 3
 			if i < hp:
-				_plate(c, Vector2(x, 0), Vector2(length / 6 - 0.95, 3.3), 0.9, Color("#bd623e"), Vector2(-0.5, -0.8))
-				c.draw_circle(Vector2(x, 0), 1.55, STONE, true, -1, true)
+				_plate(c, Vector2(x, 0), Vector2(length / 6 - 0.95, 3.3), 0.9, Color("#d66232"), Vector2(-0.5, -0.8))
+				c.draw_circle(Vector2(x, 0), 1.65, Color("#ffedb7"), true, -1, true)
+			elif not low:
+				c.draw_line(Vector2(x - 1.8, 2.6), Vector2(x + 1.8, -2.6), Color("#82584a"), 1.6, true)
 	c.draw_set_transform(Vector2.ZERO)
 
 
+const CORNERS := [Vector2(28.5, 28.5), Vector2(28.5, 43.5), Vector2(43.5, 28.5), Vector2(43.5, 43.5)]
+
+
+static func tower_bounds(anchor: Vector2, cell: float) -> Rect2:
+	var size := cell * 3.18
+	return Rect2(anchor - Vector2(0.5, 0.66) * size, Vector2.ONE * size)
+
+
 static func draw_towers(c: CanvasItem, cell: float) -> void:
-	var shadow := _shadow(c)
-	# Roof ridges sit on the four permanent corner blocks of the royal layout.
-	for x in [28.5, 43.5]:
-		for y in [28.5, 43.5]:
-			var p := Vector2(x, y) * cell
-			var half := Vector2.ONE * (cell + 1)
-			_plate(c, p + shadow, half, 2, SHADE)
-			_plate(c, p, half, 2, INK)
-			_plate(c, p, half - Vector2.ONE, 2, STONE)
-			var ridge := p - shadow * 0.6
-			_plate(c, ridge, half - Vector2.ONE, 1.4, INK)
-			var roof := Rect2(ridge - half, half * 2).grow(-2)
-			var corners := [roof.position, Vector2(roof.end.x, roof.position.y),
-				roof.end, Vector2(roof.position.x, roof.end.y)]
-			for i in 4:
-				var a: Vector2 = corners[i]
-				var b: Vector2 = corners[(i + 1) % 4]
-				var normal := ((a + b) * 0.5 - ridge).normalized()
-				var light := 0.5 - 0.5 * normal.dot(shadow.normalized())
-				c.draw_colored_polygon(PackedVector2Array([a, b, ridge - shadow * 0.64]),
-					INK.lerp(Color("#8ba3b3"), light))
-			c.draw_circle(ridge - shadow * 0.64, 1.35, STONE, true, -1, true)
+	# Local anchors follow the four permanent corner blocks. The upright
+	# silhouette and cast shadow stay consistent for every seat rotation.
+	var rotation := -c.get_global_transform_with_canvas().get_rotation()
+	for corner in CORNERS:
+		c.draw_set_transform(corner * cell, rotation)
+		c.draw_circle(Vector2(2, 4), cell * 1.36, SHADE, true, -1, true)
+		c.draw_texture_rect_region(SPIRES, tower_bounds(Vector2.ZERO, cell), Rect2(0, 0, 192, 192))
+	c.draw_set_transform(Vector2.ZERO)
 
 
-# A non-solid gate. The lintel is above the scoring area, leaving all nine
-# ownership cells visible. These screen-space details never receive input.
-static func draw_gate(c: CanvasItem, path: PackedVector2Array, owner: int, pulse: float) -> void:
+# Two seats look straight down the castle wall. Keep the live label clear
+# of a corner tower without moving the gate or its clickable roof.
+static func clear_towers(label: Rect2, xf: Transform2D, cell: float) -> Vector2:
+	for corner in CORNERS:
+		var tower := tower_bounds(xf * (corner * cell), cell * xf.x.length())
+		if label.intersects(tower):
+			if label.get_center().x > tower.get_center().x:
+				label.position.x = ceilf(tower.end.x)
+			else:
+				label.position.x = floorf(tower.position.x - label.size.x)
+	return label.position
+
+
+# The roof and the marker share a baseline above the furthest scoring corner.
+static func gate_width(side: float) -> float:
+	return clampf(side * 1.39, 36.0, 58.0)
+
+
+static func gate_label_offset(side: float) -> float:
+	return side / sqrt(2.0) + gate_width(side) * 0.69
+
+
+static func gate_sprite(center: Vector2, side: float) -> Rect2:
+	var width := gate_width(side)
+	var foot := center + Vector2.UP * side / sqrt(2.0)
+	return Rect2(foot - Vector2(0.5, 0.84) * width, Vector2.ONE * width)
+
+
+# Keep the arch above the capture grid. Only the two visible towers and
+# lintel are a shortcut, the nine cells below use normal field targeting.
+static func draw_gate(c: CanvasItem, path: PackedVector2Array, owner: int, pulse: float, hover: bool) -> void:
 	var center := (path[0] + path[2]) * 0.5
 	var tint := STONE if owner < 0 else GameConfig.faction_color(owner).lightened(0.25)
 	if pulse > 0.0:
@@ -158,24 +187,19 @@ static func draw_gate(c: CanvasItem, path: PackedVector2Array, owner: int, pulse
 		for point in path:
 			wave.append(center + (point - center) * (1.0 + (1.0 - pulse) * 0.93))
 		c.draw_polyline(wave, Color(tint.lightened(0.42), pulse), 1.0 + pulse * 2.6, true)
+	if hover:
+		c.draw_polyline(path, Color("#baffef", 0.6), 6, true)
 	c.draw_polyline(path, INK, 3, true)
 	c.draw_polyline(path, tint, 1.25, true)
 	for i in [1, 2]:
 		var t: float = i / 3.0
 		c.draw_line(path[0].lerp(path[1], t), path[3].lerp(path[2], t), SHADE, 1, true)
 		c.draw_line(path[0].lerp(path[3], t), path[1].lerp(path[2], t), SHADE, 1, true)
-	var top := center + Vector2(0, -path[0].distance_to(center) - 4)
-	# Slate arch, limestone piers, coloured lintel. Keep the opening clear.
-	var arch := top + Vector2(0, 4)
-	c.draw_arc(arch, 7, PI, TAU, 12, INK, 6.0, true)
-	c.draw_arc(arch, 7, PI, TAU, 12, STONE, 3.0, true)
-	_plate(c, top + Vector2.UP * 3, Vector2(11, 3), 1.0, INK)
-	_plate(c, top + Vector2.UP * 3, Vector2(10, 2), 1.0, tint, Vector2(-0.4, -0.6))
-	for side in [-1, 1]:
-		var p := top + Vector2(side * 9, 0)
-		_plate(c, p + Vector2.DOWN * 2, Vector2(4, 5), 1, INK)
-		_plate(c, p + Vector2.DOWN * 2, Vector2(3, 4), 1, STONE, Vector2(-0.7, -0.4))
-		c.draw_line(p, p + Vector2(0, 3), SLATE, 1.6, true)
-		var roof := PackedVector2Array([p + Vector2(-6, -2), p + Vector2(0, -10), p + Vector2(6, -2)])
-		c.draw_colored_polygon(roof, INK)
-		c.draw_colored_polygon(PackedVector2Array([roof[0], roof[1], p + Vector2(-1, -3)]), Color("#73889c"))
+	var sprite := gate_sprite(center, path[0].distance_to(path[1]))
+	c.draw_texture_rect_region(SPIRES, sprite, Rect2(192, 0, 192, 192))
+	# An occupied gate carries the public faction colour on the lintel.
+	if owner >= 0:
+		var shield := PackedVector2Array()
+		for v in [Vector2(82, 67), Vector2(110, 67), Vector2(110, 98), Vector2(96, 110), Vector2(82, 98)]:
+			shield.append(sprite.position + v * (sprite.size.x / 192.0))
+		c.draw_colored_polygon(shield, GameConfig.faction_color(owner))

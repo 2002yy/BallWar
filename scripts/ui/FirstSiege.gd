@@ -197,6 +197,8 @@ func _process(_delta: float) -> void:
 			title.text = "1 / 3    集火甲门    ·    等你下令"
 			tip.text = "你是叛军。点亮框里的「甲门」，主炮会自动瞄准。"
 			target = hud.markers[0]
+			if hud.gatehouses[0].is_visible_in_tree():
+				alternative = hud.gatehouses[0]
 		Step.FIRING:
 			if court.times[ME] < 0:
 				title.text = "1 / 3    已瞄准甲门"

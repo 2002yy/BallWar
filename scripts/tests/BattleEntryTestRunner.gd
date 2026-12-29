@@ -274,7 +274,12 @@ func _first_siege(main, entry, t) -> void:
 	for i in 6:
 		await physics_frame
 	t.eq(main.match_tick, 0, "read the first instruction at leisure")
-	hud.markers[0].pressed.emit()
+	if hud.gatehouses[0].is_visible_in_tree():
+		t.that(not lesson.guide._has_point(hud.gatehouses[0].get_global_rect().get_center()), "first gate roof is allowed")
+		t.that(lesson.guide._has_point(hud.gatehouses[1].get_global_rect().get_center()), "other gate roof is blocked")
+		hud.gatehouses[0].pressed.emit()
+	else:
+		hud.markers[0].pressed.emit()
 	t.eq(court.pending, court.FIRST_GATE, "normal gate command pending")
 	t.eq(lesson.step, lesson.Step.FOCUS, "button alone does not complete focus")
 	for i in 1100:

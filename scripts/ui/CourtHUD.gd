@@ -33,6 +33,7 @@ var help := Button.new()
 var shade := ColorRect.new()
 var notebook_layer := CanvasLayer.new()
 var markers := []
+var gatehouses: Array[Button] = []
 var _study := false
 var _gate_owner := [-2, -2, -2]
 var _taken_at := [-60, -60, -60]
@@ -87,6 +88,15 @@ func setup(battle) -> void:
 		marker.pressed.connect(c.command.bind(main, Court.FIRST_GATE + i))
 		markers.append(marker)
 		add_child(marker)
+		var gate := Button.new()
+		gate.flat = true
+		gate.focus_mode = Control.FOCUS_NONE
+		gate.self_modulate = Color.TRANSPARENT
+		gate.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		gate.tooltip_text = marker.tooltip_text
+		gate.pressed.connect(c.command.bind(main, Court.FIRST_GATE + i))
+		marker.add_child(gate)
+		gatehouses.append(gate)
 	add_child(clues)
 	UI.apply_button(clues, 16)
 	clues.toggle_mode = true
@@ -530,10 +540,19 @@ func _process(_delta: float) -> void:
 		marker.add_theme_color_override("font_color", tint)
 		marker.add_theme_color_override("font_disabled_color", tint)
 		marker.reset_size()
-		var offset: float = 2 * field.cell_size
+		var side := 3.0 * float(field.cell_size) * xf.x.length()
+		var offset: float = CourtArt.gate_label_offset(side) if _study else 2 * field.cell_size
+		var label := Rect2((p - Vector2(marker.size.x * 0.5, marker.size.y + offset)).round(), marker.size)
+		marker.position = CourtArt.clear_towers(label, xf, field.cell_size) if _study else label.position
+		var gate := gatehouses[i]
+		gate.visible = _study
+		gate.disabled = marker.disabled
+		gate.mouse_filter = marker.mouse_filter
 		if _study:
-			offset = 3.0 * field.cell_size * xf.x.length() / sqrt(2.0) + 12.0
-		marker.position = (p - Vector2(marker.size.x * 0.5, marker.size.y + offset)).round()
+			var sprite := CourtArt.gate_sprite(p, side)
+			# Ignore transparent margins of the atlas and leave the grid to the field.
+			gate.position = sprite.position + sprite.size * Vector2(0.02, 0.16) - marker.position
+			gate.size = sprite.size * Vector2(0.96, 0.68)
 		marker.visible = not book.visible and not detail and not orders.hint.visible and (not inspecting or not marker.get_global_rect().intersects(orders.card.get_global_rect()))
 	queue_redraw()
 
@@ -803,7 +822,9 @@ func _draw() -> void:
 		for corner in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN, Vector2.ZERO]:
 			path.append(xf * ((Vector2(MapRules.COURT_GATES[i].position) + corner * 3.0) * field.cell_size))
 		if _study:
-			CourtArt.draw_gate(self, path, c.owners[i], _capture_pulse(i))
+			var gate := gatehouses[i]
+			var hover: bool = gate.is_visible_in_tree() and not gate.disabled and (gate.is_hovered() or markers[i].is_hovered())
+			CourtArt.draw_gate(self, path, c.owners[i], _capture_pulse(i), hover)
 			continue
 		draw_polyline(path, INK, 5, true)
 		draw_polyline(path, GOLD if c.owners[i] < 0 else GameConfig.faction_color(c.owners[i]).lightened(0.4), 2, true)

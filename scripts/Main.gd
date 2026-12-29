@@ -1145,6 +1145,7 @@ func _refresh_chassis() -> void:
 		design["docked_faction"] = runtime.human_faction
 		design["add_ball_button_positions"] = {}
 		var frame := _court_frame(_board_transform())
+		design["court_frame"] = frame
 		well.position.x = frame.position.x + 4
 		well.size.x = frame.size.x - 8
 		well.position.y = (79 if first_siege != null else 70) if design.court_strip else 98
@@ -3504,6 +3505,7 @@ func _apply_effect_setting() -> void:
 	if runtime != null and is_instance_valid(runtime.battlefield):
 		var board = runtime.battlefield
 		board.queue_redraw()
+		_refresh_chassis()
 		if is_instance_valid(board.fortress_renderer):
 			board.fortress_renderer.queue_redraw()
 

@@ -211,6 +211,8 @@ func _draw() -> void:
 		return
 	_low = _low_effect()
 	var study: bool = battlefield is Battlefield and battlefield.court_art_enabled()
+	# The ownership canvas above us in the tree uses nearest for the cell map.
+	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS if study else TEXTURE_FILTER_PARENT_NODE
 	for wall_id in terrain.active_wall_ids():
 		var rect: Rect2 = terrain.wall_rect(wall_id)
 		_known_rects[wall_id] = rect

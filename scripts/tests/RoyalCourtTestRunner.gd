@@ -1268,6 +1268,7 @@ func _check_front(hud, me: int) -> void:
 	_t.that(panel._popup_body.text.contains("君主" if rival == 0 else "身份未明"), "living opponents retain private roles")
 	_t.that(panel._faction_popup.position.x >= _main._court_notice_rect().position.x, "score details replace roster beside the arena")
 	_t.that(panel._faction_popup.get_rect().end.x <= _main._view_size.x, "score details fit the right column")
+	_t.that(not hud.gatehouses[0].is_visible_in_tree() and hud.gatehouses[0].mouse_filter == Control.MOUSE_FILTER_IGNORE, "roof yields to the faction popup")
 	_t.that(not hud.markers[0].visible and hud.markers[0].mouse_filter == Control.MOUSE_FILTER_IGNORE, "gate cannot cover or receive a popup click")
 	panel.close_faction_popup()
 	hud._process(0)
@@ -1291,6 +1292,7 @@ func _check_front(hud, me: int) -> void:
 		if c.pending == Court.NONE:
 			break
 	hud._process(0)
+	_t.that(hud.gatehouses[0].disabled, "roof shares gate command cooldown")
 	_t.that(front.gates[0].disabled and hud.markers[0].disabled, "both gate shortcuts share cooldown")
 	front.gates[0].pressed.emit()
 	_t.eq(c.targets[me], Court.FIRST_GATE + 1, "cooldown cannot be bypassed")
@@ -1495,6 +1497,21 @@ func _deal() -> void:
 func _check_console(hud, study: bool) -> void:
 	var panel = _panel()
 	var rt = _main.runtime
+	_t.eq(_main.board_chassis._layout.has("court_frame"), study, "coast follows court view")
+	for i in 3:
+		var roof: Button = hud.gatehouses[i]
+		_t.eq(roof.visible, study, "gatehouse follows F7")
+		if study:
+			var field: Battlefield = rt.battlefield
+			var xf := field.get_global_transform_with_canvas()
+			var p := xf * (Rect2(MapRules.COURT_GATES[i]).get_center() * field.cell_size)
+			var width := field.cell_size * xf.x.length()
+			var box := roof.get_global_rect()
+			_t.that(absf(box.get_center().x - p.x) < 0.5, "roof stays aligned to gate")
+			_t.that(box.end.y <= p.y - 3 * width / sqrt(2.0) + 0.1, "roof never covers capture cells")
+			for corner in hud.CourtArt.CORNERS:
+				var tower: Rect2 = hud.CourtArt.tower_bounds(xf * (corner * field.cell_size), width)
+				_t.that(not hud.markers[i].get_global_rect().intersects(tower), "gate name avoids corner tower")
 	_t.eq(hud.briefing.visible, study, "role briefing uses the trial skin")
 	_t.eq(hud.brief.visible, not study, "one role readout only")
 	_t.eq(hud.clues.icon != null, study, "clue icon follows comparison")

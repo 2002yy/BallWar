@@ -2,6 +2,7 @@ extends Node2D
 class_name BoardChassis
 
 const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
+const TIDE = preload("res://assets/ui/court_tide.png")
 const Glass = preload("res://scripts/ui/CourtGlass.gd")
 var court_glass: Glass
 var glass_mode := Glass.FROST
@@ -104,7 +105,8 @@ func setup(
 	var same_layout: bool = sig_size == _layout.get("viewport_size", Vector2.ZERO) \
 		and sig_grid == int(_layout.get("grid_size", 0))
 	if size == _size and board_rect == _board and chamber_rects == _chambers \
-			and low_effect == _low and same_layout:
+			and low_effect == _low and same_layout \
+			and layout.get("court_frame") == _layout.get("court_frame"):
 		return
 	_size = size
 	_board = board_rect
@@ -207,18 +209,37 @@ func _draw_miniature() -> void:
 		well_style.shadow_size = 14
 		well_style.shadow_offset = Vector2(0.0, 6.0)
 		draw_style_box(well_style, well)
-		for i in range(1, 80):
-			var t := i / 80.0
-			var length := 4.0 if i % 5 == 0 else 1.8
-			var color := Color("#c9ac77") if i % 5 == 0 else Color("#667883")
-			for side in [-1, 1]:
-				var a := _board.get_center() + _board.size * Vector2(t - 0.5, side * 0.5)
-				var b := _board.get_center() + _board.size * Vector2(side * 0.5, t - 0.5)
-				draw_line(a + Vector2(0, side), a + Vector2(0, side * (length + 1)), color)
-				draw_line(b + Vector2(side, 0), b + Vector2(side * (length + 1), 0), color)
+		if _layout.has("court_frame"):
+			_draw_coast(_layout.court_frame)
+		else:
+			_draw_well_ticks()
 
 	# Bottom scrim keeps the war-event line readable without a metal dock.
 	draw_rect(Rect2(0.0, _size.y - 46.0, _size.x, 46.0), Color(0.03, 0.05, 0.07, 0.22))
+
+
+func _draw_coast(frame: Rect2) -> void:
+	# The square frame and the fitted recess have different aspect ratios.
+	# Crop in board space to keep the shoreline registered at any window size.
+	var ratio := frame.size.x / TIDE.get_width()
+	var span := TIDE.get_size() * ratio
+	var image := Rect2(frame.get_center() - span * 0.5, span)
+	var visible_area := image.intersection(_board)
+	if visible_area.has_area():
+		var uv := Rect2((visible_area.position - image.position) / ratio, visible_area.size / ratio)
+		draw_texture_rect_region(TIDE, visible_area, uv)
+
+
+func _draw_well_ticks() -> void:
+	for i in range(1, 80):
+		var t := i / 80.0
+		var length := 4.0 if i % 5 == 0 else 1.8
+		var color := Color("#c9ac77") if i % 5 == 0 else Color("#667883")
+		for side in [-1, 1]:
+			var a := _board.get_center() + _board.size * Vector2(t - 0.5, side * 0.5)
+			var b := _board.get_center() + _board.size * Vector2(side * 0.5, t - 0.5)
+			draw_line(a + Vector2(0, side), a + Vector2(0, side * (length + 1)), color)
+			draw_line(b + Vector2(side, 0), b + Vector2(side * (length + 1), 0), color)
 
 
 func _draw_fittings(mat: Rect2) -> void:
