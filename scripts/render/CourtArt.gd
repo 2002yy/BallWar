@@ -93,7 +93,7 @@ static func draw_gun(c: CanvasItem, s: Dictionary, r: float) -> void:
 	c.draw_set_transform(Vector2.ZERO)
 
 
-static func draw_wall(c: CanvasItem, rect: Rect2, hp: int, low: bool) -> void:
+static func draw_wall(c: CanvasItem, rect: Rect2, hp: int, low: bool, heat := 0.0) -> void:
 	var vertical := rect.size.y > rect.size.x
 	var length := maxf(rect.size.x, rect.size.y)
 	var width := minf(rect.size.x, rect.size.y)
@@ -126,7 +126,13 @@ static func draw_wall(c: CanvasItem, rect: Rect2, hp: int, low: bool) -> void:
 				_plate(c, Vector2(x, 0), Vector2(length / 6 - 0.95, 3.3), 0.9, Color("#d66232"), Vector2(-0.5, -0.8))
 				c.draw_circle(Vector2(x, 0), 1.65, Color("#ffedb7"), true, -1, true)
 			elif not low:
-				c.draw_line(Vector2(x - 1.8, 2.6), Vector2(x + 1.8, -2.6), Color("#82584a"), 1.6, true)
+				var hot := heat if i == hp else 0.0
+				var split := PackedVector2Array([Vector2(x - 2, -3.6), Vector2(x + 1, -0.9),
+					Vector2(x - 1, 0.8), Vector2(x + 2, 3.6)])
+				if hot > 0:
+					c.draw_circle(Vector2(x, 0), width * 0.7, Color("#ff7131", 0.72 * hot), true, -1, true)
+				c.draw_polyline(split, INK, 3.3, true)
+				c.draw_polyline(split, Color("#aa6041").lerp(Color("#fff4c0"), hot), 1.55, true)
 	c.draw_set_transform(Vector2.ZERO)
 
 

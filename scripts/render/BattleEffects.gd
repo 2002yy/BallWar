@@ -80,7 +80,11 @@ func _shot(gun, origin: Vector2, heading: Vector2, weight: int, wave: int) -> vo
 	var f: int = gun.faction_id
 	var p := to_local(origin)
 	var dir := (to_local(origin + heading) - p).normalized()
-	_add(&"shot", p, f, 0.32 if salvo else 0.23, [dir, weight, salvo], 1)
+	var flare := salvo
+	if not salvo and board is Battlefield and board.court_art_enabled() and not Art.low_effect():
+		var order: Dictionary = main.runtime.diplomacy.orders.get(f, {})
+		flare = order.get("gun") == gun.get_instance_id() and order.get("focus", false)
+	_add(&"shot", p, f, 0.32 if flare else 0.23, [dir, weight, flare], 1)
 	if salvo:
 		_flash_card(f, GOLD, 0.32)
 		var p0 := to_local(gun.global_position)
@@ -609,22 +613,33 @@ func _scatter_armor(p: Vector2, t: float, angle: float, wreck: bool, tint: Color
 # The event carries the actual clipped spawn point and direction. A fast
 # hot core fades first, followed by the two expanding vents and powder.
 func _court_muzzle(p: Vector2, dir: Vector2, weight: int, salvo: bool, t: float, col: Color) -> void:
-	var k := (1.24 if salvo else 0.92) + clampf((weight - 1) * 0.07, 0.0, 0.32)
+	var k := (1.43 if salvo else 0.92) + clampf((weight - 1) * 0.07, 0.0, 0.32)
 	var side := dir.orthogonal()
-	var flare := maxf(0.0, 1.0 - t * 2.8)
+	var flare := maxf(0.0, 1.0 - t * (1.75 if salvo else 2.25))
 	var fade := (1.0 - t) * (1.0 - t)
 	if flare > 0:
 		var core := p + dir * 4
 		draw_circle(core, k * 15.0 * flare, Color("#ffb66e", 0.28 * flare), true, -1, true)
-		var tip := p + dir * (12.0 + 15.0 * flare) * k
+		var tip := p + dir * (13.0 + 18.0 * flare) * k
 		var wing := side * (4.0 + 4.0 * flare) * k
-		draw_colored_polygon(PackedVector2Array([p - dir * 4, core + wing, tip, core - wing]),
-			Color("#ff9040", flare))
+		var neck := core.lerp(tip, 0.34)
+		draw_colored_polygon(PackedVector2Array([p - dir * 4, core + wing, neck + wing * 0.57,
+			tip, neck - wing * 0.57, core - wing]), Color("#ff8735", flare))
+		for signum in [-1, 1]:
+			var fin := wing * float(signum)
+			draw_colored_polygon(PackedVector2Array([core, core + fin * 0.8,
+				neck + fin * 1.52, neck + fin * 0.23]), Color("#ffbc51", flare))
+		draw_circle(core, k * 5.5, Color(HOT, flare), true, -1, true)
 		draw_line(p - dir * 3, p.lerp(tip, 0.76), Color("#fff9dc", flare), 5.0 * k, true)
 	for signum in [-1, 1]:
 		var axis: Vector2 = (dir * 0.66 + side * float(signum)).normalized()
 		var q := p + axis * (6.0 + t * 19.0) * k
-		draw_circle(q, k * (3.0 + t * 6.0), Color(col.lightened(0.72), 0.43 * fade), true, -1, true)
+		var puff := (3.0 + t * 7.0) * k
+		draw_circle(q, puff, Color(col.lightened(0.72), 0.52 * fade), true, -1, true)
+		if salvo:
+			var rim := q - dir * puff * 0.78
+			draw_circle(rim, puff * 0.77, Color("#ffe6bc", 0.45 * fade), true, -1, true)
+			draw_arc(q, puff, axis.angle() - 1.5, axis.angle() + 1.5, 9, Color(HOT, fade), 1.45, true)
 		draw_line(q, q + axis * 7.0 * k, Color(HOT, fade), 1.8, true)
 		particles += 1
 

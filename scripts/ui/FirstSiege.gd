@@ -4,6 +4,7 @@ extends CanvasLayer
 # The normal gun, letter, pact, projectile and terrain systems decide the result.
 const Court = preload("res://scripts/RoyalCourt.gd")
 const UI = preload("res://scripts/ui/NeutralTheme.gd")
+const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
 const ME := 2
 const PARTNER := 1
 const SECOND := MatchClock.TICKS_PER_SECOND
@@ -15,10 +16,11 @@ class Guide extends Control:
 	var target: Control
 	var alternative: Control
 	var pause: Button
+	var back: Button
 	var outline := Panel.new()
 
 	func _has_point(point: Vector2) -> bool:
-		for item in [target, alternative, pause]:
+		for item in [target, alternative, pause, back]:
 			if is_instance_valid(item) and item.is_visible_in_tree() and item.get_global_rect().has_point(point):
 				return false
 		return true
@@ -48,8 +50,17 @@ var action := Button.new()
 var leave := Button.new()
 var _held := false
 var _letter := -1
+var _read_defence := false
+var _read_attack := false
+var _captured_at := -1
 var _release_tick := -1
 var _redirect_until := 0
+var _redirect_target: Control
+var _redirect_step := Step.FOCUS
+
+const Courier = preload("res://scripts/ui/CourtCourier.gd")
+const Mood = Courier.Mood
+var portrait := Courier.new()
 
 
 static func config(slot: int) -> Dictionary:
@@ -91,6 +102,7 @@ func setup(battle) -> void:
 	if review != null:
 		review.hide()
 	guide.pause = canvas.pause_button
+	guide.back = orders.dismiss
 	add_child(guide)
 	guide.gui_input.connect(_redirect)
 	guide.add_child(guide.outline)
@@ -101,7 +113,10 @@ func setup(battle) -> void:
 	guide.outline.add_theme_stylebox_override("panel", line)
 	guide.add_child(ribbon)
 	UI.apply_panel(ribbon)
-	for item in [title, tip, action, leave]:
+	portrait.position = Vector2(10, 3)
+	portrait.size = Vector2(60, 60)
+	portrait.pivot_offset = portrait.size * 0.5
+	for item in [portrait, title, tip, action, leave]:
 		ribbon.add_child(item)
 	UI.apply_label(title, 19, Color("#9af0dc"))
 	UI.apply_label(tip, 16)
@@ -115,6 +130,8 @@ func setup(battle) -> void:
 
 func _redirect(event: InputEvent) -> void:
 	if (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT) or (event is InputEventScreenTouch and event.pressed):
+		_redirect_target = guide.target
+		_redirect_step = step
 		_redirect_until = Time.get_ticks_msec() + 2400
 
 
@@ -182,11 +199,12 @@ func waiting(battle) -> bool:
 	return hold
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	visible = main.first_siege == self and not get_tree().paused
 	if not visible:
 		return
 	var tick: int = main.match_tick
+	var mood := Mood.LETTER
 	var name_: String = GameConfig.faction_name(PARTNER)
 	var target: Control
 	var alternative: Control
@@ -194,85 +212,120 @@ func _process(_delta: float) -> void:
 	action.text = "再练一次"
 	match step:
 		Step.FOCUS:
-			title.text = "1 / 3    集火甲门    ·    等你下令"
-			tip.text = "你是叛军。点亮框里的「甲门」，主炮会自动瞄准。"
+			title.text = "1 / 3　阿啾　·　叛军信使"
+			tip.text = "队长，点一下框里的「甲门」！我飞过去传集火令！"
 			target = hud.markers[0]
 			if hud.gatehouses[0].is_visible_in_tree():
 				alternative = hud.gatehouses[0]
 		Step.FIRING:
 			if court.times[ME] < 0:
-				title.text = "1 / 3    已瞄准甲门"
-				tip.text = "看我方主炮。装填完成就会开火。"
+				mood = Mood.SALUTE
+				title.text = "1 / 3　阿啾　·　军令送到！"
+				tip.text = "瞧咱们的炮口，装好弹就会自己开火。"
 			else:
 				var left := ceili((Court.Offers.START - tick) / float(SECOND))
-				title.text = "1 / 3    主炮正在集火" if court._attacking(ME, Court.FIRST_GATE, tick) else "1 / 3    集火结束    ·    %d 秒后来信" % left
-				tip.text = "看甲门周围的九格。占到五格就能夺门。"
+				title.text = "1 / 3　阿啾　·　集火甲门！"
+				tip.text = "跟我数，门下九格，染上咱的颜色满五格就能夺门！"
 				if court.owners[0] == ME:
-					title.text = "1 / 3    已夺甲门    ·    %d 秒后来信" % left
-					tip.text = "别让野心家拿到两座门楼，否则破城时他可能独胜。"
+					if _captured_at < 0:
+						_captured_at = tick
+					mood = Mood.CHEER
+					title.text = "1 / 3　阿啾　·　甲门到手！　%d 秒后来信" % left
+					tip.text = "五格，够啦！队长，看我把咱们的旗子叼上去！"
+					if tick - _captured_at >= 4 * SECOND:
+						mood = Mood.SWEAT
+						tip.text = "别让野心家占两座门！他要是撑到破城，就能独赢啦。"
+				else:
+					_captured_at = -1
 				if left <= 5:
-					tip.text = "你要推翻君主。有人出价拉拢你时，先看他想打谁。"
+					mood = Mood.LETTER
+					title.text = "1 / 3　阿啾　·　还有 %d 秒就能拆信啦" % left
+					tip.text = "远处飞来两只信鸽！咱要推翻君主，拆信先看他想打谁。"
 		Step.LETTER:
 			orders.send.modulate.a = 0.4
 			orders.decline_letter.modulate.a = 0.4
 			if not orders.card.visible:
-				title.text = "2 / 3    谁愿意帮你攻城？    ·    已停表"
-				tip.text = "看左侧来信。你是叛军，选一个和你目标相同的盟友。"
+				title.text = "2 / 3　阿啾　·　两封急信！　已停表"
+				tip.text = "左边这两封信，哪家肯跟咱们一起打王城？"
+				if _read_attack:
+					title.text = "2 / 3　阿啾　·　回信给谁？　已停表"
+					tip.text = "我把%s的信留好啦。想一起攻城，就再点开它！" % name_
+				elif _read_defence:
+					title.text = "2 / 3　阿啾　·　还有一封！　已停表"
+					tip.text = "护驾那封先收好。左边这封写着「攻城」，拆开瞧瞧？"
 				target = hud.letters[_letter]
 				if court.offers.bids.size() == 2:
 					alternative = hud.letters[1 - _letter]
 			elif orders.terms_shown.get("index") != _letter:
-				title.text = "2 / 3    护驾会帮君主守城"
-				tip.text = "报酬虽高，目标却与你相反。关闭后再看另一封。"
+				_read_defence = true
+				mood = Mood.SWEAT
+				title.text = "2 / 3　阿啾　·　咦，这封要咱护驾？"
+				tip.text = "差点就帮君主守城啦！点「关闭」，再瞧瞧另一封。"
 				target = orders.dismiss
 			else:
-				title.text = "2 / 3    和%s缔结攻城密约    ·    已停表" % name_
-				tip.text = "点「平分火力」。全收能多拿弹药，盟友却可能缺弹。"
+				_read_attack = true
+				mood = Mood.SALUTE
+				title.text = "2 / 3　阿啾　·　%s也想攻城！　已停表" % name_
+				var fire = main.runtime.fire_system
+				if fire.available(PARTNER) + fire.emit_accum[PARTNER] == 0:
+					tip.text = "我瞄过他们的弹药箱，空的！点「平分火力」匀几发吧。"
+				else:
+					tip.text = "点「平分火力」，给他们也留几发。两门炮才够劲！"
 				target = orders.share_letter
 		Step.READY:
-			title.text = "3 / 3    与%s共攻 32 秒    ·    各得 %d 火力" % [name_, court.diplomacy.pact.shared]
-			tip.text = "点「联合开火」，看两门炮一起打向城墙。"
+			mood = Mood.SALUTE
+			title.text = "3 / 3　阿啾　·　结盟 32 秒"
+			tip.text = "各拿 %d 火力！点「联合开火」，我捂耳朵！" % court.diplomacy.pact.shared
 			action.text = "联合开火"
 			target = action
 		Step.VOLLEY:
-			title.text = "3 / 3    合击列阵"
-			tip.text = "等待双方装填。两炮相隔一秒内发射才算齐射。"
+			mood = Mood.SWEAT
+			title.text = "3 / 3　阿啾　·　两门炮，听口令！"
+			tip.text = "两炮得在一秒内打出去，才算齐射哦。"
 			if court.siege.state.get("paired", -1) >= 0:
-				title.text = "3 / 3    双炮齐射"
-				tip.text = "看城墙上的落点。两发打中同一面墙能多造成伤害。"
+				title.text = "3 / 3　阿啾　·　齐射！"
+				tip.text = "盯住这两发！砸中同一面墙更疼！"
 			if court.siege.state.get("opened", -1) >= 0:
-				title.text = "3 / 3    缺口已打开"
-				tip.text = "看追击弹。沿着缺口才有机会打到王城主炮。"
+				mood = Mood.CHEER
+				title.text = "3 / 3　阿啾　·　轰！墙开啦！"
+				tip.text = "快看，追击弹能钻过缺口吗？"
 		Step.WON:
-			title.text = "教学完成    ·    联合破墙"
-			tip.text = "破墙后沿缺口追击，才能伤到王城主炮。"
+			mood = Mood.CHEER
+			title.text = "阿啾　·　咱们合力破墙啦！"
+			tip.text = "下回让追击弹钻进去，直奔王城主炮！"
 			if court.siege.core_total > 0:
-				tip.text = "王城主炮受损！实战中，选对盟友再平分火力。"
+				tip.text = "打中王城主炮啦！这封捷报我来送！"
 				if court.siege.opener == ME and court.siege.core_side == PARTNER:
-					title.text = "破城接力！    你破墙，%s补炮" % name_
-					tip.text = "平分火力，让盟友有弹药从缺口打中主炮。"
+					title.text = "阿啾　·　你破墙，%s补炮！" % name_
+					tip.text = "那半箱弹药没白送！捷报我来写！"
 			leave.text = "回到首页"
 		Step.RETRY:
-			title.text = "这次合击没能破墙"
-			tip.text = "点「再练一次」重新部署。练习不占存档。"
+			mood = Mood.SWEAT
+			title.text = "阿啾　·　哎呀，差一点！"
+			tip.text = "信还在我这儿。再练一次？不占存档哦。"
+	if _redirect_target != target or _redirect_step != step:
+		_redirect_until = 0
 	if Time.get_ticks_msec() < _redirect_until:
 		if step == Step.FOCUS:
-			tip.text = "这一步只练甲门。实战可以直接点王城攻打主炮。"
+			tip.text = "队长，这边这边！先点框里的「甲门」。"
 		elif step == Step.FIRING:
-			tip.text = "教学先看甲门战果。实战中集火冷却后就能换目标。"
+			tip.text = "等我飞回来报战果！实战里集火冷却后就能换目标。"
 		elif step == Step.LETTER and orders.share_letter.is_visible_in_tree():
-			tip.text = "这次练平分，让盟友也能开火。实战可自行选全收。"
+			tip.text = "给盟友留几发嘛！点「平分火力」，咱们才能一起轰。"
+	portrait.pose(mood, delta, main.battle_fx_enabled and not ArtStyle.low_effect())
 	_layout()
 	guide.mark(target, alternative)
 
 
 func _layout() -> void:
 	guide.size = main._view_size
-	var w := clampf(guide.size.x - 424, 660, 800)
+	var w := clampf(guide.size.x - 424, 704, 800)
 	ribbon.position = Vector2(floorf((guide.size.x - w) / 2), 5)
 	ribbon.size = Vector2(w, 66)
-	title.position = Vector2(18, 6)
-	tip.position = Vector2(18, 35)
+	title.reset_size()
+	tip.reset_size()
+	title.position = Vector2(82, 6)
+	tip.position = Vector2(82, 35)
 	action.position = Vector2(w - 238, 12)
 	action.size = Vector2(116, 42)
 	leave.position = Vector2(w - 112, 12)

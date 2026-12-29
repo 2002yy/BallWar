@@ -13,6 +13,10 @@ var main
 var c
 var _round_ids := []
 var _rounds := []
+# Only the four possible siege serials can own a wake. Positions are in
+# battlefield coordinates so a resize never leaves a trail in screen space.
+var _wakes := {}
+const WAKE_TICKS := 30
 var gate_alert := Label.new()
 const Envoys = Court.Envoys
 var briefing := preload("res://scripts/ui/CourtBriefing.gd").new()
@@ -411,6 +415,10 @@ func _process(_delta: float) -> void:
 	var inspecting: bool = detail or orders.card.visible or orders.hint.visible
 	z_index = -1 if inspecting else 0
 	_sync_markers(main.runtime.battlefield.court_art_enabled())
+	if _study and main.battle_fx_enabled and main.board_chassis is BoardChassis:
+		main.board_chassis.set_tide_tick(main.match_tick)
+	if not _wakes.is_empty() and (not _study or not main.battle_fx_enabled or ArtStyle.low_effect()):
+		_wakes.clear()
 	brief.visible = not inspecting and not _study
 	clues.visible = not inspecting and main.first_siege == null
 	if inspecting:
@@ -562,6 +570,9 @@ func _draw_rounds(rt, siege, xf: Transform2D, tick: int) -> void:
 	var ids: Array = siege.state.rounds + siege.state.follow
 	if ids != _round_ids:
 		_round_ids = ids
+		for serial in _wakes.keys():
+			if serial not in ids:
+				_wakes.erase(serial)
 		_rounds.clear()
 		for shell in rt.bullet_pool.active_bullets:
 			if shell.spawn_serial in ids:
@@ -569,7 +580,12 @@ func _draw_rounds(rt, siege, xf: Transform2D, tick: int) -> void:
 	for shell in _rounds:
 		if not is_instance_valid(shell) or not shell.is_active or not siege.pierces(shell.faction_id, shell.spawn_serial, tick):
 			continue
-		var tip: Vector2 = xf * rt.battlefield.to_local(shell.global_position)
+		var position_local: Vector2 = rt.battlefield.to_local(shell.global_position)
+		if _study:
+			var wake := _sample_wake(shell.spawn_serial, tick, position_local)
+			_draw_wake(wake, position_local, xf, tick, shell.faction_id, shell.faction_id == rt.human_faction)
+			continue
+		var tip: Vector2 = xf * position_local
 		var dir := xf.basis_xform(shell.direction).normalized()
 		var tint := GameConfig.faction_color(shell.faction_id).lightened(0.32)
 		draw_line(tip - dir * 28, tip, Color(INK, 0.85), 7, true)
@@ -578,6 +594,48 @@ func _draw_rounds(rt, siege, xf: Transform2D, tick: int) -> void:
 		draw_circle(tip, 6, INK, true, -1, true)
 		draw_circle(tip, 4.5, tint, true, -1, true)
 		draw_circle(tip, 2.5, Color.WHITE, true, -1, true)
+
+
+func _sample_wake(serial: int, tick: int, point: Vector2) -> Array:
+	if not _wakes.has(serial):
+		_wakes[serial] = []
+	var samples: Array = _wakes[serial]
+	while not samples.is_empty() and tick - samples.front().at > WAKE_TICKS:
+		samples.pop_front()
+	if samples.is_empty() or tick - samples.back().at >= 2:
+		samples.append({"at": tick, "point": point})
+	return samples
+
+
+func _draw_wake(samples: Array, point: Vector2, xf: Transform2D, tick: int, faction: int, mine: bool) -> void:
+	var tint := GameConfig.faction_color(faction)
+	var tip := xf * point
+	var scale_px := clampf(xf.x.length(), 0.94, 1.45)
+	var last := tip
+	# Draw back along observed motion only. A fresh round has no tail.
+	for i in range(samples.size() - 1, -1, -1):
+		var sample: Dictionary = samples[i]
+		var q: Vector2 = xf * Vector2(sample.point)
+		if q.distance_squared_to(last) < 0.01:
+			continue
+		var strength := 1.0 - float(tick - sample.at) / WAKE_TICKS
+		var width := scale_px * (1.0 + 5.0 * strength)
+		draw_line(last, q, Color(INK, 0.86 * strength), width + 2.6 * scale_px, true)
+		draw_line(last, q, Color(tint, 0.94 * sqrt(strength)), width, true)
+		if strength > 0.38:
+			draw_line(last, q, Color(Color.WHITE, strength * strength), width * 0.44, true)
+		last = q
+	# A diamond marks the player's shell even when both colours are similar.
+	var r := scale_px * 6.0
+	draw_circle(tip, r * 1.95, Color(tint, 0.21), true, -1, true)
+	if mine:
+		var shape := PackedVector2Array([tip + Vector2.UP * r * 1.38, tip + Vector2.RIGHT * r * 1.38,
+			tip + Vector2.DOWN * r * 1.38, tip + Vector2.LEFT * r * 1.38])
+		draw_colored_polygon(shape, INK)
+	else:
+		draw_circle(tip, r * 1.11, INK, true, -1, true)
+	draw_circle(tip, r * 0.8, tint, true, -1, true)
+	draw_circle(tip, r * 0.48, Color.WHITE, true, -1, true)
 
 
 func _outline_wall(field, xf: Transform2D, wall: int, tint: Color) -> void:
@@ -629,6 +687,12 @@ func _draw_volley() -> void:
 	var siege = c.siege
 	var active: bool = p.foe == 0 and siege.state.get("stamp") == p.at
 	var raid: bool = p.foe != 0 and siege.state.get("stamp") == p.at and siege.state.paired >= 0
+	var flight: bool = _study and active and siege.state.paired >= 0 and (
+		tick <= siege.state.paired + siege.FLIGHT or
+		(siege.state.opened >= 0 and tick <= siege.state.opened + siege.PURSUIT + siege.FLIGHT))
+	if flight and main.battle_fx_enabled and not ArtStyle.low_effect():
+		var board = main.runtime.battlefield
+		_draw_rounds(main.runtime, siege, get_global_transform_with_canvas().affine_inverse() * board.get_global_transform_with_canvas(), tick)
 	var tracking: bool = raid and (tick <= siege.state.paired + siege.FLIGHT or (siege.state.hit >= 0 and tick <= siege.state.hit + siege.PURSUIT + siege.FLIGHT))
 	var chase: int = siege.remaining(tick) if active else 0
 	var impact: bool = active and siege.state.hit >= 0 and tick - siege.state.hit < 75
@@ -701,7 +765,7 @@ func _draw_volley() -> void:
 			var obstruction: int = field.fortress.first_contact(ally, path).get("wall_id", 0)
 			if obstruction > 0 and obstruction != blocked and obstruction != wall:
 				_outline_wall(field, xf, obstruction, GameConfig.faction_color(p.partner).lightened(0.32))
-		if active and siege.state.paired >= 0 and not low:
+		if not _study and active and siege.state.paired >= 0 and not low:
 			_draw_rounds(rt, siege, xf, tick)
 		if core:
 			var attacker := "我方" if siege.core_side == rt.human_faction else GameConfig.faction_name(siege.core_side)
@@ -773,6 +837,10 @@ func _draw_volley() -> void:
 		draw_arc(center, radius, angle, angle + PI - 0.20, 32, INK, 6, true)
 		draw_arc(center, radius, angle, angle + PI - 0.20, 32, tint, 3, true)
 		if low or split_fire or chase or impact or (not paired and not aiming and (gains or piercing or tracking or strike)) or left > Court.Volley.AIM or (paired and pulse >= 1.0) or source.distance_to(aim_center) < 2 * radius + 12:
+			continue
+		# The trajectory takes over at launch. A simulated leading streak
+		# would reach the wall before the actual shells.
+		if _study and paired and (active or raid):
 			continue
 		var start := source + ray * radius
 		var end := aim_center - ray * (radius if center == aim_center else 7.0)

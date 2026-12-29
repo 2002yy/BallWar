@@ -6,6 +6,14 @@ const TIDE = preload("res://assets/ui/court_tide.png")
 const Glass = preload("res://scripts/ui/CourtGlass.gd")
 var court_glass: Glass
 var glass_mode := Glass.FROST
+var _surf: Sprite2D
+var _surf_tick := -1
+
+
+func set_tide_tick(tick: int) -> void:
+	if _surf != null and _surf.visible and tick != _surf_tick:
+		_surf_tick = tick
+		_surf.material.set_shader_parameter("seconds", float(tick) / MatchClock.TICKS_PER_SECOND)
 
 
 func refresh_glass(mode: int) -> void:
@@ -113,6 +121,14 @@ func setup(
 	_chambers = chamber_rects.duplicate()
 	_low = low_effect
 	_layout = layout.duplicate(true)
+	if _layout.has("court_frame") and not _low and _surf == null:
+		_surf = Sprite2D.new()
+		_surf.centered = false
+		_surf.texture = TIDE
+		_surf.region_enabled = true
+		_surf.material = ShaderMaterial.new()
+		_surf.material.shader = preload("res://scripts/render/CourtSurf.gdshader")
+		add_child(_surf)
 	refresh_glass(glass_mode)
 	setup_count += 1
 	_update_transform()
@@ -130,6 +146,8 @@ func _update_transform() -> void:
 
 
 func _draw() -> void:
+	if _surf != null:
+		_surf.hide()
 	if _size.x <= 1.0 or _size.y <= 1.0:
 		return
 	redraw_count += 1
@@ -227,7 +245,10 @@ func _draw_coast(frame: Rect2) -> void:
 	var visible_area := image.intersection(_board)
 	if visible_area.has_area():
 		var uv := Rect2((visible_area.position - image.position) / ratio, visible_area.size / ratio)
-		draw_texture_rect_region(TIDE, visible_area, uv)
+		_surf.region_rect = uv
+		_surf.position = visible_area.position
+		_surf.scale = Vector2.ONE * ratio
+		_surf.show()
 
 
 func _draw_well_ticks() -> void:

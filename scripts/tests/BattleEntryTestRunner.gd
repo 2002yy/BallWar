@@ -274,6 +274,18 @@ func _first_siege(main, entry, t) -> void:
 	for i in 6:
 		await physics_frame
 	t.eq(main.match_tick, 0, "read the first instruction at leisure")
+	t.that("阿啾" in lesson.title.text and "甲门" in lesson.tip.text, "courier names the first target")
+	t.eq(lesson.portrait.mouse_filter, Control.MOUSE_FILTER_IGNORE, "portrait does not consume orders")
+	t.eq(lesson.portrait.texture.get_size(), Vector2(192, 192), "single courier pose")
+	var wake: Array = hud._sample_wake(33, 0, Vector2.ZERO)
+	hud._sample_wake(33, 0, Vector2.ZERO)
+	t.eq(wake.size(), 1, "a paused launch has no artificial tail")
+	for tick in 61:
+		hud._sample_wake(33, tick, Vector2(tick, 3))
+	t.eq(wake.size(), 16, "wake memory bounded to half a second")
+	t.eq(wake.front().point, Vector2(30, 3), "wake retains actual positions")
+	t.eq(hud._sample_wake(34, 60, Vector2.ZERO).size(), 1, "a reused pool slot starts fresh")
+	hud._wakes.clear()
 	if hud.gatehouses[0].is_visible_in_tree():
 		t.that(not lesson.guide._has_point(hud.gatehouses[0].get_global_rect().get_center()), "first gate roof is allowed")
 		t.that(lesson.guide._has_point(hud.gatehouses[1].get_global_rect().get_center()), "other gate roof is blocked")
@@ -297,18 +309,35 @@ func _first_siege(main, entry, t) -> void:
 	await process_frame
 	t.that(lesson.orders.card.visible, "wrong offer opens the real bargaining card")
 	t.eq(lesson.guide.target, lesson.orders.dismiss, "defence explained without accepting")
+	t.that("护驾" in lesson.title.text and "关闭" in lesson.tip.text, "wrong letter gives a way back")
+	t.eq(lesson.portrait.mood, lesson.Mood.SWEAT, "courier warns before signing")
 	lesson.orders.dismiss.pressed.emit()
+	await process_frame
+	await process_frame
+	t.that("攻城" in lesson.tip.text, "courier remembers the defence offer")
 	hud.letters[lesson._letter].pressed.emit()
 	for i in 8:
 		await physics_frame
 	t.eq(main.match_tick, court.Offers.START, "letters do not expire during reading")
 	t.that(court.diplomacy.pact.is_empty(), "reading does not sign")
+	t.that(not lesson.guide._has_point(lesson.orders.dismiss.get_global_rect().get_center()), "can go back and compare letters")
+	t.that(lesson.guide._has_point(lesson.orders.send.get_global_rect().get_center()), "full grant still blocked")
+	t.that("平分火力" in lesson.tip.text and lesson.portrait.mood == lesson.Mood.SALUTE, "courier explains split")
+	lesson.orders.dismiss.pressed.emit()
+	await process_frame
+	await process_frame
+	t.that(GameConfig.faction_name(lesson.PARTNER) in lesson.tip.text, "courier remembers the attack offer")
+	hud.letters[lesson._letter].pressed.emit()
+	await process_frame
+	await process_frame
 	lesson.orders.share_letter.pressed.emit()
 	for i in 4:
 		await physics_frame
 	t.eq(lesson.step, lesson.Step.READY, "signed, waiting for manual launch")
 	t.eq(court.diplomacy.pact.get("shared"), 4, "actual shared grant")
 	t.that(court.siege.state.is_empty(), "not a breach until the shots land")
+	t.that("联合开火" in lesson.tip.text, "name the real launch control")
+	t.that(lesson.tip.get_rect().end.x < lesson.action.position.x, "launch control clear of dialogue")
 	lesson.action.pressed.emit()
 	var flying := false
 	for i in 550:
@@ -319,6 +348,10 @@ func _first_siege(main, entry, t) -> void:
 			break
 	t.that(flying, "airborne pair is not yet a breach")
 	t.eq(lesson.step, lesson.Step.WON, "real paired attack opens the wall")
+	await process_frame
+	await process_frame
+	t.eq(lesson.portrait.mood, lesson.Mood.CHEER, "celebrate the real breach")
+	t.that(lesson.title.get_rect().end.x < lesson.action.position.x, "result clear of retry")
 	var wall: int = court.siege.state.get("gap", 0)
 	t.that(wall > 0 and not main.runtime.battlefield.fortress.is_wall_active(wall), "terrain confirms breach")
 	t.that(court.siege.bonus_at > 0, "both sides hit the same wall")

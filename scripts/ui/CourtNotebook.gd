@@ -13,6 +13,8 @@ var factions: Array[Button] = []
 var facts := []
 var mission := Label.new()
 var lesson := []
+const Courier = preload("res://scripts/ui/CourtCourier.gd")
+var courier := Courier.new()
 var live_tip := Label.new()
 var card := Label.new()
 var clock := Label.new()
@@ -94,7 +96,12 @@ func setup(owner_hud) -> void:
 		title.add_theme_font_override("font", preload("res://assets/ui/fonts/Strong.tres"))
 		_label(copy, body, 17, MUTED)
 		lesson.append([title, body])
-	_label(guide, live_tip, 16, AMBER)
+	var message := HBoxContainer.new()
+	message.add_theme_constant_override("separation", 10)
+	guide.add_child(message)
+	courier.custom_minimum_size = Vector2(46, 46)
+	message.add_child(courier)
+	_label(message, live_tip, 16, AMBER)
 	ledger.add_theme_constant_override("separation", 8)
 	for i in range(-1, 7):
 		var row := HBoxContainer.new()
@@ -144,39 +151,46 @@ func select_page(show_guide: bool) -> void:
 func _teach(c, me: int, tick: int) -> void:
 	var role: String = c.roles[me]
 	mission.text = c.role(me)
-	var target := "拦截攻城者"
-	var first := "看谁正在攻城。点他的炮塔，选「集火主炮」。"
-	var finish := "认清敌友"
-	var last := "攻城者也可能是野心家。出局后才会公开身份。"
-	if role == Court.REBEL:
-		target = "先破城墙"
-		first = "点中央王城，选「集火主炮」。先破墙，才能打中主炮。"
-		finish = "防止夺胜"
-		last = "破城时，若野心家仍活着并占两门，就由他独胜。"
+	var target := "陛下，先看谁在轰城墙！"
+	var first := "点攻城那人的炮塔，选「集火主炮」，咱们还他一炮！"
+	var finish := "先别急着认人"
+	var last := "轰城墙的也可能是野心家。得等他出局才知道身份。"
+	if role == Court.GUARD:
+		target = "队长，君主那边得有人守！"
+		finish = "谁在假装护驾？"
+		last = "今天帮咱守城的，也可能是野心家。盯着他占了几座门！"
+	elif role == Court.REBEL:
+		target = "队长，先凿个缺口！"
+		first = "点中央王城，选「集火主炮」。墙开了，炮弹才能钻进去。"
+		finish = "小心有人抢功"
+		last = "破城那一刻，野心家要是还活着又占两门，就他一个人赢！"
 	elif role == Court.CLAIMANT:
-		target = "抢下门楼"
-		first = "点门楼集火，占下九格中的五格就能夺门。"
-		finish = "把握破城时机"
-		last = "没拿到两门就先护城。破城时活着占两门，你就独胜。"
-	var deal := "找个盟友"
-	var talk := "点其他炮塔，选「%s」，再点共同目标。" % ("谈密约" if c.ai_level == Court.STRATEGIC else "密约")
+		target = "嘘，咱们先抢门楼"
+		first = "点门楼集火。九格里占五格，这座门就归咱了！"
+		finish = "城可别破得太早"
+		last = "没凑齐两门就先护城。破城时活着占两门，咱们独赢！"
+	var deal := "我去给谁送信？"
+	var talk := "点对方炮塔，选「%s」，再点你俩要一起打的目标。" % ("谈密约" if c.ai_level == Court.STRATEGIC else "密约")
 	if c.offers.left(tick) > 0:
-		deal = "比较来信" if c.offers.bids.size() > 1 else "查看来信"
+		deal = "两封信，只能答应一家" if c.offers.bids.size() > 1 else "来信啦，拆开瞧瞧？"
 		var where := "点左侧来信" if hud.letters[0].visible else "收起后点来信"
-		talk = where + ("，比较目标和报酬。只能选一方。" if c.offers.bids.size() > 1 else "，看目标和报酬，不合适就拒绝。")
+		talk = where + ("。先看他让咱打谁，再比哪家给得多。" if c.offers.bids.size() > 1 else "。打谁、给多少，不合算咱就拒绝。")
 	elif c.diplomacy.remaining(tick) > 0 and c.diplomacy.pact.status == Court.Envoys.AGREED:
-		deal = "核对密约"
-		talk = "需要下令时点「发起合击」。打开战场线索看密约战果。"
+		deal = "盟友到位，怎么配合？"
+		talk = "轮到咱下令就点「发起合击」。战果我记在「战场线索」里。"
 		if c.ai_level == Court.STRATEGIC and c.diplomacy.pact.foe != 0:
 			deal = "接力追击"
-			talk = "合击首轮穿过领地。先命中的一方给队友 5 秒追击一发。"
+			talk = "头一轮能穿过领地。谁先命中，另一方就有 5 秒补一炮！"
 	var lines := [[target, first], [deal, talk], [finish, last]]
 	for i in 3:
 		lesson[i][0].text = lines[i][0]
 		lesson[i][1].text = lines[i][1]
-	live_tip.text = "右门补火力。齐射只差我方装弹时，待发满 2 可抢装。"
 	if c.offers.bids.any(_paid_siege):
-		live_tip.text = "盟友缺弹时，平分攻城援金更容易打出齐射。"
+		courier.pose(Courier.Mood.LETTER)
+		live_tip.text = "阿啾　盟友缺弹？点「平分火力」，匀几发给他才好齐射！"
+	else:
+		courier.pose(Courier.Mood.SALUTE)
+		live_tip.text = "阿啾　弹珠走右门补火力。齐射只等咱时，待发满 2 可抢装！"
 
 
 func _paid_siege(bid: Array) -> bool:

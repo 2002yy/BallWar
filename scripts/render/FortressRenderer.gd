@@ -87,10 +87,14 @@ func _disconnect() -> void:
 		terrain.wall_reflected.disconnect(_on_wall_reflected)
 
 
-func _on_wall_damaged(wall_id: int, _hp: int) -> void:
+func _on_wall_damaged(wall_id: int, hp: int) -> void:
 	_hit_flash[wall_id] = FLASH_SECONDS
 	if not _low_effect():
 		var rect: Rect2 = _rect_for(wall_id)
+		if hp > 0 and battlefield is Battlefield and battlefield.court_art_enabled():
+			# The first lost tile sits one third of a wall length off centre.
+			var axis := Vector2.RIGHT * rect.size.x if rect.size.x > rect.size.y else Vector2.DOWN * rect.size.y
+			rect.position += axis * ((hp - 1) / 3.0)
 		_spawn_hit_sparks(rect, wall_id)
 
 
@@ -218,7 +222,7 @@ func _draw() -> void:
 		_known_rects[wall_id] = rect
 		if study:
 			var hp: int = terrain.wall_hp(wall_id) if terrain.is_wall_breakable(wall_id) else -1
-			CourtArt.draw_wall(self, rect, hp, _low)
+			CourtArt.draw_wall(self, rect, hp, _low, float(_hit_flash.get(wall_id, 0.0)) / FLASH_SECONDS)
 		else:
 			_draw_wall(wall_id, rect)
 	if study:
@@ -521,6 +525,19 @@ func _draw_open_pulse(wall_id: int) -> void:
 		return
 	if _low:
 		draw_rect(rect.grow(1.0), Color(1.0, 0.86, 0.55, 0.65 * strength), false, 1.5)
+		return
+	if battlefield is Battlefield and battlefield.court_art_enabled():
+		# Leave the lane through the middle clear for the pursuit round.
+		var axis := Vector2.RIGHT if rect.size.x > rect.size.y else Vector2.DOWN
+		var cross := axis.orthogonal() * 4.0
+		for end in [-1, 1]:
+			var out := axis * float(end)
+			var edge := rect.get_center() + out * maxf(rect.size.x, rect.size.y) * 0.5
+			var crack := PackedVector2Array([edge + cross, edge - out * 2.6, edge - cross])
+			draw_polyline(crack, Color("#ec5823", strength), 5.5, true)
+			draw_polyline(crack, Color("#fff2bb", strength), 2.3, true)
+			var dust := edge - out * 2.0 + Vector2.UP.rotated(-0.4) * (1.0 - strength) * 13
+			draw_circle(dust, 3.0 + 4.0 * (1.0 - strength), Color("#ecd1ad", 0.47 * strength), true, -1, true)
 		return
 	var grow: float = (1.0 - strength) * 9.0
 	draw_rect(rect.grow(grow), Color(1.0, 0.88, 0.55, 0.75 * strength), false, 2.0)
