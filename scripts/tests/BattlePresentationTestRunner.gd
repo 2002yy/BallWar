@@ -172,8 +172,17 @@ func _play(enabled: bool) -> Dictionary:
 	result["final"] = [m.match_tick, m._hud_ref("winner_label").text, m.runtime.battlefield.owners.duplicate(true),
 		m.runtime.match_random.simulation_states()]
 	Saves._remove_if_exists(path)
-	m.audio_manager.stop_all()
-	m.audio_manager.set_enabled(false)
+	# The last physics tick starts both destruction and result audio. Keep
+	# players active until the mixer releases their stopped playbacks.
+	var voices: Array[WeakRef] = []
+	for player in m.audio_manager._pool:
+		if player.playing and player.has_stream_playback():
+			voices.append(weakref(player.get_stream_playback()))
+	await m.audio_manager.drain_for_exit()
+	var deadline := Time.get_ticks_msec() + 600
+	while voices.any(func(ref): return ref.get_ref() != null) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	t.that(voices.all(func(ref): return ref.get_ref() == null), "last battle voices released")
 	m._cleanup_game_layer()
 	m.queue_free()
 	await process_frame
