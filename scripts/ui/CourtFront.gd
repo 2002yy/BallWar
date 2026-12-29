@@ -27,7 +27,7 @@ func setup(parent) -> void:
 	panel = hud.get_parent()
 	mouse_filter = MOUSE_FILTER_IGNORE
 	_surface.bg_color = Color("#101d28", 0.96)
-	_surface.set_corner_radius_all(8)
+	_surface.set_corner_radius_all(15)
 	for bg in [_gates_bg, _roster_bg]:
 		bg.show_behind_parent = true
 		add_child(bg)

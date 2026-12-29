@@ -550,9 +550,7 @@ func command(main, target: int) -> bool:
 	if ai_level == STRATEGIC and pending != NONE:
 		var mail: Dictionary = diplomacy.letter(f, f, main.match_tick)
 		if not mail.is_empty() and mail.status == Envoys.AGREED and mail.foe == pending and mail.get("funded", 0) > 0:
-			diplomacy.pact.status = Envoys.BROKEN
-			diplomacy.pact.at = main.match_tick
-			diplomacy.private_trust[mail.partner] = maxi(-2, diplomacy.private_trust[mail.partner] - 2)
+			diplomacy.break_pact(f, f, main.match_tick)
 			main._show_center_banner("撤令失信", "与" + GameConfig.faction_name(mail.partner) + "的密约破裂", Color("#ff967d"), true)
 	pending = NONE if pending == target else target
 	volley.launch = -1

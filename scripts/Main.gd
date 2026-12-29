@@ -3196,6 +3196,8 @@ func _end_match(result: Dictionary) -> void:
 			"winners": result.winners, "teams": teams, "sub_text": decisive, "fallen": keep.is_destroyed})
 		presentation_events.finished.emit(result.winner)
 		GameStateCoordinator._apply_game_over(self, _hud_ref("winner_label"), title, decisive + "\n" + credit + "\n" + teams, Color("#ffda8b"))
+		if first_siege == null and runtime.battlefield.court_art_enabled() and runtime.human_faction >= 0:
+			BannerController.court_letter(_hud_ref("opening_banner"), runtime, result.winners)
 		return
 	if runtime.contest != null and runtime.contest.mode == Contest.CAPITALS:
 		var c = runtime.contest

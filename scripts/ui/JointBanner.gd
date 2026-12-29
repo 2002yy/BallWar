@@ -163,12 +163,19 @@ func _draw() -> void:
 		draw_set_transform(Vector2(0, 93 * (1.0 - fit)), 0, Vector2.ONE * fit)
 	var h := 109 + members.size() * 23
 	var box := Rect2(9, y - 22, w, h)
-	draw_rect(box.grow(2), Color("#07121be8"))
-	draw_rect(box, Color("#142332f9"))
-	draw_rect(box, Color("#415366"), false, 1.0)
-	draw_rect(Rect2(box.position, Vector2(w, 37)), Color("#22364a"))
-	draw_line(box.position, box.position + Vector2(w, 0), accent, 2)
-	draw_line(box.position, box.position + Vector2(0, 37), accent, 3)
+	var surface := StyleBoxFlat.new()
+	surface.set_corner_radius_all(14)
+	surface.bg_color = Color("#142332f9")
+	surface.set_border_width_all(1)
+	surface.border_color = Color("#415366")
+	draw_style_box(surface, box)
+	var cap := StyleBoxFlat.new()
+	cap.corner_radius_top_left = 13
+	cap.corner_radius_top_right = 13
+	cap.bg_color = Color("#22364a")
+	cap.border_width_top = 2
+	cap.border_color = accent
+	draw_style_box(cap, Rect2(box.position, Vector2(w, 37)))
 	draw_texture_rect(CREST, Rect2(x - 4, y - 14, 32, 32), false)
 	_line(x + 31, y + 5, title, PAPER, 14 if slim else 17)
 	if not slim and not done:

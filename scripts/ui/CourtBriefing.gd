@@ -118,7 +118,7 @@ func set_study(enabled: bool, hud) -> void:
 			if node == panel._command_panel:
 				surface.content_margin_left = 6
 				surface.content_margin_right = 6
-			surface.set_corner_radius_all(5)
+			surface.set_corner_radius_all(10)
 			node.add_theme_stylebox_override("panel", surface)
 		elif _panels.has(node):
 			node.add_theme_stylebox_override("panel", _panels[node])

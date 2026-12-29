@@ -212,7 +212,7 @@ func layout_scores(view_size: Vector2, layout: Dictionary, mobile_mode: bool) ->
 	top_bar_inner.size = bar_inner_rect.size
 	top_bar_total_width = top_bar_inner.size.x
 	_ensure_faction_segments(int(layout.get("faction_count", 4)))
-	_layout_top_bar_segments(strip)
+	_layout_top_bar_segments(strip, layout.has("court_column"))
 
 
 func update_court_strip(counts: Dictionary, me: int, eliminated: Dictionary, observed: int) -> void:
@@ -350,7 +350,7 @@ func _ensure_faction_segments(faction_count: int) -> void:
 		_wire_card_click(seg, faction_id)
 
 
-func _layout_top_bar_segments(strip: bool = false) -> void:
+func _layout_top_bar_segments(strip: bool = false, rounded := false) -> void:
 	# O2 contract: equal, independent cards with a real 6 px gap. The old
 	# version sized each segment by its territory share, which is exactly what
 	# forced the fake minimum width - a card must not change size when a faction
@@ -393,6 +393,17 @@ func _layout_top_bar_segments(strip: bool = false) -> void:
 			card_bg.visible = not strip
 			card_bg.position = Vector2.ZERO
 			card_bg.size = Vector2(card_w, card_h)
+			if rounded:
+				if card_bg.material == null:
+					card_bg.material = ShaderMaterial.new()
+					card_bg.material.shader = preload("res://scripts/ui/MapLight.gdshader")
+					card_bg.material.set_shader_parameter("lit", false)
+					card_bg.material.set_shader_parameter("square", false)
+					card_bg.material.set_shader_parameter("inset", 0.0)
+					card_bg.material.set_shader_parameter("radius", 8.0)
+				card_bg.material.set_shader_parameter("extent", card_bg.size)
+			else:
+				card_bg.material = null
 			card_bg.color = Color(0.137, 0.188, 0.243, 0.94)
 
 		var track: ColorRect = segment.get_node_or_null("Track") as ColorRect

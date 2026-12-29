@@ -81,6 +81,12 @@ func _ready() -> void:
 		miniature.capitals = SCENARIOS[i] == "capitals"
 		miniature.set_map(MAPS[i], MapRules.default_grid_size(MAPS[i]))
 		miniature.mouse_filter = MOUSE_FILTER_IGNORE
+		var mask := ShaderMaterial.new()
+		mask.shader = preload("res://scripts/ui/MapLight.gdshader")
+		mask.set_shader_parameter("lit", false)
+		mask.set_shader_parameter("radius", 7.0)
+		mask.set_shader_parameter("inset", 3.5)
+		miniature.material = mask
 		tab.add_child(miniature)
 		thumbnails.append(miniature)
 		var subtitle := Label.new()
@@ -143,6 +149,7 @@ func _ready() -> void:
 
 func _fit_choice(tab: Button, miniature: MapPreview, subtitle: Label) -> void:
 	var extent := minf(50, tab.size.y - 10)
+	miniature.material.set_shader_parameter("extent", Vector2.ONE * extent)
 	_place(miniature, 38 - extent / 2, (tab.size.y - extent) / 2, extent, extent)
 	subtitle.visible = tab.size.x >= 242
 	_place(subtitle, tab.size.x - 86, (tab.size.y - 24) / 2, 72, 24)

@@ -27,7 +27,7 @@ func setup(owner_panel) -> void:
 		UI.apply_button(button, 16)
 		for state in ["normal", "hover", "pressed"]:
 			var style := UI.card_style()
-			style.set_corner_radius_all(4)
+			style.set_corner_radius_all(8)
 			style.border_width_left = 4
 			style.border_width_bottom = 2
 			style.bg_color = {"normal": INK, "hover": Color("#304659"), "pressed": Color("#0a1321")}[state]

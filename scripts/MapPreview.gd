@@ -187,13 +187,24 @@ func set_map(new_map_id: String, new_grid_size: int) -> void:
 	queue_redraw()
 
 
+# Static fallback for previews without a lighting shader.
+var frame_radius := 0
+
+
 func _draw() -> void:
 	var side: float = minf(size.x, size.y) - 8.0
 	if side <= 0.0:
 		return
 	var origin: Vector2 = (size - Vector2(side, side)) * 0.5
 	var cell: float = side / float(grid_size)
-	draw_rect(Rect2(origin, Vector2(side, side)), ArtStyle.BOARD_BASE, true)
+	var frame := Rect2(origin, Vector2(side, side))
+	if frame_radius > 0:
+		var backdrop := StyleBoxFlat.new()
+		backdrop.set_corner_radius_all(frame_radius)
+		backdrop.bg_color = ArtStyle.BOARD_BASE
+		draw_style_box(backdrop, frame)
+	else:
+		draw_rect(frame, ArtStyle.BOARD_BASE, true)
 	draw_set_transform_matrix(_view_transform(_map_positions()))
 	var preview_shape: String = MapRules.shape_id(map_id)
 	var outline := PackedVector2Array()
@@ -226,9 +237,18 @@ func _draw() -> void:
 					origin + Vector2(float(qx * half) * cell, float(qy * half) * cell),
 					Vector2(float(half) * cell, float(half) * cell)
 				)
-				draw_rect(rect, _seat_color(faction), true)
-				if faction == seat:
-					draw_rect(rect.grow(-1), Color("#ffe09a"), false, 2)
+				if frame_radius > 0:
+					var tile := StyleBoxFlat.new()
+					tile.set_corner_radius([0, 1, 3, 2][faction], frame_radius)
+					tile.bg_color = _seat_color(faction)
+					if faction == seat:
+						tile.border_color = Color("#ffe09a")
+						tile.set_border_width_all(2)
+					draw_style_box(tile, rect)
+				else:
+					draw_rect(rect, _seat_color(faction), true)
+					if faction == seat:
+						draw_rect(rect.grow(-1), Color("#ffe09a"), false, 2)
 	if preview_shape != "":
 		var center: Vector2 = origin + Vector2(side * 0.5, side * 0.5)
 		var half_side: float = side * 0.5
@@ -322,7 +342,8 @@ func _draw() -> void:
 	if map_id == MapRules.RING_MAZE and side >= 100.0:
 		_draw_maze_route(origin, side)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
-	draw_rect(Rect2(origin, Vector2(side, side)), ArtStyle.BOARD_EDGE, false, 1.4)
+	if frame_radius == 0:
+		draw_rect(frame, ArtStyle.BOARD_EDGE, false, 1.4)
 	if capitals and map_id == MapRules.HEXAGON_6:
 		var points := positions()
 		for i in [0, 3]:

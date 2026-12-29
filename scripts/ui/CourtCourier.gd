@@ -1,6 +1,6 @@
 extends TextureRect
 
-enum Mood { LETTER, SWEAT, SALUTE, CHEER }
+enum Mood { LETTER, SWEAT, SALUTE, CHEER, ANGRY, SCOUT }
 var mood := -1
 var _face := AtlasTexture.new()
 var _nod := 0.0

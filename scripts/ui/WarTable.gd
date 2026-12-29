@@ -20,6 +20,7 @@ var _active := false
 
 
 func _ready() -> void:
+	frame_radius = 12
 	_lighting.shader = preload("res://scripts/ui/MapLight.gdshader")
 	for i in 8:
 		var gun := Node2D.new()
@@ -133,19 +134,16 @@ func _draw_frontiers(span: float) -> void:
 
 func _draw_rim(span: float) -> void:
 	var rect := Rect2((size - Vector2.ONE * span) * 0.5, Vector2.ONE * span)
-	# Recess the board into the table. Brass registration marks follow its bounds.
-	draw_rect(rect.grow(2), INK, false, 5)
-	draw_rect(rect.grow(3), Color("#84929c"), false, 1)
-	for corner: Vector2 in [Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN, Vector2.ONE]:
-		var base := rect.position + corner * span
-		var toward := Vector2.ONE - corner * 2
-		for axis: Vector2 in [Vector2.RIGHT, Vector2.DOWN]:
-			var start := base - toward * 3
-			draw_line(start, start + axis * toward * 25, GOLD, 3, true)
-		if not p_mask.is_empty() and span > 280:
-			var screw := base + toward * 11
-			draw_circle(screw, 4, INK, true, -1, true)
-			draw_line(screw - Vector2(2, 1), screw + Vector2(2, 1), Color("#ae9b76"), 1.5, true)
+	var rim := StyleBoxFlat.new()
+	rim.draw_center = false
+	rim.border_color = INK
+	rim.set_corner_radius_all(15)
+	rim.set_border_width_all(5)
+	draw_style_box(rim, rect.grow(3))
+	rim = rim.duplicate()
+	rim.set_border_width_all(1)
+	rim.border_color = Color("#6592a8")
+	draw_style_box(rim, rect.grow(3))
 
 
 func _draw_fire() -> void:
@@ -169,8 +167,12 @@ func _draw_fire() -> void:
 	var pad := Vector2(26, 15)
 	pos = pos.clamp(pad, size - pad).round()
 	var box := Rect2(pos - Vector2(23, 13), Vector2(46, 26))
-	effects.draw_rect(box, INK)
-	effects.draw_rect(box, GOLD, false, 1.5)
+	var badge := StyleBoxFlat.new()
+	badge.set_corner_radius_all(8)
+	badge.bg_color = INK
+	badge.border_color = GOLD
+	badge.set_border_width_all(1)
+	effects.draw_style_box(badge, box)
 	effects.draw_string(get_theme_default_font(), pos + Vector2(-23, 6), "我方",
 		HORIZONTAL_ALIGNMENT_CENTER, 46, 16, GOLD)
 

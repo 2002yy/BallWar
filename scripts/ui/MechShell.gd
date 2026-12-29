@@ -68,10 +68,16 @@ func _draw() -> void:
 	var outer := Rect2(Vector2(inset, inset), size - Vector2(inset, inset) * 2.0)
 	if _plate != null:
 		if _plate.mode == Glass.MATTE:
-			draw_rect(outer, MechThemeScript.PLATE)
+			var matte := StyleBoxFlat.new()
+			matte.bg_color = MechThemeScript.PLATE
+			matte.set_corner_radius_all(15)
+			draw_style_box(matte, outer)
 		if divider_x > 0:
 			var line := roundf(divider_x)
-			draw_rect(Rect2(12, 12, line - 12, size.y - 58), Color("#070f1d48"))
+			var rail := StyleBoxFlat.new()
+			rail.set_corner_radius_all(12)
+			rail.bg_color = Color("#070f1d48")
+			draw_style_box(rail, Rect2(12, 12, line - 12, size.y - 58))
 			draw_line(Vector2(line, 18), Vector2(line, size.y - 48), Color("#abdbef40"))
 		return
 	var radius: float = clampf(corner_cut * 0.55, 10.0, 20.0)

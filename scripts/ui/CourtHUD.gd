@@ -17,6 +17,7 @@ var _rounds := []
 # battlefield coordinates so a resize never leaves a trail in screen space.
 var _wakes := {}
 const WAKE_TICKS := 30
+var companion := preload("res://scripts/ui/CourtCompanion.gd").new()
 var gate_alert := Label.new()
 const Envoys = Court.Envoys
 var briefing := preload("res://scripts/ui/CourtBriefing.gd").new()
@@ -52,6 +53,8 @@ func setup(battle) -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(briefing)
 	briefing.bind(main)
+	add_child(companion)
+	companion.bind(self)
 	add_child(front)
 	front.setup(self)
 	add_child(dispatch)
@@ -75,7 +78,7 @@ func setup(battle) -> void:
 	UI.apply_label(gate_alert, 16, Color("#ffcf9b"))
 	var background := StyleBoxFlat.new()
 	background.bg_color = Color("#341f1bee")
-	background.set_corner_radius_all(5)
+	background.set_corner_radius_all(9)
 	background.set_content_margin_all(4)
 	gate_alert.add_theme_stylebox_override("normal", background)
 	gate_alert.hide()
@@ -242,7 +245,7 @@ func _sync_markers(study: bool) -> void:
 		marker.add_theme_color_override("font_outline_color", INK)
 		var style := UI.card_style()
 		style.set_border_width_all(0)
-		style.set_corner_radius_all(4)
+		style.set_corner_radius_all(8)
 		style.bg_color = Color.TRANSPARENT
 		style.content_margin_top = 4
 		style.content_margin_bottom = 4
@@ -404,8 +407,9 @@ func _show_letters(tick: int, docked: bool, inspecting: bool, orders) -> void:
 		b.modulate.a = 0.65 if book.visible and not b.is_hovered() else 1.0
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if not is_instance_valid(main) or not is_instance_valid(c) or main.runtime.contest != c or main.is_game_over:
+		companion.clear_display()
 		hide()
 		return
 	# The inspection card can dock on either side. Give it input priority
@@ -499,6 +503,7 @@ func _process(_delta: float) -> void:
 	elif briefing.visible:
 		briefing.update_info(self, width, c.roles[me], c.owners.count(me), c.mission(me), status)
 		briefing.position = clues.position - Vector2(0, briefing.size.y)
+	companion.update(self, not _study or main.first_siege != null or inspecting or book.visible, delta)
 	if c.volley.paired >= 0 and _last_pair != c.volley.paired:
 		_last_pair = c.volley.paired
 		if is_instance_valid(main.audio_manager):

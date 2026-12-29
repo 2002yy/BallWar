@@ -387,9 +387,9 @@ static func _draw_v033(c: CanvasItem, s: Dictionary) -> void:
 
 	# 1 钢框：切角多边形，上沿亮 / 下沿暗，外圈 1px 近黑轮廓。
 	#   落影只在普通特效画：它把舱体从机架上抬起来，但不携带任何信息。
-	var outer_pts: PackedVector2Array = GlassSkin.chamfer(Rect2(Vector2.ZERO, size), CUT)
+	var outer_pts: PackedVector2Array = GlassSkin.rounded(Rect2(Vector2.ZERO, size), CUT)
 	if not low and not damaged:
-		c.draw_colored_polygon(GlassSkin.chamfer(Rect2(Vector2(0.0, 1.5), size), CUT), Color(0.0, 0.0, 0.0, 0.34))
+		c.draw_colored_polygon(GlassSkin.rounded(Rect2(Vector2(0.0, 1.5), size), CUT), Color(0.0, 0.0, 0.0, 0.34))
 	c.draw_colored_polygon(outer_pts, bezel)
 	c.draw_polyline(GlassSkin._closed(outer_pts), OUTLINE, 1.0, true)
 	c.draw_polyline(GlassSkin._top_edge(outer_pts), BEZEL_HI, 1.0, true)
@@ -398,7 +398,7 @@ static func _draw_v033(c: CanvasItem, s: Dictionary) -> void:
 	# 2 深色玻璃面：alpha 0.97，几乎不透，球的对比度靠它兜底。
 	var pane_rect: Rect2 = Rect2(Vector2(3.5, 3.5), size - Vector2(7.0, 7.0))
 	var pane_cut: float = maxf(2.0, CUT - 3.0)
-	var pane_pts: PackedVector2Array = GlassSkin.chamfer(pane_rect, pane_cut)
+	var pane_pts: PackedVector2Array = GlassSkin.rounded(pane_rect, pane_cut)
 	c.draw_colored_polygon(pane_pts, Color(pane.r, pane.g, pane.b, GlassSkin.PANE_ALPHA))
 	c.draw_polyline(GlassSkin._top_edge(pane_pts), PANE_HI, 1.0, true)
 	c.draw_polyline(GlassSkin._bottom_edge(pane_pts), Color(0.0, 0.0, 0.0, 0.34), 1.0, true)

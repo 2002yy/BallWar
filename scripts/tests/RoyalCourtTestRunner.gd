@@ -14,6 +14,7 @@ func _run() -> void:
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.CENTRAL_CITADEL, "command")).ok, "no hidden game on old map")
 	_t.that(not FormalMatchConfigScript.validate(_config(MapRules.ROYAL_COURT, "spectate")).ok, "command only")
 	_deal()
+	_courier()
 	await _strategy()
 	await _bargains()
 	await _invitations()
@@ -34,6 +35,45 @@ func _run() -> void:
 	await _dispose_main()
 	_t.report("RoyalCourtTest")
 	quit(0 if _t.failures.is_empty() else 1)
+
+
+func _courier() -> void:
+	const Companion = preload("res://scripts/ui/CourtCompanion.gd")
+	const Mood = preload("res://scripts/ui/CourtCourier.gd").Mood
+	var helper := Companion.new()
+	helper._me = 2
+	helper.add_child(helper.bird)
+	helper.add_child(helper.line)
+	var env := Court.Envoys.new()
+	env.pact_broken.connect(helper._broken)
+	env.reply(1, 4, 15, false)
+	helper.observe(env, [-1, -1, -1], 19)
+	_t.eq(helper._ends, -1, "continuing a pact does not replay a letter")
+	helper.observe(env, [1, -1, -1], 21)
+	_t.eq(helper._ends, -1, "a single gate is not a warning")
+	helper.observe(env, [1, 1, -1], 22)
+	_t.eq(helper.bird.mood, Mood.SCOUT, "two visible gates justify scrutiny")
+	_t.that("两门" in helper.line.text and not "野心家" in helper.line.text, "do not reveal a hidden role")
+	var expiry := helper._ends
+	helper.observe(env, [1, 1, -1], 60)
+	_t.eq(helper._ends, expiry, "no repeated warning on a held gate")
+	env.credit(2, 2)
+	helper.observe(env, [1, 1, -1], 65)
+	_t.eq(helper.bird.mood, Mood.SCOUT, "one cannon is not a joint hit")
+	env.credit(2, 1)
+	helper.observe(env, [1, 1, -1], 70)
+	_t.eq(helper.bird.mood, Mood.CHEER, "actual joint contribution earns a cheer")
+	var court := {"times": [0, 75, 0, 0, 0, 0, 0], "targets": [-1, 2, -1, -1, -1, -1, -1], "DURATION": 240}
+	env.hit(court, 2, 1, 2, 76)
+	_t.eq(helper.bird.mood, Mood.ANGRY, "partner firing on us interrupts the cheer")
+	_t.eq(env.private_trust[1], 1, "betrayed player pays no trust penalty")
+	env.reply(1, 4, 1100, false)
+	env.break_pact(2, 2, 1110)
+	_t.eq(helper.bird.mood, Mood.SWEAT, "own breach is not blamed on the ally")
+	_t.eq(env.private_trust[1], -1, "our own breach loses trust once")
+	env.break_pact(2, 2, 1111)
+	_t.eq(env.private_trust[1], -1, "broken letters cannot be broken twice")
+	helper.free()
 
 
 func _bargains() -> void:
@@ -1685,6 +1725,8 @@ func _battle(solo: bool) -> void:
 	await physics_frame
 	await physics_frame
 	_t.that(_main.is_game_over, "terminal frame")
+	if rt.battlefield.court_art_enabled():
+		_t.that(_main._hud_ref("opening_banner").has_node("CourtLetter"), "courier returns for the verdict")
 	var summary := preload("res://scripts/WarReviewSummary.gd").build(rt.war_review.records)
 	_t.eq(summary.end.winners.size(), 1 if solo else 3, "team verdict in review")
 	_t.that((heir if solo else 0) in summary.end.winners, "correct winner")

@@ -264,7 +264,9 @@ static func build() -> Theme:
 	theme.set_stylebox("panel", "BriefField", field)
 
 	theme.set_type_variation("FooterPanel", "PanelContainer")
-	theme.set_stylebox("panel", "FooterPanel", _top_rule(Color("#121A22"), Color("#2E4052"), 1, 8.0, 3.0))
+	var footer := _top_rule(Color("#121A22"), Color("#2E4052"), 1, 8.0, 3.0)
+	footer.set_corner_radius_all(9)
+	theme.set_stylebox("panel", "FooterPanel", footer)
 
 	theme.set_type_variation("ChipPanel", "PanelContainer")
 	theme.set_stylebox("panel", "ChipPanel", _padded(Color(0.07, 0.11, 0.15, 0.86), Color(GOLD, 0.35), 1, 10.0, 7.0, 10))

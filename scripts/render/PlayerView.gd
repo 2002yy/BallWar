@@ -152,6 +152,9 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
+var _badge := StyleBoxFlat.new()
+
+
 func _draw() -> void:
 	if not _active or not is_instance_valid(gun) or gun.is_destroyed:
 		return
@@ -186,9 +189,11 @@ func _draw() -> void:
 		tag = Vector2(0, 47)
 		half.y = 10
 	var rect := Rect2(tag - half, half * 2)
-	draw_rect(rect, Color(INK, 0.94))
-	if not study:
-		draw_rect(rect, tint, false, 1.2)
+	_badge.set_corner_radius_all(7)
+	_badge.bg_color = Color(INK, 0.94)
+	_badge.set_border_width_all(0 if study else 1)
+	_badge.border_color = tint
+	draw_style_box(_badge, rect)
 	var diamond := tag - Vector2(19, 0)
 	draw_polyline(PackedVector2Array([diamond + Vector2.UP * 4, diamond + Vector2.RIGHT * 4,
 		diamond + Vector2.DOWN * 4, diamond + Vector2.LEFT * 4, diamond + Vector2.UP * 4]), tint, 1.7, true)

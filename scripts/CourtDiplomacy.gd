@@ -12,6 +12,8 @@ const FINISHED := 4
 
 var words := []
 var pact := {}
+# Transient feedback only. A loaded receipt cannot tell who broke the pact.
+signal pact_broken(breaker: int, partner: int, tick: int)
 # Private, presentation only. Older saves retain proof bits but no damage
 # totals. Never show a partial sum as the whole pact after continuing.
 var losses := [0, 0]
@@ -203,13 +205,21 @@ func hit(court, me: int, attacker: int, victim: int, tick: int, loss := 0, point
 		return
 	var partner: int = pact.partner
 	if victim in [me, partner]:
-		pact.status = BROKEN
-		pact.at = tick
-		if attacker == me:
-			private_trust[partner] = maxi(-2, private_trust[partner] - 2)
+		break_pact(me, attacker, tick)
 	elif victim == pact.foe:
 		credit(me, attacker)
 		record_loss(me, attacker, tick, loss, point)
+
+
+func break_pact(me: int, breaker: int, tick: int) -> void:
+	if pact.get("status") != AGREED:
+		return
+	pact.status = BROKEN
+	pact.at = tick
+	var partner: int = pact.partner
+	if breaker == me:
+		private_trust[partner] = maxi(-2, private_trust[partner] - 2)
+	pact_broken.emit(breaker, partner, tick)
 
 
 func record_loss(me: int, attacker: int, tick: int, loss: int, point := Vector2.INF) -> void:

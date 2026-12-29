@@ -67,7 +67,7 @@ static func dress(button: Button, kind := Kind.QUIET, icon := -1) -> void:
 		button.add_theme_stylebox_override(STATES[i], _face(rows[i], kind))
 	var focus := StyleBoxFlat.new()
 	focus.draw_center = false
-	focus.set_corner_radius_all(7)
+	focus.set_corner_radius_all(10)
 	focus.set_border_width_all(2)
 	focus.border_color = Color("#ffe39d") if primary else COOL
 	focus.set_expand_margin_all(1)

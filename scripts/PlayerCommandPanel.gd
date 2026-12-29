@@ -291,7 +291,7 @@ func _console_button(btn: Button, font_size := 14, accent := false) -> void:
 	NeutralThemeScript.apply_button(btn, font_size, accent)
 	for state in ["normal", "hover", "pressed", "disabled"]:
 		var style := btn.get_theme_stylebox(state) as StyleBoxFlat
-		style.set_corner_radius_all(4)
+		style.set_corner_radius_all(8)
 		style.border_width_bottom = 2
 		style.bg_color = {"normal": Color("#273845"), "hover": Color("#3a5260"),
 			"pressed": Color("#d2b47c"), "disabled": Color("#19242e")}[state]
@@ -305,7 +305,7 @@ func _console_button(btn: Button, font_size := 14, accent := false) -> void:
 	var focus := StyleBoxFlat.new()
 	focus.draw_center = false
 	focus.set_border_width_all(1)
-	focus.set_corner_radius_all(4)
+	focus.set_corner_radius_all(8)
 	focus.border_color = Color("#ead29e")
 	btn.add_theme_stylebox_override("focus", focus)
 
@@ -415,7 +415,7 @@ func _build_command_panel() -> void:
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var tone: Color = RESOURCE_TONES[res_row.get_child_count()]
 		var style := NeutralThemeScript.card_style()
-		style.set_corner_radius_all(4)
+		style.set_corner_radius_all(8)
 		style.bg_color = Color("#1c2b36")
 		card.add_theme_stylebox_override("panel", style)
 		card.draw.connect(_resource_mark.bind(card, key, tone))
