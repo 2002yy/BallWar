@@ -50,35 +50,45 @@ static func draw_gun(c: CanvasItem, s: Dictionary, r: float) -> void:
 	c.draw_set_transform(Vector2.ZERO, angle)
 	_plate(c, Vector2.ZERO, Vector2.ONE * r, r * 0.56, INK)
 	_plate(c, Vector2.UP, Vector2.ONE * (r - 1.5), r * 0.51, ASH, Vector2(-0.45, -0.89))
-	_plate(c, Vector2.UP * 2, Vector2.ONE * (r - 3), r * 0.49, STONE)
-	c.draw_circle(Vector2.ZERO, r * 0.79, INK, true, -1, true)
+	_plate(c, Vector2.UP * 2, Vector2.ONE * (r - 3), r * 0.49, SLATE)
+	c.draw_circle(Vector2.ZERO, r * 0.84, INK, true, -1, true)
+	c.draw_arc(Vector2.ZERO, r * 0.89, PI, TAU * 0.9, 18, STONE, 1.7, true)
 	c.draw_set_transform(Vector2.LEFT * recoil * recoil * 3.6)
 	var tip := r * 1.8
 	var end := Vector2(tip, 0)
 	var shine := Vector2(0, light.y * 2.7)
 	c.draw_line(shadow, shadow + end, SHADE, 10, true)
-	c.draw_line(Vector2.ZERO, end, INK, 11, true)
-	c.draw_line(Vector2.ZERO, end, SLATE, 8, true)
+	c.draw_line(Vector2.ZERO, end, INK, 12, true)
+	c.draw_line(Vector2.ZERO, end, SLATE, 9, true)
 	c.draw_line(shine * 0.7, end + shine * 0.7, Color("#8496a3"), 4, true)
 	c.draw_line(shine, end + shine, Color("#dae6e7"), 1.2, true)
-	_plate(c, end - Vector2(3.5, 0), Vector2(3.5, 6.0), 1.5, INK)
-	_plate(c, end - Vector2(4, 0), Vector2(2, 5), 1, SLATE.lightened(0.25), light)
+	_plate(c, end - Vector2(4, 0), Vector2(4, 7.0), 1.5, INK)
+	_plate(c, end - Vector2(4.5, 0), Vector2(2.5, 6), 1, SLATE.lightened(0.27), light)
+	c.draw_line(end - Vector2(6, 5), end - Vector2(6, -5), face, 1.7, true)
 	c.draw_line(end - Vector2(1, 3), end - Vector2(1, -3), Color("#0b141e"), 2, true)
 	_plate(c, Vector2(13, 0), Vector2(4, 7), 2, INK)
 	_plate(c, Vector2(13, 0), Vector2(3, 6), 2, SLATE, light)
 
-	# One broad coloured armour plate, with a raised circular breech. Keep
-	# faction paint visible around the hatch even on the smallest board.
-	var base := Vector2(-2, 0)
+	# Twin bevelled cheeks flank a recessed steel collar. Same silhouette
+	# and insignia for every seat, including the local commander.
+	var base := Vector2(-1, 0)
 	var cap := base + light * 1.5
-	_plate(c, base, Vector2(13.5, 12), 5, INK)
-	_plate(c, base, Vector2(12, 11), 5, paint.darkened(0.25), light)
-	_plate(c, cap, Vector2(11, 9), 4, face, light)
-	var hatch := cap + Vector2(-2, 0)
-	c.draw_circle(hatch, 6.4, paint.lerp(INK, 0.68), true, -1, true)
-	c.draw_circle(hatch + light, 5.3, face.lightened(0.14), true, -1, true)
-	c.draw_arc(hatch + light, 4.6, light.angle() - 1.1, light.angle() + 1.1, 10, Color(STONE, 0.83), 1.6, true)
-	c.draw_line(cap + Vector2(7, -4), cap + Vector2(7, 4), Color(INK, 0.52), 1.7, true)
+	_plate(c, base, Vector2(14, 13), 5, INK)
+	_plate(c, base, Vector2(12.5, 12), 4, paint.darkened(0.36), light)
+	_plate(c, cap, Vector2(12, 10.5), 4, face, light)
+	for side in [-1, 1]:
+		var cheek := cap + Vector2(4, side * 9)
+		_plate(c, cheek, Vector2(10, 4.5), 2.8, INK)
+		_plate(c, cheek + light * 0.65, Vector2(9, 3.3), 2.4, face, light)
+		c.draw_line(cheek + Vector2(4, -2), cheek + Vector2(4, 2), Color(INK, 0.67), 1.8, true)
+	var hatch := cap + Vector2(-3, 0)
+	c.draw_circle(hatch, 9.4, INK, true, -1, true)
+	c.draw_circle(hatch + light * 0.5, 8, paint.darkened(0.33), true, -1, true)
+	c.draw_circle(hatch + light * 1.65, 6.8, face, true, -1, true)
+	c.draw_arc(hatch + light, 6.8, light.angle() - 1.15, light.angle() + 1.15, 12, Color(STONE, 0.92), 1.85, true)
+	c.draw_circle(hatch + light * 4.3, 2.4, Color(Color.WHITE, 0.72), true, -1, true)
+	if recoil > 0.0:
+		c.draw_circle(end, 5.5 * recoil, Color("#fff0ad", recoil), true, -1, true)
 	c.draw_set_transform(Vector2.ZERO)
 
 

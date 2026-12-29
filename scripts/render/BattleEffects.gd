@@ -479,7 +479,10 @@ func _draw() -> void:
 			&"keep":
 				# Hold the impact frame for 60 ms. The match clock never pauses.
 				var u := clampf((e.age - 0.06) / 0.48, 0.0, 1.0)
-				draw_arc(p, 28 + 44 * sqrt(u), 0, TAU, 40, Color(HOT, 1.0 - u), 6.0 - 5.0 * u, true)
+				if board.court_art_enabled() and not Art.low_effect():
+					_crown_burst(p, u, col)
+				else:
+					draw_arc(p, 28 + 44 * sqrt(u), 0, TAU, 40, Color(HOT, 1.0 - u), 6.0 - 5.0 * u, true)
 				for i in 8:
 					var d := Vector2.from_angle(i * PI / 4 + 0.2)
 					var tip := p + d * (45 + 40 * sqrt(u))
@@ -535,10 +538,36 @@ func _draw() -> void:
 				_assembly(e, t, col)
 
 
+func _crown_burst(p: Vector2, t: float, col: Color) -> void:
+	# Broken arcs leave the gun visible and the aiming direction readable.
+	var fade := 1.0 - t
+	var radius := 24.0 + 41.0 * (1.0 - fade * fade)
+	for i in 8:
+		var a := TAU * i / 8.0
+		var dir := Vector2.from_angle(a)
+		var tip := p + dir * (radius + (21.0 if i % 2 == 0 else 9.0) * fade)
+		draw_arc(p, radius, a + 0.12, a + 0.67, 8, Color(col.lightened(0.5), fade), 1 + fade * 4, true)
+		draw_line(tip - dir * 16.0 * fade, tip, Color(GOLD, fade), 4.0, true)
+		draw_line(tip - dir * 11.0 * fade, tip, Color(HOT, fade), 2.0, true)
+
+
 func _break_wall(rect: Rect2, t: float, col: Color) -> void:
 	var p := rect.get_center()
 	var span := Vector2.RIGHT * rect.size.x if rect.size.x > rect.size.y else Vector2.DOWN * rect.size.y
 	var u := clampf((t - 0.08) / 0.92, 0.0, 1.0)
+	var court: bool = board.court_art_enabled() and not Art.low_effect()
+	if court and t < 0.5:
+		# A short, asymmetric fan of hot dust perpendicular to the wall.
+		# Leave the gap clear once the first fragments have separated.
+		var flash := 1.0 - t * 2.0
+		for i in 8:
+			var normal := span.orthogonal().normalized() * (1 if i < 4 else -1)
+			var dir := normal.rotated((i % 4 - 1.5) * 0.46)
+			var origin := p + span * ((i % 4 - 1.5) * 0.17)
+			var dist := (34.0 + 13.0 * sin(i * 3.7)) * (1.0 - flash * flash)
+			var tip := origin + dir * dist
+			draw_circle(tip, 5.0 + dist * 0.19, Color("#ff9d44", flash * 0.43), true, -1, true)
+			draw_line(tip, tip + dir * 14.0 * flash, Color(HOT, flash), 3.4, true)
 	if t < 0.25:
 		draw_rect(rect.grow(2.0), Color(HOT, 1.0 - 4.0 * t))
 	# The fragments start on the actual wall, with a short second bounce.
@@ -555,7 +584,8 @@ func _break_wall(rect: Rect2, t: float, col: Color) -> void:
 		draw_line(pos - axis, pos + axis, Color(INK, fade), 9, true)
 		draw_line(pos - axis, pos + axis, Color("#cf9169" if i % 3 else "#8494a0", fade), 6, true)
 		draw_line(pos, pos + axis, Color(HOT, fade), 3, true)
-	draw_arc(p, 15 + 53 * sqrt(u), 0, TAU, 32, Color(col.lightened(0.5), fade * (1 - u)), 3.0, true)
+	if not court:
+		draw_arc(p, 15 + 53 * sqrt(u), 0, TAU, 32, Color(col.lightened(0.5), fade * (1 - u)), 3.0, true)
 
 
 func _scatter_armor(p: Vector2, t: float, angle: float, wreck: bool, tint: Color) -> void:

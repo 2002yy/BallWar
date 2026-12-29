@@ -605,6 +605,10 @@ func _territory_pixel_color(owner_id: int, x: int, y: int) -> Color:
 	var c: Color = _owner_draw_color(owner_id)
 	if owner_id < 0 or not ArtStyleScript.miniature_enabled():
 		return c
+	# CourtGround supplies its own grain. Adjacent cells of the same owner
+	# need identical texels or the bevel shader would etch a false grid.
+	if court_art_enabled():
+		return Color(c, 1.0)
 	# Gentle top-lit tabletop gradient + tiny deterministic per-cell grain.
 	# Both are baked into the cached 1-px-per-cell texture, so runtime cost is
 	# unchanged; ownership is still exactly one pixel per cell (no smoothing).

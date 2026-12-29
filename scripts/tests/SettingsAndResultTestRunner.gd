@@ -231,10 +231,12 @@ func _test_performance_toggle(t: TestAssert) -> void:
 	var panel = main.runtime.hud_ref("settings_panel")
 	t.that(panel.visible, "settings button opens the real panel")
 	t.that(not main.CommandSkin.motion_enabled(), "stored low effects skip action tweens")
+	t.that(main.ArtStyleScript.low_effect(), "stored low effects reach battlefield")
 	panel.low_effect_check.button_pressed = false
-	t.that(not main.CommandSkin.reduced_motion, "unchecking restores command feedback")
+	t.that(not main.ArtStyleScript.player_low_effect, "unchecking clears player preference")
 	panel.low_effect_check.button_pressed = true
-	t.that(main.CommandSkin.reduced_motion, "live low effects skip action tweens")
+	t.that(not main.CommandSkin.motion_enabled(), "live low effects skip action tweens")
+	t.that(main.ArtStyleScript.low_effect(), "live low effects reach battlefield")
 	panel.low_effect_check.button_pressed = false
 	var checkbox: CheckButton = panel.get_node("PanelMargin/MainVBox/PerformanceCheck")
 	t.that(not checkbox.button_pressed, "panel reloads saved preference")

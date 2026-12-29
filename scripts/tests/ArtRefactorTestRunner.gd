@@ -236,6 +236,27 @@ func _test_battlefield_cache_and_frontiers() -> void:
 	_t.that(poly._frontier_h.size() + poly._frontier_v.size() > 0, "polygon outer frontier exists")
 	_dispose_node(poly)
 
+	# The court shader compares neighbouring texels before shading the rim.
+	var court = Battlefield.new()
+	court.court_study = true
+	court.configure(72, MapRules.shape_id(MapRules.ROYAL_COURT), 7, MapRules.ROYAL_COURT)
+	root.add_child(court)
+	await process_frame
+	var colors := {}
+	var uniform_pixels := true
+	for x in court.grid_size:
+		for y in court.grid_size:
+			var px: Color = court.cell_image.get_pixel(x, y)
+			if not court.is_effective_cell(Vector2i(x, y)):
+				uniform_pixels = uniform_pixels and px.a == 0.0
+				continue
+			var owner_id: int = court.owners[x][y]
+			uniform_pixels = uniform_pixels and px == colors.get(owner_id, px)
+			colors[owner_id] = px
+	_t.that(colors.size() >= 7 and uniform_pixels, "court bevel has no false interior grid")
+	_t.that(_frontier_matches(court), "court edges match ownership")
+	_dispose_node(court)
+
 	# Strategic crossroads: neutral area gets neutral territory colour and its
 	# own frontier against factions.
 	var cross = Battlefield.new()

@@ -563,6 +563,18 @@ func _draw_rounds(rt, siege, xf: Transform2D, tick: int) -> void:
 
 func _outline_wall(field, xf: Transform2D, wall: int, tint: Color) -> void:
 	var rect: Rect2 = field.fortress.wall_rect(wall)
+	if field.court_art_enabled() and not field.fortress.is_wall_active(wall):
+		# Only the two jambs remain. A full outline reads as another solid
+		# wall and masks the follow-up round crossing the opening.
+		var axis := Vector2.RIGHT if rect.size.x > rect.size.y else Vector2.DOWN
+		var along := axis * maxf(rect.size.x, rect.size.y) * 0.48
+		var across := axis.orthogonal() * minf(rect.size.x, rect.size.y) * 0.56
+		for side in [-1, 1]:
+			var tip: Vector2 = rect.get_center() + along * side
+			var mark := PackedVector2Array([xf * (tip - across), xf * (tip - axis * 3.0 * side), xf * (tip + across)])
+			draw_polyline(mark, INK, 5, true)
+			draw_polyline(mark, tint, 2.6, true)
+		return
 	var path := PackedVector2Array()
 	for corner in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN, Vector2.ZERO]:
 		path.append(xf * (rect.position + rect.size * corner))

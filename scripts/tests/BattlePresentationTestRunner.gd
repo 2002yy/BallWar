@@ -123,10 +123,20 @@ func _play(enabled: bool) -> Dictionary:
 		fx._process(3.0)
 		t.eq(fx.effects.size(), 0, "temporary ink reclaimed")
 		t.eq(fx.get_child_count(), 0, "no particle nodes")
+		var prefs: Dictionary = m.player_settings.duplicate()
+		prefs.low_effect_mode = true
+		m._on_player_settings_changed(prefs)
+		t.that(Art.low_effect(), "player preference reaches battle renderer")
+		bus.peg.emit(0, Vector2.ZERO)
+		t.eq(fx.effects.size(), 0, "player preference suppresses contact dust")
 		Art.set_low_effect(true)
+		prefs.low_effect_mode = false
+		m._on_player_settings_changed(prefs)
+		t.that(Art.low_effect(), "player setting preserves capture override")
 		bus.peg.emit(0, Vector2.ZERO)
 		t.eq(fx.effects.size(), 0, "low effects skip contact dust")
 		Art.set_low_effect(false)
+		t.that(not Art.low_effect(), "restore normal effects")
 		bus.blast.emit(Vector2i.ONE, 3, 0)
 		m._continue_saved_game()
 		for i in 180:

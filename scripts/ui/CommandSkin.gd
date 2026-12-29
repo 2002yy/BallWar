@@ -11,7 +11,6 @@ enum Kind { QUIET, PRIMARY, ROUTE, LETTER }
 const STATES := ["normal", "hover", "pressed", "hover_pressed", "disabled"]
 const COOL := Color("#96eced")
 const WARM := Color("#fff0c2")
-static var reduced_motion := false
 var _target: Control
 var _ink: Control
 var _tint: Color
@@ -25,7 +24,7 @@ static func enabled() -> bool:
 
 
 static func motion_enabled() -> bool:
-	return not reduced_motion and not Art.low_effect()
+	return not Art.low_effect()
 
 
 static func _face(row: int, kind: int) -> StyleBoxTexture:

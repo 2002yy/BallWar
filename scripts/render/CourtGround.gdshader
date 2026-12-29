@@ -18,18 +18,29 @@ float relief(vec2 p) {
 
 void fragment() {
 	// Frontier strokes share the canvas item but carry no board texture.
-	if (textureSize(TEXTURE, 0).x == 72 && COLOR.a > 0.0) {
+	if (textureSize(TEXTURE, 0).x == 72) {
 		vec2 p = (UV - 0.5) * 72.0;
 		vec2 d = abs(p);
 		float radius = max(d.x, dot(d, vec2(0.5, 0.8660254)));
 		float edge = smoothstep(24.0, 32.0, radius);
-		float height = relief(p * 0.109 + 31.4) * 0.74 + relief(p * 0.242) * 0.26;
+		// Soft terraced hills around the outer ring. Derivatives keep the sun
+		// at screen upper left for all six rotations of the board.
+		float hill = relief(p * 0.149 + 31.4);
+		float rock = relief(p * 0.389 + 12.2);
+		float height = hill * 0.65 + rock * 0.26 + relief(p * 0.91) * 0.09;
+		float ridge = 1.0 - abs(2.0 * height - 1.0);
+		float level = ridge * 4.0;
+		// Shade the continuous slope, then accent the terraces per pixel.
+		// Differentiating a steep step directly gives paired, dotted pixels.
+		float cliff = 1.0 - smoothstep(0.05, 0.34, abs(fract(level) - 0.5));
+		vec2 slope = vec2(dFdx(ridge), dFdy(ridge)) / max(length(dFdx(p)), 0.001);
+		slope *= 0.44 + cliff * 1.6;
+		float sun = dot(normalize(vec3(slope * 3.0, 1.0)), vec3(0.48, 0.64, 0.6));
+		float hillside = smoothstep(14.0, 27.0, radius) * smoothstep(0.12, 0.62, hill);
 		float fleck = grain(floor(p * 6.0)) - 0.5;
 		float court = 1.0 - smoothstep(7.0, 8.0, max(d.x, d.y));
-		// Broken contour lines fade out towards the busy middle of the map.
-		float band = abs(fract(height * 6.0) - 0.5);
-		float contour = (1.0 - smoothstep(0.012, 0.065, band)) * smoothstep(19.0, 28.0, radius);
-		float lift = 0.058 + (height - 0.5) * 0.20 + fleck * 0.039 + contour * 0.042;
+		float lift = 0.062 + (height - 0.5) * 0.23 + fleck * 0.036;
+		lift += hillside * ((sun - 0.54) * 0.28 + (ridge - 0.67) * 0.14);
 		vec3 ink = COLOR.rgb;
 		vec3 pigment = mix(ink, vec3(0.105, 0.168, 0.238), 0.25 * edge);
 		pigment *= 1.0 + lift - smoothstep(29.6, 31.6, radius) * 0.115;
@@ -39,7 +50,24 @@ void fragment() {
 		vec2 seam = abs(fract(block) - 0.5);
 		float joint = smoothstep(0.40, 0.5, max(seam.x, seam.y));
 		float stone = 0.76 + grain(floor(block)) * 0.068 - joint * 0.11 + fleck * 0.04;
-		stone += 0.12 * (1.0 - smoothstep(1.0, 7.0, length(p)));
-		COLOR.rgb = mix(pigment, mix(ink, vec3(0.76, 0.78, 0.76), 0.29) * stone, court);
+		// A raised circular parade ground beneath the keep. Leave the
+		// surrounding pavement plain so a new breach stays legible.
+		float plaza = length(p);
+		float ring = abs(plaza - 4.65);
+		float spoke = abs(fract(atan(p.y, p.x + 0.0001) * 3.81972) - 0.5);
+		float arch = 1.0 - smoothstep(0.46, 0.55, ring);
+		stone += 0.12 * (1.0 - smoothstep(1.0, 7.0, plaza));
+		stone -= 0.19 * (1.0 - smoothstep(0.06, 0.21, abs(ring - 0.53)));
+		stone = mix(stone, 0.94 - 0.18 * smoothstep(0.4, 0.5, spoke) + fleck * 0.065, arch);
+		pigment = mix(pigment, mix(ink, vec3(0.76, 0.78, 0.76), 0.29) * stone, court);
+		// Bevel only on real ownership edges. Never blend neighbouring
+		// colours or shift the painted boundary away from its capture cell.
+		vec2 local = fract(UV * 72.0) - 0.5;
+		vec2 step_uv = sign(local) / 72.0;
+		vec4 dx = texture(TEXTURE, UV + vec2(step_uv.x, 0.0)) - COLOR;
+		vec4 dy = texture(TEXTURE, UV + vec2(0.0, step_uv.y)) - COLOR;
+		vec2 border = step(vec2(0.00001), vec2(dot(dx, dx), dot(dy, dy)));
+		vec2 lip = smoothstep(vec2(0.12), vec2(0.48), abs(local)) * border;
+		COLOR.rgb = pigment * (1.0 - 0.17 * max(lip.x, lip.y));
 	}
 }

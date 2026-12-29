@@ -633,7 +633,7 @@ func _ready() -> void:
 		dev_speed.setup(self)
 		dev_speed.clock.step_completed.connect(_flush_battle_view)
 	player_settings = PlayerSettingsStore.load_settings()
-	CommandSkin.reduced_motion = player_settings.low_effect_mode
+	_apply_effect_setting()
 	DisplaySettings.apply(player_settings)
 	# V07-0: real desktop launches default to maximized and honour an explicit
 	# saved display mode; headless/test/probe runs are skipped inside.
@@ -3496,12 +3496,24 @@ func select_court_surface(mode: int) -> void:
 	court_surface_changed.emit(mode)
 
 
+func _apply_effect_setting() -> void:
+	var reduced := bool(player_settings.get("low_effect_mode", false))
+	if ArtStyleScript.player_low_effect == reduced:
+		return
+	ArtStyleScript.player_low_effect = reduced
+	if runtime != null and is_instance_valid(runtime.battlefield):
+		var board = runtime.battlefield
+		board.queue_redraw()
+		if is_instance_valid(board.fortress_renderer):
+			board.fortress_renderer.queue_redraw()
+
+
 func _on_player_settings_changed(settings: Dictionary) -> void:
 	var previous_surface := court_surface()
 	var event_log_changed: bool = bool(player_settings.get("show_event_log", true)) != bool(settings.get("show_event_log", true))
 	var previous_window_mode: String = DisplaySettings.window_mode_from_settings(player_settings)
 	player_settings = settings.duplicate()
-	CommandSkin.reduced_motion = bool(player_settings.get("low_effect_mode", false))
+	_apply_effect_setting()
 	if previous_surface != court_surface():
 		court_surface_changed.emit(court_surface())
 	# Volume moves the bus graph immediately; the panel already wrote the value
