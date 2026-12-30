@@ -16,13 +16,13 @@ from play import publish, read
 HUMANS = (0, 2)
 BOTS = (1, 5)
 HERE = Path(__file__).resolve().parent
-VERSION = "V14-14"
+VERSION = "V14-15"
 PROTOCOL = "court-4"
 REDEEM = "redeem-4"
 FINAL_GRACE = 30
 DRIVERS = ("lobby.gd", "council.gd", "lan_client.gd", "lan_host.gd", "lan_treaty.gd",
            "lan_diplomacy.gd", "lan_mail.gd", "lan_intel.gd", "lan_result.gd", "lan_siege.gd",
-           "lan_parley.gd", "lan_blast.gd", "lan_blast.gdshader", "lan_relief.gdshader")
+           "lan_sound.gd", "lan_parley.gd", "lan_blast.gd", "lan_blast.gdshader", "lan_relief.gdshader")
 
 
 def script_version(root=HERE):
@@ -96,9 +96,10 @@ def launch(args, driver, env, window=False):
                     XDG_DATA_HOME=profile.as_posix(), BALLWAR_COURT_STUDY="1",
                     BALLWAR_TRIAL_CARDS="1", BW_SCRIPTS=script_version(), **env)
     mode = ["--windowed", "--resolution", "1120x720"] if window else ["--headless"]
+    audio = [] if driver == "lan_client.gd" and not env.get("BW_PROBE") else ["--audio-driver", "Dummy"]
     with (folder / "engine.log").open("wb") as log:
         return subprocess.Popen([args.godot, "--main-pack", args.pack, *mode, "--max-fps", "60",
-                                 "--audio-driver", "Dummy", "--script", HERE / driver],
+                                 *audio, "--script", HERE / driver],
                                 env=settings, cwd=folder, stdin=subprocess.DEVNULL, stdout=log,
                                 stderr=log, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
@@ -151,6 +152,7 @@ class Room:
         self.ready = set()
         self.joined = set()
         self.launch_at = None
+        self.rematch_code = ""
         self.recovery = {}
         self.done = asyncio.Event()
         self.jobs = {}
@@ -224,6 +226,14 @@ class Room:
         seat = None
         try:
             hello = await packet(reader)
+            if isinstance(hello, list) and len(hello)==4 and hello[0]=="rematch-4":
+                # The old guest can retrieve only a deliberately offered new invite.
+                valid = (self.started and self.frame and self.frame["public"]["finished"]
+                         and isinstance(hello[1], str) and self.tokens.get(hello[1]) == 2
+                         and hello[2:] == [self.scripts, self.args.digest])
+                writer.write(encode({"code": self.rematch_code if valid else ""}))
+                await writer.drain()
+                return
             if self.admission and isinstance(hello, list) and hello[:1] == [REDEEM]:
                 key = next(k for k, v in self.tokens.items() if v == 2)
                 reply = self.admission.redeem(hello, self.args.digest, self.scripts, key)

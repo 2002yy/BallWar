@@ -8,6 +8,34 @@ var pending_bytes := PackedByteArray()
 var receipts := []
 var started := false
 var closing := false
+var milestones := []
+var previous_board := {}
+
+
+func _history(board: Dictionary) -> void:
+	if previous_board.is_empty():
+		milestones.append([board.tick,"七方入场"])
+	else:
+		var breaches := 0
+		for i in board.walls.size():
+			if previous_board.walls[i]>0 and board.walls[i]==0:
+				breaches += 1
+		if breaches:
+			milestones.append([board.tick,"王城破墙  ·  新增 %d 处缺口"%breaches])
+		for i in board.gates.size():
+			if board.gates[i] != previous_board.gates[i]:
+				var owner := int(board.gates[i])
+				var name := GameConfig.faction_name(owner) if owner>=0 else "中立"
+				milestones.append([board.tick,["甲门","乙门","丙门"][i]+"易手  ·  "+name])
+		for i in board.seats.size():
+			if previous_board.seats[i].alive and not board.seats[i].alive:
+				milestones.append([board.tick,board.seats[i].name+"炮塔被摧毁"])
+	previous_board = board
+	while milestones.size()>59:
+		milestones.remove_at(1)
+	if board.finished:
+		milestones.append([board.tick,board.result])
+		board.timeline = milestones
 
 
 func _allowed(f: int) -> Dictionary:
@@ -100,6 +128,8 @@ func _frame() -> Dictionary:
 		for seat in private.values():
 			seat.options = {"focus":[],"say":[]}
 	view.started = started
+	if started:
+		_history(view)
 	return {"public": view, "private": private, "receipts": receipts}
 
 

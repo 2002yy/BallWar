@@ -43,7 +43,12 @@ func _check_panel(data: Dictionary, won: bool, empty: bool) -> void:
 	var panel := Results.new()
 	client.add_child(panel)
 	panel.setup(client)
+	client.data.public.timeline = [[0,"开局"],[400,"甲门易手"]]
 	panel.fill(client)
+	panel.review.pressed.emit()
+	_check(panel.history.visible and not panel.tableau.visible,"timeline opened")
+	panel.review.pressed.emit()
+	_check(not panel.history.visible and panel.tableau.visible,"timeline returned")
 	var labels := panel.find_children("*","Label",true,false).map(func(node): return node.text)
 	_check(("胜利" if won else "落败") in labels,"outcome on panel")
 	_check(labels.count("胜方")==data.public.winners.size() and labels.count("我方")==1,"winning standards")

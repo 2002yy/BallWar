@@ -26,7 +26,7 @@ func _select(index: int) -> void:
 
 func _exercise() -> void:
 	# This fixture skips the normal lobby and therefore never mounts the panels.
-	for panel in [negotiation,plate,mail,intel,results.tableau,results,overlay,shots]:
+	for panel in [sound,negotiation,plate,mail,intel,results.tableau,results.history,results,overlay,shots]:
 		panel.free()
 	root.content_scale_size = Vector2i(1120,720)
 	RenderingServer.set_default_clear_color(Mech.BG_DEEP)

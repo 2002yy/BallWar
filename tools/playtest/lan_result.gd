@@ -29,6 +29,40 @@ var reports: Button
 var archive: Button
 var leave: Button
 var tableau := Control.new()
+var review: Button
+var history := Control.new()
+
+
+func _flip() -> void:
+	history.visible = not history.visible
+	tableau.visible = not history.visible
+	review.text = "返回结算" if history.visible else "战局回顾"
+
+
+func _timeline(board: Dictionary) -> void:
+	var base := ColorRect.new()
+	base.color = Color("#112135")
+	base.size = Vector2(398,540)
+	history.add_child(base)
+	_text(history,Rect2(24,23,340,40),"战局回顾",26,GOLD,true,true)
+	_text(history,Rect2(24,70,350,30),"最新在前   /   门楼、城防与出局",16,QUIET,false,true)
+	var scroll := ScrollContainer.new()
+	scroll.position = Vector2(18,112)
+	scroll.size = Vector2(364,405)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	history.add_child(scroll)
+	var list := VBoxContainer.new()
+	scroll.add_child(list)
+	var rows: Array = board.get("timeline",[]).duplicate()
+	rows.reverse()
+	review.disabled = rows.is_empty()
+	for event in rows:
+		var row := Control.new()
+		row.custom_minimum_size = Vector2(336,42)
+		list.add_child(row)
+		var seconds := int(event[0])/60
+		_text(row,Rect2(3,1,70,38),"%02d:%02d"%[seconds/60,seconds%60],16,GOLD,true,true)
+		_text(row,Rect2(76,1,256,38),str(event[1]),16,PAPER,false,true)
 
 
 static func summary(data: Dictionary) -> Dictionary:
@@ -45,12 +79,16 @@ func setup(client) -> void:
 	position = client.PANEL
 	size = Vector2(398,684)
 	add_child(tableau)
+	add_child(history)
+	history.hide()
 	tableau.mouse_filter = MOUSE_FILTER_IGNORE
 	archive = client._button(Rect2(20,548,174,47),"外交与情报",client._open_intel)
 	reports = client._button(Rect2(204,548,174,47),"整轮战报",client._toggle_mail)
-	leave = client._button(Rect2(20,606,358,54),"返回大厅" if client.status_file!="" else "关闭战场",client.quit,true)
-	for node in [archive,reports,leave]:
+	review = client._button(Rect2(20,606,174,54),"战局回顾",_flip)
+	leave = client._button(Rect2(204,606,174,54),"返回大厅" if client.status_file!="" else "关闭战场",client.quit,true)
+	for node in [archive,reports,leave,review]:
 		node.reparent(self,false)
+	CommandArt.dress(review,CommandArt.Kind.QUIET,CommandArt.Mark.JOINT)
 	CommandArt.dress(archive,CommandArt.Kind.QUIET,CommandArt.Mark.MAIL)
 	CommandArt.dress(reports,CommandArt.Kind.QUIET,CommandArt.Mark.JOINT)
 	CommandArt.dress(leave,CommandArt.Kind.PRIMARY,CommandArt.Mark.BACK)
@@ -158,6 +196,7 @@ func fill(client) -> void:
 	var board: Dictionary = data.public
 	var mail: Dictionary = data.mail
 	var final := summary(data)
+	_timeline(board)
 	_scene(final.outcome=="落败")
 	_text(tableau,Rect2(25,16,170,23),"七 方 王 城",15,GOLD,true,true)
 	var title := _text(tableau,Rect2(24,44,200,64),final.outcome,50,Color("#ffb89d") if final.outcome=="落败" else Color("#ffe59c"),true,true)

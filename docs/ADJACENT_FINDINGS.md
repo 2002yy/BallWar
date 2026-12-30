@@ -62,10 +62,9 @@ V14-5 试玩共 41 项。22 项已修，1 项实验归档，另 18 项保持开�
 
 | 编号 | 优先级 | 位置及风险 | 处理结果与下一步 |
 |---|---|---|---|
+| PT-50 | P3 | tools/playtest/lan.py 的 demo_windows、lan_sound.gd。本机双窗口练习默认两席都播放音效，可能叠响。 | 开放。V14-15 两席分别采集到非静音输出，未验同一声卡的叠加。建议在真实声卡上比较单席和双席响度，评估练习模式副窗口默认静音。目前可点副窗口音效键。 |
 | PT-49 | P3 | tools/playtest/lan_host.gd 的 next 与 lan_client.gd 的 _draw_shots。常规战况每 6 步更新一次，客户端直接定位弹丸，高速弹丸和反弹在两次更新之间可能跳动。  V14-13 已加按发射序号的客户端插值。掉线、转向和消失截断，lan_siege_test 覆盖。双机弱网观感仍待实测。 |
-| PT-48 | P3 | tools/playtest/lan.py 的 Room.simulation 在主动关房后仍可能记录 lost_engine，排查异常中断时易误判。  V14-13 主动关房不再记录 lost_engine。仍需注入独立崩溃复测。 |
 | PT-47 | P3 | tools/playtest/lan_client.gd 的 BW_TILE 与 lan_result.gd 的七方旗帜。本机双窗口并排时按屏幕宽度缩放，在 1366 宽的屏幕上 13 逻辑像素的状态字可能缩至约 8 像素。 | 开放。1120×720 单窗口已看图，较小屏幕仅按布局推算。建议补小屏并排实测，优先允许一键展开单席窗口。 |
-| PT-46 | P2 | tools/playtest/invite.py 的 redeem 与 lobby.py 的 update。邀请码已兑换但客席未首次连接时，如果好友丢失席位票据，房主只能重建房间。  V14-13 已修。首次连接前允许房主撤销并重发，旧票立即失效。首次接入后不可换人。test_invite 复核。 |
 | PT-43 | P2 | tools/playtest/lan_diplomacy.gd 与 lan_mail.gd，换约时间可能过短，延长后也可能增加战况变化导致的取消。 | V14-7 已实现统一的玩家席最低 20 秒、最后 10 秒停止新邀玩家，发信不延时。模拟点击同场景剩余时间从 3.38 秒到 18.37 秒，交换发起席后约 11.97 秒。见本机 _G0_acceptance/V147.md。保留真人双机验收，比较超时、误签、失效和等待体感。 |
 | PT-37 | P2 | CourtDiplomacy.hit、CourtNotebook 和 FieldDiplomacy。32 秒宣言与 10 秒集火窗容易混淆，玩家看到命中却可能被判未兑现。 | 开放。claim/r03-host.json 中 2 号在 1560 宣言，2520 再次集火，3368 命中王城，3480 显示到期未兑现。建议保留现有判定，解释普通命中与集火命中的区别，覆盖飞行途中超时。 |
 | PT-38 | P3 | PlayerCommandPanel 的淘汰提示与 GameHUD 比分条。终局观战提示截断，战败后仍引导点击阵营。 | 开放。claim/end.png，1440×810 君主被淘汰且同帧结束。建议游戏已结束时收起观战提示，保留普通出局转观战场景。 |
@@ -89,6 +88,8 @@ V14-5 试玩共 41 项。22 项已修，1 项实验归档，另 18 项保持开�
 
 | 编号 | 优先级 | 位置及原问题 | 结果与证据 |
 |---|---|---|---|
+| PT-48 | P3 | tools/playtest/lan.py 的 Room.simulation 在主动关房后仍可能记录 lost_engine，排查异常中断时易误判。  V14-13 主动关房不再记录 lost_engine。V14-15 test_invite 已验证主动结束与模拟引擎断流的区分。 |
+| PT-46 | P2 | tools/playtest/invite.py 的 redeem 与 lobby.py 的 update。邀请码已兑换但客席未首次连接时，如果好友丢失席位票据，房主只能重建房间。  V14-13 已修。首次连接前允许房主撤销并重发，旧票立即失效。首次接入后不可换人。test_invite 复核。 |
 | PT-45 | P2 | tools/playtest/lan.py、invite.py 只检查协议与 PCK，外置联机脚本不同时仍可能入房。 | V14-9 采用 BW4，兑换与重连均检查脚本版本。V14-8 与 V14-9 实包互换房主均拒绝混版。相同 PCK 下模拟脚本不符未消耗邀请码，随后同版可兑换。终局离线席实包重进收到原结算。见本机 _G0_acceptance/V149.md。 |
 | PT-44 | P2 | tools/playtest/lan_treaty.gd 与 lan_mail.gd。超过 3 秒出膛的首弹曾误报未开火。 | V14-8 保留前 3 秒齐射判定，首弹跟踪 10 秒。第 2332 步倒戈，第 2734 步迟发，客席重连，两端第 64 号弹夺 1 格。无弹时等待到结算，双席序列化视图受控测试通过。见本机 _G0_acceptance/V148.md。 |
 | PT-42 | P2 | tools/playtest/lan_mail.gd 收信人额度不足时缺少可行动提示。 | V14-6 按本席应付金额和可用动作提示还价或拒绝。对方全付时，零额度也能签约。两席均由 lan_mail_test.gd 覆盖。证据见本机 _G0_acceptance/v146/verify-mail/run.log。 |

@@ -112,6 +112,7 @@ func _open() -> void:
 	room_info = _text(pane,"",36,163,18,GOLD)
 	_button("resume","重新进入战场",260,true)
 	_button("again","再开一局  ·  生成新邀请码",243,true)
+	_button("rematch","原席再战",304,true)
 	_button("leave","关闭房间",542)
 	auto_accept_quit = false
 	root.close_requested.connect(_exit)
@@ -234,7 +235,7 @@ func _layout() -> void:
 	network.visible = home
 	note.visible = home or waiting
 	recipient.visible = home or waiting or status.page in ["playing","resume","finished"]
-	recipient.position.y = 405 if waiting else 341
+	recipient.position.y = 405 if waiting else (374 if status.page=="finished" else 341)
 	note.text = "房主  ·  选择网络" if home else "一次性邀请码  ·  只发给一位好友"
 	recipient.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	recipient.size = Vector2(378,145)
@@ -245,9 +246,9 @@ func _layout() -> void:
 		if status.address=="127.0.0.1":
 			recipient.text = "此地址仅供本机测试。\n跨电脑对战请关闭房间，选择局域网地址后重新创建。"
 	elif status.page=="finished":
-		recipient.text = "可在战场查看七方身份和本席战报。\n返回大厅将关闭本局战场。"
+		recipient.text = "结算后 30 秒内，房主先点原席再战，好友再点即可免输码加入。超时请使用新邀请码。" if not status.demo else "可在战场查看身份、战报与战局回顾。"
 		if status.owner and not status.demo:
-			recipient.text += "\n离线好友可在终局后 30 秒内重连。重开或返回大厅将停止补发。"
+			recipient.text += "\n更换邀请码会取消原席再战。"
 	elif not home:
 		recipient.text = "保留大厅窗口即可重返本局。\n断线 6 秒后，电脑会暂时接手集火。"
 	code.visible = home or waiting
@@ -261,6 +262,7 @@ func _layout() -> void:
 	buttons.copy.text = "复制邀请码"
 	buttons.copy.disabled = waiting and status.code.is_empty()
 	buttons.refresh.text = "撤销旧票并重发" if waiting and status.code.is_empty() else "刷新邀请码"
+	buttons.rematch.visible = status.page=="finished" and not status.demo
 	buttons.again.visible = status.page=="finished" and status.owner
 	buttons.again.text = "再练一局" if status.demo else "再开一局  ·  生成新邀请码"
 	buttons.leave.text = "返回大厅" if status.page in ["finished","closed"] else ("关闭房间" if status.owner else "离开房间")
@@ -292,6 +294,9 @@ func _probe() -> void:
 	elif status.page in ["finished","waiting"] and not FileAccess.file_exists(path+"/"+status.page+".png"):
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png(path+"/"+status.page+".png")
+	elif status.page=="finished" and FileAccess.file_exists(path+"/rematch"):
+		DirAccess.remove_absolute(path+"/rematch")
+		buttons.rematch.pressed.emit()
 	elif status.page=="finished" and FileAccess.file_exists(path+"/next-game"):
 		DirAccess.remove_absolute(path+"/next-game")
 		buttons["again" if status.owner else "leave"].pressed.emit()

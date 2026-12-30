@@ -64,6 +64,36 @@ class Invitations(unittest.IsolatedAsyncioTestCase):
         room.check_launch(16)
         room.engine.write.assert_called_once_with(lan.encode("start"))
 
+    async def test_intentional_shutdown_and_engine_loss(self):
+        from unittest.mock import Mock, patch
+        for shutdown in (True, False):
+            room = lan.Room(self.room.args)
+            if shutdown:
+                room.done.set()
+            reader = asyncio.StreamReader()
+            reader.feed_data(lan.encode(room.pipe_key))
+            reader.feed_eof()
+            with patch.object(room, "log") as log:
+                await room.simulation(reader, Mock())
+                if shutdown:
+                    log.assert_not_called()
+                else:
+                    log.assert_called_once_with("lost_engine")
+
+    async def test_rematch_restricted_to_previous_guest_after_result(self):
+        ticket = await invite.join(self.code, self.digest)
+        self.room.rematch_code = "new"
+        self.room.started = True
+        self.room.frame = {"public":{"finished":False, "tick":10}}
+        self.assertEqual(await invite.rematch(ticket), "")
+        self.room.frame["public"]["finished"] = True
+        self.assertEqual(await invite.rematch(dict(ticket, token="unknown")), "")
+        host = next(token for token,f in self.room.tokens.items() if f == 0)
+        self.assertEqual(await invite.rematch(dict(ticket, token=host)), "")
+        self.assertEqual(await invite.rematch(ticket), "new")
+        self.room.rematch_code = ""
+        self.assertEqual(await invite.rematch(ticket), "")
+
     async def test_single_guest_and_version_check(self):
         with self.assertRaisesRegex(ValueError, "游戏包"):
             await invite.join(self.code, "wrong version")

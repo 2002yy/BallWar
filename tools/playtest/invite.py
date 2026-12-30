@@ -60,6 +60,19 @@ def unpack(code):
         raise ValueError("请粘贴完整的 BW4 邀请码") from None
 
 
+async def rematch(ticket):
+    async with asyncio.timeout(5):
+        context = ssl.create_default_context(cadata=ticket["certificate"])
+        reader, writer = await asyncio.open_connection(ticket["host"], ticket["port"], ssl=context,
+            server_hostname="room.ballwar.test", limit=1024)
+        try:
+            writer.write(lan.encode(["rematch-4", ticket["token"], lan.script_version(), ticket["pack"]]))
+            await writer.drain()
+            return (await lan.packet(reader)).get("code", "")
+        finally:
+            writer.close()
+
+
 async def join(code, digest):
     host, port, pin, key = unpack(code)
     scripts = lan.script_version()

@@ -33,6 +33,7 @@ def addresses():
 class Lobby:
     def __init__(self, args):
         self.args = args
+        self.previous = None
         self.host = None
         self.job = None
         self.window = None
@@ -62,14 +63,25 @@ class Lobby:
         client = copy(self.game)
         client.folder = self.game.folder / ("window-" + uuid.uuid4().hex[:8])
         client.folder.mkdir()
-        env = dict(BW_TICKET=self.ticket.as_posix(), BW_CLOSE=(self.game.folder / "stop").as_posix(),
+        env = dict(BW_TICKET=self.ticket.as_posix(), BW_CLOSE=(client.folder / "close").as_posix(),
                    BW_STATUS=(client.folder / "connection").as_posix())
         if self.args.test:
             env["BW_PROBE"] = client.folder.as_posix()
         self.local = client.folder
         self.window = lan.launch(client, "lan_client.gd", env, True)
 
+    async def retire(self):
+        if self.previous:
+            room, task = self.previous
+            self.previous = None
+            room.rematch_code = ""
+            (room.args.folder / "stop").touch()
+            await asyncio.gather(task, return_exceptions=True)
+
     async def close(self):
+        await self.retire()
+        if self.local:
+            (self.local / "close").touch()
         if self.game:
             (self.game.folder / "stop").touch()
         if self.job:
@@ -83,11 +95,36 @@ class Lobby:
 
     async def command(self, request):
         cmd = request.get("action")
+        if cmd == "rematch" and self.status.get("page") == "finished":
+            if self.host and self.game.action == "room":
+                if self.job.done():
+                    self.show("finished", "再战时限已过，请用新邀请码")
+                    return
+                await self.retire()
+                self.previous = (self.host, self.job)
+                if self.local:
+                    (self.local / "close").touch()
+                bind = self.game.bind
+                self.host = self.game = self.ticket = self.local = self.window = self.job = None
+                await self.command({"action":"host", "ip":bind})
+            elif not self.host and self.ticket:
+                try:
+                    code = await invite.rematch(lan.read(self.ticket))
+                except (OSError, ValueError, KeyError):
+                    self.show("finished", "原房已关闭，请使用新邀请码")
+                    return
+                if not code:
+                    self.show("finished", "等房主点击原席再战后再试")
+                    return
+                await self.close()
+                await self.command({"action":"join", "code":code})
+            return
         if cmd == "again" and self.host and self.status.get("page") == "finished":
             request = {"action": "demo" if self.game.action == "demo" else "host", "ip": self.game.bind}
             await self.close()
             cmd = request["action"]
         if cmd == "refresh" and self.host and self.host.admission:
+            await self.retire()
             self.host.reissue()
             return
         if cmd == "leave":
@@ -144,6 +181,12 @@ class Lobby:
             if self.game.action == "demo":
                 self.show("playing", "本机双窗口练习中")
                 return
+            if self.previous:
+                room, task = self.previous
+                if task.done() or self.host.admission.claimed:
+                    await self.retire()
+                else:
+                    room.rematch_code = self.host.admission.code
             if self.host.admission.claimed and 2 not in self.host.joined:
                 self.show("waiting", "好友正在连接，重发将作废旧票")
                 return

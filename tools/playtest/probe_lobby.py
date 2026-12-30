@@ -6,7 +6,7 @@ import subprocess
 import time
 
 
-def run(exe, root, offline):
+def run(exe, root, offline, rematch=False):
     root.mkdir()
     a, b = root / "owner", root / "guest"
     procs = []
@@ -73,19 +73,35 @@ def run(exe, root, offline):
         assert sum(e["event"] == "finished" for e in events) == 1
         if offline:
             assert any(e["event"] == "final_replay" and e["seat"] == 2 for e in events)
-        for d in (a, b):
-            (d / "next-game").touch()
-        wait(lambda: state(b)["page"] == "home" and state(a)["page"] == "waiting")
-        assert state(a)["code"] not in ("", first, code)
-        assert result.with_name("stop").exists()
-        print("fresh room, guest home", flush=True)
+        assert window(a, "timeline.png") and window(b, "timeline.png")
+        assert board["timeline"][-1][1] == board["result"]
+        if rematch:
+            (a / "rematch").touch()
+            wait(lambda: state(a)["page"]=="waiting" and state(a)["code"] not in ("", first, code))
+            (b / "rematch").touch()
+            wait(lambda: all(state(d)["page"]=="playing" and state(d)["message"]=="战斗进行中" for d in (a,b)), 45)
+            assert result.with_name("stop").exists()
+            print("same seats rejoined new game with no manual code", flush=True)
+        else:
+            for d in (a, b):
+                (d / "next-game").touch()
+            wait(lambda: state(b)["page"] == "home" and state(a)["page"] == "waiting")
+            assert state(a)["code"] not in ("", first, code)
+            assert result.with_name("stop").exists()
+            print("fresh room, guest home", flush=True)
     finally:
         for folder in (a, b):
             if folder.exists():
                 (folder / "stop").touch()
         for p in procs:
             p.wait(timeout=20)
-    for log in root.rglob("engine.log"):
+    verify_logs(root)
+
+
+def verify_logs(root):
+    logs = list(root.rglob("engine.log"))
+    assert len(logs) >= 5
+    for log in logs:
         assert "ERROR" not in log.read_text(encoding="utf-8"), log
     print("PASS")
 
@@ -95,5 +111,6 @@ if __name__ == "__main__":
     parser.add_argument("exe", type=Path)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--offline-end", action="store_true")
+    parser.add_argument("--rematch", action="store_true")
     args = parser.parse_args()
-    run(args.exe.resolve(strict=True), args.folder.resolve(), args.offline_end)
+    run(args.exe.resolve(strict=True), args.folder.resolve(), args.offline_end, args.rematch)

@@ -53,6 +53,8 @@ var last_summary := ""
 var late_rounds := {}
 var captured_salvos := {}
 var review_probe := 0
+var sound := preload("lan_sound.gd").new()
+var mute: Button
 var ready_labels := []
 var ready_sent := false
 var counted := false
@@ -168,7 +170,11 @@ func _open() -> void:
 		var column := f%2
 		var row := f/2
 		choices.append(_button(Rect2(728+column*180,219+row*49,170,42),"",_select.bind(f)))
-	identity = _label(Vector2(728,42),260,25,GOLD)
+	root_ui.add_child(sound)
+	sound.start(probe)
+	mute = _button(Rect2(923,42,64,36),"音效",func(): sound.toggle(mute))
+	mute.tooltip_text = "关闭战斗音效"
+	identity = _label(Vector2(728,42),194,25,GOLD)
 	clock = _label(Vector2(992,44),90,21,Color.WHITE,true)
 	mission = _label(Vector2(728,86),350,18,Color.WHITE)
 	link = _label(Vector2(728,129),350,15,MINT)
@@ -314,7 +320,7 @@ func _show_mail(value: bool, reading := false) -> void:
 	mail.visible = value
 	var ended: bool = not data.is_empty() and data.public.finished
 	results.visible = ended and not value and not reading
-	for header in [identity,mission,clock,link,plate]:
+	for header in [identity,mission,clock,link,plate,mute]:
 		header.visible = not results.visible
 	for node in choices+gates+[focus,declare,guidance,hint,letter,dossier]:
 		node.visible = not value and not reading and not ended
@@ -732,6 +738,7 @@ func _render(msg: Dictionary) -> void:
 	data = msg
 	var state: Dictionary = msg.public
 	var me: int = msg.seat
+	sound.observe(state,me,continuous)
 	if first:
 		GameConfig.set_palette_by_name(state.palette)
 		field.local_player = me
@@ -804,6 +811,8 @@ func _render(msg: Dictionary) -> void:
 			_show_mail(false)
 			hint.text = "局势已变，请重新选择"
 		elif msg.ack[3] in ["focus","say"]:
+			if continuous:
+				sound.play("command")
 			hint.text = "集火令已下达  ·  "+_name(msg.ack[4]) if msg.ack[3]=="focus" else "宣言已发布"
 	if not state.started:
 		_preparation()
@@ -906,6 +915,10 @@ func _test_pact(me: int, state: Dictionary) -> void:
 		await create_timer(.75).timeout
 		_capture("end")
 		await RenderingServer.frame_post_draw
+		_click(results.review.get_global_rect().get_center())
+		_capture("timeline")
+		await RenderingServer.frame_post_draw
+		_click(results.review.get_global_rect().get_center())
 		if results.visible and not results.reports.disabled:
 			_click(results.reports.get_global_rect().get_center())
 			_capture("end-report")
