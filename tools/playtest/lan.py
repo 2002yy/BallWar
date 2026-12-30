@@ -16,12 +16,13 @@ from play import publish, read
 HUMANS = (0, 2)
 BOTS = (1, 5)
 HERE = Path(__file__).resolve().parent
-VERSION = "V14-11"
+VERSION = "V14-12"
 PROTOCOL = "court-4"
 REDEEM = "redeem-4"
 FINAL_GRACE = 30
 DRIVERS = ("lobby.gd", "council.gd", "lan_client.gd", "lan_host.gd", "lan_treaty.gd",
-           "lan_diplomacy.gd", "lan_mail.gd", "lan_intel.gd", "lan_result.gd", "lan_siege.gd", "lan_relief.gdshader")
+           "lan_diplomacy.gd", "lan_mail.gd", "lan_intel.gd", "lan_result.gd", "lan_siege.gd",
+           "lan_blast.gd", "lan_blast.gdshader", "lan_relief.gdshader")
 
 
 def script_version(root=HERE):

@@ -47,6 +47,7 @@ var last_summary := ""
 var late_rounds := {}
 var captured_salvos := {}
 var review_probe := 0
+var captured_blasts := {}
 var last_rollup := ""
 var mail_test := false
 var scenario := 0
@@ -546,13 +547,7 @@ func _render(msg: Dictionary) -> void:
 	for f in 7:
 		var row: Dictionary = state.seats[f]
 		var gun = guns[f]
-		gun.position = Vector2(row.gun[0],row.gun[1])
-		gun.rotation = row.gun[2]
-		gun.muzzle_flash = row.gun[3]
-		gun.damage_flash = row.gun[4]
-		gun.health = int(row.health)
-		gun.is_destroyed = not row.alive
-		gun.queue_redraw()
+		field.sync_gun(gun,row,continuous)
 		gun.get_node("HealthOverlay").position = gun.global_position
 		gun.get_node("HealthOverlay").queue_redraw()
 		var call: String = row.call
@@ -565,14 +560,21 @@ func _render(msg: Dictionary) -> void:
 	for i in 3:
 		gates[i].disabled = false
 		gates[i].text = GATES[i]+"\n"+_name(state.gates[i])
+	var captures := []
 	for x in 72:
 		for y in 72:
 			var owner: int = state.land.unicode_at(x*72+y)-65
 			if first or field.owners[x][y] != owner:
+				if continuous and owner >= 0 and captures.size() < 9:
+					captures.append(Vector2(x+.5,y+.5)*9.)
 				field.owners[x][y] = owner
 				field._paint_cached_cell(Vector2i(x,y), owner)
 	field.flush_visual_update()
 	field.sync_walls(state.walls,continuous)
+	# Bulk ownership transfers should not look like a carpet of shell hits.
+	if captures.size() <= 8:
+		for point in captures:
+			field.effects.burst(point,Siege.Blast.Kind.CAPTURE)
 	overlay.queue_redraw()
 	shots.queue_redraw()
 	if msg.ack != null and int(msg.ack[0]) > last_ack:
@@ -617,6 +619,12 @@ func _render(msg: Dictionary) -> void:
 	elif not state.seats[me].alive:
 		hint.text = "我方已出局  ·  正在观战"
 	if probe != "" and state.started:
+		for i in field.effects.pool.size():
+			var kind := field.effects.kinds[i]
+			if kind < Siege.Blast.Kind.BREACH or captured_blasts.has(kind) or field.effects.remaining[i] <= 0:
+				continue
+			captured_blasts[kind] = true
+			_capture_blast("breach" if kind == Siege.Blast.Kind.BREACH else "wreck")
 		if mail_test:
 			_test_pact(me,state)
 		else:
@@ -773,6 +781,11 @@ func _click(pos: Vector2) -> void:
 		event.button_index = MOUSE_BUTTON_LEFT
 		event.pressed = down
 		root.push_input(event, true)
+
+
+func _capture_blast(name: String) -> void:
+	await create_timer(.12).timeout
+	_capture(name)
 
 
 func _capture(name: String) -> void:

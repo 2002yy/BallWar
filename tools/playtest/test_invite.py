@@ -89,5 +89,10 @@ class Invitations(unittest.IsolatedAsyncioTestCase):
         for name in lan.DRIVERS:
             (folder / name).write_bytes((lan.HERE / name).read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
         self.assertEqual(lan.script_version(folder), self.room.scripts)
-        (folder / "lan_mail.gd").write_bytes(b"changed")
-        self.assertNotEqual(lan.script_version(folder), self.room.scripts)
+        for name in ("lan_mail.gd", "lan_relief.gdshader", "lan_blast.gd", "lan_blast.gdshader"):
+            with self.subTest(driver=name):
+                driver = folder / name
+                original = driver.read_bytes()
+                driver.write_bytes(b"changed")
+                self.assertNotEqual(lan.script_version(folder), self.room.scripts)
+                driver.write_bytes(original)

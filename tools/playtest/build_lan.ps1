@@ -11,7 +11,7 @@ if ($engine -like '*_console.exe') {throw 'Use the standalone Godot GUI executab
 $pck = (Resolve-Path -LiteralPath $Pack).Path
 $out = (New-Item -ItemType Directory -Path $Destination).FullName
 $bundle = Join-Path $out 'dist/BallWarLAN'
-$extra = foreach ($file in 'lobby.gd','lan_treaty.gd','lan_diplomacy.gd','lan_mail.gd','lan_intel.gd','lan_result.gd','lan_siege.gd','lan_relief.gdshader','lan_host.gd','lan_client.gd','council.gd') {
+$extra = foreach ($file in 'lobby.gd','lan_treaty.gd','lan_diplomacy.gd','lan_mail.gd','lan_intel.gd','lan_result.gd','lan_siege.gd','lan_blast.gd','lan_blast.gdshader','lan_relief.gdshader','lan_host.gd','lan_client.gd','council.gd') {
     '--add-data'
     (Join-Path $PSScriptRoot $file) + ';.'
 }
@@ -55,7 +55,7 @@ if ($proc.ExitCode -or !(Test-Path -LiteralPath $env:BW_NOTICE)) { throw 'Missin
 仅向信任的好友提供邀请码。房主掌握对局判定与所有身份。
 请保留大厅窗口。关闭战场可在大厅重新加入。房主离开大厅将解散房间。
 单机练习可直接点「本机双窗口练习」。本包使用本地电脑席位，不请求外部模型。
-点击炮塔或门楼，再按「集火」。可公开讨伐或护驾。双方使用同版 V14-11 BW4 包。
+点击炮塔或门楼，再按「集火」。可公开讨伐或护驾。双方使用同版 V14-12 BW4 包。
 双方需要同一份完整解压包。旧邀请码不能使用。更换邀请码后旧码立即失效。
 终局查看七方旗帜、门楼归属及本席战报。房主保留房间时，离线好友有 30 秒可从原大厅重进查看。
 再开一局会关闭旧战场。请重新分享新邀请码。

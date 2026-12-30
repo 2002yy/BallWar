@@ -29,6 +29,7 @@ func _exercise() -> void:
 	for panel in [plate,mail,intel,results.tableau,results,overlay,shots]:
 		panel.free()
 	root.content_scale_size = Vector2i(1120,720)
+	RenderingServer.set_default_clear_color(Mech.BG_DEEP)
 	root_ui.size = Vector2(1120,720)
 	root.add_child(root_ui)
 	root_ui.gui_input.connect(_map_input)
@@ -43,12 +44,17 @@ func _exercise() -> void:
 	data = {"seat":0}
 	for f in 7:
 		var gun := Siege.Gun.new()
+		gun.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		var point := Vector2(324,324)
 		if f != 0:
 			point += Vector2.from_angle((f-1)*TAU/6)*252
 		gun.setup(f,point,field,null)
 		field.add_child(gun)
 		gun.set_physics_process(false)
+		var bar := gun.get_node("HealthOverlay")
+		bar.set_process(false)
+		bar.position = gun.global_position
+		bar.scale = field.scale
 		guns.append(gun)
 	await process_frame
 	for i in 10:
@@ -76,6 +82,8 @@ func _exercise() -> void:
 	health[index] = 2
 	field.sync_walls(health,false)
 	_check(hits.is_empty() and walls.wall_hp(index+1)==2,"catch-up replayed an impact")
+	var fx := field.effects
+	_check(fx.pool.is_empty(),"wall restoration emitted fire")
 	health[index] = 1
 	field.sync_walls(health,true)
 	field.sync_walls(health,true)
@@ -87,5 +95,52 @@ func _exercise() -> void:
 	_check(walls.export_wall_health()==health,"renderer changed snapshot health")
 	field.sync_walls([1],true)
 	_check(walls.export_wall_health()==health and hits.size()==2,"bad snapshot accepted")
+	await _effects(fx)
 	print("LAN siege checks=%d failures=%d"%[checks,failures])
 	quit(1 if failures else 0)
+
+
+func _effects(fx: Siege.Blast) -> void:
+	var kinds := Siege.Blast.Kind
+	var low := Siege.Style.low_effect()
+	if not low:
+		_check(fx.kinds == [kinds.HIT,kinds.BREACH],"wall hit or breach replayed")
+	var row := {"gun":[576,324,0,0,0],"health":5,"alive":true}
+	field.sync_gun(guns[1],row,false)
+	row.health = 3
+	field.sync_gun(guns[1],row,true)
+	field.sync_gun(guns[1],row,true)
+	row.gun = [324,324,0,0,0]
+	row.health = 0
+	row.alive = false
+	field.sync_gun(guns[0],row,true)
+	field.sync_gun(guns[0],row,true)
+	for gun in guns:
+		gun.get_node("HealthOverlay").queue_redraw()
+	fx.burst(Vector2(450,342),kinds.CAPTURE)
+	if low:
+		_check(fx.pool.is_empty() and not fx.is_processing(),"low effects enabled fire")
+		return
+	_check(fx.kinds == [kinds.HIT,kinds.BREACH,kinds.HIT,kinds.WRECK,kinds.CAPTURE],"duplicate gun impact")
+	if DisplayServer.get_name() != "headless" and OS.has_environment("BALLWAR_COUNCIL"):
+		# Fixed client animation time for GPU inspection, separate from live matches.
+		var elapsed := 0
+		for ms in [60,160,360,640,900]:
+			fx._process((ms-elapsed)/1000.)
+			fx.set_process(false)
+			elapsed = ms
+			await RenderingServer.frame_post_draw
+			var file := OS.get_environment("BALLWAR_COUNCIL").path_join("burst-%03d.png"%ms)
+			_check(root.get_texture().get_image().save_png(file)==OK,"failed to save blast")
+	fx._process(1.)
+	_check(not fx.is_processing() and fx.pool.all(func(item):return not item.visible),"expired blast")
+	for i in 25:
+		fx.burst(Vector2.ZERO,kinds.CAPTURE)
+	fx.burst(Vector2.ONE,kinds.WRECK)
+	_check(fx.pool.size()==fx.LIMIT and fx.kinds.has(kinds.WRECK),"cap or priority")
+	fx._process(1.)
+	fx.burst(Vector2.ZERO,kinds.HIT)
+	_check(fx.pool.size()==fx.LIMIT and fx.pool[0].visible,"expired slot not reused")
+	fx._process(1.)
+	field.sync_gun(guns[1],row,false)
+	_check(not fx.is_processing(),"offline destruction replayed")

@@ -2,6 +2,7 @@ extends Battlefield
 ## The LAN client paints authoritative snapshots in the original 648-unit space.
 const Style = preload("res://scripts/render/ArtStyle.gd")
 const Court = preload("res://scripts/render/CourtArt.gd")
+const Blast = preload("lan_blast.gd")
 const SIDE := 684.0
 const ORIGIN := Vector2(10, 18)
 const WATER := """
@@ -43,6 +44,7 @@ void fragment() {
 
 var atlas: Texture2D
 var masonry := Node2D.new()
+var effects := Blast.new()
 
 
 func mount(parent: Control) -> void:
@@ -81,6 +83,7 @@ func mount(parent: Control) -> void:
 	masonry.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	masonry.draw.connect(_draw_keep)
 	add_child(masonry)
+	add_child(effects)
 
 
 func _sync_court_ground() -> void:
@@ -140,6 +143,21 @@ func _draw_keep() -> void:
 		stamp(masonry,3,Rect2(corner*9-Vector2(19,25),Vector2.ONE*38))
 
 
+func sync_gun(gun: Turret, row: Dictionary, animate: bool) -> void:
+	gun.position = Vector2(row.gun[0],row.gun[1])
+	gun.rotation = row.gun[2]
+	gun.muzzle_flash = row.gun[3]
+	gun.damage_flash = row.gun[4]
+	if animate and not gun.is_destroyed:
+		if not row.alive:
+			effects.burst(gun.position,Blast.Kind.WRECK)
+		elif int(row.health) < gun.health:
+			effects.burst(gun.position,Blast.Kind.HIT)
+	gun.health = int(row.health)
+	gun.is_destroyed = not row.alive
+	gun.queue_redraw()
+
+
 func sync_walls(values: Array, animate: bool) -> void:
 	var hp: Array[int] = []
 	for v in values:
@@ -152,8 +170,12 @@ func sync_walls(values: Array, animate: bool) -> void:
 		for i in hp.size():
 			if hp[i] == 0 and before[i] > 0:
 				fortress.wall_destroyed.emit(i+1)
+				effects.burst(fortress.wall_rect(i+1).get_center(),Blast.Kind.BREACH)
 			elif hp[i] < before[i]:
 				fortress.wall_damaged.emit(i+1,hp[i])
+				var brick: Rect2 = fortress.wall_rect(i+1)
+				var axis := Vector2.RIGHT * brick.size.x if brick.size.x > brick.size.y else Vector2.DOWN * brick.size.y
+				effects.burst(brick.get_center() + axis * ((hp[i]-1)/3.),Blast.Kind.HIT)
 
 
 func draw_arch(canvas: Node2D, path: PackedVector2Array, owner: int, hover: bool) -> void:
