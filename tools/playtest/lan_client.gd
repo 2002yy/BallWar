@@ -17,7 +17,8 @@ var trust := X509Certificate.new()
 var buffer := PackedByteArray()
 var root_ui := Control.new()
 var plate := Glass.new()
-var field := Battlefield.new()
+const Siege = preload("lan_siege.gd")
+var field := Siege.new()
 var guns := []
 var badges := []
 var gates := []
@@ -121,22 +122,24 @@ func _open() -> void:
 	plate.fit(Rect2(PANEL, Vector2(398,684)), Glass.CRYSTAL)
 	field.configure(72, "hexagon_6", 7, MapRules.ROYAL_COURT)
 	field.visible = false
-	field.position = Vector2(28,36)
-	root_ui.add_child(field)
+	field.mount(root_ui)
 	var specs := MapRules.wall_specs(MapRules.ROYAL_COURT,72)
 	field.attach_fortress(FortressTerrain.new(72,9,false,[],specs,"hexagon_6"))
 	field.add_child(overlay)
 	overlay.z_index = 12
+	overlay.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	overlay.draw.connect(_draw_markers)
 	field.add_child(shots)
 	shots.z_index = 30
 	shots.draw.connect(_draw_shots)
 	for f in 7:
-		var gun := Turret.new()
+		var gun := Siege.Gun.new()
+		gun.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		gun.setup(f, Vector2.ZERO, field, null)
 		field.add_child(gun)
 		gun.set_physics_process(false)
 		gun.get_node("HealthOverlay").set_process(false)
+		gun.get_node("HealthOverlay").scale = field.scale
 		guns.append(gun)
 		var label := _label(Vector2.ZERO, 108, 15, Color.WHITE, true)
 		label.z_index = 40
@@ -162,7 +165,7 @@ func _open() -> void:
 	mail.request.connect(_send_offer)
 	mail_test = probe!="" and FileAccess.file_exists(probe.get_base_dir().get_base_dir().path_join("pact-test"))
 	for i in 3:
-		var gate_name := _label(field.position + _point(7+i) - Vector2(28,77),56,16,GOLD,true)
+		var gate_name := _label(field.to_global(_point(7+i)) - Vector2(28,81),56,16,GOLD,true)
 		gate_name.text = GATES[i]
 		gate_name.z_index = 40
 		gate_name.add_theme_constant_override("outline_size",5)
@@ -492,7 +495,7 @@ func _command(kind: String) -> void:
 
 func _map_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and not data.is_empty():
-		var pos: Vector2 = event.position - field.position
+		var pos: Vector2 = field.to_local(event.position)
 		for i in 10:
 			if pos.distance_to(_point(i)) < 32 or (i >= 7 and GateArt.gate_sprite(_point(i), 27).has_point(pos)):
 				_select(i)
@@ -515,8 +518,10 @@ func _actions() -> void:
 
 
 func _render(msg: Dictionary) -> void:
-	outage = -1
 	var first := data.is_empty()
+	var elapsed := 0 if first else int(msg.public.tick) - int(data.public.tick)
+	var continuous := outage < 0 and elapsed > 0 and elapsed <= 18
+	outage = -1
 	# Godot JSON parses numbers as floats. Array.has requires matching types.
 	for kind in ["focus", "say"]:
 		msg.options[kind] = msg.options[kind].map(func(v): return int(v))
@@ -553,7 +558,7 @@ func _render(msg: Dictionary) -> void:
 		var call: String = row.call
 		var label := "我方" if f==me else _name(f)
 		badges[f].text = label+(" · "+str(int(row.health)) if row.alive else " · 败")
-		badges[f].position = field.position + gun.position - Vector2(54,50)
+		badges[f].position = gun.global_position - Vector2(54,54)
 		choices[f].disabled = not row.alive or f==me
 		choices[f].text = label+"  "+(call if call!="" else ("待命" if row.last<0 or row.remaining<=360 else "攻"+_name(row.last))) if row.alive else label+"  "+row.role
 		choices[f].add_theme_color_override("font_color", GameConfig.faction_color(f).lightened(.4))
@@ -567,11 +572,7 @@ func _render(msg: Dictionary) -> void:
 				field.owners[x][y] = owner
 				field._paint_cached_cell(Vector2i(x,y), owner)
 	field.flush_visual_update()
-	var hp := []
-	for v in state.walls:
-		hp.append(int(v))
-	if field.fortress.restore_wall_health(hp):
-		field.fortress_renderer.queue_redraw()
+	field.sync_walls(state.walls,continuous)
 	overlay.queue_redraw()
 	shots.queue_redraw()
 	if msg.ack != null and int(msg.ack[0]) > last_ack:
@@ -684,7 +685,7 @@ func _test_pact(me: int, state: Dictionary) -> void:
 			log_file.store_string(JSON.stringify([t,me,salvo,mail.detail.text]))
 	if me == 0:
 		if scenario == 0 and t>=120:
-			_click(field.position + _point(4))
+			_click(field.to_global(_point(4)))
 			_click(letter.get_global_rect().get_center())
 			_capture("proposal")
 			scenario = 1
@@ -725,7 +726,7 @@ func _test_pact(me: int, state: Dictionary) -> void:
 			scenario = 4
 		elif scenario == 4 and phase=="idle" and t>1200:
 			# Use a different second target: 4 may cease to be legal during cooldown.
-			_click(field.position + _point(1))
+			_click(field.to_global(_point(1)))
 			_click(mail.other.get_global_rect().get_center())
 			scenario = 5
 		elif scenario == 5 and phase=="armed" and t>=2620 and data.mail.actions.has("betray"):
@@ -741,7 +742,7 @@ func _test_pact(me: int, state: Dictionary) -> void:
 func _test_input(me: int, state: Dictionary) -> void:
 	if tested == 0 and state.tick >= 180 and state.tick < 600:
 		tested = 1
-		_click(field.position + _point(2 if me==0 else 0))
+		_click(field.to_global(_point(2 if me==0 else 0)))
 		_click(focus.get_rect().get_center())
 	elif tested == 1 and state.tick >= 300:
 		tested = 2
@@ -758,7 +759,7 @@ func _test_input(me: int, state: Dictionary) -> void:
 		_capture("rejoined")
 	if tested == 2 and state.tick > 2260 and not focus.disabled:
 		tested = 3
-		_click(field.position + _point(8))
+		_click(field.to_global(_point(8)))
 		_click(focus.get_rect().get_center())
 	if state.finished:
 		_capture("end")
@@ -787,13 +788,21 @@ func _draw_markers() -> void:
 		var path := PackedVector2Array()
 		for corner in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1),Vector2(-1,-1)]:
 			path.append(p+corner*13.5)
-		GateArt.draw_gate(overlay,path,int(data.public.gates[i]),0.0,selected==7+i)
+		field.draw_arch(overlay,path,int(data.public.gates[i]),selected==7+i)
 	for i in [int(data.seat),selected]:
 		if i >= 0:
-			overlay.draw_arc(_point(i),27,0,TAU,72,MINT if i==int(data.seat) else GOLD,3,true)
+			overlay.draw_arc(_point(i),28,0,TAU,72,MINT if i==int(data.seat) else GOLD,3,true)
 
 
 func _draw_shots() -> void:
+	var trails := not Siege.Style.low_effect()
 	for shot in data.public.shots:
 		shots.draw_set_transform(Vector2(shot[1],shot[2]))
-		Ink.draw(shots,{"color":GameConfig.faction_color(shot[0]),"radius":3.8,"weight":shot[3]})
+		var color := GameConfig.faction_color(shot[0])
+		if trails and shot.size() >= 5:
+			var tail := Vector2.from_angle(float(shot[4])*.001) * -14
+			var edge := tail.orthogonal().normalized() * 3
+			shots.draw_colored_polygon(PackedVector2Array([tail,edge,-edge]),Color(color,.66))
+			shots.draw_line(tail*.72,Vector2.ZERO,Color(color.lightened(.65),.86),1.6,true)
+			shots.draw_circle(Vector2.ZERO,7,Color(color,.22))
+		Ink.draw(shots,{"color":color,"radius":3.8,"weight":shot[3]})

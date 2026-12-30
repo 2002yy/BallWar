@@ -72,7 +72,7 @@ func _frame() -> Dictionary:
 	for b in rt.bullet_pool.active_bullets:
 		if b.is_active:
 			var point: Vector2 = field.to_local(b.global_position)
-			view.shots.append([b.faction_id, roundi(point.x), roundi(point.y), b.fire_weight])
+			view.shots.append([b.faction_id, roundi(point.x), roundi(point.y), b.fire_weight, roundi(b.direction.angle()*1000)])
 	for row in view.seats:
 		var f: int = row.id
 		var gun = rt.turrets[f]
