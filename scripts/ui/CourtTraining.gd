@@ -21,6 +21,7 @@ const ROWS := [132, 320]
 const HEIGHT := 668
 var draft: Dictionary
 var budget: int
+var merit: int
 var styles: Array[Button] = []
 var skills: Array[Button] = []
 var confirm := Button.new()
@@ -142,9 +143,10 @@ func refit(view: Vector2) -> void:
 	board.queue_redraw()
 
 
-func edit(build: Dictionary, available: int) -> void:
+func edit(build: Dictionary, available: int, earned := 0) -> void:
 	draft = build.duplicate(true)
 	budget = available
+	merit = earned
 	_refresh()
 	show()
 	scroll.scroll_vertical = 0
@@ -157,11 +159,11 @@ func _choose(i: int, tier: int) -> void:
 	var prev: int = draft.points[i]
 	if prev == tier:
 		draft.points[i] -= 1
-	elif tier == 2 or budget == 1:
+	elif tier > prev + budget - Build.spent(draft) and budget <= 2 and tier == budget:
 		draft.points.fill(0)
 		draft.points[i] = tier
-	elif prev > 0 or Build.spent(draft) < budget:
-		draft.points[i] = 1
+	elif tier <= prev + budget - Build.spent(draft):
+		draft.points[i] = tier
 	_refresh()
 	if _plate != null and draft.points[i] > prev and ActionSkin.motion_enabled():
 		_lane = i
@@ -179,16 +181,17 @@ func _refresh() -> void:
 		for j in 2:
 			var btn := skills[2 * i + j]
 			var selected: bool = draft.points[i] > j
-			btn.disabled = j >= budget or (j == 0 and budget == 2 and free == 0 and not selected)
+			var replace := budget <= 2 and j + 1 == budget
+			btn.disabled = not replace and j + 1 > free + draft.points[i]
 			btn.mouse_default_cursor_shape = CURSOR_ARROW if btn.disabled else CURSOR_POINTING_HAND
 			if j >= budget:
-				btn.tooltip_text = "首次占门或驰援盟友，下次部署解锁第 2 点"
+				btn.tooltip_text = "首次占门、驰援盟友或完赛，下次部署解锁第 2 点"
 			elif btn.disabled:
 				btn.tooltip_text = "点亮的节点可退点，再选择这条路线"
 			elif selected:
 				btn.tooltip_text = "点击退回 1 点"
 			elif j == 1:
-				btn.tooltip_text = "将两点都投入%s，保留一阶效果" % Build.SCHOOLS[i]
+				btn.tooltip_text = "专精%s，保留一阶效果" % Build.SCHOOLS[i]
 			else:
 				btn.tooltip_text = "选择%s一阶" % Build.SCHOOLS[i]
 			btn.queue_redraw()
@@ -264,7 +267,8 @@ func _draw_tree() -> void:
 	board.draw_arc(origin, 48, 0, TAU, 80, Color("#557589"), 1.5, true)
 	board.draw_texture_rect_region(CREST, Rect2(origin - Vector2(42,42), Vector2(84,84)), Rect2(0,0,384,384))
 	_text(board, "王城专长", Vector2(29, 49), 28, UI.TEXT)
-	var hint := "首次占门或驰援盟友，下局解锁第 2 点" if budget == 1 else "一阶可混搭，选二阶将投入全部 2 点"
+	_text(board, Build.summary({"merit": merit, "budget": budget}), Vector2(168, 48), 16, MINT)
+	var hint := "首次占门、驰援或完赛，下局解锁第 2 点" if budget == 1 else "完赛 +20    胜利 +10    终局持门 +10"
 	_text(board, hint, Vector2(30, 82), 16, MUTED)
 	var left := budget - Build.spent(draft)
 	_text(board, "剩余专长点", Vector2(w - 364, 53), 17, MUTED)
@@ -279,7 +283,7 @@ func _draw_tree() -> void:
 	_text(board, "攻门射法", Vector2(30, 523), 19, UI.TEXT)
 	_text(board, "免费 · 战中可切换", Vector2(30, 548), 15, MUTED)
 	_text(board, "本局", Vector2(160, 620), 16, MUTED)
-	_text(board, Build.title(draft) + "   /   " + Build.STYLES[draft.style], Vector2(212, 621), 19, UI.TEXT)
+	_text(board, Build.title(draft) + "   /   " + Build.STYLES[draft.style], Vector2(212, 621), 17, UI.TEXT)
 
 
 func _draw_node(btn: Button, i: int, tier: int) -> void:

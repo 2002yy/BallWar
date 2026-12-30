@@ -363,7 +363,7 @@ func _first_siege(main, entry, t) -> void:
 func _check_training(t: Checks, court) -> void:
 	var page = court._training
 	var saved: Dictionary = court._profile.duplicate(true)
-	court._profile = {"budget": 1, "build": {"style": 0, "points": [0, 0, 0, 0, 0]}}
+	court._profile = {"merit": 0, "budget": 1, "build": {"style": 0, "points": [0, 0, 0, 0, 0]}}
 	court._training_button.pressed.emit()
 	await process_frame
 	t.that(page.visible and not court._panel.visible, "training replaces the deployment controls")
@@ -402,6 +402,14 @@ func _check_training(t: Checks, court) -> void:
 	page.confirm.pressed.emit()
 	t.that(court._panel.visible and not page.visible, "back to deployment")
 	t.eq(court._profile.build, {"style": 1, "points": [0, 2, 0, 0, 0]}, "confirm points and style")
+	court._profile.merit = 60
+	court._profile.budget = 3
+	court._training_button.pressed.emit()
+	t.eq(page.merit, 60, "career total reaches the tree")
+	t.that(not page.skills[0].disabled and page.skills[1].disabled, "one free point unlocks first tier only")
+	page.skills[0].pressed.emit()
+	page.confirm.pressed.emit()
+	t.eq(court._profile.build.points, [1, 2, 0, 0, 0], "third point reaches deployment without losing specialization")
 	court._profile = saved
 	court.refit(court._logical_view_size())
 

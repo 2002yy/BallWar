@@ -11,9 +11,11 @@ const ENVOY := 4
 const SCHOOLS := ["强攻", "堡垒", "发育", "游击", "外交"]
 const STYLES := ["铺射", "夺格"]
 const BONUS_TICK := 16 * MatchClock.TICKS_PER_SECOND
+const MILESTONES := [0, 20, 60, 140, 260]
+const MAX_POINTS := 5
 
 
-static func valid(build) -> bool:
+static func valid(build, limit := MAX_POINTS) -> bool:
 	if not build is Dictionary or build.size() != 2 or not build.get("style") is int \
 			or build.style not in [0, 1] or not build.get("points") is Array or build.points.size() != SCHOOLS.size():
 		return false
@@ -22,7 +24,7 @@ static func valid(build) -> bool:
 		if not n is int or n < 0 or n > 2:
 			return false
 		total += n
-	return total <= 2
+	return total <= limit
 
 
 static func rank(config: Dictionary, school: int) -> int:
@@ -46,31 +48,86 @@ static func _mastered(file: ConfigFile) -> bool:
 	return value is bool and value
 
 
+static func new_run() -> String:
+	# Separate from the simulation RNG. A save carries this key across restores.
+	return "%d%d%d" % [int(Time.get_unix_time_from_system() * 1000000), OS.get_process_id(), Time.get_ticks_usec()]
+
+
+static func progress(file: ConfigFile) -> Dictionary:
+	var value = file.get_value("court", "merit", 0)
+	var merit: int = value if value is int and value >= 0 and value <= MILESTONES[-1] else 0
+	var budget := 2 if _mastered(file) else 1
+	while budget < MAX_POINTS and merit >= MILESTONES[budget]:
+		budget += 1
+	return {"merit": merit, "budget": budget}
+
+
+static func summary(stats: Dictionary) -> String:
+	if stats.budget == MAX_POINTS:
+		return "功勋 %d · 专长已满" % stats.merit
+	return "功勋 %d/%d · 升级得 1 点" % [stats.merit, MILESTONES[stats.budget]]
+
+
 static func profile() -> Dictionary:
 	var file := ConfigFile.new()
 	file.load(PROFILE)
-	var budget := 2 if _mastered(file) else 1
+	var stats := progress(file)
 	var build = file.get_value("court", "build", {})
-	if not valid(build) or spent(build) > budget:
+	if not valid(build, stats.budget):
 		build = {"style": 0, "points": [0, 0, 0, 0, 0]}
-	return {"budget": budget, "build": build}
+	stats.build = build
+	return stats
+
+
+static func _save(file: ConfigFile) -> bool:
+	var temp := PROFILE + ".%d.tmp" % OS.get_process_id()
+	if file.save(temp) != OK:
+		return false
+	return DirAccess.rename_absolute(temp, PROFILE) == OK
+
+
+static func award(file: ConfigFile, run: String, won: bool, held_gate: bool) -> String:
+	var before := progress(file)
+	if before.budget == MAX_POINTS:
+		return "专长已满 · 可免费重配"
+	if run.is_empty() or file.has_section_key("settled", run):
+		return "本局功勋已结算"
+	var amount := 20 + 10 * int(won) + 10 * int(held_gate)
+	var total := mini(MILESTONES[-1], before.merit + amount)
+	file.set_value("court", "merit", total)
+	file.set_value("settled", run, true)
+	var after := progress(file)
+	var hint := "下局可用 %d 点" % after.budget if after.budget > before.budget else "累计 %d/%d" % [total, MILESTONES[after.budget]]
+	return "功勋 +%d · %s" % [total - before.merit, hint]
+
+
+static func settle(run: String, won: bool, held_gate: bool) -> String:
+	var file := ConfigFile.new()
+	if FileAccess.file_exists(PROFILE) and file.load(PROFILE) != OK:
+		return "专长档案读取失败，功勋未保存"
+	var before: int = progress(file).merit
+	var message := award(file, run, won, held_gate)
+	if progress(file).merit != before and not _save(file):
+		return "功勋保存失败，请检查存储空间"
+	return message
 
 
 static func store_build(build: Dictionary) -> void:
 	var file := ConfigFile.new()
-	file.load(PROFILE)
+	if (FileAccess.file_exists(PROFILE) and file.load(PROFILE) != OK) or not valid(build, progress(file).budget):
+		push_warning("未保存配点，请检查专长档案")
+		return
 	file.set_value("court", "build", build)
-	if file.save(PROFILE) != OK:
+	if not _save(file):
 		push_warning("本局专长已生效，未能记住配点")
 
 
 static func unlock() -> bool:
 	var file := ConfigFile.new()
-	file.load(PROFILE)
-	if _mastered(file):
+	if (FileAccess.file_exists(PROFILE) and file.load(PROFILE) != OK) or progress(file).budget >= 2:
 		return false
 	file.set_value("court", "mastered", true)
-	if file.save(PROFILE) != OK:
+	if not _save(file):
 		push_warning("未能保存王城专长进度")
 		return false
 	return true

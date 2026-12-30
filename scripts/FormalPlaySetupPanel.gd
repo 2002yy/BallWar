@@ -647,10 +647,10 @@ func _build() -> void:
 	_header.add_child(_training_button)
 	_training_button.name = "CourtTraining"
 	_training_button.custom_minimum_size.y = 38
-	_training_button.tooltip_text = "分配王城专长，选择攻门射法"
+	_training_button.tooltip_text = Build.summary(_profile) + "\n完赛 +20，胜利 +10，终局持门 +10。免费重配。"
 	_training_button.pressed.connect(func():
 		_panel.hide()
-		_training.edit(_profile.build, _profile.budget)
+		_training.edit(_profile.build, _profile.budget, _profile.merit)
 	)
 	_header.add_child(_commander_row)
 	var caption := Label.new()
@@ -1218,6 +1218,7 @@ func _on_start() -> void:
 		config.opening_volley = true
 	if _scenario == "court":
 		config.training = _profile.build.duplicate(true)
+		config.career_id = Build.new_run()
 		if _court_ai.selected != 1:
 			config.court_ai = _court_ai.selected
 		if _card >= 0 and _card_seed == int(seed_text):

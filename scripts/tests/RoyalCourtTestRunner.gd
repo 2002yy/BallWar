@@ -23,6 +23,7 @@ func _run() -> void:
 	await _relay()
 	await _breakthrough()
 	await _training()
+	await _career()
 	await _cards()
 	await _trials()
 	await _cabinet_layouts()
@@ -853,6 +854,59 @@ func _training() -> void:
 	_t.eq(rt.development.reserve_balance(2), 0, "exact debit")
 	_t.eq(rt.fire_system.inventory[1], 14, "ally gets full eight")
 	_t.that(not Campaign.send_aid(_main, 2, 1, int(FactionAIState.Controller.HUMAN)), "quota intact")
+	await _dispose_main()
+
+
+func _career() -> void:
+	const Build = Court.Build
+	var data := ConfigFile.new()
+	_t.eq(Build.progress(data).budget, 1, "new commander")
+	data.set_value("court", "mastered", true)
+	_t.eq(Build.progress(data).budget, 2, "preserve veteran point")
+	data.set_value("court", "merit", "260")
+	_t.eq(Build.progress(data).merit, 0, "reject non-numeric merit")
+	Build.award(data, "10", false, false)
+	_t.eq(Build.progress(data).merit, 20, "defeat gives completion credit")
+	Build.award(data, "10", true, true)
+	_t.eq(Build.progress(data).merit, 20, "same save cannot change reward")
+	Build.award(data, "11", true, true)
+	_t.eq(Build.progress(data).budget, 3, "win and holding gate both count")
+	for i in 8:
+		Build.award(data, str(i), i % 2 == 0, i % 2 == 1)
+		_t.eq(Build.progress(data).merit, mini(260, 90 + i * 30), "independent credit and cap")
+	_t.eq(Build.progress(data).budget, 5, "maximum deployment")
+	var cfg := _config(MapRules.ROYAL_COURT, "command", 2)
+	cfg.opening_volley = true
+	cfg.training = {"points": [2, 1, 2, 0, 0], "style": 1}
+	for key in [true, 2, "", "-3", "bad]", "1".repeat(49)]:
+		cfg.career_id = key
+		_t.that(not FormalMatchConfigScript.validate(cfg).ok, "reject invalid run key")
+	cfg.career_id = Build.new_run()
+	_t.that(not Build.valid({"points": [2, 2, 2, 0, 0], "style": 1}), "reject six points")
+	var tree := preload("res://scripts/ui/CourtTraining.gd").new()
+	tree.setup()
+	tree.edit({"points": [0, 1, 0, 0, 0], "style": 1}, 3, 60)
+	tree._choose(0, 2)
+	_t.eq(tree.draft.points, [2, 1, 0, 0, 0], "second tier preserves other choices")
+	tree._choose(2, 1)
+	_t.eq(Build.spent(tree.draft), 3, "no overspending")
+	tree._choose(0, 2)
+	tree._choose(2, 1)
+	_t.eq(tree.draft.points, [1, 1, 1, 0, 0], "refund one and reassign")
+	tree.free()
+	if not await _boot(MapRules.ROYAL_COURT, "command", 2) or not _main.start_formal_match(cfg):
+		_t.that(false, "career starts")
+		return
+	var rt = _main.runtime
+	_t.eq(rt.fire_system.inventory[2], 7, "career opening volley")
+	_t.eq(rt.development.reserve_balance(2), 12, "career reserve")
+	_t.eq(rt.development.material_balance(2), 5, "career materials")
+	_t.eq(rt.fire_system.inventory[1], 6, "no grant to other factions")
+	await _roundtrip()
+	_t.eq(_main.runtime.formal_config.career_id, cfg.career_id, "resume same reward key")
+	_t.eq(_main.runtime.formal_config.training, cfg.training, "preserve deployed build")
+	_t.that(_main.restart_formal_match(), "new battle starts")
+	_t.that(_main.runtime.formal_config.career_id != cfg.career_id, "rematch is distinct")
 	await _dispose_main()
 
 

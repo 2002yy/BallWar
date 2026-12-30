@@ -3193,6 +3193,10 @@ func _end_match(result: Dictionary) -> void:
 		for f in result.winners:
 			victors.append(GameConfig.faction_name(f))
 		var credit := "、".join(victors) + (" 共同获胜" if victors.size() > 1 else " 独胜")
+		if runtime.formal_config.has("career_id") and first_siege == null:
+			var me: int = runtime.human_faction
+			var reward := CourtBuild.settle(runtime.formal_config.career_id, me in result.winners, me in runtime.contest.owners)
+			credit += "  ·  " + reward
 		_war_review_record("end", result.winner, Royal.MODE, 0, {"draw": false, "court": true,
 			"winners": result.winners, "teams": teams, "sub_text": decisive, "fallen": keep.is_destroyed})
 		presentation_events.finished.emit(result.winner)
@@ -5977,6 +5981,8 @@ func restart_formal_match() -> bool:
 	if runtime.match_random != null:
 		config["seed"] = int(runtime.match_random.root_seed)
 	config["overwrite_confirmed"] = runtime.formal_overwrite_confirmed
+	if config.has("career_id"):
+		config.career_id = CourtBuild.new_run()
 	return start_formal_match(config)
 
 

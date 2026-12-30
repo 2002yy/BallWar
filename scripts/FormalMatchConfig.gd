@@ -584,8 +584,15 @@ static func validate(config) -> Dictionary:
 		if not config.opening_volley is bool or not config.opening_volley or not can_preload(map_id, play_mode):
 			return {"ok": false, "error": "opening volley", "config": {}}
 		clean.opening_volley = true
+	if config.has("career_id"):
+		var run = config.career_id
+		if not config.has("training") or not run is String or run.length() > 48 or not run.is_valid_int() or run.left(1) in ["+", "-"]:
+			return {"ok": false, "error": "court career", "config": {}}
+		clean.career_id = run
 	if config.has("training"):
-		if scenario != "court" or not clean.has("opening_volley") or not preload("res://scripts/CourtBuild.gd").valid(config.training):
+		const Build = preload("res://scripts/CourtBuild.gd")
+		var cap := Build.MAX_POINTS if clean.has("career_id") else 2
+		if scenario != "court" or not clean.has("opening_volley") or not Build.valid(config.training, cap):
 			return {"ok": false, "error": "court training", "config": {}}
 		clean.training = config.training.duplicate(true)
 	if config.has("trial_cards"):
