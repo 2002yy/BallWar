@@ -6,7 +6,7 @@ import ssl
 import lan
 
 
-async def probe(folder, target=4):
+async def probe(folder, target=4, switch=False):
     async def connect(f):
         t = lan.read(folder / f"seat{f}.json")
         assert t["host"] == "127.0.0.1" and t["protocol"] == lan.PROTOCOL
@@ -29,6 +29,9 @@ async def probe(folder, target=4):
     keepalive = asyncio.create_task(heartbeat())
     results = []
     try:
+        if switch:
+            await double_cross(peers, connect)
+            return
         next_command = 120
         rejoined = False
         async def step(state, cmd=None):
@@ -129,13 +132,60 @@ async def probe(folder, target=4):
             w.close()
 
 
+async def double_cross(peers, connect):
+    """Replay a sealed invitation, reconnect its signer, then settle two different pairs."""
+    async def frame(f, tick, phase=None):
+        while True:
+            msg = await lan.packet(peers[f][0])
+            assert "error" not in msg and "private" not in msg and "mail" not in msg["public"]
+            if msg["public"]["tick"] >= tick and (not phase or msg["mail"]["phase"] == phase):
+                return msg
+
+    def send(msg, kind, target):
+        order = [msg["public"]["tick"], kind, target, msg["mail"]["rev"]]
+        assert lan.legal(msg, order), (kind, msg["mail"])
+        peers[msg["seat"]][1].write(lan.encode(order))
+
+    send(await frame(0, 180, "idle"), "offer", 4)
+    send(await frame(2, 330, "pending"), "accept", 4)
+    old = await frame(2, 340, "armed")
+    send(await frame(0, 360, "armed"), "poach", 4)
+    sealed = await frame(0, 390, "armed")
+    assert sealed["mail"]["replacement"] == 4 and sealed["mail"]["fee"] == 1
+    assert (await frame(2, 390))["mail"] == old["mail"]
+    peers[0][1].close()
+    while 0 in (await frame(2, 390))["online"]:
+        pass
+    peers[0] = await connect(0)
+    restored = await frame(0, 400, "armed")
+    assert restored["mail"] == sealed["mail"]
+    send(await frame(2, 450, "armed"), "switch_side", 5)
+    other = await frame(2, 490, "armed")
+    assert other["mail"]["replacement"] == 5 and other["mail"]["fee"] == 3
+    assert (await frame(0, 490))["mail"] == sealed["mail"]
+    due = sealed["mail"]["until"]
+    print("private before release, rejoined, due", due, flush=True)
+    for f, ally, price in ((0, 4, 1), (2, 5, 3)):
+        result = await frame(f, due, "result")
+        assert result["mail"]["peer"] == ally and result["mail"]["spent"] == price
+        settled = await frame(f, due + 610)
+        row, = settled["mail"]["salvos"]
+        assert row["members"] == [f, ally] and row["target"] == 2-f
+        assert row["start"] == due and row["sample"] == due + 600
+        assert set(row["totals"]) == {str(f), str(ally)}
+        assert {shot["side"] for shot in row["shots"]} == {f, ally}
+        print(f, price, row, flush=True)
+    print("PASS")
+
+
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--target", type=int, choices=[1,3,4,5,6], default=4)
+    parser.add_argument("--switch", action="store_true")
     args = parser.parse_args()
     async with asyncio.timeout(70):
-        await probe(args.folder, args.target)
+        await probe(args.folder, args.target, args.switch)
 
 
 if __name__ == "__main__":

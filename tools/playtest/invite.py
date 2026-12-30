@@ -20,7 +20,7 @@ class Admission:
         self.claimed = False
         fp = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).digest()
         payload = FORMAT.pack(ipaddress.IPv4Address(lan.address(host)).packed, port, fp, self.secret)
-        self.code = "BW2-" + base64.urlsafe_b64encode(payload + zlib.crc32(payload).to_bytes(4, "big")).decode()
+        self.code = "BW3-" + base64.urlsafe_b64encode(payload + zlib.crc32(payload).to_bytes(4, "big")).decode()
 
     def redeem(self, request, digest, token):
         if self.claimed or not isinstance(request, list) or len(request) != 3:
@@ -36,7 +36,7 @@ class Admission:
 def unpack(code):
     try:
         text = code.strip()
-        if not text.startswith("BW2-") or len(text) > 100:
+        if not text.startswith("BW3-") or len(text) > 100:
             raise ValueError
         raw = base64.b64decode(text[4:], altchars=b"-_", validate=True)
         payload = raw[:-4]
@@ -47,7 +47,7 @@ def unpack(code):
             raise ValueError
         return lan.address(ipaddress.IPv4Address(host)), port, fp, key
     except (ValueError, TypeError):
-        raise ValueError("请粘贴完整的 BW2 邀请码") from None
+        raise ValueError("请粘贴完整的 BW3 邀请码") from None
 
 
 async def join(code, digest):
@@ -62,7 +62,7 @@ async def join(code, digest):
         reader, writer = await asyncio.open_connection(host, port, ssl=context,
             server_hostname="room.ballwar.test", limit=1024)
         try:
-            writer.write(lan.encode(["redeem-2", key.hex(), digest]))
+            writer.write(lan.encode(["redeem-3", key.hex(), digest]))
             await writer.drain()
             response = await lan.packet(reader)
         finally:

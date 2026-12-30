@@ -191,7 +191,7 @@ func _send_offer(kind: String, target: int, rev: int) -> void:
 		return
 	if kind=="retaliate":
 		_show_mail(false)
-		_select(2-int(data.seat))
+		_select(int(data.mail.peer))
 		_command("focus")
 		return
 	_send([int(data.public.tick),kind,target,rev])
@@ -200,20 +200,39 @@ func _send_offer(kind: String, target: int, rev: int) -> void:
 func _sync_mail() -> void:
 	var m: Dictionary = data.mail
 	var me := int(data.seat)
-	var peer := _name(2-me)
+	var ally := int(m.peer)
+	var peer := _name(ally)
 	var now := int(data.public.tick)
 	var changed := int(m.rev) != mail_rev
 	mail_rev = int(m.rev)
-	letter.disabled = not data.public.seats[2-me].alive and m.salvos.is_empty()
+	letter.disabled = false
 	letter.text = "密约  ·  "+peer
 	letter.theme_type_variation = &"SecondaryButton"
-	if m.phase in ["pending","armed","firing"]:
+	if m.phase in ["invited","sealed"]:
+		var seconds := maxi(0,ceili((m.until-now)/60.0))
+		letter.theme_type_variation = &"PrimaryButton"
+		letter.text = ("换约邀请" if m.phase=="invited" else "已密签")+"  %d 秒"%seconds
+		if changed:
+			hint.text = peer+"邀你反攻"+_name(m.foe) if m.phase=="invited" else "已密签  ·  合击"+_name(m.foe)
+		if m.phase=="sealed":
+			if changed:
+				selected = int(m.foe)
+			focus.text = "已锁定%s  ·  %d 秒后齐射"%[_name(m.foe),seconds]
+			focus.disabled = true
+	elif m.phase in ["pending","armed","firing"]:
 		var secs := ceili((m.until-now)/60.0)
 		letter.theme_type_variation = &"PrimaryButton"
 		letter.text = ("等待答复" if int(m.sender)==me else "收到密信") if m.phase=="pending" else "约定齐射"
 		if m.phase=="firing":
 			letter.text = "正在开火"
 		letter.text += "  %d 秒"%maxi(0,secs)
+		if m.phase=="armed":
+			if m.has("waiting"):
+				letter.text = "等待换约答复"
+			elif m.has("replacement"):
+				letter.text = "已密签  ·  "+_name(m.replacement)
+			elif m.actions.has("poach"):
+				letter.text = "挖角密信  %d 秒"%maxi(0,secs)
 		if changed and m.phase!="firing":
 			var target := int(m.foe)
 			if m.phase=="pending" and int(m.sender)!=me:
@@ -221,17 +240,29 @@ func _sync_mail() -> void:
 			elif m.phase=="armed":
 				selected = target
 				hint.text = "密约已签  ·  合击"+_name(target)
+				if m.has("waiting"):
+					hint.text = "等待%s确认换约"%_name(m.waiting)
+				elif m.has("replacement"):
+					selected = ally
+					hint.text = "已与%s密签  ·  反攻%s"%[_name(m.replacement),peer]
+				elif m.notice!="":
+					hint.text = m.notice
 		if m.phase=="armed":
-			focus.text = "已锁定%s  ·  %d 秒后齐射"%[_name(int(m.foe)),maxi(0,secs)]
+			var dest := ally if m.has("replacement") else int(m.foe)
+			focus.text = "已锁定%s  ·  %d 秒后齐射"%[_name(dest),maxi(0,secs)]
 			focus.disabled = true
 	elif m.phase=="result":
 		var result: String = m.report
-		if int(m.traitor)>=0:
+		if m.mutual:
+			result = "双方都换约了"
+		elif m.defector>=0:
+			result = "换约成功"
+		elif int(m.traitor)>=0:
 			result = "你已倒戈" if int(m.traitor)==me else peer+"倒戈！"
 		letter.text = result if result.length()<=7 else "密约结果"
 		if changed:
 			if int(m.traitor)>=0:
-				selected = 2-me
+				selected = ally
 				_actions()
 				overlay.queue_redraw()
 			hint.text = result+"  ·  剩余额度 %d"%int(m.balance)
@@ -246,7 +277,7 @@ func _sync_mail() -> void:
 			for shot in salvo.shots:
 				if shot.kind=="flying":
 					late_rounds[shot.serial] = true
-				elif late_rounds.erase(shot.serial) and salvo.rev != m.salvos.back().rev:
+				elif late_rounds.erase(shot.serial) and salvo.start != m.salvos.back().start:
 					hint.text = "前约  "+Mail.summary(data,salvo,true)
 		if last.get("sample",-1)>=0 and not last.get("unknown",false):
 			var hp := 0
@@ -355,7 +386,7 @@ func _process(_delta: float) -> bool:
 	if not authenticated:
 		authenticated = true
 		last_ping = now
-		_send(["court-2",invite.token])
+		_send(["court-3",invite.token])
 		return false
 	if now-last_ping > 1600:
 		last_ping = now

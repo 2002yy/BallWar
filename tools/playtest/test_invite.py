@@ -52,10 +52,10 @@ class Invitations(unittest.IsolatedAsyncioTestCase):
             data = invite.FORMAT.pack(bytes([127, 0, 0, 1]), self.port, fp, key)
             text = base64.urlsafe_b64encode(data + zlib.crc32(data).to_bytes(4, "big")).decode()
             with self.assertRaisesRegex(ValueError, error):
-                await invite.join("BW2-" + text, self.digest)
+                await invite.join("BW3-" + text, self.digest)
             self.assertFalse(self.room.admission.claimed)
 
     async def test_corrupt_code_never_connects(self):
-        for text in ("", "BW1-", self.code[:-1], self.code + "x", "BW1-" + self.code[4:]):
+        for text in ("", "BW1-", self.code[:-1], self.code + "x", "BW1-" + self.code[4:], "BW2-" + self.code[4:]):
             with self.assertRaises(ValueError):
                 invite.unpack(text)

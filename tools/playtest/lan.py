@@ -16,8 +16,9 @@ from play import publish, read
 HUMANS = (0, 2)
 BOTS = (1, 5)
 HERE = Path(__file__).resolve().parent
-PROTOCOL = "court-2"
-MAIL = ("offer", "sponsor", "withdraw", "decline", "accept", "counter", "betray")
+PROTOCOL = "court-3"
+MAIL = ("offer", "sponsor", "withdraw", "decline", "accept", "counter", "betray",
+        "contact", "switch_side", "poach", "join_switch", "pass_switch")
 
 
 def address(value):
@@ -148,7 +149,11 @@ class Room:
             return False
         if msg[1] in MAIL and (source != "client" or seat not in HUMANS):
             return False
-        if msg[1] in ("offer", "sponsor", "counter", "accept") and len(self.clients) != 2:
+        if len(self.clients)!=2 and (msg[1]=="join_switch" or
+                                     (msg[1]=="switch_side" and msg[2] in HUMANS)):
+            return False
+        if (msg[1] in ("offer", "sponsor", "counter", "accept") and len(self.clients) != 2
+                and self.view(seat)["mail"].get("peer", 2-seat) in HUMANS):
             return False
         key = (seat, msg[1])
         if key in self.sent:
@@ -163,7 +168,7 @@ class Room:
         seat = None
         try:
             hello = await packet(reader)
-            if self.admission and isinstance(hello, list) and hello[:1] == ["redeem-2"]:
+            if self.admission and isinstance(hello, list) and hello[:1] == ["redeem-3"]:
                 key = next(k for k, v in self.tokens.items() if v == 2)
                 reply = self.admission.redeem(hello, self.args.digest, key)
                 writer.write(encode(reply))

@@ -1,6 +1,10 @@
 extends RefCounted
-## One private contract between network seats. No changes to the solo save or role deck.
+## One private contract. The LAN coordinator can assign any two distinct seats.
 const SIDES := [0,2]
+var members := SIDES
+var defector := -1
+var mutual := false
+var fallback := []
 const OPENING := 8
 const OFFER := 15*60
 const AIM := 5*60
@@ -43,17 +47,21 @@ func _advance(main, mode: String, until: int, text := "") -> void:
 
 
 func _possible(main, target: int) -> bool:
-	if target not in [1,3,4,5,6] or main.is_game_over:
+	if target not in range(7) or target in members or main.is_game_over:
 		return false
 	var rt = main.runtime
-	for f in SIDES:
+	for f in members:
 		if rt.turrets[f].is_destroyed or not rt.contest._possible(rt,f,target):
 			return false
 	return true
 
 
+func peer(f: int) -> int:
+	return members[1] if f==members[0] else members[0]
+
+
 func _price(f: int) -> int:
-	return 2 if payer < 0 else (4 if f == payer else 0)
+	return (2 if payer < 0 else (4 if f == payer else 0)) + int(f==defector)
 
 
 func _balance(main, f: int) -> int:
@@ -63,7 +71,7 @@ func _balance(main, f: int) -> int:
 
 
 func _funded(main) -> bool:
-	for f in SIDES:
+	for f in members:
 		if _balance(main,f) < _price(f):
 			return false
 	return true
@@ -71,7 +79,7 @@ func _funded(main) -> bool:
 
 func choices(main, f: int) -> Dictionary:
 	var actions := {}
-	if f not in SIDES or main.is_game_over or main.is_simulation_frozen():
+	if f not in members or main.is_game_over or main.is_simulation_frozen():
 		return actions
 	var rt = main.runtime
 	var balance := _balance(main,f)
@@ -94,7 +102,7 @@ func choices(main, f: int) -> Dictionary:
 					actions.accept = [foe]
 				if payer == -1 and _balance(main,sender) >= 4:
 					actions.counter = [foe]
-		elif stage == "armed" and balance >= 2 and rt.contest.ready(main,f) and rt.contest._possible(rt,f,2-f):
+		elif stage == "armed" and balance >= 2 and rt.contest.ready(main,f) and rt.contest._possible(rt,f,peer(f)):
 			actions.betray = [foe]
 	return actions
 
@@ -127,7 +135,7 @@ func act(main, f: int, kind: String, target: int, version: int) -> bool:
 		"decline","withdraw":
 			_advance(main,"result",now+240,"提案已撤回" if kind=="withdraw" else "提案被拒绝")
 		"accept":
-			var ready: int = maxi(c.times[0],c.times[2])+c.RESET
+			var ready: int = maxi(c.times[f],c.times[peer(f)])+c.RESET
 			_advance(main,"armed",maxi(now+AIM,ready+120))
 		"betray":
 			traitor = f
@@ -139,12 +147,12 @@ func act(main, f: int, kind: String, target: int, version: int) -> bool:
 	return true
 
 
-func _release(main) -> bool:
+func can_release(main) -> bool:
 	var rt = main.runtime
 	var fs = rt.fire_system
 	var c = rt.contest
-	var sides := [traitor] if traitor >= 0 else SIDES
-	var target := 2-traitor if traitor >= 0 else foe
+	var sides := [traitor] if traitor >= 0 else members
+	var target := peer(traitor) if traitor >= 0 else foe
 	# Single simulation tick, no yielding. Preflight every debit and both
 	# receiving inventories before spending anything or touching cooldowns.
 	if fs.opening_ticks_left > 0:
@@ -154,6 +162,17 @@ func _release(main) -> bool:
 		if _balance(main,f)<amount or fs.inventory[f]+2>fs.inventory_cap() \
 				or not c.ready(main,f) or not c._possible(rt,f,target) or fs.is_stockpiling(f):
 			return false
+	return true
+
+
+func _release(main) -> bool:
+	if not can_release(main):
+		return false
+	var rt = main.runtime
+	var fs = rt.fire_system
+	var c = rt.contest
+	var sides := [traitor] if traitor >= 0 else members
+	var target := peer(traitor) if traitor >= 0 else foe
 	for f in sides:
 		var amount := 2 if traitor >= 0 else _price(f)
 		var balance: int = rt.development.reserve_balance(f)
@@ -174,7 +193,8 @@ func _release(main) -> bool:
 		footprints[f] = {}
 		totals[str(f)] = {"rounds":0,"air":0,"hp":0,"wall":0,"breaches":0,
 			"other":0,"kill":false,"taken":0,"held":0}
-	salvos.append({"rev":revision,"target":target,"traitor":traitor,"shots":[],
+	salvos.append({"rev":revision,"target":target,"traitor":traitor,"shots":[],"members":members,
+		"defector":defector,"mutual":mutual,
 		"start":main.match_tick,"until":main.match_tick+c.DURATION,"sample":-1,"totals":totals})
 	return true
 
@@ -286,7 +306,7 @@ func tick(main) -> void:
 			if traitor>=0 and fired.size()==1:
 				_advance(main,"result",now+16*60,"倒戈开火")
 			elif fired.size()==2:
-				var paired: bool = absi(fired[0]-fired[2])<=PAIR
+				var paired: bool = absi(fired[members[0]]-fired[members[1]])<=PAIR
 				_advance(main,"result",now+8*60,"双炮齐射" if paired else "双方先后开火")
 			elif now>=deadline:
 				_advance(main,"result",now+8*60,"仅一方开火" if fired.size()==1 else "未观察到开火")

@@ -17,7 +17,10 @@ func _run() -> void:
 		court._commit(f, 2 if f == 0 else 0, game.match_tick)
 	var passed := true
 	var results := []
-	for equal in [false, true]:
+	for step in 3:
+		var equal := step>0
+		if step==2:
+			court.contract_starts[4] = game.match_tick
 		court.network_orders = equal
 		rt.diplomacy.orders.clear()
 		court.aim(game)
@@ -33,7 +36,7 @@ func _run() -> void:
 			gun._physics_process(1.0/60)
 			var weight: float = rt.diplomacy.orders[f].weight
 			var error := absf(exact.angle_to(headings.get(f, Vector2.ZERO)))
-			var expected: bool = f == 0 or (equal and f == 2)
+			var expected: bool = f == 0 or (equal and f == 2) or step==2
 			passed = passed and headings.has(f) and weight == float(expected) and (error < 0.0001) == expected
 			results.append([equal, f, weight, rad_to_deg(error)])
 	print("LAN AIM ", passed, " ", results)

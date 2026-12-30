@@ -7,7 +7,6 @@ const GOLD := Color("#ffdc95")
 const MINT := Color("#90ecdb")
 const RED := Color("#ffad98")
 const SOFT := Color("#bdccda")
-const THIRD_PARTIES := [1,3,4,5,6]
 var partner: Label
 var title: Label
 var terms: Label
@@ -17,6 +16,9 @@ var main: Button
 var other: Button
 var back: Button
 var later: Button
+var contact: Button
+var switching := false
+var candidate := -1
 var last_rev := -1
 var confirm_until := 0
 var peer := ""
@@ -59,6 +61,8 @@ func _ready() -> void:
 	note = _text(220,16,MINT)
 	main = _button(282,true)
 	other = _button(350)
+	contact = _button(389)
+	contact.hide()
 	back = _button(444)
 	later = _button(444)
 	later.position.x = 180
@@ -78,6 +82,11 @@ func _pressed(btn: Button) -> void:
 	if btn.disabled or not visible:
 		return
 	var kind: String = btn.get_meta("kind")
+	if kind=="switch_menu":
+		switching = not switching
+		confirm_until = 0
+		refresh.emit()
+		return
 	if kind == "back":
 		confirm_until = 0
 		review = -1
@@ -107,7 +116,10 @@ func _pressed(btn: Button) -> void:
 		btn.text = "确认倒戈  ·  攻击"+peer
 		return
 	confirm_until = 0
-	request.emit(kind,target,last_rev)
+	var id := candidate if kind in ["contact","switch_side"] else target
+	if kind=="poach":
+		id = int(btn.get_meta("inviter"))
+	request.emit(kind,id,last_rev)
 
 
 static func outcome(shot: Dictionary, salvo: Dictionary, board: Dictionary, brief := false) -> String:
@@ -140,14 +152,19 @@ static func outcome(shot: Dictionary, salvo: Dictionary, board: Dictionary, brie
 	return "战果未知"
 
 
+static func _partner(salvo: Dictionary, me: int) -> int:
+	var pair: Array = salvo.get("members",[0,2])
+	return int(pair[1]) if int(pair[0])==me else int(pair[0])
+
+
 static func summary(data: Dictionary, salvo: Dictionary, brief := false) -> String:
 	var lines := PackedStringArray()
 	var me := int(data.seat)
-	for f in [me,2-me]:
+	for f in [me,_partner(salvo,me)]:
 		if salvo.traitor >= 0 and int(salvo.traitor) != f:
 			continue
 		var who: String = "我方" if f == me else data.public.seats[f].name
-		var text := "待发" if data.mail.phase == "firing" and data.mail.rev == salvo.rev else "未开火"
+		var text := "待发" if data.mail.phase=="firing" and salvo==data.mail.salvos.back() else "未开火"
 		for shot in salvo.shots:
 			if int(shot.side) == f:
 				text = outcome(shot,salvo,data.public,brief)
@@ -175,7 +192,12 @@ func _review(data: Dictionary, readonly: bool) -> void:
 	var salvo: Dictionary = data.mail.salvos[review]
 	var me := int(data.seat)
 	var dest: String = board.seats[int(salvo.target)].name
+	var ally := _partner(salvo,me)
+	var ally_name: String = board.seats[ally].name
+	partner.text = "与%s的战报"%ally_name
 	var label := "倒戈攻" if salvo.traitor>=0 else "合击"
+	if salvo.get("defector",-1)>=0:
+		label = "换约攻"
 	title.text = "%s%s  ·  第 %d / %d 轮"%[label,dest,review+1,count]
 	var sampled: bool = salvo.sample>=0
 	if first_only:
@@ -188,7 +210,7 @@ func _review(data: Dictionary, readonly: bool) -> void:
 		else:
 			terms.text = "集火还剩 %d 秒  ·  含首发"%ceili((salvo.until-board.tick)/60.0)
 		detail.text = contribution("我方",salvo.totals[str(me)],sampled) if salvo.totals.has(str(me)) else "我方  ·  原约取消，反击不计入本轮"
-		note.text = contribution(peer,salvo.totals[str(2-me)],sampled) if salvo.totals.has(str(2-me)) else peer+"  ·  原约取消，反击不计入本轮"
+		note.text = contribution(ally_name,salvo.totals[str(ally)],sampled) if salvo.totals.has(str(ally)) else ally_name+"  ·  原约取消，反击不计入本轮"
 	_configure(main,"toggle","查看整轮战报" if first_only else "只看首发")
 	_configure(other,"previous" if count>1 else "","上一轮" if review>0 else "最近一轮")
 	back.size.x = 350 if readonly else 170
@@ -203,7 +225,7 @@ func _prices(data: Dictionary, valid: bool, online: bool) -> void:
 	var seats: Array = data.public.seats
 	var share := PackedInt32Array(mail.actions.get("offer",[]))
 	var sponsor := PackedInt32Array(mail.actions.get("sponsor",[]))
-	var alive: bool = seats[2-int(data.seat)].alive
+	var alive: bool = seats[int(mail.get("peer",2-int(data.seat)))].alive
 	var ready: bool = online and alive and valid and mail.balance>=2
 	_configure(main,"offer","提议平摊  ·  各付 2 储备",ready and target in share)
 	_configure(other,"sponsor","我来出资  ·  付 4 储备",ready and target in sponsor)
@@ -219,7 +241,7 @@ func _prices(data: Dictionary, valid: bool, online: bool) -> void:
 	elif valid and main.disabled and other.disabled:
 		terms.text = "暂不能合击这座炮塔"
 		var names := PackedStringArray()
-		for id in THIRD_PARTIES:
+		for id in 7:
 			if id in share or id in sponsor:
 				names.append(seats[id].name)
 		note.text = "在地图上改选" + "、".join(names)
@@ -235,6 +257,7 @@ func update(data: Dictionary, selected: int) -> void:
 	count = mail.salvos.size()
 	var readonly: bool = board.finished or not board.seats[me].alive
 	if rev != last_rev:
+		switching = false
 		if mail.phase not in ["idle","result"]:
 			review = -1
 		last_rev = rev
@@ -246,14 +269,19 @@ func update(data: Dictionary, selected: int) -> void:
 	var phase: String = mail.phase
 	var actions: Dictionary = mail.actions
 	var seconds := maxi(0,ceili((mail.until-board.tick)/60.0))
-	peer = board.seats[2-me].name
+	var ally := int(mail.get("peer",2-me))
+	peer = board.seats[ally].name
+	candidate = selected
+	contact.hide()
+	main.position.y = 282
+	other.position.y = 350
 	target = selected if phase == "idle" else int(mail.foe)
-	var valid: bool = target in THIRD_PARTIES and board.seats[target].alive
+	var valid: bool = target in range(7) and target!=me and target!=ally and board.seats[target].alive
 	var name_text := str(board.seats[target].name) if target in range(7) else ""
-	var online: bool = data.online.size()==2
+	var online: bool = ally not in [0,2] or data.online.size()==2
 	var price := "各付 2 储备" if mail.payer<0 else ("我付 4 储备" if int(mail.payer)==me else peer+"付 4 储备")
 	title.add_theme_color_override("font_color",GOLD)
-	partner.text = "与%s密谈     /     密约额度  %d / 8"%[peer,int(mail.balance)]
+	partner.text = "与%s密谈  ·  额度 %d/8  ·  背约 %d 次"%[peer,int(mail.balance),int(mail.get("broken",0))]
 	note.add_theme_color_override("font_color",MINT)
 	if readonly and count>0 and review<0:
 		review = count-1
@@ -270,6 +298,13 @@ func update(data: Dictionary, selected: int) -> void:
 				var last: Dictionary = mail.salvos.back()
 				detail.text = "上次攻%s  ·  首发战果\n"%board.seats[int(last.target)].name+summary(data,last)
 			_prices(data,valid,online)
+			if actions.has("contact"):
+				main.position.y = 275
+				other.position.y = 332
+				var change := selected in PackedInt32Array(actions.contact)
+				_configure(contact,"contact","改与%s密谈"%name_text if change else "点另一座炮塔可换搭档",change)
+				if mail.notice!="":
+					note.text = mail.notice
 		"pending":
 			var mine: bool = int(mail.sender)==me
 			title.text = "合击%s  ·  %d 秒"%[name_text,seconds]
@@ -280,6 +315,10 @@ func update(data: Dictionary, selected: int) -> void:
 				note.text = peer+"要你全额出资，接不接？"
 			if not online:
 				note.text = "对方掉线，暂时无法签约"
+			elif not mine and not actions.has("accept"):
+				var due := 2 if mail.payer<0 else (4 if int(mail.payer)==me else 0)
+				note.text = "额度不足" if mail.balance<due else "暂时无法签约"
+				note.text += "，可以还价。" if actions.has("counter") else "，可以拒绝。"
 			if mine:
 				_configure(other,"withdraw","撤回提案")
 			else:
@@ -291,18 +330,62 @@ func update(data: Dictionary, selected: int) -> void:
 				_configure(back,"decline","拒绝提案")
 				_configure(later,"back","稍后再谈")
 				return
+		"invited","sealed":
+			var sealed: bool = phase=="sealed"
+			title.text = ("密签成功" if sealed else "换约邀请")+"  ·  %d 秒"%seconds
+			terms.text = "与%s合击%s"%[peer,name_text]
+			detail.text = "%s想背弃与%s的原约。\n你付 2 点，对方付 3 点。执行时扣款。"%[peer,name_text]
+			note.text = "到期未签，原约照常。"
+			if sealed:
+				note.text = "双方已确认。离线仍尝试执行。"
+			elif not online:
+				note.text = "对方离线，暂时无法签约。"
+			elif not actions.has("join_switch"):
+				note.text = "额度不足，无法签约。" if mail.balance<2 else "暂时无法签约。"
+			_configure(main,"" if sealed else "join_switch","同意换约  ·  我付 2 储备",online and actions.has("join_switch"))
+			_configure(other,"" if sealed else "pass_switch","拒绝换约",actions.has("pass_switch"))
 		"armed":
 			title.text = "合击%s  ·  %d 秒"%[name_text,seconds]
 			terms.text = price+"，双方各得 2 火力"
 			detail.text = "已锁定合击。掉线仍按时执行。\n若临阵倒戈，你将自付 2 储备，转火对方。"
 			note.text = "约定尚未兑现，小心对方变卦。"
 			note.add_theme_color_override("font_color",RED)
-			_configure(main,"back","回战场等齐射")
+			if mail.has("waiting"):
+				title.text = "等待%s答复  ·  %d 秒"%[board.seats[int(mail.waiting)].name,seconds]
+				terms.text = "提议反攻%s  ·  我付 3 储备"%peer
+				detail.text = "对方确认后换约。执行时才扣款。\n未获确认，原约继续。"
+				note.text = "原盟友暂不知情。"
+				_configure(main,"back","回战场等待")
+				_configure(other,"","")
+				_configure(back,"","")
+				return
+			if mail.has("replacement"):
+				title.text = "已密签%s  ·  %d 秒"%[board.seats[int(mail.replacement)].name,seconds]
+				terms.text = "届时反攻%s  ·  我付 %d 储备"%[peer,mail.fee]
+				detail.text = "原盟友暂不知情，执行时才扣款。\n新约未能执行时，尝试履行原约。"
+				note.text = "换约含 1 点违约金，执行后失信。"
+				_configure(main,"back","回战场等待")
+				_configure(other,"","")
+				_configure(back,"","")
+				return
+			var invited: bool = actions.has("poach")
+			var can_switch: bool = invited or not actions.get("switch_side",[]).is_empty()
+			if switching and can_switch:
+				_switch(data,selected,seconds)
+				return
+			switching = false
+			if mail.get("notice","")!="":
+				note.text = mail.notice
+			elif invited:
+				note.text = "%s愿出 4 储备，邀你反攻%s。"%[board.seats[int(actions.poach[0])].name,peer]
+			_configure(main,"switch_menu","查看挖角密信" if invited else "秘密换约  ·  邀请新盟友",can_switch)
 			var danger := "确认倒戈  ·  攻击"+peer if Time.get_ticks_msec()<confirm_until else "临阵倒戈  ·  自付 2 储备"
 			if not actions.has("betray"):
 				danger = "额度不足，无法倒戈" if mail.balance<2 else "集火冷却中，暂不能倒戈"
+				if mail.get("cooling",false):
+					danger = "背约冷却中"
 			_configure(other,"betray",danger,actions.has("betray"))
-			_configure(back,"","")
+			_configure(back,"back","回战场等齐射")
 			return
 		"firing","result":
 			var betrayed: bool = int(mail.traitor)>=0
@@ -314,16 +397,47 @@ func update(data: Dictionary, selected: int) -> void:
 			detail.text = "等炮弹出膛…"
 			if betrayed:
 				detail.text = "原约取消。倒戈方自费，另一方保留储备。"
+				if mail.report=="盟友换约":
+					detail.text = "对方另签密约，转火我方。\n原约取消，你的储备已保留。"
 				if int(mail.traitor)!=me:
-					var ready: bool = (2-me) in data.options.focus
+					var ready: bool = ally in data.options.focus
 					_configure(main,"retaliate","立刻反击  ·  "+peer if ready else "集火冷却中",ready)
 			elif mail.fired == 0 and phase == "result":
 				detail.text = "本次提案已结束。" if mail.spent == 0 else "火力已进弹仓，未观察到开火。"
+			if mail.get("defector",-1)>=0:
+				title.text = ("双方换约  ·  攻" if mail.mutual else "换约成功  ·  攻")+name_text
+				detail.text = "与%s反攻原盟友。"%peer
 			if mail.fired > 0:
 				var salvo: Dictionary = mail.salvos.back()
 				detail.text = "攻%s  ·  首发战果\n"%board.seats[int(salvo.target)].name+summary(data,salvo)
 			note.text = "%d 秒后可以再次提议。"%seconds if phase=="result" else "等炮弹真正出膛…"
+			if mail.get("fallback",false):
+				note.text = "换约未成，按原约结算。"
 	_configure(back,"back","返回战场")
 	if phase in ["idle","result"] and count>0 and mail.salvos.back().has("totals") and not mail.salvos.back().get("unknown",false):
 		back.size.x = 170
 		_configure(later,"history","整轮战报")
+
+
+func _switch(data: Dictionary, selected: int, seconds: int) -> void:
+	var actions: Dictionary = data.mail.actions
+	var seats: Array = data.public.seats
+	title.text = "秘密反攻%s  ·  %d 秒"%[peer,seconds]
+	terms.text = "点地图选新盟友，签妥后不能撤销"
+	detail.text = "原约照常倒计时。换约成功才扣款。\n失信后 30 秒不能再背约。"
+	note.text = "报价含 1 点违约金。被拒仍守原约。"
+	if actions.has("poach"):
+		var inviter := int(actions.poach[0])
+		_configure(main,"poach","接受%s挖角  ·  我付 1，对方付 4"%seats[inviter].name)
+		main.set_meta("inviter",inviter)
+	else:
+		_configure(main,"","")
+	var ok := selected in PackedInt32Array(actions.get("switch_side",[]))
+	var label := "请%s签约  ·  我付 3，对方付 2"%seats[selected].name if ok else "请点选第三方炮塔"
+	if ok and selected in [0,2] and data.online.size()!=2:
+		ok = false
+		label = "另一位玩家离线，暂不能邀请"
+	if not actions.has("switch_side"):
+		label = "主动换约需要 3 点额度"
+	_configure(other,"switch_side",label,ok)
+	_configure(back,"switch_menu","返回原约")

@@ -79,6 +79,32 @@ func _run() -> void:
 		_check(not drawer.main.disabled and not drawer.other.disabled and not drawer.terms.text.contains("暂不能合击"),"target recovered")
 		drawer._pressed(drawer.main if me==0 else drawer.other)
 		_check(sent==[["offer" if me==0 else "sponsor",4,9]],"restored request")
+		mail.rev += 1
+		mail.phase = "pending"
+		mail.foe = 1
+		mail.sender = 2-me
+		mail.balance = 0
+		mail.actions = {"counter":[1.0]}
+		drawer.update(data,4)
+		_check(drawer.main.disabled and drawer.note.text.contains("还价") and drawer.other.visible,"unfunded counter")
+		mail.actions = {}
+		drawer.update(data,4)
+		_check(drawer.main.disabled and drawer.note.text.contains("拒绝") and not drawer.other.visible,"unfunded decline")
+		mail.payer = 2-me
+		mail.actions = {"accept":[1.0]}
+		drawer.update(data,4)
+		_check(not drawer.main.disabled and not drawer.note.text.contains("额度不足"),"zero cost")
+		mail.rev += 1
+		mail.phase = "invited"
+		mail.balance = 2
+		mail.actions = {"join_switch":[1.0],"pass_switch":[1.0]}
+		drawer.update(data,4)
+		_check(not drawer.main.disabled and not drawer.other.disabled,"personal consent")
+		mail.rev += 1
+		mail.phase = "sealed"
+		mail.actions = {}
+		drawer.update(data,4)
+		_check(not drawer.main.visible and not drawer.other.visible,"sealed")
 		drawer.free()
 	print("MAIL checks ",checks," failures ",failures)
 	quit(1 if failures else 0)

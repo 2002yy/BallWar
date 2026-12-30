@@ -6,6 +6,8 @@ extends SceneTree
 class TableCourt extends "res://scripts/RoyalCourt.gd":
 	var seats: Array[int] = []
 	var network_orders := false
+	var contract_locks := {}
+	var contract_starts := {}
 
 	func aim(main) -> void:
 		var orders: Dictionary = main.runtime.diplomacy.orders
@@ -15,12 +17,14 @@ class TableCourt extends "res://scripts/RoyalCourt.gd":
 			return
 		# Only equalize newly issued focus orders. Leave native AI, rushes
 		# and any earlier diplomatic overrides untouched.
-		for f in seats:
-			if f not in existing and orders.get(f, {}).get("focus", false):
+		for f in orders:
+			if f not in seats and contract_starts.get(f,-1)!=times[f]:
+				continue
+			if f not in existing and orders[f].get("focus", false):
 				orders[f].weight = 1.0
 
 	func _choose(rt, f: int, tick: int) -> int:
-		return -1 if f in seats else super._choose(rt, f, tick)
+		return -1 if f in seats or contract_locks.has(f) else super._choose(rt, f, tick)
 
 
 class TableGame extends "res://scripts/Main.gd":

@@ -46,3 +46,27 @@ class Contracts(unittest.TestCase):
         self.assertFalse(self.room.order(0,msg,"client"))
         self.assertEqual(len(self.sent),1)
         self.assertEqual(json.loads(self.sent[0])["rev"],3)
+
+    def test_private_actions_are_seat_bound(self):
+        mail = self.frame["private"]["0"]["mail"]
+        for kind in ("contact", "poach", "switch_side", "join_switch", "pass_switch"):
+            mail["actions"] = {kind: [5]}
+            msg = [200, kind, 5, 3]
+            self.assertTrue(legal(self.room.view(0), msg))
+            self.assertFalse(legal(self.room.view(2), msg))
+            self.assertFalse(legal(self.room.view(0), [200, kind, 1, 3]))
+            self.assertFalse(legal(self.room.view(0), [200, kind, 5, 2]))
+            self.assertFalse(self.room.order(0, msg, "auto"))
+
+    def test_ai_peer_remains_available_without_other_player(self):
+        self.room.clients.pop(2)
+        self.frame["private"]["0"]["mail"]["peer"] = 3
+        self.assertTrue(self.room.order(0, [200, "accept", 4, 3], "client"))
+
+    def test_offline_replacement_requires_human_consent(self):
+        self.room.clients.pop(2)
+        self.frame["private"]["0"]["mail"]["actions"] = {
+            "switch_side": [2, 5], "join_switch": [4]}
+        self.assertFalse(self.room.order(0, [200, "switch_side", 2, 3], "client"))
+        self.assertFalse(self.room.order(0, [200, "join_switch", 4, 3], "client"))
+        self.assertTrue(self.room.order(0, [200, "switch_side", 5, 3], "client"))

@@ -1,7 +1,7 @@
 extends "council.gd"
 ## Private simulation driver. Only the local referee can reach this pipe.
 const Treaty = preload("lan_treaty.gd")
-var pact := Treaty.new()
+var pact = Treaty.new()
 var traced := 0
 var link := StreamPeerTCP.new()
 var pending_bytes := PackedByteArray()
@@ -12,7 +12,7 @@ var closing := false
 
 func _allowed(f: int) -> Dictionary:
 	var options := _options(f)
-	if f in Treaty.SIDES and pact.stage == "armed":
+	if court.contract_locks.has(f) or (pact is Treaty and f in Treaty.SIDES and pact.stage=="armed"):
 		options.focus = [-1]
 	return options
 
@@ -103,6 +103,7 @@ func _run() -> void:
 	if not await _setup_table():
 		return
 	court.network_orders = true
+	pact = preload("lan_diplomacy.gd").new()
 	pact.setup(game,OS.get_environment("BW_AUDIT")=="1")
 	paused = true
 	if link.connect_to_host("127.0.0.1", int(OS.get_environment("BW_PIPE"))) != OK:

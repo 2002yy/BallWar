@@ -98,7 +98,7 @@ func _open() -> void:
 	code.position = Vector2(36,378)
 	code.size = Vector2(382,48)
 	code.max_length = 104
-	code.placeholder_text = "在此粘贴 BW2 邀请码"
+	code.placeholder_text = "在此粘贴 BW3 邀请码"
 	code.add_theme_font_size_override("font_size",16)
 	code.text_submitted.connect(func(_s): _action("join"))
 	pane.add_child(code)
