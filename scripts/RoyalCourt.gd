@@ -68,7 +68,7 @@ func _init(config: Dictionary, state := {}) -> void:
 			responder = state.get("responder", -1)
 		style = state.get("style", config.training.style)
 		phase = state.get("phase", phase).duplicate()
-		gate_extra = Build.rank(config, Build.SKIRMISH) * MatchClock.TICKS_PER_SECOND
+		gate_extra = (Build.rank(config, Build.SKIRMISH) + Build.bonus(config, Build.SKIRMISH)) * MatchClock.TICKS_PER_SECOND
 	diplomacy = Envoys.new(state.get("envoys", {}))
 	siege.feedback.connect(_siege_feedback)
 	siege.keep_landed.connect(_keep_landed)
@@ -951,9 +951,9 @@ func player_duration(f: int) -> int:
 func aim(main) -> void:
 	var rt = main.runtime
 	var d = rt.diplomacy
-	if trained and main.match_tick == Build.BONUS_TICK and Build.rank(rt.formal_config, Build.ASSAULT) == 2 \
+	if trained and main.match_tick == Build.BONUS_TICK and Build.rank(rt.formal_config, Build.ASSAULT) >= 2 \
 			and main._diplomacy_faction_alive(rt.human_faction):
-		var received: int = rt.fire_system.add(rt.human_faction, 2)
+		var received: int = rt.fire_system.add(rt.human_faction, Build.resupply(rt.formal_config))
 		if received > 0:
 			main._show_center_banner("强攻 · 补给抵达", "火力 +%d" % received, Color("#94e8d6"), true)
 	diplomacy.maintain(main)

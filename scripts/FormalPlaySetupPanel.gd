@@ -647,10 +647,10 @@ func _build() -> void:
 	_header.add_child(_training_button)
 	_training_button.name = "CourtTraining"
 	_training_button.custom_minimum_size.y = 38
-	_training_button.tooltip_text = Build.summary(_profile) + "\n完赛 +20，胜利 +10，终局持门 +10。免费重配。"
+	_training_button.tooltip_text = Build.summary(_profile) + "\n完赛 +20 功勋和 5 军资，胜利、持门各另加 10 和 2。点此研修三阶。"
 	_training_button.pressed.connect(func():
 		_panel.hide()
-		_training.edit(_profile.build, _profile.budget, _profile.merit)
+		_training.edit(_profile.build, _profile.budget, _profile.merit, _profile)
 	)
 	_header.add_child(_commander_row)
 	var caption := Label.new()
@@ -973,6 +973,12 @@ func _build() -> void:
 		_training.set_surface(_main.court_surface())
 		_main.court_surface_changed.connect(_training.set_surface)
 		_training.style_actions()
+	_training.researched.connect(func(stats):
+		var plan = _profile.build
+		_profile = stats
+		_profile.build = plan
+		_training_button.tooltip_text = Build.summary(stats)
+	)
 	_training.applied.connect(func(build): _profile.build = build; _sync_seats())
 	_training.hidden.connect(func(): _panel.show())
 	NeutralThemeScript.apply_button(_draft_button, 16)
@@ -1217,6 +1223,9 @@ func _on_start() -> void:
 	if FormalMatchConfigScript.can_preload(map_id, mode):
 		config.opening_volley = true
 	if _scenario == "court":
+		if not Build.can_equip(_profile.build, Build.profile()):
+			_status.text = "专长档案已变更，请重新部署"
+			return
 		config.training = _profile.build.duplicate(true)
 		config.career_id = Build.new_run()
 		if _court_ai.selected != 1:

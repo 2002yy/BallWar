@@ -521,6 +521,9 @@ func _process(delta: float) -> void:
 		tactic.size = Vector2(row_width - clues.size.x - 8, clues.size.y)
 		tactic.text = Court.Build.STYLES[c.style] + (" ⇄" if row_width >= 145 else "")
 		tactic.tooltip_text = "点击切换攻门射法，下一发起生效。\n铺射抢空门，夺格优先打敌方占格。\n本局专长 · " + Court.Build.title(rt.formal_config.training)
+		var combo := Court.Build.combo(rt.formal_config.training)
+		if not combo.is_empty():
+			tactic.tooltip_text += "\n" + combo
 	if book.visible:
 		shade.size = main._view_size
 		book.refresh(me, main.match_tick)

@@ -5365,8 +5365,8 @@ func _apply_map_initial_setup() -> bool:
 			if runtime.formal_config.has("training") and faction_id == runtime.human_faction:
 				amount += mini(1, CourtBuild.rank(runtime.formal_config, CourtBuild.ASSAULT))
 				if not runtime.development.apply_initial_resources(faction_id, {
-					"reserve": 6 * CourtBuild.rank(runtime.formal_config, CourtBuild.ECONOMY),
-					"materials": 5 * CourtBuild.rank(runtime.formal_config, CourtBuild.FORTRESS)
+					"reserve": 6 * CourtBuild.rank(runtime.formal_config, CourtBuild.ECONOMY) + 3 * CourtBuild.bonus(runtime.formal_config, CourtBuild.ECONOMY),
+					"materials": 5 * CourtBuild.rank(runtime.formal_config, CourtBuild.FORTRESS) + 3 * CourtBuild.bonus(runtime.formal_config, CourtBuild.FORTRESS)
 				}):
 					return false
 			if not runtime.fire_system.grant_initial_inventory(faction_id, amount):

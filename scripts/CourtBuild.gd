@@ -11,7 +11,17 @@ const ENVOY := 4
 const SCHOOLS := ["强攻", "堡垒", "发育", "游击", "外交"]
 const STYLES := ["铺射", "夺格"]
 const BONUS_TICK := 16 * MatchClock.TICKS_PER_SECOND
-const MILESTONES := [0, 20, 60, 140, 260]
+const MILESTONES := [0, 20, 60, 140, 260, 340, 430, 530, 640, 760, 890, 1030]
+const PRICES := [30, 45, 55, 65, 75]
+const REQUIRED := [5, 7, 9, 10, 12]
+const EXPERT := ["第 16 秒补 4 火力", "初始建材共 +15", "初始储备共 +18", "攻门集火延至 13 秒", "驰援只耗 2 储备"]
+const SUPPORT := ["16 秒补给再 +1 火力", "初始建材另 +3", "初始储备另 +3", "攻门集火再延长 1 秒", "驰援再少花 1 储备"]
+const PAIRS := [
+	["", "攻守兼备", "以战养战", "火力突袭", "联军炮阵"],
+	["", "", "厚积高筑", "机动防线", "互保壁垒"],
+	["", "", "", "轻装远征", "商路同盟"],
+	["", "", "", "", "奇兵驰援"],
+]
 const MAX_POINTS := 5
 
 
@@ -21,7 +31,7 @@ static func valid(build, limit := MAX_POINTS) -> bool:
 		return false
 	var total := 0
 	for n in build.points:
-		if not n is int or n < 0 or n > 2:
+		if not n is int or n < 0 or n > (3 if limit == MAX_POINTS else 2):
 			return false
 		total += n
 	return total <= limit
@@ -31,16 +41,39 @@ static func rank(config: Dictionary, school: int) -> int:
 	return config.training.points[school] if config.has("training") else 0
 
 
+static func support(build: Dictionary) -> int:
+	return build.points.find(2) if 3 in build.points else -1
+
+
+static func combo(build: Dictionary) -> String:
+	var primary: int = build.points.find(3)
+	var other := support(build)
+	if other < 0:
+		return ""
+	return PAIRS[mini(primary, other)][maxi(primary, other)] + " · " + SUPPORT[other]
+
+
+static func bonus(config: Dictionary, school: int) -> int:
+	return int(config.has("training") and support(config.training) == school)
+
+
+static func resupply(config: Dictionary) -> int:
+	var tier := rank(config, ASSAULT)
+	if tier < 2:
+		return 0
+	return 4 if tier == 3 else 2 + bonus(config, ASSAULT)
+
+
 static func title(build: Dictionary) -> String:
 	var names := PackedStringArray()
 	for i in SCHOOLS.size():
 		if build.points[i]:
-			names.append(SCHOOLS[i] + ("Ⅱ" if build.points[i] == 2 else ""))
+			names.append(SCHOOLS[i] + ["", "", "Ⅱ", "Ⅲ"][build.points[i]])
 	return "＋".join(names) if names.size() else "未加点"
 
 
 static func spent(build: Dictionary) -> int:
-	return build.points.count(1) + 2 * build.points.count(2)
+	return build.points.count(1) + 2 * build.points.count(2) + 3 * build.points.count(3)
 
 
 static func _mastered(file: ConfigFile) -> bool:
@@ -56,16 +89,35 @@ static func new_run() -> String:
 static func progress(file: ConfigFile) -> Dictionary:
 	var value = file.get_value("court", "merit", 0)
 	var merit: int = value if value is int and value >= 0 and value <= MILESTONES[-1] else 0
-	var budget := 2 if _mastered(file) else 1
-	while budget < MAX_POINTS and merit >= MILESTONES[budget]:
-		budget += 1
-	return {"merit": merit, "budget": budget}
+	var level := 2 if _mastered(file) else 1
+	while level < MILESTONES.size() and merit >= MILESTONES[level]:
+		level += 1
+	var learned: Array = []
+	var raw = file.get_value("court", "learned", [])
+	var remaining := 0
+	for cost in PRICES:
+		remaining += cost
+	if raw is Array:
+		for school in raw:
+			if not school is int or school < 0 or school >= SCHOOLS.size() or school in learned:
+				continue
+			if level < REQUIRED[learned.size()]:
+				break
+			remaining -= PRICES[learned.size()]
+			learned.append(school)
+	# Give legacy profiles the minimum earnings implied by their old merit.
+	var funds = file.get_value("court", "funds", mini(30, merit / 40 * 5) if learned.is_empty() else 0)
+	return {"merit": merit, "level": level, "budget": mini(level, MAX_POINTS), "learned": learned,
+		"funds": funds if funds is int and funds >= 0 and funds <= remaining else 0, "remaining": remaining}
 
 
 static func summary(stats: Dictionary) -> String:
-	if stats.budget == MAX_POINTS:
-		return "功勋 %d · 专长已满" % stats.merit
-	return "功勋 %d/%d · 升级得 1 点" % [stats.merit, MILESTONES[stats.budget]]
+	var xp := "%d/%d" % [stats.merit, MILESTONES[stats.level]] if stats.level < MILESTONES.size() else "满级"
+	return "Lv.%d  功勋 %s  军资 %d" % [stats.level, xp, stats.funds]
+
+
+static func can_equip(build, stats: Dictionary) -> bool:
+	return valid(build, stats.budget) and (3 not in build.points or build.points.find(3) in stats.learned)
 
 
 static func profile() -> Dictionary:
@@ -73,7 +125,7 @@ static func profile() -> Dictionary:
 	file.load(PROFILE)
 	var stats := progress(file)
 	var build = file.get_value("court", "build", {})
-	if not valid(build, stats.budget):
+	if not can_equip(build, stats):
 		build = {"style": 0, "points": [0, 0, 0, 0, 0]}
 	stats.build = build
 	return stats
@@ -86,35 +138,62 @@ static func _save(file: ConfigFile) -> bool:
 	return DirAccess.rename_absolute(temp, PROFILE) == OK
 
 
+static func research(file: ConfigFile, school: int, quote: int) -> String:
+	var stats := progress(file)
+	if school < 0 or school >= SCHOOLS.size() or school in stats.learned:
+		return "该路线无法重复研修"
+	var n: int = stats.learned.size()
+	if PRICES[n] != quote:
+		return "费用已变化，请重新确认"
+	if stats.level < REQUIRED[n] or stats.funds < quote:
+		return "指挥官等级或军资不足"
+	stats.learned.append(school)
+	file.set_value("court", "learned", stats.learned)
+	file.set_value("court", "funds", stats.funds - quote)
+	return ""
+
+
+static func purchase(school: int, quote: int) -> String:
+	var file := ConfigFile.new()
+	if file.load(PROFILE) != OK:
+		return "专长档案读取失败"
+	var issue := research(file, school, quote)
+	if issue.is_empty() and not _save(file):
+		return "研修未保存，请检查存储空间"
+	return issue
+
+
 static func award(file: ConfigFile, run: String, won: bool, held_gate: bool) -> String:
 	var before := progress(file)
-	if before.budget == MAX_POINTS:
-		return "专长已满 · 可免费重配"
+	if before.merit == MILESTONES[-1] and before.funds == before.remaining:
+		return "满级 · 军资已备齐"
 	if run.is_empty() or file.has_section_key("settled", run):
-		return "本局功勋已结算"
-	var amount := 20 + 10 * int(won) + 10 * int(held_gate)
-	var total := mini(MILESTONES[-1], before.merit + amount)
-	file.set_value("court", "merit", total)
+		return "本局已结算"
+	var goals := int(won) + int(held_gate)
+	var xp := mini(MILESTONES[-1] - before.merit, 20 + 10 * goals)
+	var income := mini(before.remaining - before.funds, 5 + 2 * goals)
+	file.set_value("court", "merit", before.merit + xp)
+	file.set_value("court", "funds", before.funds + income)
 	file.set_value("settled", run, true)
 	var after := progress(file)
-	var hint := "下局可用 %d 点" % after.budget if after.budget > before.budget else "累计 %d/%d" % [total, MILESTONES[after.budget]]
-	return "功勋 +%d · %s" % [total - before.merit, hint]
+	var rank_up := "  ↑" if after.level > before.level else ""
+	return "Lv.%d%s  功勋 +%d  军资 +%d" % [after.level, rank_up, xp, income]
 
 
 static func settle(run: String, won: bool, held_gate: bool) -> String:
 	var file := ConfigFile.new()
 	if FileAccess.file_exists(PROFILE) and file.load(PROFILE) != OK:
 		return "专长档案读取失败，功勋未保存"
-	var before: int = progress(file).merit
+	var before := progress(file)
 	var message := award(file, run, won, held_gate)
-	if progress(file).merit != before and not _save(file):
+	if progress(file) != before and not _save(file):
 		return "功勋保存失败，请检查存储空间"
 	return message
 
 
 static func store_build(build: Dictionary) -> void:
 	var file := ConfigFile.new()
-	if (FileAccess.file_exists(PROFILE) and file.load(PROFILE) != OK) or not valid(build, progress(file).budget):
+	if (FileAccess.file_exists(PROFILE) and file.load(PROFILE) != OK) or not can_equip(build, progress(file)):
 		push_warning("未保存配点，请检查专长档案")
 		return
 	file.set_value("court", "build", build)

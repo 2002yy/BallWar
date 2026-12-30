@@ -410,6 +410,20 @@ func _check_training(t: Checks, court) -> void:
 	page.skills[0].pressed.emit()
 	page.confirm.pressed.emit()
 	t.eq(court._profile.build.points, [1, 2, 0, 0, 0], "third point reaches deployment without losing specialization")
+	court._profile = {"level": 5, "budget": 5, "merit": 260, "funds": 0, "learned": [2], "build": court._profile.build}
+	court._training_button.pressed.emit()
+	page.academy.pressed.emit()
+	t.that(page.study.disabled, "insufficient level cannot buy another school")
+	page.skills[4].pressed.emit()
+	page.skills[3].pressed.emit()
+	t.that(not page.study.disabled, "known school can be used for free")
+	page.study.pressed.emit()
+	t.eq(page.draft.points, [0,2,3,0,0], "equip pair")
+	page.skills[3].pressed.emit()
+	page.skills[8].pressed.emit()
+	t.eq(page.draft.points, [0,1,3,0,1], "split the support into two first tiers")
+	t.eq(page.Build.combo(page.draft), "", "split drops combination reward")
+	page.cancel.pressed.emit()
 	court._profile = saved
 	court.refit(court._logical_view_size())
 

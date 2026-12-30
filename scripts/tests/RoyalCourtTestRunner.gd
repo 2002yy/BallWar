@@ -873,8 +873,33 @@ func _career() -> void:
 	_t.eq(Build.progress(data).budget, 3, "win and holding gate both count")
 	for i in 8:
 		Build.award(data, str(i), i % 2 == 0, i % 2 == 1)
-		_t.eq(Build.progress(data).merit, mini(260, 90 + i * 30), "independent credit and cap")
+		_t.eq(Build.progress(data).merit, 90 + i * 30, "independent credit and cap")
 	_t.eq(Build.progress(data).budget, 5, "maximum deployment")
+	for case in [["0", [13, 22, 32, 39, 54]], ["0123", [9, 15, 22, 28, 39]], ["3", [7, 11, 16, 22, 30]]]:
+		var profile := ConfigFile.new()
+		var at := []
+		for j in 100:
+			var outcome := int(case[0][j % case[0].length()])
+			Build.award(profile, str(j), outcome >= 2, outcome % 2 == 1)
+			var k := at.size()
+			var price: int = Build.PRICES[k]
+			if Build.research(profile, k, price).is_empty():
+				at.append(j + 1)
+				_t.that(not Build.research(profile, k, price).is_empty(), "no duplicate purchase")
+				if at.size() == 5:
+					break
+		_t.eq(at, case[1], "replicate campaign path " + case[0])
+		_t.eq(Build.progress(profile).funds, 0, "all costs paid with capped funds")
+	var old := ConfigFile.new()
+	old.set_value("court", "merit", 260)
+	_t.eq(Build.progress(old).funds, 30, "legacy profile earns first research")
+	_t.that(not Build.research(old, 0, 29).is_empty(), "stale quote cannot spend")
+	_t.that(Build.research(old, 0, 30).is_empty(), "first school unlocked")
+	_t.eq(Build.progress(old).funds, 0, "debit survives reload")
+	_t.that(not Build.research(old, 1, 45).is_empty(), "reject missing funds or level")
+	_t.that(not Build.can_equip({"points": [2,3,0,0,0], "style": 0}, Build.progress(old)), "locked primary")
+	_t.that(Build.can_equip({"points": [3,2,0,0,0], "style": 0}, Build.progress(old)), "learned primary")
+	_t.that(not Build.valid({"points": [4,1,0,0,0], "style": 0}), "reject tier four")
 	var cfg := _config(MapRules.ROYAL_COURT, "command", 2)
 	cfg.opening_volley = true
 	cfg.training = {"points": [2, 1, 2, 0, 0], "style": 1}
@@ -907,6 +932,44 @@ func _career() -> void:
 	_t.eq(_main.runtime.formal_config.training, cfg.training, "preserve deployed build")
 	_t.that(_main.restart_formal_match(), "new battle starts")
 	_t.that(_main.runtime.formal_config.career_id != cfg.career_id, "rematch is distinct")
+	const Campaign = preload("res://scripts/AllianceCampaign.gd")
+	var effects := []
+	for primary in 5:
+		for partner in 5:
+			if primary == partner:
+				continue
+			var points := [0, 0, 0, 0, 0]
+			points[primary] = 3
+			points[partner] = 2
+			cfg.training = {"points": points, "style": 0}
+			_t.that(not Build.combo(cfg.training).is_empty(), "named combination")
+			_t.that(_main.start_formal_match(cfg), "deploy " + Build.title(cfg.training))
+			rt = _main.runtime
+			var stock: int = rt.development.reserve_balance(2)
+			var wall: int = rt.development.material_balance(2)
+			var gate: int = rt.contest.gate_duration()
+			var cost: int = Campaign.aid_cost(rt, 2)
+			_t.eq(stock, 18 if primary == 2 else (15 if partner == 2 else 0), "economic opener")
+			_t.eq(wall, 15 if primary == 1 else (13 if partner == 1 else 0), "construction opener")
+			_t.eq(gate, 780 if 3 in [primary, partner] else 600, "focus length")
+			_t.eq(cost, 2 if primary == 4 else (3 if partner == 4 else 8), "aid cost")
+			_t.eq(Campaign.aid_cost(rt, 1), 8, "no opponent discount")
+			_main.match_tick = Build.BONUS_TICK
+			rt.contest.aim(_main)
+			var ammo: int = rt.fire_system.inventory[2]
+			_t.eq(ammo, 11 if primary == 0 else (10 if partner == 0 else 6), "ranked supply")
+			_t.eq(rt.fire_system.conservation_gap(2), 0, "career conservation")
+			var effect := [ammo, stock, wall, gate, cost]
+			_t.that(effect not in effects, "swapping schools changes the battle")
+			effects.append(effect)
+	_t.eq(effects.size(), 20, "all ordered pairs")
+	# The bonus probes above advanced match_tick alone. Save a real deployment
+	# whose simulation and elapsed time still agree.
+	_t.that(_main.start_formal_match(cfg), "start a fresh pair for save/load")
+	await _roundtrip()
+	_t.eq(_main.runtime.formal_config.training, cfg.training, "preserve third tier")
+	_t.eq(Campaign.aid_cost(_main.runtime, 2), 2, "restore primary")
+	_t.eq(_main.runtime.contest.gate_duration(), 780, "restore secondary")
 	await _dispose_main()
 
 

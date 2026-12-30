@@ -220,7 +220,7 @@ static func join(main, f: int, a: int, h: int, foe: int, actor: int) -> bool:
 
 static func aid_cost(rt, f: int) -> int:
 	const Build = preload("res://scripts/CourtBuild.gd")
-	return AID - 2 * Build.rank(rt.formal_config, Build.ENVOY) if rt.human_faction == f else AID
+	return AID - 2 * Build.rank(rt.formal_config, Build.ENVOY) - Build.bonus(rt.formal_config, Build.ENVOY) if rt.human_faction == f else AID
 
 
 static func send_aid(main, f: int, target: int, actor: int) -> bool:
