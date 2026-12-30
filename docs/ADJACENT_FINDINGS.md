@@ -62,7 +62,7 @@ V14-5 试玩共 41 项。22 项已修，1 项实验归档，另 18 项保持开�
 
 | 编号 | 优先级 | 位置及风险 | 处理结果与下一步 |
 |---|---|---|---|
-| PT-41 | P2 | tools/playtest/lan_mail.gd 空闲密约页与 lan_treaty.gd 的 choices。活着的第三方目标有时不可合击，两项报价同时禁用时缺少原因，容易误以为联机失灵。 | 开放。固定种子第 12270 步，3、4 号均存活，但主机判定与 2 席结盟，可提议列表仅 1、5、6。建议只按主机已有合法列表提示「当前不能合击该目标，请另选」，区分额度和掉线，避免向另一玩家透露同盟或身份。证据见 _G0_acceptance/v145-focus/late/12600-4/trial.json。 |
+| PT-42 | P2 | tools/playtest/lan_mail.gd 的 pending 分支。收信人额度为 0 时收到平摊提案，签约禁用却只显示对方在等答复，容易错过还价窗口。 | 开放。按本席应付金额和 actions 判断，能还价时提示请对方出资，否则提示拒绝，避免推断或展示对方余额。受控复现见本机 _G0_acceptance/v145-mail/pending/run.log。发起人可用额度为 8 时能还价，为 2 时只能拒绝。复测还需覆盖对方全付时本席 0 额度仍能签。 |
 | PT-37 | P2 | CourtDiplomacy.hit、CourtNotebook 和 FieldDiplomacy。32 秒宣言与 10 秒集火窗容易混淆，玩家看到命中却可能被判未兑现。 | 开放。claim/r03-host.json 中 2 号在 1560 宣言，2520 再次集火，3368 命中王城，3480 显示到期未兑现。建议保留现有判定，解释普通命中与集火命中的区别，覆盖飞行途中超时。 |
 | PT-38 | P3 | PlayerCommandPanel 的淘汰提示与 GameHUD 比分条。终局观战提示截断，战败后仍引导点击阵营。 | 开放。claim/end.png，1440×810 君主被淘汰且同帧结束。建议游戏已结束时收起观战提示，保留普通出局转观战场景。 |
 | PT-36 | P3 | scripts/tests/DiplomacyTestRunner.gd。退出时偶发残留 18 个实例和 6 个音频资源，可能干扰 CI 判断，尚无实局积累证据。 | 开放。V13-9 f4edf3a6 与本批均复现，见 v140/old-diplomacy.log、final-Diplomacy.log。confirm-Diplomacy.log 复跑干净。参照 PT-16 排查最后一轮音频释放与测试退出次序，连续运行验证。 |
@@ -85,6 +85,7 @@ V14-5 试玩共 41 项。22 项已修，1 项实验归档，另 18 项保持开�
 
 | 编号 | 优先级 | 位置及原问题 | 结果与证据 |
 |---|---|---|---|
+| PT-41 | P2 | tools/playtest/lan_mail.gd 中存活但不可合击的目标使两项报价禁用，玩家容易误判掉线。 | V14-5 根据主机当前可选列表给出改选建议，区分离线、出局、额度不足及暂无目标。种子 1797259265237 第 12270 步，同一战况分席回放，选 3 或 4 后改点 1，房主两项可用，客席仅可平摊，均发出合法请求。未增加网络字段。42 项密约页检查通过，见本机 _G0_acceptance/V145_MAIL.md。 |
 | PT-40 | P3 | tools/playtest/lan_client.gd 和大厅。主机意外消失时会一直重连。 | V14-5 检测失联后 18 秒停止重试，提示关闭战场回大厅。终止本轮隔离主机，两席均捕获 timeout.png，正常临时断线仍可恢复。 |
 | PT-39 | P2 | RoyalCourt.aim 和 tools/playtest/lan_host.gd。0、2 号集火首帧瞄准权重不同。 | V14-4 仅对联机受控席位新增集火令使用全权重。lan_aim_test.gd 同相位实发，2 号角误差从 48.384° 降至 0.001° 以下，与 0 号一致，原生 4 号对照不变。未量化胜率。 |
 | PT-35 | P3 | Main 和 render/ArtStyle.gd。低特效偏好曾只关闭新按钮动画，部分战场特效仍播放。 | 909eded7 按钮、地表和战斗读取同一偏好，保留环境变量及采集覆盖。v137/match/events.log 与 recheck.log 核对地表材质即时移除和重启。override/events.log、BattlePresentation 与 SettingsAndResult 复测通过。 |

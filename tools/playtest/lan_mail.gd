@@ -7,6 +7,7 @@ const GOLD := Color("#ffdc95")
 const MINT := Color("#90ecdb")
 const RED := Color("#ffad98")
 const SOFT := Color("#bdccda")
+const THIRD_PARTIES := [1,3,4,5,6]
 var partner: Label
 var title: Label
 var terms: Label
@@ -195,6 +196,37 @@ func _review(data: Dictionary, readonly: bool) -> void:
 	_configure(later,"" if readonly else "return","返回密约")
 
 
+func _prices(data: Dictionary, valid: bool, online: bool) -> void:
+	# The host can change the available targets without changing the contract revision.
+	# Use only its current lists and public names. Do not infer why an ID is absent.
+	var mail: Dictionary = data.mail
+	var seats: Array = data.public.seats
+	var share := PackedInt32Array(mail.actions.get("offer",[]))
+	var sponsor := PackedInt32Array(mail.actions.get("sponsor",[]))
+	var alive: bool = seats[2-int(data.seat)].alive
+	var ready: bool = online and alive and valid and mail.balance>=2
+	_configure(main,"offer","提议平摊  ·  各付 2 储备",ready and target in share)
+	_configure(other,"sponsor","我来出资  ·  付 4 储备",ready and target in sponsor)
+	note.text = "每方每局最多投入 8 储备。"
+	if not alive:
+		note.text = "对方已出局，无法再签约。"
+	elif not online:
+		note.text = "对方离线，等对方回来再谈。"
+	elif mail.balance<2:
+		note.text = "额度不足，可以等对方出资。"
+	elif share.is_empty() and sponsor.is_empty():
+		note.text = "暂无可合击的目标，请稍后再试。"
+	elif valid and main.disabled and other.disabled:
+		terms.text = "暂不能合击这座炮塔"
+		var names := PackedStringArray()
+		for id in THIRD_PARTIES:
+			if id in share or id in sponsor:
+				names.append(seats[id].name)
+		note.text = "在地图上改选" + "、".join(names)
+	elif valid and mail.balance<4:
+		note.text = "额度不足 4，只能提议平摊。"
+
+
 func update(data: Dictionary, selected: int) -> void:
 	var mail: Dictionary = data.mail
 	var board: Dictionary = data.public
@@ -216,7 +248,7 @@ func update(data: Dictionary, selected: int) -> void:
 	var seconds := maxi(0,ceili((mail.until-board.tick)/60.0))
 	peer = board.seats[2-me].name
 	target = selected if phase == "idle" else int(mail.foe)
-	var valid: bool = target in [1,3,4,5,6] and board.seats[target].alive
+	var valid: bool = target in THIRD_PARTIES and board.seats[target].alive
 	var name_text := str(board.seats[target].name) if target in range(7) else ""
 	var online: bool = data.online.size()==2
 	var price := "各付 2 储备" if mail.payer<0 else ("我付 4 储备" if int(mail.payer)==me else peer+"付 4 储备")
@@ -237,13 +269,7 @@ func update(data: Dictionary, selected: int) -> void:
 			if not mail.salvos.is_empty():
 				var last: Dictionary = mail.salvos.back()
 				detail.text = "上次攻%s  ·  首发战果\n"%board.seats[int(last.target)].name+summary(data,last)
-			note.text = "每方每局最多投入 8 储备。"
-			if not online:
-				note.text = "等对方回来，再谈条件。"
-			elif mail.balance<2:
-				note.text = "额度不足，可以等对方出资。"
-			_configure(main,"offer","提议平摊  ·  各付 2 储备",online and valid and actions.has("offer") and float(target) in actions.offer)
-			_configure(other,"sponsor","我来出资  ·  付 4 储备",online and valid and actions.has("sponsor") and float(target) in actions.sponsor)
+			_prices(data,valid,online)
 		"pending":
 			var mine: bool = int(mail.sender)==me
 			title.text = "合击%s  ·  %d 秒"%[name_text,seconds]
