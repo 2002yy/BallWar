@@ -45,6 +45,7 @@ var review_probe := 0
 var last_rollup := ""
 var mail_test := false
 var scenario := 0
+var confirm_tick := 0
 var reconnect := 0
 var last_ack := 0
 var last_send := -1000
@@ -212,6 +213,8 @@ func _sync_mail() -> void:
 		var seconds := maxi(0,ceili((m.until-now)/60.0))
 		letter.theme_type_variation = &"PrimaryButton"
 		letter.text = ("换约邀请" if m.phase=="invited" else "已密签")+"  %d 秒"%seconds
+		if m.phase=="invited" and seconds<=5:
+			letter.text = "换约待答  ·  剩 %d 秒"%seconds
 		if changed:
 			hint.text = peer+"邀你反攻"+_name(m.foe) if m.phase=="invited" else "已密签  ·  合击"+_name(m.foe)
 		if m.phase=="sealed":
@@ -226,11 +229,13 @@ func _sync_mail() -> void:
 		if m.phase=="firing":
 			letter.text = "正在开火"
 		letter.text += "  %d 秒"%maxi(0,secs)
+		if m.phase=="pending" and int(m.sender)!=me and secs<=5:
+			letter.text = "提案待答  ·  剩 %d 秒"%maxi(0,secs)
 		if m.phase=="armed":
 			if m.has("waiting"):
-				letter.text = "等待换约答复"
+				letter.text = "等答复  ·  %d 秒"%secs
 			elif m.has("replacement"):
-				letter.text = "已密签  ·  "+_name(m.replacement)
+				letter.text = "已密签%s  %d 秒"%[_name(m.replacement),secs]
 			elif m.actions.has("poach"):
 				letter.text = "挖角密信  %d 秒"%maxi(0,secs)
 		if changed and m.phase!="firing":
@@ -662,14 +667,16 @@ func _test_pact(me: int, state: Dictionary) -> void:
 			_capture("armed")
 			scenario = 4
 		elif scenario == 4 and phase=="idle" and t>1200:
-			_click(field.position + _point(4))
+			# Use a different second target: 4 may cease to be legal during cooldown.
+			_click(field.position + _point(1))
 			_click(mail.other.get_global_rect().get_center())
 			scenario = 5
-		elif scenario == 5 and phase=="armed" and data.mail.actions.has("betray"):
+		elif scenario == 5 and phase=="armed" and t>=2620 and data.mail.actions.has("betray"):
 			_click(mail.other.get_global_rect().get_center())
 			_capture("confirm")
+			confirm_tick = t
 			scenario = 6
-		elif scenario == 6 and t>1690 and phase=="armed":
+		elif scenario == 6 and t>=confirm_tick+42 and phase=="armed":
 			_click(mail.other.get_global_rect().get_center())
 			scenario = 7
 

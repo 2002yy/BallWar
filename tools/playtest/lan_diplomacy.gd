@@ -3,6 +3,9 @@ extends RefCounted
 const Pact = preload("lan_treaty.gd")
 const BOTS := [1,3,4,5,6]
 const COOLDOWN := 30*60
+# Fix the firing tick at signature. A private invitation must never extend it.
+const HUMAN_PREP := 20*60
+const REPLY_RESERVE := 10*60
 var active := {}
 var contracts := []
 var swaps := {}
@@ -46,6 +49,8 @@ func _shot(gun, pos, heading, weight, wave, main) -> void:
 func _pair(f: int, other: int):
 	var p := Pact.new()
 	p.members = [f,other]
+	if f in Pact.SIDES or other in Pact.SIDES:
+		p.preparation = HUMAN_PREP
 	p.allowance = allowance
 	p.trace = trace
 	p.testing = testing
@@ -166,10 +171,18 @@ func view(main, f: int) -> Dictionary:
 				mail.actions.poach = [lures[f]]
 			if mail.balance>=3:
 				mail.actions.switch_side = []
+				if mail.peer in BOTS:
+					mail.invite_until = p.deadline-REPLY_RESERVE
 				for ally in 7:
 					# Do not expose reservations or another seat's diplomacy.
-					if ally not in p.members and not main.runtime.turrets[ally].is_destroyed and (ally in Pact.SIDES or broken[f]<2):
-						mail.actions.switch_side.append(ally)
+					if ally in p.members or main.runtime.turrets[ally].is_destroyed:
+						continue
+					if ally in Pact.SIDES:
+						if main.match_tick>=mail.invite_until:
+							continue
+					elif broken[f]>=2:
+						continue
+					mail.actions.switch_side.append(ally)
 	return mail
 
 

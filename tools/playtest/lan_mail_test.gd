@@ -105,6 +105,32 @@ func _run() -> void:
 		mail.actions = {}
 		drawer.update(data,4)
 		_check(not drawer.main.visible and not drawer.other.visible,"sealed")
+		mail.rev += 1
+		mail.phase = "armed"
+		mail.peer = 3
+		mail.balance = 8
+		mail.invite_until = data.public.tick+1
+		mail.until = mail.invite_until+600
+		mail.actions = {"switch_side":[float(2-me),4.0],"betray":[1.0]}
+		drawer.update(data,2-me)
+		drawer._pressed(drawer.main)
+		drawer.update(data,2-me)
+		_check(drawer.switching and not drawer.other.disabled and drawer.note.text.contains("还剩 1 秒"),"last invitation tick")
+		data.public.tick += 1
+		mail.actions.switch_side = [4.0]
+		drawer.update(data,2-me)
+		_check(drawer.other.disabled and drawer.other.text.contains("已截止") and drawer.title.text.contains("10 秒后执行"),"separate clocks")
+		drawer.update(data,4)
+		_check(not drawer.other.disabled,"AI still selectable")
+		mail.actions.switch_side = []
+		drawer.update(data,2-me)
+		_check(drawer.switching and drawer.other.disabled and drawer.other.get_meta("kind")=="switch_side","no surprise betrayal button")
+		mail.rev += 1
+		mail.phase = "invited"
+		mail.actions = {"join_switch":[1.0],"pass_switch":[1.0]}
+		data.public.tick = mail.until-300
+		drawer.update(data,4)
+		_check(not drawer.main.disabled and drawer.title.text.contains("5 秒答复") and drawer.title.get_theme_color("font_color")==Mail.RED,"reply warning")
 		drawer.free()
 	print("MAIL checks ",checks," failures ",failures)
 	quit(1 if failures else 0)

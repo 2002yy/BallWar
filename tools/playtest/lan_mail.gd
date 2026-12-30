@@ -249,6 +249,17 @@ func _prices(data: Dictionary, valid: bool, online: bool) -> void:
 		note.text = "额度不足 4，只能提议平摊。"
 
 
+func _invite_time(data: Dictionary) -> String:
+	var left := ceili((data.mail.invite_until-data.public.tick)/60.0)
+	return "邀请玩家还剩 %d 秒"%left if left>0 else "玩家邀请已截止"
+
+
+func _reply_time(seconds: int) -> String:
+	if seconds<=5:
+		title.add_theme_color_override("font_color",RED)
+	return "剩 %d 秒答复"%seconds
+
+
 func update(data: Dictionary, selected: int) -> void:
 	var mail: Dictionary = data.mail
 	var board: Dictionary = data.public
@@ -307,7 +318,7 @@ func update(data: Dictionary, selected: int) -> void:
 					note.text = mail.notice
 		"pending":
 			var mine: bool = int(mail.sender)==me
-			title.text = "合击%s  ·  %d 秒"%[name_text,seconds]
+			title.text = "合击%s  ·  "%name_text+("等答复 %d 秒"%seconds if mine else _reply_time(seconds))
 			terms.text = price+"，双方各得 2 火力"
 			detail.text = "签约后等待双方冷却，按时扣款集火。\n开火前，双方都能自费倒戈。"
 			note.text = "等%s答复…"%peer if mine else peer+"在等你答复"
@@ -332,7 +343,7 @@ func update(data: Dictionary, selected: int) -> void:
 				return
 		"invited","sealed":
 			var sealed: bool = phase=="sealed"
-			title.text = ("密签成功" if sealed else "换约邀请")+"  ·  %d 秒"%seconds
+			title.text = "密签成功  ·  %d 秒后执行"%seconds if sealed else "换约  ·  "+_reply_time(seconds)
 			terms.text = "与%s合击%s"%[peer,name_text]
 			detail.text = "%s想背弃与%s的原约。\n你付 2 点，对方付 3 点。执行时扣款。"%[peer,name_text]
 			note.text = "到期未签，原约照常。"
@@ -345,7 +356,7 @@ func update(data: Dictionary, selected: int) -> void:
 			_configure(main,"" if sealed else "join_switch","同意换约  ·  我付 2 储备",online and actions.has("join_switch"))
 			_configure(other,"" if sealed else "pass_switch","拒绝换约",actions.has("pass_switch"))
 		"armed":
-			title.text = "合击%s  ·  %d 秒"%[name_text,seconds]
+			title.text = "合击%s  ·  %d 秒后执行"%[name_text,seconds]
 			terms.text = price+"，双方各得 2 火力"
 			detail.text = "已锁定合击。掉线仍按时执行。\n若临阵倒戈，你将自付 2 储备，转火对方。"
 			note.text = "约定尚未兑现，小心对方变卦。"
@@ -370,10 +381,12 @@ func update(data: Dictionary, selected: int) -> void:
 				return
 			var invited: bool = actions.has("poach")
 			var can_switch: bool = invited or not actions.get("switch_side",[]).is_empty()
-			if switching and can_switch:
+			# Do not move a betrayal button under the cursor when the invitation window closes.
+			if switching:
 				_switch(data,selected,seconds)
 				return
-			switching = false
+			if mail.has("invite_until"):
+				detail.text = _invite_time(data)+"，开火时间不变。\n临阵倒戈会自付 2 点，立即反攻。"
 			if mail.get("notice","")!="":
 				note.text = mail.notice
 			elif invited:
@@ -422,10 +435,12 @@ func update(data: Dictionary, selected: int) -> void:
 func _switch(data: Dictionary, selected: int, seconds: int) -> void:
 	var actions: Dictionary = data.mail.actions
 	var seats: Array = data.public.seats
-	title.text = "秘密反攻%s  ·  %d 秒"%[peer,seconds]
+	title.text = "反攻%s  ·  %d 秒后执行"%[peer,seconds]
 	terms.text = "点地图选新盟友，签妥后不能撤销"
 	detail.text = "原约照常倒计时。换约成功才扣款。\n失信后 30 秒不能再背约。"
 	note.text = "报价含 1 点违约金。被拒仍守原约。"
+	if data.mail.has("invite_until"):
+		note.text = _invite_time(data)+"  ·  含 1 点违约金"
 	if actions.has("poach"):
 		var inviter := int(actions.poach[0])
 		_configure(main,"poach","接受%s挖角  ·  我付 1，对方付 4"%seats[inviter].name)
@@ -437,6 +452,9 @@ func _switch(data: Dictionary, selected: int, seconds: int) -> void:
 	if ok and selected in [0,2] and data.online.size()!=2:
 		ok = false
 		label = "另一位玩家离线，暂不能邀请"
+	if selected in [0,2] and data.mail.has("invite_until") and data.public.tick>=data.mail.invite_until:
+		ok = false
+		label = "邀请已截止，可改邀电脑" if not actions.switch_side.is_empty() else "邀请玩家已截止"
 	if not actions.has("switch_side"):
 		label = "主动换约需要 3 点额度"
 	_configure(other,"switch_side",label,ok)

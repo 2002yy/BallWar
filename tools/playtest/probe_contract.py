@@ -34,7 +34,7 @@ async def probe(folder, target=4, switch=False):
             return
         next_command = 120
         rejoined = False
-        async def step(state, cmd=None):
+        async def step(state, cmd=None, goal=target):
             nonlocal next_command, rejoined
             while True:
                 a, b = await asyncio.gather(*(lan.packet(r) for r, w in peers.values()))
@@ -70,6 +70,8 @@ async def probe(folder, target=4, switch=False):
                             assert row[key] >= shot["loss"]
                     print(t, "settled", salvo["totals"], flush=True)
                     return a["mail"]["salvos"]
+                if state=="armed" and a["mail"]["phase"]=="result":
+                    raise AssertionError((t, "contract ended before betrayal", a["mail"]["report"]))
                 if a["mail"]["phase"] != state or b["mail"]["phase"] != state:
                     continue
                 if cmd:
@@ -78,10 +80,10 @@ async def probe(folder, target=4, switch=False):
                     next_command = t + 18
                     f, kind = cmd
                     mail = (a if f==0 else b)["mail"]
-                    if target not in mail["actions"].get(kind, []):
+                    if goal not in mail["actions"].get(kind, []):
                         continue
-                    peers[f][1].write(lan.encode([t, kind, target, mail["rev"]]))
-                    print(t, f, kind, flush=True)
+                    peers[f][1].write(lan.encode([t, kind, goal, mail["rev"]]))
+                    print(t, f, kind, goal, flush=True)
                 else:
                     salvo = a["mail"]["salvos"][-1]
                     if not rejoined:
@@ -109,9 +111,14 @@ async def probe(folder, target=4, switch=False):
         await step("pending",(0,"accept"))
         await step("result")
         original = await step("settled")
-        await step("idle",(2,"sponsor"))
-        await step("pending",(0,"accept"))
-        await step("armed",(2,"betray"))
+        # With the longer preparation, target 4 can become invalid at tick
+        # 2221, before focus recovers. Keep a separate target for this leg.
+        await step("idle",(2,"sponsor"),1)
+        await step("pending",(0,"accept"),1)
+        # Give the guest time to decide. The fixed seed's next burst is near
+        # tick 2734, outside the 3 s observation window if we defect at 2332.
+        next_command = max(next_command, 2660)
+        await step("armed",(2,"betray"),1)
         await step("result")
         final = await step("settled")
         first, second = results
@@ -164,11 +171,16 @@ async def double_cross(peers, connect):
     assert other["mail"]["replacement"] == 5 and other["mail"]["fee"] == 3
     assert (await frame(0, 490))["mail"] == sealed["mail"]
     due = sealed["mail"]["until"]
+    assert due == other["mail"]["until"] and due - 330 >= 1200
     print("private before release, rejoined, due", due, flush=True)
-    for f, ally, price in ((0, 4, 1), (2, 5, 3)):
-        result = await frame(f, due, "result")
+
+    # Drain both live streams during the preparation period. A slow reader
+    # would otherwise be disconnected before the other seat's report settles.
+    results = await asyncio.gather(*(frame(f, due, "result") for f in lan.HUMANS))
+    reports = await asyncio.gather(*(frame(f, due + 610) for f in lan.HUMANS))
+    for (f, ally, price), result, settled in zip(((0, 4, 1), (2, 5, 3)), results, reports):
         assert result["mail"]["peer"] == ally and result["mail"]["spent"] == price
-        settled = await frame(f, due + 610)
+        assert result["seat"] == settled["seat"] == f
         row, = settled["mail"]["salvos"]
         assert row["members"] == [f, ally] and row["target"] == 2-f
         assert row["start"] == due and row["sample"] == due + 600

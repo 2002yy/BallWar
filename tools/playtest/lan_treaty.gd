@@ -8,6 +8,7 @@ var fallback := []
 const OPENING := 8
 const OFFER := 15*60
 const AIM := 5*60
+var preparation := AIM
 const PAIR := 60
 var revision := 0
 var stage := "idle"
@@ -136,7 +137,7 @@ func act(main, f: int, kind: String, target: int, version: int) -> bool:
 			_advance(main,"result",now+240,"提案已撤回" if kind=="withdraw" else "提案被拒绝")
 		"accept":
 			var ready: int = maxi(c.times[f],c.times[peer(f)])+c.RESET
-			_advance(main,"armed",maxi(now+AIM,ready+120))
+			_advance(main,"armed",maxi(now+preparation,ready+120))
 		"betray":
 			traitor = f
 			if not _release(main):

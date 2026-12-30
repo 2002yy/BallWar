@@ -58,11 +58,12 @@ V14-5 试玩共 41 项。22 项已修，1 项实验归档，另 18 项保持开�
 
 ## 未修的邻近发现
 
-积压路径 `docs/ADJACENT_FINDINGS.md`。以下 18 项仍开放，复测时沿用原编号。
+积压路径 `docs/ADJACENT_FINDINGS.md`。以下 19 项仍开放，复测时沿用原编号。
 
 | 编号 | 优先级 | 位置及风险 | 处理结果与下一步 |
 |---|---|---|---|
-| PT-43 | P2 | tools/playtest/lan_treaty.gd 的 AIM 和 lan_mail.gd 换约邀请。原约准备期最短 5 秒，二次邀请共用截止时间，真人可能来不及阅读、同意。 | 开放。V14-6 固定种子客席第 461 步见信，664 步执行，剩 3.38 秒。建议两台电脑互换发起席，比较现有时限和更长的统一准备期，记录超时、误签和节奏。勿因某人私下换约而单独延长倒计时，以免泄密。证据见本机 _G0_acceptance/v146/human2/2/engine.log。 |
+| PT-44 | P2 | tools/playtest/lan_treaty.gd 的 _shot、tick 与 lan_mail.gd 的 summary。超过 3 秒才出膛的首弹仅算后续弹，首发页的“未开火”容易与整轮记录矛盾。 | 开放。V14-7 第 2332 步倒戈，2512 步结束观察，2734 步实发，2932 步统计 1 发。见本机 _G0_acceptance/v147/release/probe-4/contract-27.json。建议区分齐射观察期和整轮实际首弹，保留齐射规则，补迟发与全程未发的双端回归。 |
+| PT-43 | P2 | tools/playtest/lan_diplomacy.gd 与 lan_mail.gd，换约时间可能过短，延长后也可能增加战况变化导致的取消。 | V14-7 已实现统一的玩家席最低 20 秒、最后 10 秒停止新邀玩家，发信不延时。模拟点击同场景剩余时间从 3.38 秒到 18.37 秒，交换发起席后约 11.97 秒。见本机 _G0_acceptance/V147.md。保留真人双机验收，比较超时、误签、失效和等待体感。 |
 | PT-37 | P2 | CourtDiplomacy.hit、CourtNotebook 和 FieldDiplomacy。32 秒宣言与 10 秒集火窗容易混淆，玩家看到命中却可能被判未兑现。 | 开放。claim/r03-host.json 中 2 号在 1560 宣言，2520 再次集火，3368 命中王城，3480 显示到期未兑现。建议保留现有判定，解释普通命中与集火命中的区别，覆盖飞行途中超时。 |
 | PT-38 | P3 | PlayerCommandPanel 的淘汰提示与 GameHUD 比分条。终局观战提示截断，战败后仍引导点击阵营。 | 开放。claim/end.png，1440×810 君主被淘汰且同帧结束。建议游戏已结束时收起观战提示，保留普通出局转观战场景。 |
 | PT-36 | P3 | scripts/tests/DiplomacyTestRunner.gd。退出时偶发残留 18 个实例和 6 个音频资源，可能干扰 CI 判断，尚无实局积累证据。 | 开放。V13-9 f4edf3a6 与本批均复现，见 v140/old-diplomacy.log、final-Diplomacy.log。confirm-Diplomacy.log 复跑干净。参照 PT-16 排查最后一轮音频释放与测试退出次序，连续运行验证。 |

@@ -36,6 +36,7 @@ func _run() -> void:
 	game.runtime.fire_system.opening_ticks_left = 0
 	_reset()
 	_sign()
+	_check(net.active[0].deadline==game.match_tick+1200,"twenty seconds for human pair")
 	var other := JSON.stringify(net.view(game,2))
 	var rev: int = net.versions[0]
 	_do(0,"poach",4)
@@ -78,6 +79,8 @@ func _run() -> void:
 	game.match_tick += 60
 	net.tick(game)
 	_check(net.active[6].stage=="armed" and net.active[6].peer(6)==2,"AI signs")
+	var due: int = net.active[2].deadline
+	_check(due==game.match_tick+1200,"human and AI get full preparation")
 	_check(net.view(game,0).phase=="idle","independent seats")
 	net.turn = 0
 	net._bots(game)
@@ -85,6 +88,7 @@ func _run() -> void:
 	game.match_tick += 60
 	net.tick(game)
 	_check(net.active[1].stage=="armed","bot accepts bot")
+	_check(net.active[1].deadline==game.match_tick+300,"AI-only cadence")
 	_check(net.view(game,0).phase=="idle","bot privacy")
 	# Human 2 is aligned with AI 6. Human 0 must accept the replacement personally.
 	net.cooldown[2] = 0
@@ -93,9 +97,14 @@ func _run() -> void:
 	_do(0,"join_switch",3,false)
 	_do(0,"pass_switch",6)
 	_check(net.view(game,0).phase=="idle" and net.active[2].peer(2)==6,"refusal keeps old contract")
+	game.match_tick = due-601
+	_check(net.view(game,2).invite_until==due-600,"separate invitation cutoff")
 	_do(2,"switch_side",0)
+	_check(net.view(game,0).until==due and net.view(game,2).until==due,"same deadline after invite")
 	var pending: int = net.versions[0]
+	game.match_tick = due-1
 	_do(0,"join_switch",6)
+	_check(net.view(game,0).until==due and net.view(game,2).until==due,"late confirmation never delays fire")
 	_check(not net.act(game,0,"pass_switch",6,pending),"late refusal")
 	_check(net.view(game,0).phase=="sealed" and court.contract_locks.has(0),"co-signer locked")
 	game.match_tick = net.active[2].deadline
@@ -110,6 +119,20 @@ func _run() -> void:
 	_reset()
 	net.broken[0] = 0
 	_do(0,"contact",3)
+	_do(0,"offer",4)
+	game.match_tick += 60
+	net.tick(game)
+	var cutoff: int = net.active[0].deadline-600
+	game.match_tick = cutoff-1
+	var previous: int = net.versions[0]
+	_check(2 in net.view(game,0).actions.switch_side,"can still invite at 601 ticks")
+	game.match_tick = cutoff
+	_check(not net.act(game,0,"switch_side",2,previous),"reject in-flight invite at cutoff")
+	_check(net.reserved.is_empty() and net.waiting.is_empty() and net.active[0].deadline==cutoff+600,"no reservation or delay")
+	_check(5 in net.view(game,0).actions.switch_side,"computer remains eligible")
+	_due()
+	_due()
+	_reset()
 	_do(0,"offer",4)
 	game.match_tick += 60
 	net.tick(game)
