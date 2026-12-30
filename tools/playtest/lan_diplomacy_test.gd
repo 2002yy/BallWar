@@ -36,10 +36,13 @@ func _run() -> void:
 	game.runtime.fire_system.opening_ticks_left = 0
 	_reset()
 	_sign()
+	_check(net.ledgers.keys()==[0,2] and net.ledgers[0].count==2,"two private journals")
+	_check(net.ledgers[2].events[1][1].contains("邀我"),"recipient perspective")
 	_check(net.active[0].deadline==game.match_tick+1200,"twenty seconds for human pair")
 	var other := JSON.stringify(net.view(game,2))
 	var rev: int = net.versions[0]
 	_do(0,"poach",4)
+	_check(net.ledgers[0].events[0][1].contains("密签"),"private replacement")
 	_check(JSON.stringify(net.view(game,2))==other,"no leak to original partner")
 	_check(not net.act(game,0,"betray",4,rev),"reject stale rev")
 	_do(0,"betray",4,false)
@@ -51,6 +54,8 @@ func _run() -> void:
 	_check(court.targets[0]==2 and court.targets[4]==2 and court.times[0]==court.times[4],"turn guns")
 	_check(net.history[2].is_empty() and net.view(game,2).traitor==0,"victim sees no private salvo")
 	_check(net.grudge[2]==0 and net.broken[0]==1 and net.cooldown[0]>game.match_tick,"reputation")
+	_check(net.ledgers[0].honored==0 and net.ledgers[0].wronged.is_empty(),"no AI debt")
+	_check(net.ledgers[2].events[0][1]==GameConfig.faction_name(0)+"背弃了我","victim learns only traitor")
 	_check(net.reserved.is_empty() and court.contract_locks.is_empty(),"unlock")
 	_due()
 	_reset()
@@ -61,6 +66,8 @@ func _run() -> void:
 	_due()
 	_check(net.allowance[3]==8 and net.allowance[2]==6 and net.allowance[0]==6,"invalid substitute falls back")
 	_check(net.view(game,2).fallback and not net.view(game,0).fallback,"private fallback")
+	_check(net.ledgers[0].honored==1 and net.ledgers[2].honored==1,"original fulfilled once")
+	_check(net.ledgers[2].events[1][1].contains("未执行"),"replacement failure")
 	_check(court.targets[0]==4 and court.targets[2]==4,"original target retained")
 	_due()
 	_reset()
@@ -71,6 +78,8 @@ func _run() -> void:
 	_check(court.targets[0]==2 and court.targets[1]==2 and court.targets[2]==0 and court.targets[5]==0,"double cross")
 	_check(net.allowance[0]==5 and net.allowance[2]==5 and net.allowance[1]==6 and net.allowance[5]==6,"no double payment")
 	_check(net.history[0].back().members==[0,1] and net.history[2].back().members==[2,5],"private reports")
+	for f in [0,2]:
+		_check(net.ledgers[f].events[0][1].begins_with("换约 ·"),"settlement first on both seats")
 	_check(net.reserved.is_empty() and net.swaps.is_empty(),"both released")
 	_due()
 	_reset()
@@ -112,6 +121,8 @@ func _run() -> void:
 	_check(net.active[0]==net.active[2] and net.history[0].back().target==6,"human replacement")
 	_check(net.allowance[0]==6 and net.allowance[2]==5 and net.allowance[6]==8,"co-signer costs")
 	_check(net.grudge[6]==2 and net.reserved.is_empty() and net.waiting.is_empty(),"AI remembers")
+	_check(net.ledgers[2].wronged==[6] and net.ledgers[0].wronged.is_empty(),"only signer sees old debt")
+	_check(net.ledgers[0].honored==2 and net.ledgers[2].honored==1,"new ally honored")
 	_due()
 	_reset()
 	# After the previous double cross, let all old reports expire.
@@ -146,6 +157,24 @@ func _run() -> void:
 	_due()
 	_reset()
 	net.broken[2] = 0
+	_do(2,"offer",3)
+	game.match_tick += 60
+	net.tick(game)
+	_check(net.active[2].report.contains("旧怨") and net.ledgers[2].events[0][1].contains("旧怨"),"old debt")
+	_reset()
+	net.broken[2] = 2
+	_do(2,"contact",1)
+	_do(2,"sponsor",3)
+	game.match_tick += 60
+	net.tick(game)
+	_check(net.ledgers[2].events[0][1].contains("多次背约"),"repeat betrayal")
+	_reset()
+	net.broken[2] = 0
+	var saved := JSON.stringify(net.ledgers[2])
+	for i in 60:
+		net._log(game,0,str(i))
+	_check(net.ledgers[0].events.size()==48 and net.ledgers[0].events.back()[1]=="12","bounded history")
+	_check(saved==JSON.stringify(net.ledgers[2]),"isolated retention")
 	net.turn = 0
 	net._bots(game)
 	net._bots(game)

@@ -35,6 +35,8 @@ var last_frame := 0
 var last_ping := 0
 var outage := -1
 var mail := Mail.new()
+var intel := preload("lan_intel.gd").new()
+var dossier: Button
 var letter: Button
 var guidance: Label
 var mail_rev := -1
@@ -148,9 +150,12 @@ func _open() -> void:
 	mission = _label(Vector2(728,86),350,18,Color.WHITE)
 	link = _label(Vector2(728,129),350,15,MINT)
 	link.text = "正在加入王城…"
-	guidance = _label(Vector2(728,174),340,17,MUTED)
-	guidance.text = "选择炮塔或门楼  ·  也可直接点地图"
+	guidance = _label(Vector2(728,174),170,16,MUTED)
+	guidance.text = "点地图或下方选目标"
+	dossier = _button(Rect2(908,164,170,44),"外交与情报",_open_intel)
 	letter = _button(Rect2(908,366,170,42),"密约",_toggle_mail)
+	root_ui.add_child(intel)
+	intel.setup(self)
 	mail.dismiss.connect(_toggle_mail)
 	mail.refresh.connect(func(): mail.update(data,selected))
 	mail.request.connect(_send_offer)
@@ -171,10 +176,16 @@ func _open() -> void:
 	_connect_room()
 
 
-func _show_mail(value: bool) -> void:
+func _open_intel() -> void:
+	_show_mail(false,true)
+	intel.open(data)
+
+
+func _show_mail(value: bool, reading := false) -> void:
+	intel.hide()
 	mail.visible = value
-	for node in choices+gates+[focus,declare,guidance,hint,letter]:
-		node.visible = not value
+	for node in choices+gates+[focus,declare,guidance,hint,letter,dossier]:
+		node.visible = not value and not reading
 	if value:
 		mail.update(data,selected)
 	else:
@@ -308,7 +319,7 @@ func _sync_mail() -> void:
 
 func _disable() -> void:
 	_show_mail(false)
-	for b in choices+gates+[focus,declare,letter]:
+	for b in choices+gates+[focus,declare,letter,dossier]:
 		b.disabled = true
 
 
@@ -555,8 +566,14 @@ func _render(msg: Dictionary) -> void:
 				b.disabled = true
 			letter.disabled = false
 			letter.text = "整轮战报"
+		elif intel.visible and state.started:
+			for b in choices+gates+[focus,declare,letter]:
+				b.disabled = true
 		else:
 			_disable()
+	dossier.disabled = not state.started or not data.mail.has("ledger")
+	if intel.visible:
+		intel.refresh(data)
 	if state.finished:
 		link.text = state.result
 		hint.text = "对局结束  ·  关闭窗口离开" if last_rollup.is_empty() else last_rollup

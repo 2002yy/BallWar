@@ -164,10 +164,20 @@ static func summary(data: Dictionary, salvo: Dictionary, brief := false) -> Stri
 		if salvo.traitor >= 0 and int(salvo.traitor) != f:
 			continue
 		var who: String = "我方" if f == me else data.public.seats[f].name
-		var text := "待发" if data.mail.phase=="firing" and salvo==data.mail.salvos.back() else "未开火"
+		var text := "本轮未开火" if salvo.sample>=0 or data.public.get("finished",false) else "等待首弹"
 		for shot in salvo.shots:
 			if int(shot.side) == f:
 				text = outcome(shot,salvo,data.public,brief)
+				if shot.get("late",false):
+					if brief:
+						text = "迟发·"+text
+					else:
+						var hit := outcome(shot,salvo,data.public,true)
+						if shot.kind=="wall":
+							hit += " · 墙损%d"%shot.loss
+						elif shot.kind=="turret" and shot.subject!=salvo.target:
+							hit = "%s拦截 · 扣血%d"%[data.public.seats[int(shot.subject)].name,shot.loss]
+						text = "迟发 %.1f秒 · "%(shot.delay/60.0)+hit
 		lines.append(who+("" if brief else "  ·  ")+text)
 	return ("  /  " if brief else "\n").join(lines)
 
@@ -203,7 +213,7 @@ func _review(data: Dictionary, readonly: bool) -> void:
 	if first_only:
 		terms.text = "首发战果"
 		detail.text = summary(data,salvo)
-		note.text = "只看本轮最先对准目标的炮弹。"
+		note.text = "每席首弹跟踪 10 秒，齐射只看前 3 秒。"
 	else:
 		if sampled:
 			terms.text = "终局提前结算" if salvo.sample<salvo.until else "集火 10 秒  ·  地块按结束时统计"
@@ -324,6 +334,8 @@ func update(data: Dictionary, selected: int) -> void:
 			note.text = "等%s答复…"%peer if mine else peer+"在等你答复"
 			if not mine and int(mail.payer)==me:
 				note.text = peer+"要你全额出资，接不接？"
+				if ally not in [0,2] and mail.get("broken",0)>0:
+					note.text = "你曾背约，%s要求你全付。"%peer
 			if not online:
 				note.text = "对方掉线，暂时无法签约"
 			elif not mine and not actions.has("accept"):
@@ -415,12 +427,12 @@ func update(data: Dictionary, selected: int) -> void:
 				if int(mail.traitor)!=me:
 					var ready: bool = ally in data.options.focus
 					_configure(main,"retaliate","立刻反击  ·  "+peer if ready else "集火冷却中",ready)
-			elif mail.fired == 0 and phase == "result":
-				detail.text = "本次提案已结束。" if mail.spent == 0 else "火力已进弹仓，未观察到开火。"
+			elif phase == "result" and not mail.get("released",false):
+				detail.text = "本次提案已结束。"
 			if mail.get("defector",-1)>=0:
 				title.text = ("双方换约  ·  攻" if mail.mutual else "换约成功  ·  攻")+name_text
 				detail.text = "与%s反攻原盟友。"%peer
-			if mail.fired > 0:
+			if mail.get("released",mail.fired>0) and count>0:
 				var salvo: Dictionary = mail.salvos.back()
 				detail.text = "攻%s  ·  首发战果\n"%board.seats[int(salvo.target)].name+summary(data,salvo)
 			note.text = "%d 秒后可以再次提议。"%seconds if phase=="result" else "等炮弹真正出膛…"

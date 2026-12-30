@@ -11,7 +11,7 @@ if ($engine -like '*_console.exe') {throw 'Use the standalone Godot GUI executab
 $pck = (Resolve-Path -LiteralPath $Pack).Path
 $out = (New-Item -ItemType Directory -Path $Destination).FullName
 $bundle = Join-Path $out 'dist/BallWarLAN'
-$extra = foreach ($file in 'lobby.gd','lan_treaty.gd','lan_diplomacy.gd','lan_mail.gd','lan_host.gd','lan_client.gd','council.gd') {
+$extra = foreach ($file in 'lobby.gd','lan_treaty.gd','lan_diplomacy.gd','lan_mail.gd','lan_intel.gd','lan_host.gd','lan_client.gd','council.gd') {
     '--add-data'
     (Join-Path $PSScriptRoot $file) + ';.'
 }
@@ -53,12 +53,13 @@ if ($proc.ExitCode -or !(Test-Path -LiteralPath $env:BW_NOTICE)) { throw 'Missin
 仅向信任的好友提供邀请码。房主掌握对局判定与所有身份。
 请保留大厅窗口。关闭战场可在大厅重新加入。房主离开大厅将解散房间。
 单机练习可直接点「本机双窗口练习」。本包使用本地电脑席位，不请求外部模型。
-点击炮塔或门楼，再按「集火」。可公开讨伐或护驾。双方使用同版 V14-7 BW3 包。
+点击炮塔或门楼，再按「集火」。可公开讨伐或护驾。双方使用同版 V14-8 BW3 包。
+点「外交与情报」查看本席的外交记录、信誉和公开战况。读记录时仍可点右下角回复密信。
 打开「密约」可与另一位玩家议价。也可点电脑炮塔，按「改与…密谈」，再选合击目标。
 签约倒计时内可点「秘密换约」邀请第三方反攻原盟友，或接受电脑的挖角密信。执行前仍保密。
 玩家签约后通常有 20 秒准备，前 10 秒可发出玩家邀请。最后 10 秒仍可答复或改邀电脑，最后 5 秒注意倒计时。
 换约成功额外付 1 点储备，30 秒内不能再背约。双方都可能变卦。完整规则见 LAN.md。
-「双炮齐射」表示同步开火。点开密约结果看双方首发弹的实际扣血、破墙、被拦截或夺地情况。
+前 3 秒判断是否齐射。之后出膛的首弹标「迟发」。点开密约结果看双方首弹的实际战果。
 点「整轮战报」查看 10 秒集火的实际扣血和守住的地块。可翻看前几轮，重连和终局后也能查看。
 '@ | Set-Content -LiteralPath "$bundle/开始游戏.txt" -Encoding utf8
 Write-Output $bundle

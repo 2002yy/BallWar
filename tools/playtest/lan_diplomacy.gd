@@ -21,6 +21,8 @@ var allowance := {}
 var broken := {}
 var grudge := {}
 var cooldown := {}
+const JOURNAL_LIMIT := 48
+var ledgers := {}
 var trace := []
 var testing := false
 var next_bot := 42*60
@@ -29,6 +31,8 @@ var turn := 0
 
 func setup(main, probe: bool) -> void:
 	testing = probe
+	for f in Pact.SIDES:
+		ledgers[f] = {"events":[],"count":0,"honored":0,"wronged":[]}
 	var dev = main.runtime.development
 	for f in 7:
 		history[f] = []
@@ -66,6 +70,46 @@ func _notice(f: int, text: String) -> void:
 	versions[f] += 1
 
 
+# Store only the recipient's own dealings. Never send the host trace, AI
+# grudges, hidden roles or another signer's replacement to a bystander.
+func _log(main, f: int, text: String) -> void:
+	if not ledgers.has(f):
+		return
+	var logbook: Dictionary = ledgers[f]
+	logbook.count += 1
+	logbook.events.push_front([main.match_tick,text])
+	if logbook.events.size()>JOURNAL_LIMIT:
+		logbook.events.pop_back()
+
+
+func _entry(main, p, f: int) -> void:
+	if not ledgers.has(f):
+		return
+	var partner := GameConfig.faction_name(p.peer(f))
+	var target := GameConfig.faction_name(p.foe)
+	match p.stage:
+		"pending":
+			var mine: bool = p.sender==f
+			if p.revision==1:
+				var label := "我邀%s" % partner if mine else partner+"邀我"
+				_log(main,f,label+"攻"+target+(" · 平摊" if p.payer<0 else " · 发起方付"))
+			else:
+				var reason := " · 因我失信" if p.sender in BOTS and broken[f]>0 else ""
+				_log(main,f,"我请%s全付"%partner if mine else partner+"请我全付"+reason)
+		"armed":
+			_log(main,f,"与%s签约攻%s · 我付%d"%[partner,target,p._price(f)])
+		"firing":
+			if p.traitor>=0:
+				return
+			if p.defector!=f:
+				ledgers[f].honored += 1
+			var label := "换约" if p.defector>=0 else "履约"
+			_log(main,f,"%s · 与%s攻%s · 付%d"%[label,partner,target,p.cost[f]])
+		"result":
+			if p.cost.is_empty() and p.traitor<0:
+				_log(main,f,partner+" · "+p.report)
+
+
 func _eligible(main, p, f: int, ally: int) -> bool:
 	if ally in p.members or not _free(ally):
 		return false
@@ -85,10 +129,13 @@ func _armed(main, p) -> void:
 			lures[f] = p.foe
 
 
-func _drop(main, f: int) -> void:
+func _drop(main, f: int, replaced: bool) -> void:
 	lures.erase(f)
 	if swaps.has(f) or waiting.has(f):
 		var ally: int = waiting[f] if waiting.has(f) else swaps[f].peer(f)
+		if not replaced:
+			_log(main,f,"与%s换约未执行"%GameConfig.faction_name(ally))
+			_log(main,ally,"与%s换约未执行"%GameConfig.faction_name(f))
 		reserved.erase(ally)
 		main.runtime.contest.contract_locks.erase(ally)
 		swaps.erase(f)
@@ -97,7 +144,7 @@ func _drop(main, f: int) -> void:
 			_notice(ally,"换约已结束。")
 
 
-func _changed(main, p) -> void:
+func _changed(main, p, replacements := []) -> void:
 	if p.stage=="armed":
 		_armed(main,p)
 	for f in p.members:
@@ -106,8 +153,9 @@ func _changed(main, p) -> void:
 		versions[f] += 1
 		notices.erase(f)
 		if p.stage!="armed":
-			_drop(main,f)
+			_drop(main,f,f in replacements)
 			main.runtime.contest.contract_locks.erase(f)
+		_entry(main,p,f)
 		if p.stage=="idle":
 			active.erase(f)
 		elif p.stage=="firing":
@@ -129,6 +177,8 @@ func view(main, f: int) -> Dictionary:
 	mail.fallback = f in p.fallback
 	mail.salvos = history[f]
 	mail.broken = broken[f]
+	mail.ledger = ledgers[f]
+	mail.cool_until = cooldown[f]
 	mail.notice = notices.get(f,"")
 	if main.is_game_over or main.is_simulation_frozen() or main.runtime.turrets[f].is_destroyed:
 		mail.actions = {}
@@ -194,6 +244,8 @@ func _seal(main, p, f: int, ally: int, sponsored: bool, confirmed := false) -> b
 		reserved[ally] = f
 		_notice(f,"")
 		_notice(ally,"")
+		_log(main,f,"邀%s反攻%s"%[GameConfig.faction_name(ally),GameConfig.faction_name(p.peer(f))])
+		_log(main,ally,"%s邀我反攻%s"%[GameConfig.faction_name(f),GameConfig.faction_name(p.peer(f))])
 		return true
 	var q = _pair(f,ally)
 	q.defector = f
@@ -206,6 +258,8 @@ func _seal(main, p, f: int, ally: int, sponsored: bool, confirmed := false) -> b
 	reserved[ally] = f
 	main.runtime.contest.contract_locks[ally] = true
 	_notice(f,"")
+	_log(main,f,"与%s密签 · 待执行"%GameConfig.faction_name(ally))
+	_log(main,ally,"与%s密签 · 待执行"%GameConfig.faction_name(f))
 	return true
 
 
@@ -213,6 +267,10 @@ func _record(main, f: int, victim: int) -> void:
 	broken[f] += 1
 	cooldown[f] = main.match_tick+COOLDOWN
 	grudge[victim] = f
+	if victim in BOTS and f in Pact.SIDES and victim not in ledgers[f].wronged:
+		ledgers[f].wronged.append(victim)
+	_log(main,f,"我背弃%s · 失信%d次"%[GameConfig.faction_name(victim),broken[f]])
+	_log(main,victim,GameConfig.faction_name(f)+"背弃了我")
 
 
 func _open(main, p, f: int, kind: String, target: int) -> bool:
@@ -235,6 +293,7 @@ func act(main, f: int, kind: String, target: int, version: int) -> bool:
 	if kind in ["offer","sponsor"]:
 		if not _open(main,_pair(f,contact[f]),f,kind,target):
 			_notice(f,"对方暂不接约，请换搭档。")
+			_log(main,f,GameConfig.faction_name(contact[f])+"暂不接约")
 		return true
 	if kind in ["join_switch","pass_switch"]:
 		var signer: int = reserved[f]
@@ -244,12 +303,15 @@ func act(main, f: int, kind: String, target: int, version: int) -> bool:
 		if kind=="pass_switch" or not _seal(main,active[signer],signer,f,false,true):
 			_notice(signer,"换约未成，原约仍有效。")
 			_notice(f,"本次换约未签。")
+			_log(main,signer,"与%s换约未成"%GameConfig.faction_name(f))
+			_log(main,f,"与%s换约未成"%GameConfig.faction_name(signer))
 		return true
 	var p = active[f]
 	if kind in ["switch_side","poach"]:
 		if not _seal(main,p,f,target,kind=="poach"):
 			lures.erase(f)
 			_notice(f,"换约未成，原约仍有效。")
+			_log(main,f,"与%s换约未成"%GameConfig.faction_name(target))
 		return true
 	if not p.act(main,f,kind,target,p.revision):
 		return false
@@ -275,10 +337,12 @@ func _resolve(main, p) -> bool:
 		return false
 	p.traitor = winners[0].defector
 	p._advance(main,"result",main.match_tick+8*60,"盟友换约")
-	_changed(main,p)
+	_changed(main,p,winners.map(func(q): return q.defector))
+	for q in winners:
+		_record(main,q.defector,q.foe)
+	# Both seats learn of the other's breach before their new deal settles.
 	for q in winners:
 		q.mutual = winners.size()==2
-		_record(main,q.defector,q.foe)
 		for id in q.members:
 			active[id] = q
 		contracts.append(q)
@@ -292,13 +356,18 @@ func _bot_reply(main, p) -> void:
 	if f not in BOTS or main.match_tick<p.deadline-Pact.OFFER+60:
 		return
 	var actions: Dictionary = p.choices(main,f)
+	var old_debt: bool = grudge.get(f,-1)==p.sender
 	var kind := "decline"
-	if grudge.get(f,-1)!=p.sender and broken[p.sender]<2:
+	if not old_debt and broken[p.sender]<2:
 		if actions.has("accept") and (broken[p.sender]==0 or p._price(f)==0):
 			kind = "accept"
 		elif actions.has("counter"):
 			kind = "counter"
 	if p.act(main,f,kind,p.foe,p.revision):
+		if kind=="decline" and old_debt:
+			p.report = "旧怨未消，拒绝合作"
+		elif kind=="decline" and broken[p.sender]>=2:
+			p.report = "多次背约，拒绝合作"
 		_changed(main,p)
 
 

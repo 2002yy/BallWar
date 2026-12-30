@@ -22,6 +22,17 @@ func _advance() -> void:
 	pact.tick(game)
 
 
+func _check_unfired(expected: String) -> void:
+	var board := {"seats":[]}
+	for f in 7:
+		board.seats.append({"name":GameConfig.faction_name(f)})
+	for f in Treaty.SIDES:
+		var mail: Dictionary = JSON.parse_string(JSON.stringify(pact.view(game,f)))
+		var data := {"seat":f,"mail":mail,"public":board}
+		var text := preload("lan_mail.gd").summary(data,mail.salvos.back())
+		_check(text.count(expected)==2,"both first shots on seat %d: %s"%[f,expected])
+
+
 func _run() -> void:
 	if not await _setup_table():
 		return
@@ -78,7 +89,11 @@ func _run() -> void:
 		_check(pact.stage=="firing" and pact.cost[2]==4,"payment")
 		_advance()
 		_check(pact.report!="双炮齐射","no false volley")
+		_check(pact.report=="前 3 秒未开火" and pact.salvos.back().sample<0,"observation only")
+		_check_unfired("等待首弹")
 		_advance()
+		_check(pact.salvos.back().sample>=0 and pact.salvos.back().shots.is_empty(),"no shot until end")
+		_check_unfired("本轮未开火")
 	_act(2,"sponsor",false)
 	_act(2,"offer",false)
 	_act(0,"sponsor")

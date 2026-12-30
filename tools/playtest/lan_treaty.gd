@@ -111,7 +111,7 @@ func choices(main, f: int) -> Dictionary:
 func view(main, f: int) -> Dictionary:
 	return {"rev":revision,"phase":stage,"sender":sender,"foe":foe,"payer":payer,
 		"traitor":traitor,"until":deadline,"report":report,"fired":fired.size(),
-		"balance":_balance(main,f),"spent":cost.get(f,0),
+		"balance":_balance(main,f),"spent":cost.get(f,0),"released":not cost.is_empty(),
 		"salvos":salvos,"actions":choices(main,f)}
 
 
@@ -223,12 +223,17 @@ func _shot(gun, _pos, heading: Vector2, _weight, _wave, main) -> void:
 	if not bullet.is_active or bullet.faction_id != f or bullet.is_flood \
 			or bullet.spawn_serial != pool.next_spawn_serial-1:
 		return
-	var first: bool = stage=="firing" and revision==salvo.rev and not fired.has(f)
+	# The volley verdict closes after three seconds. The first real shot can
+	# arrive later in the ten-second order, even after a new offer was sent.
+	var tally: Dictionary = salvo.totals[str(f)]
+	var first: bool = tally.rounds==0
 	var shot := {"side":f,"serial":bullet.spawn_serial,"kind":"flying"}
 	if first:
-		fired[f] = main.match_tick
+		shot.delay = main.match_tick-salvo.start
+		shot.late = stage!="firing" or revision!=salvo.rev
+		if not shot.late:
+			fired[f] = main.match_tick
 		salvo.shots.append(shot)
-	var tally: Dictionary = salvo.totals[str(f)]
 	tally.rounds += 1
 	if "impact_feedback" in bullet:
 		tally.air += 1
@@ -310,7 +315,7 @@ func tick(main) -> void:
 				var paired: bool = absi(fired[members[0]]-fired[members[1]])<=PAIR
 				_advance(main,"result",now+8*60,"双炮齐射" if paired else "双方先后开火")
 			elif now>=deadline:
-				_advance(main,"result",now+8*60,"仅一方开火" if fired.size()==1 else "未观察到开火")
+				_advance(main,"result",now+8*60,"前 3 秒仅一方开火" if fired.size()==1 else "前 3 秒未开火")
 		"result":
 			if now >= deadline:
 				_advance(main,"idle",0)
