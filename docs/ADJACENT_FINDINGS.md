@@ -58,10 +58,11 @@ V14-5 试玩共 41 项。22 项已修，1 项实验归档，另 18 项保持开�
 
 ## 未修的邻近发现
 
-积压路径 `docs/ADJACENT_FINDINGS.md`。本节共 23 项，复测时沿用原编号。
+积压路径 `docs/ADJACENT_FINDINGS.md`。本节共 24 项，复测时沿用原编号。
 
 | 编号 | 优先级 | 位置及风险 | 处理结果与下一步 |
 |---|---|---|---|
+| PT-55 | P3 | project.godot 的应用图标与 export_presets.cfg 的 Android 启动图标为空。V14-19 调试导出报告缺图标，桌面上可能难以辨认试玩包。 | 开放。通过项目美术管线提供自有图标，配置普通和自适应启动图标，在安卓桌面检查显示和裁切。见本机 v1419/android/export.err。 |
 | PT-52 | P3 | 单机王城 scripts/Main.gd、AudioManager.gd 的退出路径。V14-16 至 V14-18 包脚本直接退出时偶报音频资源占用，干扰泄漏排查。 | 开放。V14-17 详细日志定位到 coda.ogg 和 turret_destroy_explosion_01.ogg，V14-18 的 final-fresh.log 与 final-legacy.log 再见 coda.ogg。建议对比正常退回主页与终局直接退出时音频停止、释放顺序。尚未证实正常游玩会持续积累。 |
 | PT-51 | P3 | tools/playtest/README.md 的人工复核流程。V14-15 第二局三次选择有两次转交时超过 48 秒，可能把过期未执行误当作战术失败。 | 开放。建议本地复核面板合并采样时刻、有效倒计时和人工确认，保留主机回执核验。见本机 v1415/go-live-02/验收.md。 |
 | PT-50 | P3 | tools/playtest/lan.py 的 demo_windows、lan_sound.gd。本机双窗口练习默认两席都播放音效，可能叠响。 | 开放。V14-15 两席分别采集到非静音输出，未验同一声卡的叠加。建议在真实声卡上比较单席和双席响度，评估练习模式副窗口默认静音。目前可点副窗口音效键。 |
