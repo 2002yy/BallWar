@@ -23,10 +23,37 @@ const PAIRS := [
 	["", "", "", "", "奇兵驰援"],
 ]
 const MAX_POINTS := 5
+const EVOLUTIONS := ["破门急袭", "固守互援", "蓄势筑城"]
+const PARTNERS := [SKIRMISH, ENVOY, FORTRESS]
+
+
+static func evolution_for(plan: Dictionary) -> int:
+	var primary: int = plan.points.find(3)
+	return primary if primary >= 0 and primary < PARTNERS.size() and plan.points.find(2) == PARTNERS[primary] else -1
+
+
+static func active(plan: Dictionary) -> int:
+	return evolution_for(plan) if plan.get("evolved", false) else -1
+
+
+static func opening_bonus(plan: Dictionary) -> int:
+	return mini(1, plan.points[ASSAULT]) + int(active(plan) >= 0)
+
+
+static func materials(config: Dictionary) -> int:
+	return 5 * rank(config, FORTRESS) + 3 * bonus(config, FORTRESS)
+
+
+static func reserve(config: Dictionary) -> int:
+	return 6 * rank(config, ECONOMY) + 3 * bonus(config, ECONOMY)
+
+
+static func aid_discount(config: Dictionary) -> int:
+	return 2 * rank(config, ENVOY) + bonus(config, ENVOY)
 
 
 static func valid(build, limit := MAX_POINTS) -> bool:
-	if not build is Dictionary or build.size() != 2 or not build.get("style") is int \
+	if not build is Dictionary or build.size() != 2 + int(build.has("evolved")) or not build.get("style") is int \
 			or build.style not in [0, 1] or not build.get("points") is Array or build.points.size() != SCHOOLS.size():
 		return false
 	var total := 0
@@ -34,6 +61,8 @@ static func valid(build, limit := MAX_POINTS) -> bool:
 		if not n is int or n < 0 or n > (3 if limit == MAX_POINTS else 2):
 			return false
 		total += n
+	if build.has("evolved") and (not build.evolved is bool or not build.evolved or evolution_for(build) < 0):
+		return false
 	return total <= limit
 
 

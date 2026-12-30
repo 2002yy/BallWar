@@ -8,6 +8,8 @@ var siege := Siege.new()
 var volley := Volley.new()
 var offers
 const Build = preload("res://scripts/CourtBuild.gd")
+const Evolution = preload("res://scripts/CourtEvolution.gd")
+var evolution: Evolution
 const Cards = preload("res://scripts/CourtCards.gd")
 var card := -1
 var spent := false
@@ -58,6 +60,9 @@ func _init(config: Dictionary, state := {}) -> void:
 		volley.paired = siege.state.paired
 	trained = config.has("training")
 	if trained:
+		var route := Build.active(config.training)
+		if route >= 0:
+			evolution = Evolution.new(route, state.get("evolution", {}))
 		card = config.get("stratagem", -1)
 		spent = state.get("spent", false)
 		if card == Cards.COUNTER:
@@ -119,6 +124,8 @@ func save() -> Dictionary:
 		data.rally = volley.launch
 	if trained:
 		data.style = style
+		if evolution != null:
+			data.evolution = evolution.state.duplicate()
 		data.phase = phase.duplicate()
 		if card >= 0:
 			data.spent = spent
@@ -131,8 +138,15 @@ func save() -> Dictionary:
 	return data
 
 
-static func valid_court(state, tick: int, human := -1, trained_match := false, card_id := -1, ai := STANDARD) -> bool:
+static func valid_court(state, tick: int, human := -1, trained_match := false, card_id := -1, ai := STANDARD, plan := {}) -> bool:
 	var extra := int(card_id >= 0) + 2 * int(card_id in [Cards.COUNTER, Cards.LURE])
+	var route := Build.active(plan)
+	if route >= 0:
+		if not trained_match or not state is Dictionary or not Evolution.valid(state.get("evolution"), route, tick):
+			return false
+		extra += 1
+	elif state is Dictionary and state.has("evolution"):
+		return false
 	if state is Dictionary and state.has("siege"):
 		extra += 1
 	if state is Dictionary and state.has("rush"):
@@ -914,6 +928,9 @@ func settle_training(main, ended: bool) -> void:
 			and (main.runtime.event_controller == null or not main.runtime.event_controller.is_presenting_event):
 		main._show_center_banner(_receipt[1], _receipt[2], Color("#9be6d6"), true)
 		_receipt.clear()
+	var receipt := ""
+	if not ended and evolution != null:
+		receipt = evolution.settle(main.runtime, owners, main.match_tick)
 	var triggered := not ended and card >= 0 and not spent and Cards.activate(card, self, main.runtime, main.match_tick)
 	if triggered:
 		spent = true
@@ -928,6 +945,11 @@ func settle_training(main, ended: bool) -> void:
 			main._show_center_banner("锦囊 · " + info[0], detail, Color("#9be6d6"), true)
 	elif mastered:
 		main._show_center_banner("专长点 +1", "下次部署可专精或混搭", Color("#94e8d6"), true)
+	if not receipt.is_empty():
+		if _receipt.is_empty():
+			_receipt = [main.match_tick, Build.EVOLUTIONS[evolution.route], receipt]
+		else:
+			_receipt[2] += "  ·  " + receipt
 
 
 func check_mastery(main) -> bool:

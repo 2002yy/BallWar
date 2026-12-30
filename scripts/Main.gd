@@ -2536,7 +2536,13 @@ func _construction_materials_reward(faction_id: int) -> int:
 	# built, because they are also the turret upgrade currency.
 	if state.auxiliary_id(faction_id) != 0 and not _materials_after_build_enabled():
 		return 0
-	return state.claim_multiplier_materials(faction_id)
+	var received := state.claim_multiplier_materials(faction_id)
+	if received > 0 and runtime.contest is Royal and runtime.contest.evolution != null and faction_id == runtime.human_faction:
+		var tax: int = runtime.contest.evolution.withhold(received, match_tick)
+		if tax > 0:
+			state.spend(faction_id, tax)
+			received -= tax
+	return received
 
 
 func _materials_after_build_enabled() -> bool:
@@ -5246,7 +5252,7 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 		runtime.contest = Royal.new(clean) if clean.scenario == Royal.MODE else Contest.new(clean)
 	_create_formal_panel()
 	_show_center_banner(
-		"首轮装填 · %d 火力" % (FormalMatchConfigScript.OPENING_FIRE + mini(1, CourtBuild.rank(clean, CourtBuild.ASSAULT))) if clean.get("opening_volley", false) else FormalMatchConfigScript.play_mode_label(play_mode),
+		"首轮装填 · %d 火力" % (FormalMatchConfigScript.OPENING_FIRE + (CourtBuild.opening_bonus(clean.training) if clean.has("training") else 0)) if clean.get("opening_volley", false) else FormalMatchConfigScript.play_mode_label(play_mode),
 		_formal_banner_subtitle(clean),
 		GameConfig.faction_color(runtime.observed_faction).lightened(0.25),
 		true
@@ -5363,10 +5369,10 @@ func _apply_map_initial_setup() -> bool:
 		for faction_id in range(runtime.faction_count):
 			var amount := symmetric_fire
 			if runtime.formal_config.has("training") and faction_id == runtime.human_faction:
-				amount += mini(1, CourtBuild.rank(runtime.formal_config, CourtBuild.ASSAULT))
+				amount += CourtBuild.opening_bonus(runtime.formal_config.training)
 				if not runtime.development.apply_initial_resources(faction_id, {
-					"reserve": 6 * CourtBuild.rank(runtime.formal_config, CourtBuild.ECONOMY) + 3 * CourtBuild.bonus(runtime.formal_config, CourtBuild.ECONOMY),
-					"materials": 5 * CourtBuild.rank(runtime.formal_config, CourtBuild.FORTRESS) + 3 * CourtBuild.bonus(runtime.formal_config, CourtBuild.FORTRESS)
+					"reserve": CourtBuild.reserve(runtime.formal_config),
+					"materials": CourtBuild.materials(runtime.formal_config)
 				}):
 					return false
 			if not runtime.fire_system.grant_initial_inventory(faction_id, amount):
@@ -6420,7 +6426,7 @@ func _restore_formal_state(data) -> bool:
 	runtime.formal_overwrite_confirmed = true
 	runtime.formal_save_written = true
 	if clean.get("scenario") == Royal.MODE:
-		if not Royal.valid_court(state.get("contest"), match_tick, clean.human_faction, clean.has("training"), clean.get("stratagem", -1), clean.get("court_ai", Royal.STANDARD)):
+		if not Royal.valid_court(state.get("contest"), match_tick, clean.human_faction, clean.has("training"), clean.get("stratagem", -1), clean.get("court_ai", Royal.STANDARD), clean.get("training", {})):
 			return false
 	elif not Contest.valid(clean, state.get("contest"), match_tick):
 		return false

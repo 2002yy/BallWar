@@ -12,7 +12,7 @@ const DIM := Color("#b6c5d6")
 const MINT := Color("#7ae8c3")
 const INK := Color("#07111e")
 const NAMES := ["破阵先锋", "坚城铁壁", "厚积高筑", "游骑夺门", "远交近援"]
-const TIPS := ["利用首轮火力优势，先压制对手炮塔", "筑起防线，留足驰援的余地", "先积累储备，为中盘扩张留余地", "延长门楼集火，优先夺回敌方占格", "降低驰援消耗，把储备留给下一次支援"]
+const TIPS := ["利用首轮火力优势，先压制对手炮塔", "先筑防线，积攒储备后驰援", "先积累储备，为中盘扩张留余地", "延长门楼集火，优先夺回敌方占格", "降低驰援消耗，把储备留给下一次支援"]
 const ROUTES := [[0, 3, 2], [1, 4, 2], [2, 1, 0], [3, 2, 0], [4, 2, 1]]
 const AIM := [0, 0, 0, 1, 1]
 const COMPACT := [
@@ -37,6 +37,16 @@ static func preferred(draft: Dictionary, stats: Dictionary, seat: int) -> Dictio
 	var best := -1
 	var index := 0
 	var reason := ""
+	# Resolve ties by matching the entire recommendation before scoring.
+	for i in 5:
+		var prior := advice(i, stats)
+		if prior.points == draft.points and prior.style == draft.style:
+			return {"index": i, "reason": "沿用当前配点和射法"}
+	if stats.budget == 5:
+		for i in stats.learned:
+			var basic := advice(i, {"budget":5, "learned":[]})
+			if basic.points == draft.points and basic.style == draft.style:
+				return {"index": i, "reason": "当前使用二阶，可预览三阶"}
 	for i in 5:
 		var match_seat := (i == Build.FORTRESS if seat == 0 else i == Build.SKIRMISH)
 		var score: int = 4 * draft.points[i] + 2 * int(i in stats.learned) + int(match_seat)
@@ -138,6 +148,10 @@ static func draw(p) -> void:
 	emblem(c,2,w-475,53,49)
 	ink(c,"军资",w-445,59,16,TEXT,42)
 	ink(c,str(st.funds),w-399,61,23,GOLD,49)
+	if p.inspecting:
+		_draw_kit(p, l)
+		_draw_details(p,l,w)
+		return
 	if rec:
 		ink(c,"选择打法",30,137,20,GOLD,126)
 		ink(c,"推荐「%s」  ·  %s" % [NAMES[p.favorite], p.rationale],149,136,15,DIM,l-182)
@@ -154,7 +168,8 @@ static func draw(p) -> void:
 				c.draw_line(Vector2(x,321),Vector2(x,341),shade,2)
 				diamond(c,Vector2(x,335),4,shade)
 	if rec:
-		ink(c,"采用后仍可手动调整，点击「应用方案」生效",159,628,16,DIM,l-180)
+		var left := 323 if p.basic.visible else 159
+		ink(c,"采用后可调整，点击「应用方案」生效",left,628,16,DIM,l-left-20)
 	elif learn:
 		var msg: String = "每系永久解锁一次，换组合免费" if p.notice.is_empty() else p.notice
 		if p.quoted:
@@ -184,6 +199,61 @@ static func effects(plan: Dictionary) -> Array:
 	return items
 
 
+const METRICS := ["首轮火力", "16 秒补给", "初始建材", "初始储备", "攻门秒数", "首援费用"]
+const LOADOUT := [
+	[["破阵鼓","开局火力 +1"], ["蓄势发育","第 60 秒储备 +4"], ["固垒札","主炮首次受伤时建材 +4"], ["破门急袭","首次持门时火力 +2"]],
+	[["破阵鼓","开局火力 +1"], ["蓄势发育","第 60 秒储备 +4"], ["蓄势囊","第 120 秒储备 +6"], ["固守互援","主炮首次受伤时建材 +5"]],
+	[["固垒册","首次持门时建材 +4"], ["首轮压火","开局火力 +2"], ["固垒札","主炮首次受伤时建材 +4"], ["蓄势筑城","第 60 秒储备 +6"]]
+]
+const COSTS := ["首次持门后 30 秒内，建材生产收入最多扣 2", "本局首次驰援多花 2 储备，之后恢复原价", "开局扣除 1 火力，不返还。合计首轮火力 +1"]
+
+
+static func values(plan: Dictionary) -> Array:
+	var config := {"training":plan}
+	return [6 + Build.opening_bonus(plan), Build.resupply(config), Build.materials(config), Build.reserve(config),
+		10 + plan.points[Build.SKIRMISH] + Build.bonus(config, Build.SKIRMISH),
+		8 - Build.aid_discount(config) + (2 if Build.active(plan) == Build.FORTRESS else 0)]
+
+
+static func _draw_kit(p, l: float) -> void:
+	var c: Control = p.board
+	var id := Build.evolution_for(p.draft)
+	ink(c,"流派进化   /   " + Build.EVOLUTIONS[id],32,151,23,GOLD,l-65,HORIZONTAL_ALIGNMENT_LEFT,true)
+	for i in 4:
+		var y := 171+i*77
+		var shade: Color = [MINT,TEXT,Color("#ceadff"),GOLD][i]
+		c.draw_rect(Rect2(27,y,l-45,70),Color("#0a162ad4"))
+		c.draw_rect(Rect2(27,y,3,70),shade)
+		emblem(c,[0,2,1,id][i],67,y+35,54)
+		ink(c,["遗物","指挥官被动","稀有锦囊","进化"][i],106,y+42,16,shade,102)
+		ink(c,LOADOUT[id][i][0],215,y+42,20,GOLD,114,HORIZONTAL_ALIGNMENT_LEFT,true)
+		ink(c,LOADOUT[id][i][1],343,y+42,17,TEXT,l-375)
+	ink(c,"代价",35,518,17,Color("#ffa477"),65)
+	ink(c,COSTS[id],113,518,17,TEXT,l-141)
+	ink(c,"每项每局触发一次，资源到达上限时溢出作废。原有锦囊仍然生效。",35,550,15,DIM,l-58)
+	ink(c,"免费切换，应用并开战后记住选择",155,628,16,DIM,l-181)
+
+
+static func _compare(c: Control, x: float, span: float, before: Dictionary, after: Dictionary, caption: String) -> void:
+	var a := values(before)
+	var b := values(after)
+	var left := x+span-119
+	var right := x+span-43
+	ink(c,"属性对照",x+17,308,15,GOLD,97)
+	center(c,caption,left,308,14,DIM,68)
+	center(c,"预览",right,308,14,MINT,62)
+	for i in METRICS.size():
+		var y := 333+i*25
+		var signed_change: int = (b[i]-a[i]) * (-1 if i==5 else 1)
+		var tint := DIM if not signed_change else (MINT if signed_change>0 else Color("#ffa477"))
+		if signed_change:
+			c.draw_rect(Rect2(x+9,y-19,span-18,24), Color(tint,0.085))
+		ink(c,METRICS[i],x+17,y,15,TEXT,98)
+		center(c,str(a[i]),left,y,16,DIM,52)
+		center(c,"→" if signed_change else "·",left+38,y,16,tint,24)
+		center(c,str(b[i]),right,y,17,tint,52)
+
+
 static func _draw_details(p, l: float, w: float) -> void:
 	var c: Control = p.board
 	var x := l+6
@@ -192,6 +262,10 @@ static func _draw_details(p, l: float, w: float) -> void:
 	var rec: bool = p.recommending
 	var learn: bool = p.studying
 	var plan: Dictionary = advice(p.pick,p.stats) if rec else (p._plan() if learn else p.draft)
+	if p.inspecting:
+		plan = p.toggle_plan()
+	elif rec or learn:
+		plan = p.keep_evolution(plan)
 	var combo := Build.combo(plan)
 	var name: String = NAMES[p.pick] if rec else (combo.get_slice(" · ",0) if not combo.is_empty() else "本局方案")
 	var main: int = plan.points.find(3)
@@ -205,8 +279,19 @@ static func _draw_details(p, l: float, w: float) -> void:
 	if main >= 0 and secondary >= 0:
 		sub = "%sⅢ   ×   %sⅡ" % [Build.SCHOOLS[main],Build.SCHOOLS[secondary]]
 	center(c,sub,mid,271,16,TEXT,span-22)
-	var rows := effects(plan)
-	if rows.is_empty():
+	var comparing: bool = learn or p.inspecting or (rec and p.budget == 5) or plan.has("evolved")
+	var rows := [] if comparing else effects(plan)
+	if comparing:
+		var baseline: Dictionary = p.draft
+		var caption := "当前"
+		if not p.inspecting and plan.has("evolved") and baseline == plan:
+			baseline = p.toggle_plan()
+			caption = "未进化"
+		elif not p.inspecting and main >= 0 and (Build.spent(baseline) == 0 or baseline == plan):
+			baseline = advice(main, {"budget":5, "learned":[]})
+			caption = "二阶推荐"
+		_compare(c,x,span,baseline,plan,caption)
+	elif rows.is_empty():
 		emblem(c,5,mid,353,102,Color(1,1,1,0.78))
 		center(c,"选择左侧专长查看效果",mid,432,16,DIM,span-32)
 	var dy := 34 if rows.size() > 4 else 42
@@ -222,7 +307,10 @@ static func _draw_details(p, l: float, w: float) -> void:
 	rule(c,x+20,x+span-20,472,BRASS)
 	var top := ""
 	var bottom := ""
-	if rec:
+	if p.inspecting:
+		top = "卸下整套进化" if p.draft.has("evolved") else "装配整套进化"
+		bottom = "返回可保留当前配置"
+	elif rec:
 		if p.budget < 5:
 			var future_stats: Dictionary = p.stats.duplicate()
 			future_stats.budget += 1
@@ -243,11 +331,23 @@ static func _draw_details(p, l: float, w: float) -> void:
 		else:
 			top = "第 %d 系    Lv.%d    ·    %d 军资" % [n+1, Build.REQUIRED[n], Build.PRICES[n]]
 			bottom = "本次消耗只解锁主修，辅修免费"
+	elif p.kit.visible:
+		center(c,("已进化  ·  " if plan.has("evolved") else "可选进化  ·  ") + Build.EVOLUTIONS[main],mid,497,16,GOLD,span-22)
+		return
 	else:
 		top = "完赛 +20 功勋  ·  +5 军资"
 		bottom = "首次占门或驰援解锁第 2 点" if p.budget==1 else "胜利、持门各另得 10 功勋和 2 军资"
+	var bottom_color := DIM
+	if comparing:
+		var numbers := values(plan)
+		var need: int = numbers[5]-numbers[3]
+		if need > 0:
+			bottom = "首援还缺 %d 储备" % need
+			if rec:
+				bottom += "   ·   " + Build.STYLES[plan.style]
+			bottom_color = Color("#ffa477")
 	center(c,top,mid,505,16,MINT,span-24)
-	center(c,bottom,mid,536,15,DIM,span-24)
+	center(c,bottom,mid,536,15,bottom_color,span-24)
 
 
 static func skill(p, btn: Button, i: int, j: int) -> void:

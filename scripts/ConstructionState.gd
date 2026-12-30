@@ -69,12 +69,16 @@ func gate_enabled(faction: int) -> bool:
 # Returns the amount actually credited (0 when full/invalid); the caller then
 # falls back to the normal multiplier settlement.
 func claim_multiplier_materials(faction: int) -> int:
-	if not _valid_faction(faction):
+	return credit_materials(faction, MATERIAL_REWARD)
+
+
+func credit_materials(faction: int, amount: int) -> int:
+	if not _valid_faction(faction) or amount <= 0:
 		return 0
 	var space: int = CAPACITY - balance(faction)
 	if space <= 0:
 		return 0
-	var award: int = mini(MATERIAL_REWARD, space)
+	var award: int = mini(amount, space)
 	_balances[faction] += award
 	return award
 

@@ -429,6 +429,16 @@ func _check_training(t: Checks, court) -> void:
 	var recruit := {"budget": 1, "level": 1, "merit": 0, "learned": [], "funds": 0}
 	t.eq(Academy.preferred(blank, recruit, 0).index, 1, "king defends")
 	t.eq(Academy.preferred(blank, recruit, 5).index, 3, "outside targets gates")
+	for mask in 32:
+		var schools := []
+		for j in 5:
+			if mask & (1 << j):
+				schools.append(j)
+		var unlocked := {"budget":5, "learned":schools}
+		for route in 5:
+			var existing := Academy.advice(route, unlocked)
+			for seat in [0, 2]:
+				_tie_check(t, existing, unlocked, seat, route)
 	for budget in range(1, 6):
 		for i in 5:
 			for learned in [[], [i]]:
@@ -437,6 +447,8 @@ func _check_training(t: Checks, court) -> void:
 				t.that(page.Build.can_equip(plan, stats), "recommend only legal builds")
 				t.eq(page.Build.spent(plan), budget, "use available points")
 				t.eq(plan.points[i] == 3, budget == 5 and i in learned, "respect third tier unlocks")
+				for side in [0, 2]:
+					_tie_check(t, plan, stats, side, i)
 	var stats := {"budget": 5, "level": 5, "merit": 260, "learned": [2], "funds": 12}
 	page.edit(blank, 5, 260, stats, 0)
 	page.recommend.pressed.emit()
@@ -448,6 +460,27 @@ func _check_training(t: Checks, court) -> void:
 	page.recommend.pressed.emit()
 	page.study.pressed.emit()
 	t.eq(page.draft.points, [0,2,3,0,0], "adopt learned route")
+	t.that(page.kit.visible, "show optional evolution")
+	page.kit.pressed.emit()
+	t.that(page.inspecting and not page.draft.has("evolved"), "preview is free and inert")
+	page.cancel.pressed.emit()
+	t.that(not page.inspecting and not page.draft.has("evolved"), "back keeps normal build")
+	page.kit.pressed.emit()
+	page.study.pressed.emit()
+	t.eq(page.Build.active(page.draft), 2, "equip economic kit")
+	page.recommend.pressed.emit()
+	page.study.pressed.emit()
+	t.eq(page.Build.active(page.draft), 2, "reapply keeps evolution")
+	page.kit.pressed.emit()
+	page.study.pressed.emit()
+	t.that(not page.draft.has("evolved"), "unequip freely")
+	page.recommend.pressed.emit()
+	page.basic.pressed.emit()
+	t.eq(page.draft.points, [1,2,2,0,0], "still choose unresearched alternative")
+	page.recommend.pressed.emit()
+	t.eq(page.pick, 2, "still preview the chosen route after reverting to tier two")
+	page.choices[2].pressed.emit()
+	page.study.pressed.emit()
 	t.eq(page.stats.funds, 12, "free recommendation")
 	page.academy.pressed.emit()
 	page.recommend.pressed.emit()
@@ -458,6 +491,11 @@ func _check_training(t: Checks, court) -> void:
 	page.hide()
 	court._profile = saved
 	court.refit(court._logical_view_size())
+
+
+func _tie_check(t: Checks, plan: Dictionary, stats: Dictionary, seat: int, route: int) -> void:
+	const Academy = preload("res://scripts/ui/CourtAcademy.gd")
+	t.eq(Academy.preferred(plan, stats, seat).index, route, "reopen the applied loadout")
 
 
 func _check_navigation(t: Checks, menu) -> void:

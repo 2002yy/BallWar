@@ -29,6 +29,9 @@ var study := Button.new()
 var studying := false
 var recommending := false
 var recommend := Button.new()
+var basic := Button.new()
+var kit := Button.new()
+var inspecting := false
 var choices: Array[Button] = []
 var pick := 0
 var seat := -1
@@ -131,13 +134,20 @@ func setup() -> void:
 		option.pressed.connect(_preview.bind(i))
 		board.add_child(option)
 		choices.append(option)
-	for button in [academy, study, recommend]:
+	for button in [academy, study, recommend, basic, kit]:
 		board.add_child(button)
 		UI.apply_button(button, 17, true)
 		button.add_theme_color_override("font_color", Color("#ffdb93"))
 		button.mouse_default_cursor_shape = CURSOR_POINTING_HAND
 	academy.pressed.connect(_toggle_academy)
 	recommend.pressed.connect(_toggle_advice)
+	basic.text = "用二阶方案"
+	basic.pressed.connect(func():
+		draft = Academy.advice(pick, {"budget":budget, "learned":[]})
+		primary = pick
+		partner = Academy.ROUTES[pick][1]
+		_switch_page(false))
+	kit.pressed.connect(func(): _switch_page(false, false, true))
 	study.pressed.connect(_study)
 	reset.text = "重置加点"
 	reset.pressed.connect(func(): draft.points.fill(0); _refresh())
@@ -150,7 +160,7 @@ func setup() -> void:
 		UI.apply_button(button, 16)
 		button.mouse_default_cursor_shape = CURSOR_POINTING_HAND
 	confirm.text = "应用方案"
-	for button in [study, confirm, cancel, reset, recommend, academy]:
+	for button in [study, confirm, cancel, reset, recommend, academy, kit, basic]:
 		Academy.dress(button, button == study or button == confirm)
 	hide()
 
@@ -179,6 +189,10 @@ func refit(view: Vector2) -> void:
 	cancel.size = Vector2(104, 49)
 	reset.position = Vector2(134, 596)
 	reset.size = Vector2(118, 49)
+	basic.position = Vector2(139,596)
+	basic.size = Vector2(163,49)
+	kit.position = Vector2(line+25,507)
+	kit.size = Vector2(width-line-67,44)
 	for i in 2:
 		var span := (line - 330) * 0.5
 		styles[i].position = Vector2(314 + i * (span + 6), 596)
@@ -207,7 +221,9 @@ func edit(build: Dictionary, available: int, earned := 0, profile := {}, selecte
 
 
 func _back() -> void:
-	if recommending:
+	if inspecting:
+		_switch_page(false)
+	elif recommending:
 		_switch_page(studying)
 	elif studying:
 		_switch_page(false)
@@ -238,21 +254,39 @@ func _toggle_academy() -> void:
 		_switch_page(not studying)
 
 
-func _switch_page(open: bool, advice := false) -> void:
+func _switch_page(open: bool, advice := false, inspect_kit := false) -> void:
+	inspecting = inspect_kit
+	academy.visible = not inspecting
+	recommend.visible = not inspecting
 	recommending = advice
 	studying = open
 	quoted = false
 	notice = ""
 	recommend.text = "关闭推荐" if advice else "流派推荐"
 	academy.text = "预览三阶" if advice else ("返回加点" if open else "三阶研修")
-	study.visible = open or advice
+	study.visible = open or advice or inspecting
 	for button in choices:
 		button.visible = advice
 	for button in skills:
-		button.visible = not advice
+		button.visible = not (advice or inspecting)
 	for button in [reset, confirm] + styles:
-		button.visible = not (open or advice)
+		button.visible = not (open or advice or inspecting)
 	_refresh()
+
+
+func keep_evolution(plan: Dictionary) -> Dictionary:
+	if draft.has("evolved") and plan.points == draft.points:
+		plan.evolved = true
+	return plan
+
+
+func toggle_plan() -> Dictionary:
+	var plan := draft.duplicate(true)
+	if plan.has("evolved"):
+		plan.erase("evolved")
+	else:
+		plan.evolved = true
+	return plan
 
 
 func _plan() -> Dictionary:
@@ -263,10 +297,14 @@ func _plan() -> Dictionary:
 
 
 func _study() -> void:
+	if inspecting:
+		draft = toggle_plan()
+		_switch_page(false)
+		return
 	if recommending:
 		var plan := Academy.advice(pick, stats)
 		if Build.can_equip(plan, stats):
-			draft = plan
+			draft = keep_evolution(plan)
 			primary = pick
 			partner = Academy.ROUTES[pick][1]
 			_switch_page(false)
@@ -274,7 +312,7 @@ func _study() -> void:
 	if not studying or study.disabled:
 		return
 	if primary in stats.learned:
-		draft = _plan()
+		draft = keep_evolution(_plan())
 		_switch_page(false)
 		return
 	if not quoted:
@@ -333,9 +371,17 @@ func _choose(i: int, tier: int) -> void:
 
 func _refresh() -> void:
 	_stop_pulse()
+	if Build.evolution_for(draft) < 0:
+		draft.erase("evolved")
+	basic.visible = recommending and budget == 5 and pick in stats.learned
+	kit.visible = not (studying or recommending or inspecting) and Build.evolution_for(draft) >= 0
+	kit.text = "查看 / 卸下进化" if draft.has("evolved") else "查看流派进化"
 	var free := budget - Build.spent(draft)
 	reset.disabled = free == budget
-	if recommending:
+	if inspecting:
+		study.disabled = false
+		study.text = "卸下进化" if draft.has("evolved") else "装配进化"
+	elif recommending:
 		study.disabled = false
 		study.text = "采用推荐方案"
 		for option in choices:

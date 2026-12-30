@@ -220,7 +220,12 @@ static func join(main, f: int, a: int, h: int, foe: int, actor: int) -> bool:
 
 static func aid_cost(rt, f: int) -> int:
 	const Build = preload("res://scripts/CourtBuild.gd")
-	return AID - 2 * Build.rank(rt.formal_config, Build.ENVOY) - Build.bonus(rt.formal_config, Build.ENVOY) if rt.human_faction == f else AID
+	if rt.human_faction != f:
+		return AID
+	var fee := AID - Build.aid_discount(rt.formal_config)
+	if Build.active(rt.formal_config.get("training", {})) == Build.FORTRESS:
+		fee += rt.contest.evolution.aid_fee()
+	return fee
 
 
 static func send_aid(main, f: int, target: int, actor: int) -> bool:
@@ -237,6 +242,8 @@ static func send_aid(main, f: int, target: int, actor: int) -> bool:
 		return false
 	# Synchronous debit and credit. FireSystem.add accounts for accepted fire.
 	fs.add(target, AID)
+	if f == rt.human_faction and rt.formal_config.get("training", {}).get("evolved", false) and rt.contest.evolution.aid_fee() > 0:
+		rt.contest.evolution.state.aid = true
 	d.supplied[f] = true
 	d.terms[f].aid = mini(d.terms[f].aid + 1, DiplomacyState.MAX_TICK)
 	d.remember(target, f, 1)

@@ -24,6 +24,7 @@ func _run() -> void:
 	await _breakthrough()
 	await _training()
 	await _career()
+	await _evolutions()
 	await _cards()
 	await _trials()
 	await _cabinet_layouts()
@@ -970,6 +971,70 @@ func _career() -> void:
 	_t.eq(_main.runtime.formal_config.training, cfg.training, "preserve third tier")
 	_t.eq(Campaign.aid_cost(_main.runtime, 2), 2, "restore primary")
 	_t.eq(_main.runtime.contest.gate_duration(), 780, "restore secondary")
+	await _dispose_main()
+
+
+func _evolutions() -> void:
+	const Academy = preload("res://scripts/ui/CourtAcademy.gd")
+	const Campaign = preload("res://scripts/AllianceCampaign.gd")
+	var cfg := _config(MapRules.ROYAL_COURT, "command", 2)
+	cfg.opening_volley = true
+	cfg.career_id = Court.Build.new_run()
+	if not await _boot(MapRules.ROYAL_COURT, "command", 2):
+		_t.that(false, "evolution fixture starts")
+		return
+	for route in 5:
+		var plan := Academy.advice(route, {"budget":5, "learned":[route]})
+		plan.evolved = true
+		cfg.training = plan
+		_t.eq(FormalMatchConfigScript.validate(cfg).ok, route < 3, "only selected pairs have an evolution")
+		if route >= 3:
+			continue
+		_t.that(_main.start_formal_match(cfg), "opt-in deployment")
+		var rt = _main.runtime
+		var bundle = rt.contest.evolution
+		var stats := Academy.values(plan)
+		_t.eq(rt.fire_system.inventory[2], stats[0], "opening matches preview")
+		_t.eq(rt.fire_system.inventory[1], 6, "no evolution on opponents")
+		_t.eq(rt.development.material_balance(2), stats[2], "material preview")
+		_t.eq(rt.development.reserve_balance(2), stats[3], "reserve preview")
+		_t.eq(Campaign.aid_cost(rt, 2), stats[5], "first aid preview")
+		var bad: Dictionary = rt.contest.save()
+		bad.evolution.tax = 3
+		_t.that(not Court.valid_court(bad, 0, 2, true, -1, Court.STANDARD, plan), "reject forged debt")
+		_t.that(not Court.valid_court(rt.contest.save(), 0, 2, true), "no orphan evolution")
+		rt.turrets[2].take_damage(1)
+		bundle.settle(rt, [2], _main.match_tick)
+		var materials: int = stats[2] + [4,5,8][route]
+		_t.eq(rt.development.material_balance(2), materials, "simultaneous first damage and gate")
+		_t.eq(rt.fire_system.inventory[2], stats[0]+(2 if route == 0 else 0), "gate fire")
+		await _roundtrip()
+		rt = _main.runtime
+		bundle = rt.contest.evolution
+		_t.eq(bundle.settle(rt, [2], _main.match_tick), "", "loaded triggers spent")
+		_t.eq(rt.development.material_balance(2), materials, "no duplicate materials")
+		if route == 0:
+			var at: int = bundle.state.gate
+			_t.eq(bundle.withhold(10, at), 0, "no retroactive tax")
+			_t.eq(bundle.withhold(10, at+1800), 2, "last eligible tick")
+			_t.eq(bundle.withhold(10, at+1800), 0, "debt paid")
+			bundle.state.tax = 0
+			_t.eq(bundle.withhold(10, at+1801), 0, "expired")
+		if route == 1:
+			_t.that(rt.diplomacy.activate_alliance(2,1,_main.match_tick,3600,4), "eligible ally")
+			rt.development.reserve.set_initial_balance(2,4)
+			_t.that(not Campaign.send_aid(_main,2,1,1), "first aid needs five")
+			_t.eq(Campaign.aid_cost(rt,2), 5, "failure keeps surcharge")
+			_t.eq(rt.development.reserve_balance(2), 4, "failure does not spend")
+			rt.development.reserve.set_initial_balance(2,5)
+			_t.that(Campaign.send_aid(_main,2,1,1), "first aid succeeds")
+			_t.eq(rt.development.reserve_balance(2), 0, "surcharge billed once")
+			_t.eq(Campaign.aid_cost(rt,2), 3, "later alliances pay normal fee")
+		var before: int = rt.development.reserve_balance(2)
+		for tick in [3600,3600,7200,7200]:
+			bundle.settle(rt, [2], tick)
+		_t.eq(rt.development.reserve_balance(2)-before, [4,10,6][route], "timed receipts occur once")
+		_t.eq(rt.fire_system.conservation_gap(2), 0, "evolution fire is accounted")
 	await _dispose_main()
 
 

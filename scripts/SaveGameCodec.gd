@@ -1157,7 +1157,7 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 	var clean_config: Dictionary = check.get("config", {})
 	if clean_config.get("scenario") == "court":
 		var court = preload("res://scripts/RoyalCourt.gd")
-		if not court.valid_court(block.get("contest"), int(clean.get("match_tick", -1)), clean_config.human_faction, clean_config.has("training"), clean_config.get("stratagem", -1), clean_config.get("court_ai", court.STANDARD)):
+		if not court.valid_court(block.get("contest"), int(clean.get("match_tick", -1)), clean_config.human_faction, clean_config.has("training"), clean_config.get("stratagem", -1), clean_config.get("court_ai", court.STANDARD), clean_config.get("training", {})):
 			return {"ok": false, "error": "invalid court"}
 		var royal: Dictionary = block.contest
 		if royal.has("siege") and not court.Siege.valid_links(royal.siege, clean, clean_config.human_faction, royal.envoys.pact.partner):

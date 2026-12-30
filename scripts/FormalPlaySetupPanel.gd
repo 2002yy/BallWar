@@ -546,6 +546,8 @@ func _sync_seats() -> void:
 		var build: Dictionary = _profile.build
 		var free: int = _profile.budget - Build.spent(build)
 		_training_button.text = ("专长加点  +%d" % free if free else Build.title(build)) + "  /  " + Build.STYLES[build.style] + "  ▸"
+		if build.has("evolved"):
+			_training_button.text = Build.EVOLUTIONS[Build.active(build)] + "  /  " + Build.STYLES[build.style] + "  ▸"
 	_preview_title.text = MapRules.display_name(map_id)
 	if _scenario == "throne":
 		_preview_title.text = "中央王座   ·   双重城门"
@@ -593,7 +595,7 @@ func _sync_seats() -> void:
 	elif _scenarios.visible:
 		_summary.text = role + ("   /   七方" if seven else "   /   六方争霸")
 	if FormalMatchConfigScript.can_preload(map_id, _mode()):
-		var bonus := 1 if _training_button.visible and _profile.build.points[Build.ASSAULT] > 0 else 0
+		var bonus := Build.opening_bonus(_profile.build) if _training_button.visible else 0
 		_summary.text += "   ·   装填 %d 火力" % (FormalMatchConfigScript.OPENING_FIRE + bonus)
 	if _seed_edit != null and int(_seed_edit.text) < 0 and _main.get("selected_palette_name") == "默认随机":
 		_summary.text += "    ·    负种子开局随机配色"
