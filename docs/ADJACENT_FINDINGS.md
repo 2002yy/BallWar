@@ -58,10 +58,12 @@ V14-5 试玩共 41 项。22 项已修，1 项实验归档，另 18 项保持开�
 
 ## 未修的邻近发现
 
-积压路径 `docs/ADJACENT_FINDINGS.md`。以下 21 项仍开放，复测时沿用原编号。
+积压路径 `docs/ADJACENT_FINDINGS.md`。本节共 25 项，复测时沿用原编号。
 
 | 编号 | 优先级 | 位置及风险 | 处理结果与下一步 |
 |---|---|---|---|
+| PT-53 | P2 | scripts/ui/CourtAcademy.gd 的 preferred 和 CourtTraining.gd 推荐入口。平点时重新评分会换掉上次采用的流派，重复采用可能意外改配点及射法。 | 开放。V14-18 导出包 360 例中 140 例重开换首选，重新采用后 104 例还换射法。建议先匹配完整配点和射法，未匹配再按分数选。复测同档重开及升级后推荐。见本机 v1418/balance/Reopen.log。 |
+| PT-54 | P3 | scripts/ui/CourtAcademy.gd 的 advice、TIPS。第五点移入主系后，「坚城铁壁」失去开局驰援所需的储备，「厚积高筑」「游骑夺门」开局各少 1 火力。 | 开放。考虑在采用前对照原方案标出得失及首援缺口，并保留原配点选择。见本机 v1418/balance/builds/effects.csv 和 Aid-1-*.log。 |
 | PT-52 | P3 | 单机王城 scripts/Main.gd、AudioManager.gd 的退出路径。V14-16 至 V14-18 包脚本直接退出时偶报音频资源占用，干扰泄漏排查。 | 开放。V14-17 详细日志定位到 coda.ogg 和 turret_destroy_explosion_01.ogg，V14-18 的 final-fresh.log 与 final-legacy.log 再见 coda.ogg。建议对比正常退回主页与终局直接退出时音频停止、释放顺序。尚未证实正常游玩会持续积累。 |
 | PT-51 | P3 | tools/playtest/README.md 的人工复核流程。V14-15 第二局三次选择有两次转交时超过 48 秒，可能把过期未执行误当作战术失败。 | 开放。建议本地复核面板合并采样时刻、有效倒计时和人工确认，保留主机回执核验。见本机 v1415/go-live-02/验收.md。 |
 | PT-50 | P3 | tools/playtest/lan.py 的 demo_windows、lan_sound.gd。本机双窗口练习默认两席都播放音效，可能叠响。 | 开放。V14-15 两席分别采集到非静音输出，未验同一声卡的叠加。建议在真实声卡上比较单席和双席响度，评估练习模式副窗口默认静音。目前可点副窗口音效键。 |
