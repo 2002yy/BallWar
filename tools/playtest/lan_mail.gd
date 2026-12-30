@@ -224,7 +224,7 @@ func _review(data: Dictionary, readonly: bool) -> void:
 	_configure(main,"toggle","查看整轮战报" if first_only else "只看首发")
 	_configure(other,"previous" if count>1 else "","上一轮" if review>0 else "最近一轮")
 	back.size.x = 350 if readonly else 170
-	_configure(back,"back","返回战场")
+	_configure(back,"back","返回结算" if board.finished else "返回战场")
 	_configure(later,"" if readonly else "return","返回密约")
 
 

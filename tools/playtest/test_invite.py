@@ -5,6 +5,7 @@ import secrets
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import zlib
 import base64
 
@@ -52,10 +53,41 @@ class Invitations(unittest.IsolatedAsyncioTestCase):
             data = invite.FORMAT.pack(bytes([127, 0, 0, 1]), self.port, fp, key)
             text = base64.urlsafe_b64encode(data + zlib.crc32(data).to_bytes(4, "big")).decode()
             with self.assertRaisesRegex(ValueError, error):
-                await invite.join("BW3-" + text, self.digest)
+                await invite.join("BW4-" + text, self.digest)
             self.assertFalse(self.room.admission.claimed)
 
     async def test_corrupt_code_never_connects(self):
         for text in ("", "BW1-", self.code[:-1], self.code + "x", "BW1-" + self.code[4:], "BW2-" + self.code[4:]):
             with self.assertRaises(ValueError):
                 invite.unpack(text)
+
+    async def test_changed_driver_same_pack_and_old_protocol_do_not_claim(self):
+        with self.assertRaisesRegex(ValueError, "版本过旧"):
+            await invite.join("BW3-" + self.code[4:], self.digest)
+        with patch.object(lan, "script_version", return_value="different"):
+            with self.assertRaisesRegex(ValueError, "联机脚本"):
+                await invite.join(self.code, self.digest)
+        self.assertFalse(self.room.admission.claimed)
+        ticket = await invite.join(self.code, self.digest)
+        self.assertEqual(ticket["scripts"], self.room.scripts)
+        self.assertEqual(ticket["protocol"], lan.PROTOCOL)
+
+    async def test_rotation_invalidates_only_unclaimed_invitations(self):
+        admission = self.room.admission
+        admission.rotate()
+        with self.assertRaisesRegex(ValueError, "无效"):
+            await invite.join(self.code, self.digest)
+        new = admission.code
+        await invite.join(new, self.digest)
+        admission.rotate()
+        self.assertEqual(admission.code, new)
+        with self.assertRaisesRegex(ValueError, "已使用"):
+            await invite.join(new, self.digest)
+
+    def test_fingerprint_tracks_external_code_and_normalizes_checkout(self):
+        folder = self.room.args.folder
+        for name in lan.DRIVERS:
+            (folder / name).write_bytes((lan.HERE / name).read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        self.assertEqual(lan.script_version(folder), self.room.scripts)
+        (folder / "lan_mail.gd").write_bytes(b"changed")
+        self.assertNotEqual(lan.script_version(folder), self.room.scripts)

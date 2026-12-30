@@ -13,7 +13,7 @@ async def probe(folder, target=4, switch=False, late=False):
         ctx = ssl.create_default_context(cadata=t["certificate"])
         reader, writer = await asyncio.open_connection(t["host"], t["port"], ssl=ctx,
                             server_hostname="room.ballwar.test", limit=524288)
-        writer.write(lan.encode([lan.PROTOCOL, t["token"]]))
+        writer.write(lan.encode([lan.PROTOCOL, t["token"], lan.script_version(), t["pack"]]))
         return reader, writer
 
     peers = {f: await connect(f) for f in lan.HUMANS}

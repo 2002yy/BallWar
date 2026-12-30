@@ -91,6 +91,11 @@ func _frame() -> Dictionary:
 			private[str(f)].mail = pact.view(game,f)
 	view.result = game.final_verdict.get("sub_text", "")
 	view.finished = game.is_game_over
+	if game.is_game_over:
+		view.winners = game.final_verdict.get("winners",[]).duplicate()
+		view.draw = game.final_verdict.get("draw",false)
+		for seat in private.values():
+			seat.options = {"focus":[],"say":[]}
 	view.started = started
 	return {"public": view, "private": private, "receipts": receipts}
 

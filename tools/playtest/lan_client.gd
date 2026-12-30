@@ -36,6 +36,7 @@ var last_ping := 0
 var outage := -1
 var mail := Mail.new()
 var intel := preload("lan_intel.gd").new()
+var results := preload("lan_result.gd").new()
 var dossier: Button
 var letter: Button
 var guidance: Label
@@ -171,8 +172,13 @@ func _open() -> void:
 	focus = _button(Rect2(728,551,350,52),"集火",_command.bind("focus"),true)
 	declare = _button(Rect2(728,619,350,49),"公开宣言",_command.bind("say"))
 	root_ui.add_child(mail)
+	root_ui.add_child(results)
+	results.setup(self)
 	_disable()
 	root.close_requested.connect(quit)
+	if invite.get("protocol")!="court-4" or invite.get("scripts")!=OS.get_environment("BW_SCRIPTS"):
+		_incompatible()
+		return
 	_connect_room()
 
 
@@ -184,8 +190,10 @@ func _open_intel() -> void:
 func _show_mail(value: bool, reading := false) -> void:
 	intel.hide()
 	mail.visible = value
+	var ended: bool = not data.is_empty() and data.public.finished
+	results.visible = ended and not value and not reading
 	for node in choices+gates+[focus,declare,guidance,hint,letter,dossier]:
-		node.visible = not value and not reading
+		node.visible = not value and not reading and not ended
 	if value:
 		mail.update(data,selected)
 	else:
@@ -343,6 +351,14 @@ func _status(value: String) -> void:
 		previous_status = value
 
 
+func _incompatible() -> void:
+	stopped = true
+	_status("incompatible")
+	link.text = "联机版本不一致，请使用同版完整包"
+	if tcp != null:
+		tcp.disconnect_from_host()
+
+
 func _lost() -> void:
 	if outage < 0:
 		outage = Time.get_ticks_msec()
@@ -402,7 +418,7 @@ func _process(_delta: float) -> bool:
 	if not authenticated:
 		authenticated = true
 		last_ping = now
-		_send(["court-3",invite.token])
+		_send([invite.protocol,invite.token,invite.scripts,invite.pack])
 		return false
 	if now-last_ping > 1600:
 		last_ping = now
@@ -420,7 +436,10 @@ func _process(_delta: float) -> bool:
 		var msg = JSON.parse_string(buffer.slice(0,end).get_string_from_utf8())
 		buffer = buffer.slice(end+1)
 		last_frame = now
-		if msg.has("closed"):
+		if msg.has("incompatible"):
+			_incompatible()
+			break
+		elif msg.has("closed"):
 			_status("closed")
 			_disable()
 			stopped = true
@@ -495,7 +514,6 @@ func _actions() -> void:
 
 func _render(msg: Dictionary) -> void:
 	outage = -1
-	_status("finished" if msg.public.finished else "live")
 	var first := data.is_empty()
 	# Godot JSON parses numbers as floats. Array.has requires matching types.
 	for kind in ["focus", "say"]:
@@ -514,7 +532,10 @@ func _render(msg: Dictionary) -> void:
 		hint.text = "点选目标，再下达集火令"
 	var seconds := int(state.tick)/60
 	clock.text = "%02d:%02d"%[seconds/60,seconds%60]
-	link.text = "两席在线  ·  主机同步中" if msg.online.size()==2 else ("等待另一位玩家加入" if not state.started else "另一席离线  ·  6 秒后自动托管")
+	var connection := "waiting" if not state.started else ("live" if msg.online.size()==2 else "alone")
+	if not state.finished:
+		_status(connection)
+	link.text = "两席在线  ·  主机同步中" if connection=="live" else ("等待另一位玩家加入" if connection=="waiting" else "另一席离线  ·  6 秒后自动托管")
 	for f in 7:
 		var row: Dictionary = state.seats[f]
 		var gun = guns[f]
@@ -575,11 +596,20 @@ func _render(msg: Dictionary) -> void:
 	if intel.visible:
 		intel.refresh(data)
 	if state.finished:
-		link.text = state.result
-		hint.text = "对局结束  ·  关闭窗口离开" if last_rollup.is_empty() else last_rollup
-		for f in 7:
-			choices[f].text = _name(f)+"  "+state.seats[f].role
 		stopped = true
+		var final: Dictionary = results.summary(data)
+		identity.text = "%s  ·  %s / %s"%[final.outcome,final.name,final.role]
+		mission.text = state.result
+		link.text = "七方结算    /    身份、存活与阵营胜负"
+		letter.text = "整轮战报" if not letter.disabled else "暂无战报"
+		results.fill(self)
+		_show_mail(false)
+		if not status_file.is_empty():
+			var receipt := FileAccess.open(status_file.get_base_dir().path_join("settlement.json"),FileAccess.WRITE)
+			if receipt:
+				receipt.store_string(JSON.stringify(final))
+				receipt.close()
+		_status("finished")
 		tcp.disconnect_from_host()
 	elif not state.seats[me].alive:
 		hint.text = "我方已出局  ·  正在观战"
@@ -596,9 +626,16 @@ func _test_pact(me: int, state: Dictionary) -> void:
 	if state.finished:
 		_capture("end")
 		await RenderingServer.frame_post_draw
-		if not mail.visible and not letter.disabled:
-			_click(letter.get_global_rect().get_center())
+		if results.visible and not results.reports.disabled:
+			_click(results.reports.get_global_rect().get_center())
 			_capture("end-report")
+			await RenderingServer.frame_post_draw
+			_click(mail.back.get_global_rect().get_center())
+			_click(results.archive.get_global_rect().get_center())
+			_capture("end-archive")
+			await RenderingServer.frame_post_draw
+			_click(intel.back.get_global_rect().get_center())
+			_capture("end-return")
 		return
 	if review_probe==0 and phase=="result" and data.mail.traitor<0 and t>900:
 		_click(mail.later.get_global_rect().get_center())

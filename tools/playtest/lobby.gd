@@ -21,6 +21,8 @@ var title: Label
 var note: Label
 var recipient: Label
 var message: Label
+var room_info: Label
+var version: Label
 var probe_stage := 0
 var confirm := ConfirmationDialog.new()
 var exiting := false
@@ -78,6 +80,7 @@ func _open() -> void:
 	_text(ui,"七方王城   /   身份暗战",360,49,19,SOFT)
 	_preview()
 	_text(ui,"两位玩家   ·   五个电脑席位   ·   三座门楼",121,636,19,SOFT)
+	version = _text(ui,"",224,674,15,MINT)
 	pane.position = Vector2(610,46)
 	pane.size = Vector2(454,628)
 	ui.add_child(pane)
@@ -98,14 +101,17 @@ func _open() -> void:
 	code.position = Vector2(36,378)
 	code.size = Vector2(382,48)
 	code.max_length = 104
-	code.placeholder_text = "在此粘贴 BW3 邀请码"
+	code.placeholder_text = "在此粘贴 BW4 邀请码"
 	code.add_theme_font_size_override("font_size",16)
 	code.text_submitted.connect(func(_s): _action("join"))
 	pane.add_child(code)
 	_button("join","加入房间",441)
 	_button("demo","本机双窗口练习",542)
 	_button("copy","复制邀请码",262,true)
+	_button("refresh","更换邀请码并作废旧码",328)
+	room_info = _text(pane,"",36,163,18,GOLD)
 	_button("resume","重新进入战场",260,true)
+	_button("again","再开一局  ·  生成新邀请码",243,true)
 	_button("leave","关闭房间",542)
 	auto_accept_quit = false
 	root.close_requested.connect(_exit)
@@ -148,7 +154,7 @@ func _preview() -> void:
 
 
 func _exit() -> void:
-	if status.get("page","home") in ["home","finished"]:
+	if status.get("page","home") in ["home","finished","closed"]:
 		quit()
 	else:
 		_confirm(true)
@@ -176,7 +182,7 @@ func _action(key: String) -> void:
 			DisplayServer.clipboard_set(status.code)
 			buttons.copy.text = "已复制  ·  发给同一网络的好友"
 		"leave":
-			if status.page in ["waiting","finished"]:
+			if status.page in ["waiting","finished","closed"]:
 				_send({"action":key})
 			else:
 				_confirm(false)
@@ -217,18 +223,31 @@ func _layout() -> void:
 	var waiting: bool = status.page == "waiting"
 	if not network.item_count:
 		for ip in status.ips:
-			network.add_item("仅限本机" if ip=="127.0.0.1" else ("当前局域网" if status.ips.size()==2 else "局域网    "+ip))
-	title.text = {"home":"局域网对战","waiting":"房间已创建","playing":"七方王城","resume":"返回对局","busy":"连接中","finished":"本局结束"}[status.page]
+			network.add_item("仅限本机" if ip=="127.0.0.1" else "局域网    "+ip)
+	version.text = status.version+"   ·   BW4   /   局域网"
+	title.text = {"home":"局域网对战","waiting":"房间已创建","playing":"七方王城","resume":"返回对局","busy":"连接中","finished":"本局结束","closed":"连接已结束"}[status.page]
+	room_info.visible = status.page in ["playing","resume","finished"]
+	room_info.text = ("房主   /   "+status.address) if status.owner else "好友席   /   已加入房间"
+	if status.demo:
+		room_info.text = "本机双窗口练习"
 	message.text = status.message if status.message!="" else "与好友连接同一网络，双方到齐即开战。"
 	network.visible = home
 	note.visible = home or waiting
-	recipient.visible = home or waiting or status.page in ["playing","resume"]
+	recipient.visible = home or waiting or status.page in ["playing","resume","finished"]
+	recipient.position.y = 405 if waiting else 341
 	note.text = "房主  ·  选择网络" if home else "一次性邀请码  ·  只发给一位好友"
 	recipient.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	recipient.size = Vector2(378,145)
 	recipient.text = "好友  ·  输入房主发来的邀请码"
 	if waiting:
-		recipient.text = "好友打开局域网大厅，粘贴邀请码后点击「加入房间」。\n\n双方将自动进入战场。"
+		message.text = "%s    ·    %s    ·    1 / 2"%[status.message,status.address]
+		recipient.text = "请好友使用同版完整包，粘贴邀请码加入。\n两席连接后自动开战。"
+		if status.address=="127.0.0.1":
+			recipient.text = "此地址仅供本机测试。\n跨电脑对战请关闭房间，选择局域网地址后重新创建。"
+	elif status.page=="finished":
+		recipient.text = "可在战场查看七方身份和本席战报。\n返回大厅将关闭本局战场。"
+		if status.owner and not status.demo:
+			recipient.text += "\n离线好友可在终局后 30 秒内重连。重开或返回大厅将停止补发。"
 	elif not home:
 		recipient.text = "保留大厅窗口即可重返本局。\n断线 6 秒后，电脑会暂时接手集火。"
 	code.visible = home or waiting
@@ -238,9 +257,11 @@ func _layout() -> void:
 	code.text = status.code if waiting else ""
 	code.caret_column = 0
 	for key in buttons:
-		buttons[key].visible = (home and key in ["host","join","demo"]) or (waiting and key=="copy") or (status.page=="resume" and key=="resume") or (key=="leave" and status.page not in ["home","busy"])
+		buttons[key].visible = (home and key in ["host","join","demo"]) or (waiting and key in ["copy","refresh"]) or (status.page=="resume" and key=="resume") or (key=="leave" and status.page not in ["home","busy"])
 	buttons.copy.text = "复制邀请码"
-	buttons.leave.text = "返回大厅" if status.page=="finished" else ("关闭房间" if status.owner else "离开房间")
+	buttons.again.visible = status.page=="finished" and status.owner
+	buttons.again.text = "再练一局" if status.demo else "再开一局  ·  生成新邀请码"
+	buttons.leave.text = "返回大厅" if status.page in ["finished","closed"] else ("关闭房间" if status.owner else "离开房间")
 
 
 func _probe() -> void:
@@ -263,3 +284,12 @@ func _probe() -> void:
 	elif probe_stage==3 and status.page=="resume" and FileAccess.file_exists(path+"/resume"):
 		probe_stage=4
 		buttons.resume.pressed.emit()
+	elif status.page=="waiting" and FileAccess.file_exists(path+"/rotate"):
+		DirAccess.remove_absolute(path+"/rotate")
+		buttons.refresh.pressed.emit()
+	elif status.page in ["finished","waiting"] and not FileAccess.file_exists(path+"/"+status.page+".png"):
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png(path+"/"+status.page+".png")
+	elif status.page=="finished" and FileAccess.file_exists(path+"/next-game"):
+		DirAccess.remove_absolute(path+"/next-game")
+		buttons["again" if status.owner else "leave"].pressed.emit()

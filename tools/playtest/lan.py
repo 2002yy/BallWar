@@ -16,7 +16,24 @@ from play import publish, read
 HUMANS = (0, 2)
 BOTS = (1, 5)
 HERE = Path(__file__).resolve().parent
-PROTOCOL = "court-3"
+VERSION = "V14-9"
+PROTOCOL = "court-4"
+REDEEM = "redeem-4"
+FINAL_GRACE = 30
+DRIVERS = ("lobby.gd", "council.gd", "lan_client.gd", "lan_host.gd", "lan_treaty.gd",
+           "lan_diplomacy.gd", "lan_mail.gd", "lan_intel.gd", "lan_result.gd")
+
+
+def script_version(root=HERE):
+    # Frozen Python logic is versioned by the release. GDScript is shipped
+    # separately, so compare the actual drivers too, ignoring checkout EOL.
+    digest = hashlib.sha256((VERSION + "/" + PROTOCOL).encode())
+    for name in DRIVERS:
+        source = (root / name).read_bytes().replace(b"\r\n", b"\n")
+        digest.update(name.encode() + b"\0" + hashlib.sha256(source).digest())
+    return digest.hexdigest()
+
+
 MAIL = ("offer", "sponsor", "withdraw", "decline", "accept", "counter", "betray",
         "contact", "switch_side", "poach", "join_switch", "pass_switch")
 
@@ -75,7 +92,7 @@ def launch(args, driver, env, window=False):
     settings = {k: v for k, v in os.environ.items() if not k.startswith(("BALLWAR_", "BW_"))}
     settings.update(APPDATA=profile.as_posix(), LOCALAPPDATA=profile.as_posix(),
                     XDG_DATA_HOME=profile.as_posix(), BALLWAR_COURT_STUDY="1",
-                    BALLWAR_TRIAL_CARDS="1", **env)
+                    BALLWAR_TRIAL_CARDS="1", BW_SCRIPTS=script_version(), **env)
     mode = ["--windowed", "--resolution", "1120x720"] if window else ["--headless"]
     with (folder / "engine.log").open("wb") as log:
         return subprocess.Popen([args.godot, "--main-pack", args.pack, *mode, "--max-fps", "60",
@@ -117,6 +134,7 @@ def fallback(view):
 class Room:
     def __init__(self, args):
         self.args = args
+        self.scripts = script_version()
         self.tokens = {secrets.token_hex(32): f for f in HUMANS}
         self.pipe_key = secrets.token_hex(32)
         self.admission = None
@@ -145,7 +163,7 @@ class Room:
         return view_for(self.frame, seat, self.clients, self.acks.get(seat))
 
     def order(self, seat, msg, source):
-        if not self.frame or not self.started or not legal(self.view(seat), msg):
+        if not self.frame or not self.started or self.frame["public"].get("finished") or not legal(self.view(seat), msg):
             return False
         if msg[1] in MAIL and (source != "client" or seat not in HUMANS):
             return False
@@ -168,13 +186,17 @@ class Room:
         seat = None
         try:
             hello = await packet(reader)
-            if self.admission and isinstance(hello, list) and hello[:1] == ["redeem-3"]:
+            if self.admission and isinstance(hello, list) and hello[:1] == [REDEEM]:
                 key = next(k for k, v in self.tokens.items() if v == 2)
-                reply = self.admission.redeem(hello, self.args.digest, key)
+                reply = self.admission.redeem(hello, self.args.digest, self.scripts, key)
                 writer.write(encode(reply))
                 await writer.drain()
                 return
-            if not isinstance(hello, list) or len(hello) != 2 or hello[0] != PROTOCOL:
+            if not isinstance(hello, list) or len(hello) != 4 or hello[0] != PROTOCOL:
+                return
+            if hello[2:] != [self.scripts, self.args.digest]:
+                writer.write(encode({"incompatible": True}))
+                await writer.drain()
                 return
             seat = self.tokens.get(hello[1]) if isinstance(hello[1], str) else None
             if seat is None or seat in self.clients:
@@ -182,6 +204,13 @@ class Room:
             self.clients[seat] = writer
             self.absent.pop(seat, None)
             self.log("join", seat=seat)
+            if self.frame and self.frame["public"]["finished"]:
+                writer.write(encode(self.view(seat)))
+                await writer.drain()
+                self.log("final_replay", seat=seat)
+                # Do not close TLS before the resumed renderer polls the frame.
+                await asyncio.wait_for(reader.read(1), 1)
+                return
             last = 0
             while not self.done.is_set():
                 msg = await packet(reader)
@@ -325,7 +354,8 @@ class Room:
             try:
                 for token, f in self.tokens.items():
                     publish(folder / f"seat{f}.json", dict(host=self.args.bind, port=net.sockets[0].getsockname()[1],
-                            token=token, certificate=cert, protocol=PROTOCOL, pack=self.args.digest))
+                            token=token, certificate=cert, protocol=PROTOCOL, pack=self.args.digest,
+                            scripts=self.scripts))
                 if self.args.action == "room":
                     from invite import Admission
                     self.admission = Admission(self.args.bind, net.sockets[0].getsockname()[1], cert)
@@ -346,6 +376,12 @@ class Room:
                     await asyncio.sleep(.2)
                 if not self.frame or not self.frame["public"]["finished"]:
                     raise RuntimeError("simulation interrupted, inspect engine.log")
+                # Keep the TLS listener only. The simulation is over, and
+                # authenticated reconnects can retrieve just their final view.
+                if self.args.action == "room":
+                    end = time.monotonic() + FINAL_GRACE
+                    while time.monotonic() < end and not (folder / "stop").exists():
+                        await asyncio.sleep(.2)
             finally:
                 self.done.set()
                 if self.windows and not (self.frame and self.frame["public"]["finished"]):
@@ -399,8 +435,9 @@ def main():
         if not args.ticket:
             p.error("join needs a private seat ticket")
         invite = read(args.ticket)
-        if invite["pack"] != args.digest or invite["protocol"] != PROTOCOL:
-            p.error("different pack or protocol")
+        if (invite.get("pack") != args.digest or invite.get("protocol") != PROTOCOL
+                or invite.get("scripts") != script_version()):
+            p.error("different pack, protocol or LAN scripts")
         address(invite["host"])
         args.folder.mkdir(parents=True, exist_ok=True)
         proc = launch(args, "lan_client.gd", dict(BW_TICKET=args.ticket.resolve().as_posix(),

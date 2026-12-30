@@ -13,6 +13,7 @@ var status: Label
 var older: Button
 var newer: Button
 var inbox: Button
+var back: Button
 var archive := true
 var cursor := -1
 var frame := {}
@@ -37,7 +38,7 @@ func setup(client) -> void:
 	status = _attach(client._label(Vector2(728,523),350,16,MINT))
 	older = _attach(client._button(Rect2(728,561,170,46),"较早记录",_page.bind(1)))
 	newer = _attach(client._button(Rect2(908,561,170,46),"较新记录",_page.bind(-1)))
-	_attach(client._button(Rect2(728,619,170,49),"返回战场",client._show_mail.bind(false)))
+	back = _attach(client._button(Rect2(728,619,170,49),"返回战场",client._show_mail.bind(false)))
 	inbox = _attach(client._button(Rect2(908,619,170,49),"查看密约",client._toggle_mail))
 
 
@@ -152,5 +153,6 @@ func refresh(data: Dictionary) -> void:
 	for i in PAGE:
 		lines[i].text = rows[i] if i<rows.size() else ""
 	inbox.text = letter.text
+	back.text = "返回结算" if board.finished else "返回战场"
 	inbox.disabled = letter.disabled
 	inbox.theme_type_variation = letter.theme_type_variation

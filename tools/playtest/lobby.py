@@ -41,11 +41,12 @@ class Lobby:
         self.status = {}
         self.ips = addresses()
         self.notice = ""
-        self.connected = False
         self.local = None
 
     def show(self, page, message="", code=""):
-        state = dict(page=page, message=message, code=code, ips=self.ips, owner=self.host is not None)
+        state = dict(page=page, message=message, code=code, ips=self.ips, owner=self.host is not None,
+                     version=lan.VERSION, address=self.game.bind if self.host else "",
+                     demo=bool(self.host and self.game.action == "demo"))
         if state != self.status:
             tmp = self.args.folder / "state.tmp"
             tmp.write_bytes(lan.encode(state))
@@ -77,16 +78,22 @@ class Lobby:
             except (RuntimeError, OSError, ValueError):
                 pass
         self.host = self.job = self.window = self.game = self.ticket = self.local = None
-        self.connected = False
         self.show("home", self.notice)
         self.notice = ""
 
     async def command(self, request):
         cmd = request.get("action")
+        if cmd == "again" and self.host and self.status.get("page") == "finished":
+            request = {"action": "demo" if self.game.action == "demo" else "host", "ip": self.game.bind}
+            await self.close()
+            cmd = request["action"]
+        if cmd == "refresh" and self.host and self.host.admission and not self.host.admission.claimed:
+            self.host.admission.rotate()
+            return
         if cmd == "leave":
             await self.close()
             return
-        if cmd == "resume" and self.ticket:
+        if cmd == "resume" and self.ticket and self.status.get("page") == "resume":
             self.start_window()
             return
         if self.game or cmd not in ("host", "join", "demo"):
@@ -121,14 +128,14 @@ class Lobby:
     async def update(self):
         if not self.game:
             return
+        final = self.host and self.host.frame and self.host.frame["public"]["finished"]
+        if final and (self.game.action == "demo" or self.job.done()):
+            if self.status.get("page") != "finished":
+                self.show("finished", self.host.frame["public"]["result"])
+            return
         if self.job and self.job.done():
             if self.job.exception():
                 self.notice = "房间未能正常运行，请检查网络或重新创建"
-            elif (self.game.folder / "result.json").exists():
-                if self.window and self.window.poll() is None:
-                    self.show("finished", "战斗结束，战果已送达")
-                    return
-                self.notice = "对局已结束"
             await self.close()
             return
         if self.host:
@@ -150,12 +157,19 @@ class Lobby:
                 value = state.read_text(encoding="utf-8") if state.exists() else ""
             except PermissionError:
                 return
-            if value in ("closed", "finished"):
-                if self.window.poll() is not None:
-                    self.notice = "对局已结束" if value == "finished" else "房主已关闭房间"
-                    await self.close()
-                else:
-                    self.show("finished", "对局已结束" if value == "finished" else "房主已关闭房间")
+            if value == "finished" and self.status.get("page") == "finished":
+                return
+            if value == "finished":
+                try:
+                    receipt = lan.read(self.local / "settlement.json")
+                    text = f"{receipt['name']} · {receipt['outcome']}    {receipt['result']}"
+                except (OSError, ValueError, KeyError):
+                    text = "本局已结束"
+                self.show("finished", text)
+            elif value in ("closed", "incompatible"):
+                self.show("closed", "房主已关闭房间" if value == "closed" else "双方版本不一致，请使用同版完整包")
+            elif final and self.window.poll() is not None:
+                self.show("resume", "战斗已结束，立即重进可查看结算。")
             elif value == "timeout":
                 if self.window.poll() is None:
                     self.show("playing", "主机无回应。关闭战场后可重试或离开。")
@@ -164,7 +178,9 @@ class Lobby:
             elif self.window.poll() is not None:
                 self.show("resume", "已离开战场，席位仍为你保留")
             else:
-                self.show("playing", {"live": "战斗进行中", "offline": "连接中断，正在重连"}.get(value, "正在进入战场…"))
+                self.show("playing", {"live": "战斗进行中", "offline": "连接中断，正在重连",
+                          "alone": "另一席离线，6 秒后由电脑暂时接手",
+                          "waiting": "本席已就位，等待另一席连接"}.get(value, "正在进入战场…"))
 
     async def run(self):
         self.show("home")

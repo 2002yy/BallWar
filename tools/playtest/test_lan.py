@@ -51,20 +51,28 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
     async def test_admission_reconnection_and_no_duplicate_orders(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            room = Room(SimpleNamespace(folder=root, flash_rounds=0))
+            room = Room(SimpleNamespace(folder=root, flash_rounds=0, digest="test"))
             ctx, cert = certificate(root)
             self.assertFalse((root / "room.pem").exists())
             trusted = ssl.create_default_context(cadata=cert)
             server = await asyncio.start_server(room.client, "127.0.0.1", 0, ssl=ctx)
             async with server:
-                async def connect(token):
+                async def connect(token, scripts=room.scripts, pack="test", protocol=PROTOCOL):
                     rd, wr = await asyncio.open_connection("127.0.0.1", server.sockets[0].getsockname()[1],
                                                           ssl=trusted, server_hostname="room.ballwar.test")
-                    wr.write(encode([PROTOCOL, token]))
+                    wr.write(encode([protocol, token, scripts, pack]))
                     await wr.drain()
                     return rd, wr
 
                 token = next(k for k, v in room.tokens.items() if v == 0)
+                rd, wr = await connect(token, protocol="court-3")
+                self.assertEqual(await asyncio.wait_for(rd.read(), 2), b"")
+                wr.close()
+                for mismatch in (dict(pack="different"), dict(scripts="different")):
+                    rd, wr = await connect(token, **mismatch)
+                    self.assertEqual(json.loads(await asyncio.wait_for(rd.readline(), 2)), {"incompatible": True})
+                    wr.close()
+                    self.assertNotIn(0, room.clients)
                 for _ in range(2):
                     rd, wr = await connect(token)
                     for i in range(50):
@@ -92,6 +100,17 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(room.order(0, [200, "focus", 2], "client"))
                 self.assertEqual(len(calls), 1)
                 self.assertEqual(json.loads(calls[0])["seat"], 0)
+                room.frame["public"].update(finished=True, winners=[0, 3], result="王廷获胜")
+                room.done.set()
+                room.frame["private"]["2"]["mail"] = {"ledger": "other seat"}
+                self.assertFalse(room.order(0, [200, "say", 7], "client"))
+                rd, wr = await connect(token)
+                replay = json.loads(await asyncio.wait_for(rd.readline(), 2))
+                self.assertEqual(replay["public"]["winners"], [0, 3])
+                self.assertNotIn("mail", replay)
+                self.assertNotIn("private", replay)
+                self.assertEqual(await asyncio.wait_for(rd.read(), 2), b"")
+                wr.close()
 
 
 if __name__ == "__main__":
