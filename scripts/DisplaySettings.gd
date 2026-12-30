@@ -149,6 +149,8 @@ static func _screen_usable_rect(screen_index: int) -> Rect2i:
 # Apply the stored display mode to the real desktop window. `force=true` is
 # only for an explicit in-game setting change / dedicated real-window probe.
 static func apply_window_mode(settings: Dictionary, force: bool = false) -> Dictionary:
+	if OS.has_feature("mobile"):
+		return {"applied": false, "reason": "mobile"}
 	if DisplayServer.get_name().to_lower() == "headless":
 		return {"applied": false, "reason": "headless"}
 	if not force and not should_auto_apply_window_mode():

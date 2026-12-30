@@ -17,9 +17,45 @@ func _run() -> void:
 		_truce()
 	if await _boot(MapRules.OCTAGON_8, "spectate"):
 		_t.that(not _panel().field_orders.handle(_press(2)), "spectating is read only")
+	if await _boot(MapRules.HEXAGON_6, "command", 4):
+		await _mobile_commands()
 	await _dispose_main()
 	_t.report("FieldDiplomacyTest")
 	quit(0 if _t.failures.is_empty() else 1)
+
+
+func _mobile_commands() -> void:
+	var panel = _panel()
+	var orders = panel.field_orders
+	_main.is_mobile_layout = true
+	panel.refit(Vector2(1120,720))
+	await process_frame
+	_t.that(panel._quick_expand_btn.size.y >= 48, "touch-sized command drawer")
+	_t.that(panel._quick_bar.get_global_rect().end.y <= 720, "mobile commands fit")
+	var tap := InputEventScreenTouch.new()
+	tap.position = _press(3).position + Vector2(30,0)
+	tap.pressed = true
+	tap.index = 1
+	_t.that(not orders.handle(tap), "second finger cannot change an order")
+	tap.index = 0
+	tap.canceled = true
+	_t.that(not orders.handle(tap), "cancelled gesture ignored")
+	tap.canceled = false
+	_t.that(orders.handle(tap) and orders.focus_id == 3, "nearby touch selects the nearest gun")
+	_main.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	_t.that(not paused and orders.mode == Field.Mode.CLOSED, "back dismisses diplomacy first")
+	panel._on_expand_pressed()
+	_main.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	_t.that(not paused and not panel._expanded, "back folds the drawer")
+	_main.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	_main.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_t.that(paused and _main._has_save_file(SLOT), "duplicate suspend pauses and saves once")
+	var tick: int = _main.match_tick
+	await physics_frame
+	_t.eq(_main.match_tick,tick,"background freezes simulation")
+	_main.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	_t.that(not paused, "resume from pause overlay")
+	SaveFlowController._remove_if_exists(_main._get_save_path(SLOT))
 
 
 func _press(id: int) -> InputEventMouseButton:

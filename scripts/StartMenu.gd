@@ -1080,6 +1080,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _handle_back() -> bool:
+	for dialog in [quit_dialog, overwrite_dialog]:
+		if is_instance_valid(dialog) and dialog.visible:
+			dialog.hide()
+			return true
 	if not visible:
 		if is_instance_valid(_owner) and is_instance_valid(_owner.get("_formal_setup_panel")):
 			if _owner._formal_setup_panel.close_subpage():

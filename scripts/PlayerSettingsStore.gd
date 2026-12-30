@@ -8,7 +8,7 @@ static func default_settings() -> Dictionary:
 	return {
 		# V07-1: developer FPS/telemetry is opt-in via the debug/settings entry.
 		"show_performance_info": false,
-		"low_effect_mode": false,
+		"low_effect_mode": OS.has_feature("android"),
 		"show_event_log": true,
 		"court_surface": "paired",
 		"fps_limit": DisplaySettings.FPS_DEFAULT,

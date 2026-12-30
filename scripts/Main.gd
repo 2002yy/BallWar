@@ -1,6 +1,7 @@
 extends Node2D
 
 const FieldOrders = preload("res://scripts/FieldOrders.gd")
+const MobilePlay = preload("res://scripts/ui/MobilePlay.gd")
 const AllianceCampaign = preload("res://scripts/AllianceCampaign.gd")
 
 # Main orchestration boundary:
@@ -641,6 +642,10 @@ func _ready() -> void:
 	_window_pixel_size = get_window().size if get_window() != null else Vector2i.ZERO
 	_view_size = _resolve_view_size()
 	is_mobile_layout = _detect_mobile_layout()
+	if is_mobile_layout:
+		get_tree().quit_on_go_back = false
+		RenderingServer.set_default_clear_color(Color("#08111c"))
+		MobilePlay.refit(self)
 	presentation_events = PresentationEventsScript.new()
 	audio_manager = AudioManagerScript.new()
 	audio_manager.name = "AudioManager"
@@ -664,6 +669,8 @@ func _ready() -> void:
 # be re-applied: the chassis, the HUD, and the add-ball buttons (which live on
 # their own CanvasLayer and therefore do not inherit board_root's transform).
 func _on_viewport_resized() -> void:
+	if is_mobile_layout:
+		MobilePlay.refit(self)
 	var new_size: Vector2 = _resolve_view_size()
 	var new_pixels: Vector2i = get_window().size if get_window() != null else Vector2i.ZERO
 	if new_size.is_equal_approx(_view_size) and new_pixels == _window_pixel_size:
@@ -830,7 +837,21 @@ func _process(delta: float) -> void:
 		ui_time
 	)
 
+func _notification(what: int) -> void:
+	if not is_mobile_layout or not is_node_ready() or not is_inside_tree():
+		return
+	match what:
+		NOTIFICATION_WM_GO_BACK_REQUEST:
+			MobilePlay.back(self)
+		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT:
+			MobilePlay.suspend_match(self)
+		NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN:
+			_on_viewport_resized.call_deferred()
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch and (event.canceled or event.index != 0):
+		return
 	if _handle_local_gravity_targeting_input(event):
 		return
 	if _construction_faction >= 0 and not get_tree().paused and not is_game_over:

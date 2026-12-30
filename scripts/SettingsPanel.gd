@@ -28,6 +28,8 @@ var surface_picker: OptionButton
 
 func _ready() -> void:
 	_apply_neutral_style(self)
+	if OS.has_feature("mobile"):
+		display_mode_option.get_parent().hide()
 	var bg: ColorRect = get_node_or_null("Bg") as ColorRect
 	if bg != null:
 		# Opaque slate surface so the panel behind never ghosts through.

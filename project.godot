@@ -15,6 +15,7 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 [application]
 
 config/name="领土战争"
+config/icon="res://assets/ui/dominion_icon.png"
 config/tags=PackedStringArray("正在开发中，持续迭代版", "球球领土战争")
 config/version="2.1.11.1"
 run/main_scene="res://scenes/Main.tscn"
@@ -35,6 +36,7 @@ window/handheld/orientation="landscape"
 
 [input_devices]
 
+pointing/emulate_mouse_from_touch=true
 pointing/emulate_touch_from_mouse=true
 
 [physics]

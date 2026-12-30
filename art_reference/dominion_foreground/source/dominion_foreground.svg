@@ -1,0 +1,47 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+ <linearGradient id="brass" x2=".25" y2="1">
+  <stop stop-color="#fff4bd"/><stop offset=".27" stop-color="#e6b55f"/><stop offset=".48" stop-color="#a56928"/><stop offset=".6" stop-color="#ffe49a"/><stop offset="1" stop-color="#b68340"/>
+ </linearGradient>
+ <linearGradient id="steel" x2=".15" y2="1">
+  <stop stop-color="#fffbe2"/><stop offset=".34" stop-color="#e3e8dc"/><stop offset=".54" stop-color="#879eae"/><stop offset=".84" stop-color="#e3d7b5"/><stop offset="1" stop-color="#af935a"/>
+ </linearGradient>
+ <radialGradient id="ball" cx=".33" cy=".26" r=".77">
+  <stop stop-color="#ffffff"/><stop offset=".24" stop-color="#d1efff"/><stop offset=".52" stop-color="#6395c6"/><stop offset=".84" stop-color="#1e4169"/><stop offset="1" stop-color="#8db4da"/>
+ </radialGradient>
+ <linearGradient id="normal" x2="0" y2="1"><stop stop-color="#304456"/><stop offset=".56" stop-color="#233546"/><stop offset="1" stop-color="#1e2c3b"/></linearGradient>
+ <linearGradient id="hover" x2="0" y2="1"><stop stop-color="#465e72"/><stop offset="1" stop-color="#243a4b"/></linearGradient>
+ <linearGradient id="active" x2="0" y2="1"><stop stop-color="#38516a"/><stop offset="1" stop-color="#142636"/></linearGradient>
+ <linearGradient id="lead" x2=".04" y2="1"><stop stop-color="#f8dda1"/><stop offset=".48" stop-color="#e4bd78"/><stop offset=".99" stop-color="#bd9049"/></linearGradient>
+ <path id="plaque" d="M6 27L28 5H980L1002 27V117L980 139H28L6 117Z"/>
+ <path id="inlay" d="M16 32L33 15H975L992 32V112L975 129H33L16 112Z"/>
+ <path id="flute" d="M140 18L144 72L140 126L136 72ZM933 47L957 72L933 97L945 72Z"/>
+</defs><g transform="translate(224 224) scale(1.5)">
+<!-- The top-left 384px square is the mark. Its four fields echo the classic board. -->
+<g stroke="#0b1420" stroke-linejoin="round">
+ <path d="M23 76L192 14L361 76L338 234L284 304L192 369L100 304L46 234Z" fill="url(#brass)" stroke-width="15"/>
+ <path d="M46 91L192 39L338 91L318 223L268 289L192 341L116 289L66 223Z" fill="#142131" stroke-width="7"/>
+ <g stroke-width="5">
+  <path d="M60 100L186 56V186H73Z" fill="#548ace"/>
+  <path d="M324 100L198 56V186H311Z" fill="#b84f44"/>
+  <path d="M76 197H186V321L124 278L80 219Z" fill="#418667"/>
+  <path d="M308 197H198V321L260 278L304 219Z" fill="#d4a140"/>
+ </g>
+ <path d="M4 162L131 227L115 254L38 216ZM380 162L253 227L269 254L346 216Z" fill="url(#brass)" stroke-width="10"/>
+ <path d="M34 230L120 269L139 296L67 268ZM350 230L264 269L245 296L317 268Z" fill="url(#steel)" stroke-width="9"/>
+ <circle cx="192" cy="183" r="103" fill="#131f31" stroke-width="9"/>
+ <circle cx="192" cy="183" r="92" fill="url(#steel)" stroke="#f4deaa" stroke-width="5"/>
+ <circle cx="192" cy="183" r="69" fill="#213548" stroke-width="8"/>
+ <g transform="rotate(42 192 183)">
+  <path fill="url(#steel)" stroke-width="11" d="M156 181L164 34H220L228 181Z"/>
+  <path fill="#425163" stroke="none" d="M200 56H216L220 120H200Z"/>
+  <rect x="149" y="10" width="86" height="49" rx="10" fill="url(#brass)" stroke-width="11"/>
+  <rect x="161" y="22" width="62" height="12" rx="6" fill="#192736" stroke="none"/>
+  <path d="M153 100H231" stroke-width="18"/><path d="M153 100H231" stroke="#f8d68a" stroke-width="9"/>
+ </g>
+ <circle cx="192" cy="183" r="62" fill="url(#brass)" stroke-width="10"/>
+ <circle cx="192" cy="183" r="48" fill="url(#ball)" stroke-width="8"/>
+ <circle cx="175" cy="165" r="12" fill="white" stroke="none"/>
+ <path d="M192 275L212 298L192 324L172 298Z" fill="url(#brass)" stroke-width="7"/>
+</g>
+</g></svg>

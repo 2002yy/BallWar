@@ -20,7 +20,7 @@ var faction_count: int = 4
 var shape_id: String = ""
 var map_id: String = MapRules.DEFAULT_MAP
 # Local visual comparison only. Never written to FormalMatchConfig or a save.
-var court_study := OS.get_environment("BALLWAR_COURT_STUDY") == "1"
+var court_study := OS.has_feature("android") or OS.get_environment("BALLWAR_COURT_STUDY") == "1"
 var _court_ground: ShaderMaterial
 var effective_mask: Array = []
 var effective_cell_count: int = 0

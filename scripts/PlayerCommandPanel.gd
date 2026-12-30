@@ -175,6 +175,9 @@ func refit(view_size: Vector2) -> void:
 	var court: bool = is_instance_valid(_main) and _main.runtime != null and _main.runtime.current_layout.get("court_strip", false)
 	var edge := LayoutCoordinator.COURT_SIDE if court else 10.0
 	var band := LayoutCoordinator.COURT_EDGE + LayoutCoordinator.COURT_BAR_H if court else BOTTOM_BAND
+	var mobile: bool = is_instance_valid(_main) and _main.is_mobile_layout
+	if mobile:
+		band = LayoutCoordinator.LEGACY_MOBILE_BOTTOM_RESERVE - 4
 	if _root != null and is_instance_valid(_root):
 		_root.position = Vector2.ZERO
 		_root.size = view_size
@@ -182,7 +185,12 @@ func refit(view_size: Vector2) -> void:
 		var narrow := view_size.x < 1200
 		_top_left_buttons.position.x = (10 if court else 7) if narrow else 14
 		for btn in [_event_button, _war_review_button, _debug_button]:
-			btn.custom_minimum_size.x = 48 if narrow else 58
+			if mobile:
+				btn.custom_minimum_size = Vector2(68 if narrow else 80, 48)
+				btn.add_theme_font_size_override("font_size", 16)
+			else:
+				btn.custom_minimum_size.x = 48 if narrow else 58
+		_debug_button.visible = not mobile
 		_top_left_buttons.reset_size()
 	var side_rect: Rect2 = _side_panel_rect(view_size)
 	_compact = side_rect.size.x <= 0.0
@@ -216,6 +224,11 @@ func refit(view_size: Vector2) -> void:
 		_quick_bar.visible = _compact and _command_live()
 		if _quick_bar.visible:
 			var qdesired := Vector2(maxf(320.0, view_size.x - 2 * edge), LayoutCoordinator.COURT_BAR_H)
+			if mobile:
+				qdesired.y = band - 4
+				for action in _quick_direction_buttons + [_quick_expand_btn, _quick_incoming_btn]:
+					action.custom_minimum_size = Vector2(92 if view_size.x >= 1240 else 78, 48)
+					action.add_theme_font_size_override("font_size", 17)
 			_quick_bar.position = Vector2(edge, view_size.y - band + (0 if court else 1))
 			_quick_bar.custom_minimum_size = qdesired
 			_quick_bar.size = qdesired

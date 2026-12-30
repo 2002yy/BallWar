@@ -298,13 +298,13 @@ func _positions() -> Dictionary:
 	return points
 
 
-func _hit(pos: Vector2) -> int:
+func _hit(pos: Vector2, touch := false) -> int:
 	if mode in [Mode.PICK_ALLY, Mode.PICK_FOE, Mode.PICK_SECRET]:
 		for id in tags:
 			if candidates.has(id) and tags[id].has_point(pos):
 				hover_gun = null
 				return id
-	var nearest := 26.0
+	var nearest := 35.0 if touch else 26.0
 	var id := -1
 	hover_gun = null
 	var points := _positions()
@@ -352,7 +352,9 @@ func handle(event: InputEvent) -> bool:
 	if not ((event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT) or event is InputEventScreenTouch) \
 			or not event.pressed or event.device == InputEvent.DEVICE_ID_EMULATION:
 		return false
-	var id := _hit(event.position)
+	if event is InputEventScreenTouch and (event.index != 0 or event.canceled):
+		return false
+	var id := _hit(event.position, event is InputEventScreenTouch)
 	if mode == Mode.CLOSED and main.runtime.contest is Court:
 		var ground: Vector2i = main._construction_cell_at(event.position)
 		var gate := Court.gate_at(ground, 1)

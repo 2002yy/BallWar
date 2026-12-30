@@ -141,6 +141,9 @@ func refit(view_size: Vector2) -> void:
 	_modes.add_theme_constant_override("separation", 6)
 	_summary.visible = wide
 	_start.custom_minimum_size.x = 214 if wide else 132
+	if is_instance_valid(_main) and _main.is_mobile_layout:
+		for action in [_draft_button, _training_button, _start]:
+			action.custom_minimum_size.y = 50
 	_scroll.custom_minimum_size = Vector2.ZERO
 	_panel.custom_minimum_size = Vector2(panel_w, panel_h)
 	_panel.size = _panel.custom_minimum_size
@@ -994,10 +997,15 @@ func _build() -> void:
 
 
 func close_subpage() -> bool:
-	for page in [_draft, _training]:
-		if page.visible:
-			page.hide()
-			return true
+	if is_instance_valid(_overwrite_dialog) and _overwrite_dialog.visible:
+		_overwrite_dialog.hide()
+		return true
+	if _training.visible:
+		_training._back()
+		return true
+	if _draft.visible:
+		_draft.hide()
+		return true
 	return false
 
 

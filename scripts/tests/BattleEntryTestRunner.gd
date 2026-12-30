@@ -362,6 +362,18 @@ func _first_siege(main, entry, t) -> void:
 
 func _check_training(t: Checks, court) -> void:
 	var page = court._training
+	const Mobile = preload("res://scripts/ui/MobilePlay.gd")
+	var canvas := Vector2(1600, 720)
+	var window := Rect2i(12, 5, 2400, 1080)
+	t.eq(Mobile.fit(canvas, window, window), Transform2D.IDENTITY, "uncut viewport")
+	t.eq(Mobile.fit(canvas, window, Rect2i()), Transform2D.IDENTITY, "unknown insets")
+	for safe in [Rect2i(100, 5, 2312, 1080), Rect2i(12, 55, 2210, 940)]:
+		var xf := Mobile.fit(canvas, window, safe)
+		var display := Rect2(Vector2(window.position)+xf.origin*1.5, canvas*xf.get_scale()*1.5)
+		t.that(Rect2(safe).grow(0.01).encloses(display), "all corners in safe area")
+		t.that(is_equal_approx(xf.x.length(),xf.y.length()), "round shots stay round")
+		var point := Vector2(784, 208)
+		t.that((xf.affine_inverse() * (xf * point)).is_equal_approx(point), "tap maps back to gate")
 	var saved: Dictionary = court._profile.duplicate(true)
 	court._profile = {"merit": 0, "budget": 1, "build": {"style": 0, "points": [0, 0, 0, 0, 0]}}
 	court._training_button.pressed.emit()
@@ -463,7 +475,7 @@ func _check_training(t: Checks, court) -> void:
 	t.that(page.kit.visible, "show optional evolution")
 	page.kit.pressed.emit()
 	t.that(page.inspecting and not page.draft.has("evolved"), "preview is free and inert")
-	page.cancel.pressed.emit()
+	t.that(court.close_subpage() and page.visible, "system back closes the kit first")
 	t.that(not page.inspecting and not page.draft.has("evolved"), "back keeps normal build")
 	page.kit.pressed.emit()
 	page.study.pressed.emit()
