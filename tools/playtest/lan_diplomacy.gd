@@ -6,6 +6,8 @@ const COOLDOWN := 30*60
 # Fix the firing tick at signature. A private invitation must never extend it.
 const HUMAN_PREP := 20*60
 const REPLY_RESERVE := 10*60
+const Parley = preload("lan_parley.gd")
+var parley := Parley.new()
 var active := {}
 var contracts := []
 var swaps := {}
@@ -233,6 +235,7 @@ func view(main, f: int) -> Dictionary:
 					elif broken[f]>=2:
 						continue
 					mail.actions.switch_side.append(ally)
+	parley.describe(self,main,f,mail)
 	return mail
 
 
@@ -286,6 +289,8 @@ func _open(main, p, f: int, kind: String, target: int) -> bool:
 func act(main, f: int, kind: String, target: int, version: int) -> bool:
 	if f not in Pact.SIDES or versions[f]!=version or target not in view(main,f).actions.get(kind,[]):
 		return false
+	if kind in Parley.KINDS:
+		return parley.act(self,main,f,kind)
 	if kind=="contact":
 		contact[f] = target
 		_notice(f,"")
@@ -386,6 +391,8 @@ func _bots(main) -> void:
 		for i in pool.size():
 			var index := int(first/2) if invite_player else first+offset+1
 			var other: int = pool[(index+i)%pool.size()]
+			if other in Pact.SIDES and parley.peaceful(main.match_tick):
+				continue
 			if other==f or not _free(other) or grudge.get(f,-1)==other or broken[other]>0:
 				continue
 			var p = _pair(f,other)
@@ -400,6 +407,7 @@ func _bots(main) -> void:
 
 
 func tick(main) -> void:
+	parley.tick_offers(self,main)
 	var now: int = main.match_tick
 	for p in contracts.duplicate():
 		if p.stage=="pending" and now<p.deadline and not main.is_game_over:

@@ -41,7 +41,13 @@ var intel := preload("lan_intel.gd").new()
 var results := preload("lan_result.gd").new()
 var dossier: Button
 var letter: Button
-var guidance: Label
+var guidance: Button
+var negotiation := Control.new()
+var offer_title: Label
+var offer_body: Label
+var offer_status: Label
+var offer_buttons := []
+var offer_choice := ""
 var mail_rev := -1
 var last_summary := ""
 var late_rounds := {}
@@ -60,6 +66,7 @@ var pending := ""
 var pending_since := 0
 var captured_blasts := {}
 var last_rollup := ""
+var parley_test := false
 var mail_test := false
 var scenario := 0
 var confirm_tick := 0
@@ -166,8 +173,7 @@ func _open() -> void:
 	mission = _label(Vector2(728,86),350,18,Color.WHITE)
 	link = _label(Vector2(728,129),350,15,MINT)
 	link.text = "正在加入王城…"
-	guidance = _label(Vector2(728,174),170,16,MUTED)
-	guidance.text = "点地图或下方选目标"
+	guidance = _button(Rect2(728,164,170,44),"玩家交涉",_open_parley)
 	dossier = _button(Rect2(908,164,170,44),"外交与情报",_open_intel)
 	letter = _button(Rect2(908,366,170,42),"密约",_toggle_mail)
 	root_ui.add_child(intel)
@@ -175,6 +181,7 @@ func _open() -> void:
 	mail.dismiss.connect(_toggle_mail)
 	mail.refresh.connect(func(): mail.update(data,selected))
 	mail.request.connect(_send_offer)
+	parley_test = probe!="" and FileAccess.file_exists(probe.get_base_dir().path_join("parley-test"))
 	mail_test = probe!="" and FileAccess.file_exists(probe.get_base_dir().get_base_dir().path_join("pact-test"))
 	for i in 3:
 		var gate_name := _label(field.to_global(_point(7+i)) - Vector2(28,81),56,16,GOLD,true)
@@ -190,6 +197,7 @@ func _open() -> void:
 		var line := _label(Vector2(728,y),350,26 if y==222 else 18,GOLD if y==222 else Color.WHITE,true)
 		line.hide()
 		ready_labels.append(line)
+	_setup_parley()
 	root_ui.add_child(mail)
 	root_ui.add_child(results)
 	results.setup(self)
@@ -201,12 +209,107 @@ func _open() -> void:
 	_connect_room()
 
 
+func _setup_parley() -> void:
+	root_ui.add_child(negotiation)
+	negotiation.hide()
+	offer_title = _label(Vector2(728,181),350,23,GOLD)
+	offer_body = _label(Vector2(728,235),350,16,Color.WHITE)
+	offer_body.size.y = 116
+	offer_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	offer_status = _label(Vector2(728,355),350,15,MINT)
+	for label in [offer_title,offer_body,offer_status]:
+		label.reparent(negotiation)
+	for i in 4:
+		var b := _button(Rect2(728,400+i*68,350,50),"",_parley_click.bind(i),i==0)
+		b.reparent(negotiation)
+		offer_buttons.append(b)
+
+
+func _open_parley() -> void:
+	if data.is_empty() or not data.mail.has("parley"):
+		return
+	_show_mail(false,true)
+	offer_choice = ""
+	negotiation.show()
+	_update_parley()
+
+
+func _parley_click(i: int) -> void:
+	var kind: String = offer_buttons[i].get_meta("action")
+	if kind=="back":
+		_show_mail(false)
+	elif kind in ["aid","recruit","truce"] and offer_choice!=kind:
+		offer_choice = kind
+		_update_parley()
+	else:
+		_send_offer(kind,2-int(data.seat),int(data.mail.rev))
+		offer_choice = ""
+		offer_buttons[i].disabled = true
+
+
+func _update_parley() -> void:
+	var note: Dictionary = data.mail.parley
+	var now := int(data.public.tick)
+	var left := ceili((note.until-now)/60.)
+	var active: bool = note.kind=="" and left>0
+	var incoming: bool = note.kind!="" and note.sender!=data.seat
+	var online: bool = data.online.size()==2
+	var titles := {"truce":"停火 30 秒","aid":"援助换停火","recruit":"反间 · 策反盟友"}
+	guidance.text = "停火中  %d 秒"%left if active else ("交涉来信  %d 秒"%maxi(0,left) if incoming else "玩家交涉")
+	guidance.theme_type_variation = &"PrimaryButton" if incoming else &"SecondaryButton"
+	if not negotiation.visible:
+		return
+	var actions: Dictionary = data.mail.actions
+	var kinds := ["truce","aid","recruit","back"]
+	var labels := ["提议停火  ·  30 秒","援助换停火  ·  付 2 储备","反间  ·  承担 4 储备","返回战场"]
+	offer_title.text = "与%s交涉"%_name(2-int(data.seat))
+	offer_body.text = "停火限制双方主动互攻，援助可为对方补充火力。也可出资策反对方，让其反攻电脑盟友。\n选择条款查看详情，再次点击确认。"
+	offer_status.text = "剩余额度 %d  ·  提议有效 20 秒"%data.mail.balance
+	if active:
+		offer_title.text = "双方停火  ·  %d 秒"%left
+		offer_body.text = "暂时禁止互相集火、讨伐与新密约。仍可攻击电脑和门楼。自动射击和流弹仍会造成伤害。"
+		offer_status.text = "停火到期后自动解除"
+		kinds = ["","","","back"]
+	elif note.kind!="":
+		offer_choice = ""
+		offer_title.text = ("收到提议  ·  " if incoming else "等待答复  ·  ")+titles[note.kind]
+		offer_status.text = "还剩 %d 秒  ·  过期不扣款"%maxi(0,left)
+		kinds = ["ratify","pass_note","","back"] if incoming else ["","recall_note","","back"]
+		labels = ["接受提议" if actions.has("ratify") else "条件未满足","拒绝提议" if incoming else "撤回提议","","返回战场"]
+	elif not data.public.seats[2-int(data.seat)].alive:
+		offer_status.text = "对方已出局"
+	elif not note.free:
+		offer_status.text = "请先处理现有密约"
+	elif note.next>now:
+		offer_status.text = "%d 秒后可再次发起"%ceili((note.next-now)/60.)
+	elif not data.mail.get("notice","").is_empty():
+		offer_status.text = data.mail.notice
+	var chosen: String = note.kind if note.kind!="" else offer_choice
+	if chosen!="":
+		if chosen=="recruit":
+			offer_body.text = "对方若与电脑有约，可倒戈反攻原盟友。\n出资方付 4，换约方付 1，成功执行才扣款。\n原约须至少剩 5 秒，换约计入背约。"
+		else:
+			offer_body.text = "双方须无密约或对人集火。停火 30 秒内禁止互攻指令和新密约，自动射击仍能命中。"
+			if chosen=="aid":
+				offer_body.text += "\n签收时发起方付 2 储备，接收方获得 2 火力。"
+	if not online:
+		offer_status.text = "等待对方重新连接"
+	for i in 4:
+		var kind: String = kinds[i]
+		var btn: Button = offer_buttons[i]
+		btn.set_meta("action",kind)
+		btn.visible = kind!=""
+		btn.disabled = kind!="back" and (not actions.has(kind) or (not online and kind not in ["pass_note","recall_note"]))
+		btn.text = "确认发出  ·  "+titles[kind] if kind!="" and kind==offer_choice else labels[i]
+
+
 func _open_intel() -> void:
 	_show_mail(false,true)
 	intel.open(data)
 
 
 func _show_mail(value: bool, reading := false) -> void:
+	negotiation.hide()
 	intel.hide()
 	mail.visible = value
 	var ended: bool = not data.is_empty() and data.public.finished
@@ -377,7 +480,7 @@ func _preparation() -> void:
 
 func _disable() -> void:
 	_show_mail(false)
-	for b in choices+gates+[focus,declare,letter,dossier]:
+	for b in choices+gates+[focus,declare,letter,dossier,guidance]:
 		b.disabled = true
 
 
@@ -707,7 +810,16 @@ func _render(msg: Dictionary) -> void:
 		return
 	_actions()
 	_sync_mail()
+	guidance.disabled = false
+	if data.mail.has("parley"):
+		_update_parley()
+		if data.mail.parley.kind=="" and data.mail.parley.until>state.tick:
+			letter.text = "停火中"
+			letter.disabled = true
 	if state.finished or not state.seats[me].alive:
+		guidance.disabled = true
+		if negotiation.visible:
+			_show_mail(false)
 		if state.started and not data.mail.salvos.is_empty() and data.mail.salvos.back().has("totals") and not data.mail.salvos.back().get("unknown",false):
 			for b in choices+gates+[focus,declare]:
 				b.disabled = true
@@ -746,10 +858,45 @@ func _render(msg: Dictionary) -> void:
 				continue
 			captured_blasts[kind] = true
 			_capture_blast("breach" if kind == Siege.Blast.Kind.BREACH else "wreck")
-		if mail_test:
+		if parley_test:
+			_test_parley(me,state)
+		elif mail_test:
 			_test_pact(me,state)
 		else:
 			_test_input(me,state)
+
+
+func _test_parley(me: int, state: Dictionary) -> void:
+	if not data.mail.has("parley"):
+		return
+	var t := int(state.tick)
+	if t>60 and tested==0:
+		tested = 1
+		guidance.pressed.emit()
+		if me==0:
+			offer_buttons[1].pressed.emit()
+			_capture("proposal")
+	elif me==0 and t>100 and tested==1:
+		tested = 2
+		offer_buttons[1].pressed.emit()
+	elif me==2 and tested==1 and data.mail.actions.has("ratify"):
+		tested = 2
+		_capture("received")
+	elif me==2 and tested==2 and t>160:
+		tested = 3
+		offer_buttons[0].pressed.emit()
+	elif tested<4 and data.mail.parley.kind=="" and data.mail.parley.until>t:
+		tested = 4
+		_capture("truce")
+		var file := FileAccess.open(probe.path_join("peace.json"),FileAccess.WRITE)
+		file.store_string(JSON.stringify([data.mail.balance,data.mail.parley.until,data.options.focus,data.options.say]))
+	elif tested==4 and t>300:
+		tested = 5
+		offer_buttons[3].pressed.emit()
+		_capture("board")
+	elif tested==5 and t>2100 and data.mail.parley.until==0:
+		tested = 6
+		_capture("restored")
 
 
 func _test_pact(me: int, state: Dictionary) -> void:

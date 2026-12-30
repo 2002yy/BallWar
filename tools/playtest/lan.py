@@ -16,13 +16,13 @@ from play import publish, read
 HUMANS = (0, 2)
 BOTS = (1, 5)
 HERE = Path(__file__).resolve().parent
-VERSION = "V14-13"
+VERSION = "V14-14"
 PROTOCOL = "court-4"
 REDEEM = "redeem-4"
 FINAL_GRACE = 30
 DRIVERS = ("lobby.gd", "council.gd", "lan_client.gd", "lan_host.gd", "lan_treaty.gd",
            "lan_diplomacy.gd", "lan_mail.gd", "lan_intel.gd", "lan_result.gd", "lan_siege.gd",
-           "lan_blast.gd", "lan_blast.gdshader", "lan_relief.gdshader")
+           "lan_parley.gd", "lan_blast.gd", "lan_blast.gdshader", "lan_relief.gdshader")
 
 
 def script_version(root=HERE):
@@ -36,7 +36,8 @@ def script_version(root=HERE):
 
 
 MAIL = ("offer", "sponsor", "withdraw", "decline", "accept", "counter", "betray",
-        "contact", "switch_side", "poach", "join_switch", "pass_switch")
+        "contact", "switch_side", "poach", "join_switch", "pass_switch",
+        "truce", "aid", "recruit", "ratify", "pass_note", "recall_note")
 
 
 def address(value):
@@ -204,7 +205,7 @@ class Room:
             return False
         if msg[1] in MAIL and (source != "client" or seat not in HUMANS):
             return False
-        if len(self.clients)!=2 and (msg[1]=="join_switch" or
+        if len(self.clients)!=2 and (msg[1] in ("join_switch", "truce", "aid", "recruit", "ratify") or
                                      (msg[1]=="switch_side" and msg[2] in HUMANS)):
             return False
         if (msg[1] in ("offer", "sponsor", "counter", "accept") and len(self.clients) != 2

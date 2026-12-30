@@ -12,6 +12,9 @@ var closing := false
 
 func _allowed(f: int) -> Dictionary:
 	var options := _options(f)
+	if f in Treaty.SIDES and not pact is Treaty and pact.parley.peaceful(game.match_tick):
+		options.focus.erase(2-f)
+		options.say.erase(2-f)
 	if court.contract_locks.has(f) or (pact is Treaty and f in Treaty.SIDES and pact.stage=="armed"):
 		options.focus = [-1]
 	return options
