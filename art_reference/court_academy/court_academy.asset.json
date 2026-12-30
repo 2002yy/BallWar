@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "asset": "court_academy",
+  "type": "vector_ui",
+  "sources": {
+    "canonical": "source/court_academy.svg"
+  },
+  "publish": {
+    "directory": "out/court_academy",
+    "required_artifacts": [
+      "png"
+    ]
+  },
+  "validation": {
+    "sha256_required": true,
+    "visual_required": true,
+    "width": 1920,
+    "height": 896
+  },
+  "consumers": [
+    {
+      "engine": "godot",
+      "profile": "vector_ui",
+      "project": "consumer"
+    }
+  ]
+}

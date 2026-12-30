@@ -424,6 +424,38 @@ func _check_training(t: Checks, court) -> void:
 	t.eq(page.draft.points, [0,1,3,0,1], "split the support into two first tiers")
 	t.eq(page.Build.combo(page.draft), "", "split drops combination reward")
 	page.cancel.pressed.emit()
+	const Academy = preload("res://scripts/ui/CourtAcademy.gd")
+	var blank := {"points": [0,0,0,0,0], "style": 0}
+	var recruit := {"budget": 1, "level": 1, "merit": 0, "learned": [], "funds": 0}
+	t.eq(Academy.preferred(blank, recruit, 0).index, 1, "king defends")
+	t.eq(Academy.preferred(blank, recruit, 5).index, 3, "outside targets gates")
+	for budget in range(1, 6):
+		for i in 5:
+			for learned in [[], [i]]:
+				var stats := {"budget": budget, "learned": learned}
+				var plan := Academy.advice(i, stats)
+				t.that(page.Build.can_equip(plan, stats), "recommend only legal builds")
+				t.eq(page.Build.spent(plan), budget, "use available points")
+				t.eq(plan.points[i] == 3, budget == 5 and i in learned, "respect third tier unlocks")
+	var stats := {"budget": 5, "level": 5, "merit": 260, "learned": [2], "funds": 12}
+	page.edit(blank, 5, 260, stats, 0)
+	page.recommend.pressed.emit()
+	t.eq(page.pick, 2, "learned route gets priority")
+	page.choices[3].pressed.emit()
+	t.eq(page.draft, blank, "preview leaves deployment alone")
+	page.cancel.pressed.emit()
+	t.that(page.visible and not page.recommending, "back closes preview")
+	page.recommend.pressed.emit()
+	page.study.pressed.emit()
+	t.eq(page.draft.points, [0,2,3,0,0], "adopt learned route")
+	t.eq(page.stats.funds, 12, "free recommendation")
+	page.academy.pressed.emit()
+	page.recommend.pressed.emit()
+	page.choices[0].pressed.emit()
+	page.academy.pressed.emit()
+	t.that(page.studying and not page.recommending and not page.quoted, "preview never buys")
+	t.eq(page.draft.points, [0,2,3,0,0], "third-tier preview cannot overwrite draft")
+	page.hide()
 	court._profile = saved
 	court.refit(court._logical_view_size())
 
