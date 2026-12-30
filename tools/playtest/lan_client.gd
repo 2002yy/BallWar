@@ -16,6 +16,7 @@ var tls: StreamPeerTLS
 var trust := X509Certificate.new()
 var buffer := PackedByteArray()
 var root_ui := Control.new()
+var plate := Glass.new()
 var field := Battlefield.new()
 var guns := []
 var badges := []
@@ -116,7 +117,6 @@ func _open() -> void:
 	back.size = root_ui.size
 	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root_ui.add_child(back)
-	var plate := Glass.new()
 	root_ui.add_child(plate)
 	plate.fit(Rect2(PANEL, Vector2(398,684)), Glass.CRYSTAL)
 	field.configure(72, "hexagon_6", 7, MapRules.ROYAL_COURT)
@@ -192,6 +192,8 @@ func _show_mail(value: bool, reading := false) -> void:
 	mail.visible = value
 	var ended: bool = not data.is_empty() and data.public.finished
 	results.visible = ended and not value and not reading
+	for header in [identity,mission,clock,link,plate]:
+		header.visible = not results.visible
 	for node in choices+gates+[focus,declare,guidance,hint,letter,dossier]:
 		node.visible = not value and not reading and not ended
 	if value:
@@ -624,6 +626,7 @@ func _test_pact(me: int, state: Dictionary) -> void:
 	var t: int = state.tick
 	var phase: String = data.mail.phase
 	if state.finished:
+		await create_timer(.75).timeout
 		_capture("end")
 		await RenderingServer.frame_post_draw
 		if results.visible and not results.reports.disabled:

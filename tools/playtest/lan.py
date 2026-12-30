@@ -16,7 +16,7 @@ from play import publish, read
 HUMANS = (0, 2)
 BOTS = (1, 5)
 HERE = Path(__file__).resolve().parent
-VERSION = "V14-9"
+VERSION = "V14-10"
 PROTOCOL = "court-4"
 REDEEM = "redeem-4"
 FINAL_GRACE = 30
