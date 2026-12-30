@@ -32,6 +32,38 @@ class Invitations(unittest.IsolatedAsyncioTestCase):
         self.net.close()
         await self.net.wait_closed()
 
+    async def test_reissue_only_before_first_connection(self):
+        ticket = await invite.join(self.code, self.digest)
+        self.assertTrue(self.room.reissue())
+        self.assertNotIn(ticket["token"], self.room.tokens)
+        new = await invite.join(self.room.admission.code, self.digest)
+        self.assertNotEqual(ticket["token"], new["token"])
+        self.room.joined.add(2)
+        self.assertFalse(self.room.reissue())
+        self.assertEqual(self.room.tokens[new["token"]], 2)
+
+    async def test_ready_countdown_cancels_and_starts_once(self):
+        from unittest.mock import Mock
+        room = self.room
+        room.engine = Mock()
+        room.clients = {0: Mock(), 2: Mock()}
+        room.ready.add(0)
+        room.check_launch(5)
+        self.assertIsNone(room.launch_at)
+        room.ready.add(2)
+        room.check_launch(6)
+        self.assertEqual(room.launch_at, 9)
+        room.ready.remove(0)
+        room.check_launch(8)
+        self.assertIsNone(room.launch_at)
+        room.ready.add(0)
+        room.check_launch(12)
+        room.check_launch(14.99)
+        self.assertFalse(room.started)
+        room.check_launch(15)
+        room.check_launch(16)
+        room.engine.write.assert_called_once_with(lan.encode("start"))
+
     async def test_single_guest_and_version_check(self):
         with self.assertRaisesRegex(ValueError, "游戏包"):
             await invite.join(self.code, "wrong version")

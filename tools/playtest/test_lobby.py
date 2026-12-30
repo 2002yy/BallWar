@@ -53,7 +53,7 @@ class LobbyState(IsolatedAsyncioTestCase):
         self.app.window.poll.return_value = 0
         self.app.ticket = self.root / "ticket"
         self.app.host = SimpleNamespace(frame={"public":{"finished":True,"result":"王廷获胜"}},
-                                        admission=SimpleNamespace(claimed=True))
+                                        joined={0,2}, admission=SimpleNamespace(claimed=True))
         self.app.job = Mock()
         self.app.job.done.return_value = False
         await self.check_state("live", "resume", "结算")

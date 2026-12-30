@@ -230,7 +230,7 @@ func _layout() -> void:
 	room_info.text = ("房主   /   "+status.address) if status.owner else "好友席   /   已加入房间"
 	if status.demo:
 		room_info.text = "本机双窗口练习"
-	message.text = status.message if status.message!="" else "与好友连接同一网络，双方到齐即开战。"
+	message.text = status.message if status.message!="" else "与好友连接同一网络，双方准备后开战。"
 	network.visible = home
 	note.visible = home or waiting
 	recipient.visible = home or waiting or status.page in ["playing","resume","finished"]
@@ -241,7 +241,7 @@ func _layout() -> void:
 	recipient.text = "好友  ·  输入房主发来的邀请码"
 	if waiting:
 		message.text = "%s    ·    %s    ·    1 / 2"%[status.message,status.address]
-		recipient.text = "请好友使用同版完整包，粘贴邀请码加入。\n两席连接后自动开战。"
+		recipient.text = "请好友使用同版完整包，粘贴邀请码加入。\n双方准备后倒计时 3 秒开战。"
 		if status.address=="127.0.0.1":
 			recipient.text = "此地址仅供本机测试。\n跨电脑对战请关闭房间，选择局域网地址后重新创建。"
 	elif status.page=="finished":
@@ -259,6 +259,8 @@ func _layout() -> void:
 	for key in buttons:
 		buttons[key].visible = (home and key in ["host","join","demo"]) or (waiting and key in ["copy","refresh"]) or (status.page=="resume" and key=="resume") or (key=="leave" and status.page not in ["home","busy"])
 	buttons.copy.text = "复制邀请码"
+	buttons.copy.disabled = waiting and status.code.is_empty()
+	buttons.refresh.text = "撤销旧票并重发" if waiting and status.code.is_empty() else "刷新邀请码"
 	buttons.again.visible = status.page=="finished" and status.owner
 	buttons.again.text = "再练一局" if status.demo else "再开一局  ·  生成新邀请码"
 	buttons.leave.text = "返回大厅" if status.page in ["finished","closed"] else ("关闭房间" if status.owner else "离开房间")

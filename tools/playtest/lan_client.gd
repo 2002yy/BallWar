@@ -47,6 +47,17 @@ var last_summary := ""
 var late_rounds := {}
 var captured_salvos := {}
 var review_probe := 0
+var ready_labels := []
+var ready_sent := false
+var counted := false
+var latency := -1
+var motion := {}
+var motion_start := 0
+var motion_ms := 0
+var recovery_until := 0
+var recovery_text := ""
+var pending := ""
+var pending_since := 0
 var captured_blasts := {}
 var last_rollup := ""
 var mail_test := false
@@ -175,6 +186,10 @@ func _open() -> void:
 	hint = _label(Vector2(728,506),350,16,MINT)
 	focus = _button(Rect2(728,551,350,52),"集火",_command.bind("focus"),true)
 	declare = _button(Rect2(728,619,350,49),"公开宣言",_command.bind("say"))
+	for y in [222,298,362,437]:
+		var line := _label(Vector2(728,y),350,26 if y==222 else 18,GOLD if y==222 else Color.WHITE,true)
+		line.hide()
+		ready_labels.append(line)
 	root_ui.add_child(mail)
 	root_ui.add_child(results)
 	results.setup(self)
@@ -331,6 +346,35 @@ func _sync_mail() -> void:
 		mail.update(data,selected)
 
 
+func _preparation() -> void:
+	for node in choices+gates+[declare,guidance,letter,dossier]:
+		node.hide()
+	var mine := int(data.seat)
+	var ready: Array = data.ready.map(func(n):return int(n))
+	var seconds := ceili(float(data.launch_ms)/1000.)
+	for label in ready_labels:
+		label.show()
+	ready_labels[0].text = "战前准备" if seconds<=0 else "开战倒计时   %d"%seconds
+	for i in 2:
+		var f := i*2
+		var online: bool = data.online.any(func(n):return int(n)==f)
+		ready_labels[i+1].text = ("我方" if mine==f else "对方")+"   ·   "+_name(f)+"     "+("已准备" if f in ready else ("未准备" if online else "待连接"))
+		ready_labels[i+1].modulate = MINT if f in ready else MUTED
+	ready_labels[3].text = "双方准备后，倒计时 3 秒开战"
+	hint.text = "等待对方确认" if mine in ready else "先查看任务与地图，准备好后确认"
+	if seconds>0:
+		hint.text = "取消准备可中止倒计时"
+	focus.text = "取消准备" if mine in ready else "准备开战"
+	focus.disabled = false
+	if not probe.is_empty() and not ready_sent:
+		ready_sent = true
+		_capture("prepare")
+		focus.pressed.emit()
+	if not probe.is_empty() and seconds>0 and not counted:
+		counted = true
+		_capture("countdown")
+
+
 func _disable() -> void:
 	_show_mail(false)
 	for b in choices+gates+[focus,declare,letter,dossier]:
@@ -368,6 +412,8 @@ func _incompatible() -> void:
 func _lost() -> void:
 	if outage < 0:
 		outage = Time.get_ticks_msec()
+	pending = ""
+	motion.clear()
 	_status("offline")
 	tcp.disconnect_from_host()
 	tcp = null
@@ -389,6 +435,13 @@ func _process(_delta: float) -> bool:
 	if stopped or not is_instance_valid(link):
 		return false
 	var now := Time.get_ticks_msec()
+	if motion_ms > 0:
+		shots.queue_redraw()
+		if now-motion_start >= motion_ms:
+			motion_ms = 0
+	if pending != "" and now-pending_since>3000:
+		pending = ""
+		hint.text = "尚未收到确认，请核对当前战况"
 	if outage >= 0 and now-outage >= 18000:
 		if tcp != null:
 			tcp.disconnect_from_host()
@@ -428,7 +481,7 @@ func _process(_delta: float) -> bool:
 		return false
 	if now-last_ping > 1600:
 		last_ping = now
-		_send("ping")
+		_send("latency")
 		return false
 	var n := tls.get_available_bytes()
 	if n > 0:
@@ -442,7 +495,9 @@ func _process(_delta: float) -> bool:
 		var msg = JSON.parse_string(buffer.slice(0,end).get_string_from_utf8())
 		buffer = buffer.slice(end+1)
 		last_frame = now
-		if msg.has("incompatible"):
+		if msg.has("pong"):
+			latency = now-last_ping
+		elif msg.has("incompatible"):
 			_incompatible()
 			break
 		elif msg.has("closed"):
@@ -454,8 +509,11 @@ func _process(_delta: float) -> bool:
 			tcp.disconnect_from_host()
 			break
 		elif msg.has("error"):
+			pending = ""
 			_show_mail(false)
 			hint.text = msg.error
+			if not data.is_empty() and not data.public.started:
+				_preparation()
 		else:
 			_render(msg)
 			if tcp == null or stopped:
@@ -487,10 +545,21 @@ func _select(index: int) -> void:
 func _command(kind: String) -> void:
 	if data.is_empty() or stopped or tcp == null or Time.get_ticks_msec()-last_send < 120:
 		return
+	if not data.public.started:
+		if kind=="focus":
+			last_send = Time.get_ticks_msec()
+			_send("unready" if data.ready.any(func(n):return int(n)==int(data.seat)) else "ready")
+			focus.disabled = true
+		return
+	if pending != "":
+		return
 	var target := selected if kind == "focus" or selected in range(7) else 7
 	if target < 0 or not target in data.options[kind]:
 		return
 	last_send = Time.get_ticks_msec()
+	pending = kind
+	pending_since = last_send
+	hint.text = "等待主机确认  ·  "+_name(target)
 	_send([int(data.public.tick),kind,int(target)])
 
 
@@ -518,10 +587,41 @@ func _actions() -> void:
 	declare.text = ("公开讨伐  ·  "+_name(call) if call != 7 else "公开护驾") if not declare.disabled else "宣言生效中"
 
 
+func _motion_point(item: Array, now: int) -> Vector2:
+	if motion_ms <= 0:
+		return item[1]
+	return item[0].lerp(item[1],clampf(float(now-motion_start)/motion_ms,0.,1.))
+
+
+func _advance_shots(rows: Array, ticks: int, now: int) -> void:
+	var next := {}
+	for shot in rows:
+		if shot.size() < 6 or shot[5] <= 0:
+			continue
+		var id := int(shot[5])
+		var dest := Vector2(shot[1],shot[2])
+		var from := dest
+		var dir := Vector2.from_angle(float(shot[4])*.001)
+		if ticks>0 and ticks<=9 and motion.has(id):
+			var old: Array = motion[id]
+			var step: Vector2 = dest-old[1]
+			# Do not cut across rebounds or extrapolate beyond a confirmed hit.
+			if dir.dot(old[2])>.999 and step.length()<60 and step.dot(dir)>=0 and absf(step.cross(dir))<1.6:
+				from = _motion_point(old,now)
+		next[id] = [from,dest,dir]
+	motion = next
+	motion_ms = mini(100,roundi(ticks*1000./60.)) if not next.is_empty() and ticks>0 and ticks<=9 else 0
+	motion_start = now
+
+
 func _render(msg: Dictionary) -> void:
 	var first := data.is_empty()
 	var elapsed := 0 if first else int(msg.public.tick) - int(data.public.tick)
 	var continuous := outage < 0 and elapsed > 0 and elapsed <= 18
+	var recovering := outage >= 0 or (first and msg.has("return_tick"))
+	var now := Time.get_ticks_msec()
+	if first or elapsed!=0 or recovering or msg.public.finished:
+		_advance_shots(msg.public.shots,elapsed if continuous and not msg.public.finished else 0,now)
 	outage = -1
 	# Godot JSON parses numbers as floats. Array.has requires matching types.
 	for kind in ["focus", "say"]:
@@ -538,12 +638,28 @@ func _render(msg: Dictionary) -> void:
 		identity.add_theme_color_override("font_color", GameConfig.faction_color(me).lightened(.28))
 		mission.text = msg.mission
 		hint.text = "点选目标，再下达集火令"
+	if state.started and ready_labels[0].visible:
+		for label in ready_labels:
+			label.hide()
+		_show_mail(false)
+		hint.text = "点选目标，再下达集火令"
 	var seconds := int(state.tick)/60
 	clock.text = "%02d:%02d"%[seconds/60,seconds%60]
 	var connection := "waiting" if not state.started else ("live" if msg.online.size()==2 else "alone")
 	if not state.finished:
 		_status(connection)
-	link.text = "两席在线  ·  主机同步中" if connection=="live" else ("等待另一位玩家加入" if connection=="waiting" else "另一席离线  ·  6 秒后自动托管")
+	link.text = "两席在线" if msg.online.size()==2 else "等待另一位玩家加入"
+	if connection=="alone":
+		var left := 6-int(msg.get("absence",0))
+		link.text = "另一席离线  ·  %d 秒后托管"%left if left>0 else "另一席离线  ·  电脑已接管集火"
+	elif latency >= 0:
+		link.text += "  ·  延迟 %d ms"%latency
+	if recovering and state.started and not state.finished:
+		var self_row: Dictionary = state.seats[me]
+		recovery_text = "已接管  ·  血量 %d  ·  集火冷却 %d 秒"%[self_row.health,ceili(self_row.remaining/60.)] if self_row.alive else "重连成功  ·  观战中"
+		recovery_until = now+5000
+	if now < recovery_until:
+		link.text = recovery_text
 	for f in 7:
 		var row: Dictionary = state.seats[f]
 		var gun = guns[f]
@@ -579,14 +695,19 @@ func _render(msg: Dictionary) -> void:
 	shots.queue_redraw()
 	if msg.ack != null and int(msg.ack[0]) > last_ack:
 		last_ack = int(msg.ack[0])
+		if msg.ack[3] in ["focus","say"]:
+			pending = ""
 		if not msg.ack[1]:
 			_show_mail(false)
 			hint.text = "局势已变，请重新选择"
 		elif msg.ack[3] in ["focus","say"]:
 			hint.text = "集火令已下达  ·  "+_name(msg.ack[4]) if msg.ack[3]=="focus" else "宣言已发布"
+	if not state.started:
+		_preparation()
+		return
 	_actions()
 	_sync_mail()
-	if not state.started or state.finished or not state.seats[me].alive:
+	if state.finished or not state.seats[me].alive:
 		if state.started and not data.mail.salvos.is_empty() and data.mail.salvos.back().has("totals") and not data.mail.salvos.back().get("unknown",false):
 			for b in choices+gates+[focus,declare]:
 				b.disabled = true
@@ -802,7 +923,15 @@ func _draw_markers() -> void:
 		for corner in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1),Vector2(-1,-1)]:
 			path.append(p+corner*13.5)
 		field.draw_arch(overlay,path,int(data.public.gates[i]),selected==7+i)
-	for i in [int(data.seat),selected]:
+	var me := int(data.seat)
+	var row: Dictionary = data.public.seats[me]
+	if data.public.started and not data.public.finished and row.alive and row.last>=0 and row.remaining>360:
+		var start := _point(me)
+		var end := _point(int(row.last))
+		var dir := start.direction_to(end)
+		overlay.draw_dashed_line(start+dir*32,end-dir*29,Color(MINT,.8),2,6)
+		overlay.draw_arc(end,30,-PI/2,-PI/2+TAU*clampf((row.remaining-360)/600.,0.,1.),64,MINT,3,true)
+	for i in [me,selected]:
 		if i >= 0:
 			overlay.draw_arc(_point(i),28,0,TAU,72,MINT if i==int(data.seat) else GOLD,3,true)
 
@@ -810,7 +939,10 @@ func _draw_markers() -> void:
 func _draw_shots() -> void:
 	var trails := not Siege.Style.low_effect()
 	for shot in data.public.shots:
-		shots.draw_set_transform(Vector2(shot[1],shot[2]))
+		var point := Vector2(shot[1],shot[2])
+		if shot.size()>=6 and motion.has(int(shot[5])):
+			point = _motion_point(motion[int(shot[5])],Time.get_ticks_msec())
+		shots.draw_set_transform(point)
 		var color := GameConfig.faction_color(shot[0])
 		if trails and shot.size() >= 5:
 			var tail := Vector2.from_angle(float(shot[4])*.001) * -14

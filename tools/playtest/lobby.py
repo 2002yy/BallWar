@@ -87,8 +87,8 @@ class Lobby:
             request = {"action": "demo" if self.game.action == "demo" else "host", "ip": self.game.bind}
             await self.close()
             cmd = request["action"]
-        if cmd == "refresh" and self.host and self.host.admission and not self.host.admission.claimed:
-            self.host.admission.rotate()
+        if cmd == "refresh" and self.host and self.host.admission:
+            self.host.reissue()
             return
         if cmd == "leave":
             await self.close()
@@ -143,6 +143,9 @@ class Lobby:
                 return
             if self.game.action == "demo":
                 self.show("playing", "本机双窗口练习中")
+                return
+            if self.host.admission.claimed and 2 not in self.host.joined:
+                self.show("waiting", "好友正在连接，重发将作废旧票")
                 return
             if not self.host.admission.claimed:
                 self.show("waiting", "仅本机可加入" if self.game.bind=="127.0.0.1" else "等待好友加入",

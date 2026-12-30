@@ -17,6 +17,8 @@ async def probe(folder, target=4, switch=False, late=False):
         return reader, writer
 
     peers = {f: await connect(f) for f in lan.HUMANS}
+    for _, writer in peers.values():
+        writer.write(lan.encode("ready"))
     async def heartbeat():
         # Loading the headless match can take longer than the room's read
         # timeout. Real clients ping even before the first frame arrives.

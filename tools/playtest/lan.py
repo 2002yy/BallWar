@@ -16,7 +16,7 @@ from play import publish, read
 HUMANS = (0, 2)
 BOTS = (1, 5)
 HERE = Path(__file__).resolve().parent
-VERSION = "V14-12"
+VERSION = "V14-13"
 PROTOCOL = "court-4"
 REDEEM = "redeem-4"
 FINAL_GRACE = 30
@@ -147,6 +147,10 @@ class Room:
         self.sent = {}
         self.seq = 0
         self.started = False
+        self.ready = set()
+        self.joined = set()
+        self.launch_at = None
+        self.recovery = {}
         self.done = asyncio.Event()
         self.jobs = {}
         self.windows = []
@@ -161,7 +165,39 @@ class Room:
             output.write(encode(dict(event=event, tick=tick, **fields)))
 
     def view(self, seat):
-        return view_for(self.frame, seat, self.clients, self.acks.get(seat))
+        view = view_for(self.frame, seat, self.clients, self.acks.get(seat))
+        now = time.monotonic()
+        view["ready"] = sorted(self.ready)
+        view["launch_ms"] = max(0, round((self.launch_at-now)*1000)) if self.launch_at else -1
+        view["absence"] = max([0] + [int(now-at) for at in self.absent.values()])
+        if seat in self.recovery:
+            view["return_tick"] = self.recovery[seat]
+        return view
+
+    def reissue(self):
+        # Once a seat has connected, even a disconnected player owns it.
+        if not self.admission or self.started or 2 in self.joined or 2 in self.clients:
+            return False
+        if self.admission.claimed:
+            old = next(key for key, f in self.tokens.items() if f == 2)
+            del self.tokens[old]
+            self.tokens[secrets.token_hex(32)] = 2
+            self.admission.claimed = False
+        self.admission.rotate()
+        return True
+
+    def check_launch(self, now):
+        if self.started:
+            return
+        if set(self.clients) != set(HUMANS) or self.ready != set(HUMANS):
+            self.launch_at = None
+        elif self.launch_at is None:
+            self.launch_at = now + 3
+        elif now >= self.launch_at:
+            self.started = True
+            self.launch_at = None
+            self.engine.write(encode("start"))
+            self.log("start")
 
     def order(self, seat, msg, source):
         if not self.frame or not self.started or self.frame["public"].get("finished") or not legal(self.view(seat), msg):
@@ -202,6 +238,9 @@ class Room:
             seat = self.tokens.get(hello[1]) if isinstance(hello[1], str) else None
             if seat is None or seat in self.clients:
                 return
+            if self.started and seat in self.absent and self.frame:
+                self.recovery[seat] = self.frame["public"]["tick"]
+            self.joined.add(seat)
             self.clients[seat] = writer
             self.absent.pop(seat, None)
             self.log("join", seat=seat)
@@ -217,10 +256,23 @@ class Room:
                 msg = await packet(reader)
                 if msg == "ping":
                     continue
+                if msg == "latency":
+                    writer.write(encode({"pong": True}))
+                    await writer.drain()
+                    continue
                 if time.monotonic() - last < .08:
-                    break
+                    writer.write(encode({"error": "操作过快，请稍后重试"}))
+                    await writer.drain()
+                    continue
                 last = time.monotonic()
-                if not self.order(seat, msg, "client"):
+                if not self.started and msg in ("ready", "unready"):
+                    if msg == "ready":
+                        self.ready.add(seat)
+                    else:
+                        self.ready.discard(seat)
+                        self.launch_at = None
+                    self.log(msg, seat=seat)
+                elif not self.order(seat, msg, "client"):
                     self.log("rejected", seat=seat)
                     writer.write(encode({"error": "指令已过期或目标不可用"}))
                 await writer.drain()
@@ -229,6 +281,8 @@ class Room:
         finally:
             if seat is not None and self.clients.get(seat) is writer:
                 del self.clients[seat]
+                self.ready.discard(seat)
+                self.launch_at = None
                 self.absent[seat] = time.monotonic()
                 self.log("leave", seat=seat)
             writer.close()
@@ -272,10 +326,7 @@ class Room:
             publish(self.args.folder / "result.json", board)
             self.log("finished", result=board["result"])
             return
-        if not self.started and len(self.clients) == len(HUMANS):
-            self.started = True
-            self.engine.write(encode("start"))
-            self.log("start")
+        self.check_launch(time.monotonic())
         if not board["started"]:
             return
         tick = board["tick"]
@@ -321,7 +372,7 @@ class Room:
                     return
                 await writer.drain()
         except (OSError, ValueError, TimeoutError):
-            if writer is self.engine:
+            if writer is self.engine and not self.done.is_set() and not (self.args.folder / "stop").exists():
                 self.log("lost_engine")
         finally:
             if writer is self.engine:
