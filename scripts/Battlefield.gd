@@ -58,6 +58,7 @@ var decor_layer: BattlefieldDecorLayer
 # is the vertical edge left of cell (x, y). Updated incrementally with each
 # cell paint, never rescanned per frame. Presentation only.
 var local_player := -1
+# Keys include all borders for gameplay. Values indicate two playable sides.
 var _frontier_h: Dictionary = {}
 var _frontier_v: Dictionary = {}
 
@@ -641,7 +642,7 @@ func _refresh_frontier_h(x: int, y: int) -> void:
 	var below: int = _cell_border_state(x, y)
 	var edge: bool = above != below and not (above == CELL_EXCLUDED and below == CELL_EXCLUDED)
 	if edge:
-		_frontier_h[key] = true
+		_frontier_h[key] = above != CELL_EXCLUDED and below != CELL_EXCLUDED
 	else:
 		_frontier_h.erase(key)
 
@@ -651,7 +652,7 @@ func _refresh_frontier_v(x: int, y: int) -> void:
 	var right: int = _cell_border_state(x, y)
 	var edge: bool = left != right and not (left == CELL_EXCLUDED and right == CELL_EXCLUDED)
 	if edge:
-		_frontier_v[key] = true
+		_frontier_v[key] = left != CELL_EXCLUDED and right != CELL_EXCLUDED
 	else:
 		_frontier_v.erase(key)
 
@@ -926,9 +927,16 @@ func _draw_frontiers(size: float) -> void:
 		return
 	var cs: float = float(cell_size)
 	var low: bool = ArtStyleScript.low_effect()
+	var horizontal := _frontier_h.keys()
+	var vertical := _frontier_v.keys()
+	var court := court_art_enabled()
+	if court:
+		# Waves mark the coast. Only playable cells share a front.
+		horizontal = horizontal.filter(func(k): return _frontier_h[k])
+		vertical = vertical.filter(func(k): return _frontier_v[k])
 	var ink := Color(0.065, 0.090, 0.115, 0.66 if not low else 0.55)
 	var rim := Color(0.96, 0.94, 0.88, 0.34)
-	if court_art_enabled():
+	if court:
 		ink.a = 0.63 if low else 0.54
 		rim.a = 0.18
 	var ink_w: float = 2.5 if not low else 1.8
@@ -936,37 +944,37 @@ func _draw_frontiers(size: float) -> void:
 	# Inset into the owned cell. Reuse the incremental frontier cache, including
 	# neutral areas and corridors; the opposite side keeps its faction color.
 	if local_player >= 0:
-		var trim := Color("#d8fff8", 0.79) if court_art_enabled() else Color("#ffe099")
-		var shadow := Color("#101c2a", 0.18 if court_art_enabled() else 0.54)
-		for key in _frontier_h:
+		var trim := Color("#d8fff8", 0.79) if court else Color("#ffe099")
+		var shadow := Color("#101c2a", 0.18 if court else 0.54)
+		for key in horizontal:
 			var cell: Vector2i = key
 			var side := -1 if _cell_border_state(cell.x, cell.y - 1) == local_player else 1
 			if side < 0 or _cell_border_state(cell.x, cell.y) == local_player:
 				var start := Vector2(cell) * cs + Vector2(0, side * 2.1)
 				draw_line(start, start + Vector2(cs, 0), shadow, 4.0)
 				draw_line(start, start + Vector2(cs, 0), trim, 2.0)
-		for key in _frontier_v:
+		for key in vertical:
 			var cell: Vector2i = key
 			var side := -1 if _cell_border_state(cell.x - 1, cell.y) == local_player else 1
 			if side < 0 or _cell_border_state(cell.x, cell.y) == local_player:
 				var start := Vector2(cell) * cs + Vector2(side * 2.1, 0)
 				draw_line(start, start + Vector2(0, cs), shadow, 4.0)
 				draw_line(start, start + Vector2(0, cs), trim, 2.0)
-	for key in _frontier_h.keys():
+	for key in horizontal:
 		var k: Vector2i = key
 		var y: float = float(k.y) * cs
 		draw_line(Vector2(float(k.x) * cs, y), Vector2(float(k.x + 1) * cs, y), ink, ink_w, true)
-	for key in _frontier_v.keys():
+	for key in vertical:
 		var k2: Vector2i = key
 		var x: float = float(k2.x) * cs
 		draw_line(Vector2(x, float(k2.y) * cs), Vector2(x, float(k2.y + 1) * cs), ink, ink_w, true)
 	if low:
 		return
-	for key in _frontier_h.keys():
+	for key in horizontal:
 		var k3: Vector2i = key
 		var y3: float = float(k3.y) * cs
 		draw_line(Vector2(float(k3.x) * cs, y3), Vector2(float(k3.x + 1) * cs, y3), rim, rim_w, true)
-	for key in _frontier_v.keys():
+	for key in vertical:
 		var k4: Vector2i = key
 		var x4: float = float(k4.x) * cs
 		draw_line(Vector2(x4, float(k4.y) * cs), Vector2(x4, float(k4.y + 1) * cs), rim, rim_w, true)

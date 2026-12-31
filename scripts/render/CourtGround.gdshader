@@ -31,6 +31,7 @@ void fragment() {
 		vec4 dx = texture(TEXTURE,UV+vec2(step_uv.x,0.0))-COLOR;
 		vec4 dy = texture(TEXTURE,UV+vec2(0.0,step_uv.y))-COLOR;
 		vec2 border = step(vec2(0.00001),vec2(dot(dx,dx),dot(dy,dy)));
+		border *= 1.0 - abs(vec2(dx.a,dy.a));
 		vec2 inner = smoothstep(vec2(0.04),vec2(0.44),abs(local))*border;
 		float seam = max(inner.x,inner.y);
 		vec2 lip = smoothstep(vec2(0.35),vec2(0.50),abs(local))*border;
@@ -42,7 +43,7 @@ void fragment() {
 		vec3 shade = mix(land,vec3(0.405+0.68*(lum-0.42)),0.40);
 		shade = mix(shade,vec3(lum*0.70+0.13)*vec3(0.88,0.96,1.04),1.0-flag);
 		vec3 cloth = pigment*(0.54+0.92*lum)+0.015;
-		vec3 final_land = mix(shade,cloth,0.40+0.12*mid+seam*0.37);
+		vec3 final_land = mix(shade,cloth,0.31+0.12*mid+seam*0.47);
 		// Keep forest shadows cool and sunlight warm across faction lines.
 		final_land += mix(vec3(-0.012,0.002,0.024),vec3(0.028,0.013,-0.01),smoothstep(0.21,0.72,lum));
 		// Keep light over the fortress. A soft falloff avoids a visible ring.
@@ -64,6 +65,12 @@ void fragment() {
 		float mask = 1.0-smoothstep(0.457,0.48,length(plinth));
 		floor_color = mix(floor_color,base.rgb*(vec3(0.98,0.91,0.78)+0.22*pigment),mask*base.a*(0.98-0.68*seam));
 		final_land = mix(final_land,floor_color,court);
+		// Soften only the outer half-cell. Never colour sea cells.
+		vec2 d = abs(p);
+		float shore = max(d.x,dot(d,vec2(0.5,0.8660254))) + 0.26*(lum-0.42);
+		float wet = smoothstep(29.9,31.2,shore);
+		final_land = mix(final_land,land*vec3(0.65,0.68,0.70),0.70*wet);
 		COLOR.rgb = final_land*(1.0-0.31*rim);
+		COLOR.a *= 1.0-smoothstep(30.64,31.54,shore);
 	}
 }

@@ -314,13 +314,14 @@ func _fit_court_cabinets(xf: Transform2D) -> void:
 				cabinets[id] = r
 		var own: Rect2 = cabinets[runtime.human_faction]
 		var inset := LayoutCoordinator.COURT_SIDE
-		var column_width := minf(202, floorf(rail_start) - inset - 8)
+		var column_width := minf(LayoutCoordinator.COURT_COLUMN_WIDTH, floorf(rail_start) - inset - 8)
 		own.position.x = roundf(inset + (column_width - own.size.x) * 0.5)
-		own.position.y = 135
+		var column_y := LayoutCoordinator.COURT_COLUMN_TOP
+		own.position.y = column_y + 66
 		cabinets[runtime.human_faction] = own
 		layout["court_cabinets"] = cabinets
 		var bottom := LayoutCoordinator.COURT_BOTTOM if layout.court_strip else 48.0
-		layout["court_column"] = Rect2(inset, 69, column_width, _view_size.y - 69 - bottom)
+		layout["court_column"] = Rect2(inset, column_y, column_width, _view_size.y - column_y - bottom)
 	var inverse := xf.affine_inverse()
 	for id in cabinets:
 		var rect: Rect2 = cabinets[id]

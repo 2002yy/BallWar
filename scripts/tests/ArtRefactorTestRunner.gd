@@ -156,14 +156,14 @@ func _brute_frontier_edges(field, horizontal: bool) -> Dictionary:
 				var a: int = field._cell_border_state(x, y - 1)
 				var b: int = field._cell_border_state(x, y)
 				if a != b and not (a == field.CELL_EXCLUDED and b == field.CELL_EXCLUDED):
-					out[Vector2i(x, y)] = true
+					out[Vector2i(x, y)] = a >= 0 and b >= 0
 	else:
 		for y in range(g):
 			for x in range(g + 1):
 				var a2: int = field._cell_border_state(x - 1, y)
 				var b2: int = field._cell_border_state(x, y)
 				if a2 != b2 and not (a2 == field.CELL_EXCLUDED and b2 == field.CELL_EXCLUDED):
-					out[Vector2i(x, y)] = true
+					out[Vector2i(x, y)] = a2 >= 0 and b2 >= 0
 	return out
 
 
@@ -173,10 +173,10 @@ func _frontier_matches(field) -> bool:
 	if field._frontier_h.size() != bh.size() or field._frontier_v.size() != bv.size():
 		return false
 	for key in bh.keys():
-		if not field._frontier_h.has(key):
+		if field._frontier_h.get(key) != bh[key]:
 			return false
 	for key in bv.keys():
-		if not field._frontier_v.has(key):
+		if field._frontier_v.get(key) != bv[key]:
 			return false
 	return true
 

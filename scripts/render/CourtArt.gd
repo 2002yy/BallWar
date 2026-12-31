@@ -183,8 +183,12 @@ static func draw_gate(c: CanvasItem, path: PackedVector2Array, owner: int, pulse
 		c.draw_polyline(wave, Color(tint.lightened(0.42), pulse), 1.0 + pulse * 2.6, true)
 	if hover:
 		c.draw_polyline(path, Color("#baffef", 0.6), 6, true)
-	c.draw_polyline(path, INK, 3, true)
-	c.draw_polyline(path, tint, 1.25, true)
+	# Paving is translucent so individual captured cells remain visible.
+	c.draw_colored_polygon(path.slice(0, 4), Color("#c09e73", 0.16))
+	c.draw_polyline(path, Color("#191816", 0.72), 3.5, true)
+	c.draw_polyline(path, tint if owner >= 0 else Color("#d3c1a0"), 1.45, true)
+	for i in 4:
+		c.draw_circle(path[i], 1.8, Color("#efcc8e"), true, -1, true)
 	for i in [1, 2]:
 		var t: float = i / 3.0
 		c.draw_line(path[0].lerp(path[1], t), path[3].lerp(path[2], t), SHADE, 1, true)

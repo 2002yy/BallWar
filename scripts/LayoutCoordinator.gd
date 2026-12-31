@@ -36,6 +36,9 @@ const DESKTOP_BOTTOM_RESERVE: float = 42.0
 
 # Court command view, in logical pixels. The well has a 7 px outer rim.
 const COURT_SIDE := 14.0
+const COURT_COLUMN_TOP := 94.0
+const COURT_COLUMN_WIDTH := 182.0
+const COURT_LOCAL_HEIGHT := 227.0
 const COURT_EDGE := 10.0
 const COURT_SCORE_H := 58.0
 const COURT_BAR_H := 38.0

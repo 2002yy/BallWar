@@ -88,7 +88,7 @@ func refresh(available: bool) -> void:
 		hide()
 		return
 	size = Vector2(width, ROSTER_Y + 42 + ROW_HEIGHT * 6 + 9)
-	position = Vector2(main._view_size.x - width - LayoutCoordinator.COURT_SIDE, 94)
+	position = Vector2(main._view_size.x - width - LayoutCoordinator.COURT_SIDE, LayoutCoordinator.COURT_COLUMN_TOP)
 	_reserved = panel.joint_banner.reserves_notice(main.runtime.diplomacy, me, main.match_tick)
 	if _gates_bg.size.x != width or _gates_bg.mode != hud.glass_mode:
 		_gates_bg.fit(Rect2(0, 0, width, ROSTER_Y - 10), hud.glass_mode)

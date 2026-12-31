@@ -1353,8 +1353,9 @@ func _cabinet_layouts() -> void:
 				_t.that(frame.size.x >= 660, "compact court uses available height")
 			if size == Vector2(1280, 720):
 				_t.that(frame.size.x >= 660 and front.visible, "16:9 fills the space between the inset bars")
-				_t.that(hud.briefing.size.x >= 190, "identity column gets the spare width")
+				_t.that(is_equal_approx(hud.briefing.size.x, 182.0), "inset identity column stays one size smaller")
 			if front.visible:
+				_t.eq(hud.briefing.position.y, front.position.y, "both side panels share a top edge")
 				var bar := Rect2(_panel()._quick_bar.get_rect())
 				_t.that(scores.top_panel.position.y >= 10 and bar.end.y <= size.y - 10, "outer breathing room above and below")
 				_t.that(bar.position.x >= 14 and bar.end.x <= size.x - 14, "quick bar stays inside both edges")
@@ -1411,7 +1412,7 @@ func _cabinet_layouts() -> void:
 					if other > f:
 						_t.that(not r.intersects(rects[other]), "distinct cabinet slots")
 				if f == me:
-					_t.that(ch == own and is_equal_approx(r.size.y, 252) and hud.briefing.get_rect().encloses(r), "full-size local cabinet inside column")
+					_t.that(ch == own and is_equal_approx(r.size.y, 227) and hud.briefing.get_rect().encloses(r), "reduced local cabinet inside column")
 				else:
 					left_count += int(r.get_center().x < board.get_center().x)
 					var baseline: float = _main._board_layout.chamber_size.x * _main._board_transform().get_scale().x
@@ -1748,6 +1749,13 @@ func _check_console(hud, study: bool) -> void:
 	_t.eq(hud.clues.icon != null, study, "clue icon follows comparison")
 	_t.eq(panel._direction_buttons[0].icon != null, study, "direction icons follow comparison")
 	_t.eq(panel._quick_direction_buttons[2].icon != null, study, "quick bar follows comparison")
+	_t.eq(panel._court_dock.visible, study, "court resources follow F7")
+	_t.eq(panel._quick_resources.visible, not study, "one inventory at a time")
+	_t.eq(panel._quick_event_label.visible, not study, "one message at a time")
+	if study:
+		for i in panel._court_dock.KEYS.size():
+			var key: String = panel._court_dock.KEYS[i]
+			_t.eq(panel._court_dock._counts[i].text, panel._resource_labels[key].text, "quick inventory mirrors " + key)
 	_t.eq(is_instance_valid(panel._court_preview) and panel._court_preview.visible, study, "battery preview follows comparison")
 	if study:
 		_t.eq(hud.briefing._state[0], rt.contest.roles[rt.human_faction], "private emblem is the player's own role")

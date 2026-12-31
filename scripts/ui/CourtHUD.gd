@@ -232,7 +232,7 @@ func _sync_markers(study: bool) -> void:
 	# resizing the window. Only move the existing controls.
 	var panel = get_parent()
 	var side: Rect2 = main._player_side_panel_rect(main._view_size)
-	if panel._compact == side.has_area() and is_instance_valid(panel._command_panel):
+	if (panel._compact or not side.has_area()) and is_instance_valid(panel._command_panel):
 		panel.refit(main._view_size)
 	elif side.has_area() and is_instance_valid(panel._command_panel):
 		panel._command_panel.position = side.position

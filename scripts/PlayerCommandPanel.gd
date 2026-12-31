@@ -80,6 +80,7 @@ var _diplomacy_summary_label: Label
 var _fire_gear_label: Label
 
 var _quick_bar: PanelContainer
+var _court_dock: Control
 var _quick_identity: Label
 var _quick_resources: Label
 var _quick_direction_buttons: Array = []
@@ -189,7 +190,7 @@ func refit(view_size: Vector2) -> void:
 				btn.custom_minimum_size = Vector2(68 if narrow else 80, 48)
 				btn.add_theme_font_size_override("font_size", 16)
 			else:
-				btn.custom_minimum_size.x = 48 if narrow else 58
+				btn.custom_minimum_size.x = 48 if narrow else (56 if court else 58)
 		_debug_button.visible = not mobile
 		_top_left_buttons.reset_size()
 	var side_rect: Rect2 = _side_panel_rect(view_size)
@@ -223,6 +224,7 @@ func refit(view_size: Vector2) -> void:
 	if _quick_bar != null and is_instance_valid(_quick_bar):
 		_quick_bar.visible = _compact and _command_live()
 		if _quick_bar.visible:
+			_court_dock.fit(view_size.x, mobile)
 			var qdesired := Vector2(maxf(320.0, view_size.x - 2 * edge), LayoutCoordinator.COURT_BAR_H)
 			if mobile:
 				qdesired.y = band - 4
@@ -763,6 +765,8 @@ func _build_quick_bar() -> void:
 	var row1 := HBoxContainer.new()
 	row1.add_theme_constant_override("separation", 8)
 	_quick_bar.add_child(row1)
+	_court_dock = preload("res://scripts/ui/CourtDock.gd").new()
+	row1.add_child(_court_dock)
 	_quick_identity = Label.new()
 	_quick_identity.text = "我方"
 	NeutralThemeScript.apply_label(_quick_identity, 16, NeutralThemeScript.TEXT)
@@ -782,7 +786,7 @@ func _build_quick_bar() -> void:
 	spacer.add_child(_field_hint)
 	_field_hint.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	_field_hint.offset_bottom = 18
-	spacer.resized.connect(func(): _field_hint.visible = spacer.size.x >= 235)
+	spacer.resized.connect(func(): _field_hint.visible = not _court_dock.visible and spacer.size.x >= 235)
 	for mode_value in range(3):
 		var btn := Button.new()
 		btn.text = DIRECTION_LABELS[mode_value]
@@ -895,10 +899,17 @@ func _on_tab_pressed(tab: String) -> void:
 	_refresh()
 
 
+func _sync_expand_caption() -> void:
+	if _court_dock.visible:
+		_quick_expand_btn.text = "收起" if _expanded else "详情"
+	else:
+		_quick_expand_btn.text = "收起 ▼" if _expanded else "详情 ▲"
+
+
 func _on_expand_pressed() -> void:
 	field_orders.close()
 	_expanded = not _expanded
-	_quick_expand_btn.text = "收起 ▼" if _expanded else "详情 ▲"
+	_sync_expand_caption()
 	# Keep development tab as the landing view when opening the compact sheet.
 	refit(_view_size)
 
@@ -909,7 +920,7 @@ func _on_incoming_pressed() -> void:
 	if _compact and not _expanded:
 		_expanded = true
 		if _quick_expand_btn != null:
-			_quick_expand_btn.text = "收起 ▼"
+			_sync_expand_caption()
 	refit(_view_size)
 
 
@@ -1835,6 +1846,8 @@ func _refresh() -> void:
 				_field_hint.text = "挑战结束" if _main.is_game_over else "点击门楼集火  ·  同时控制两门 20 秒"
 			_quick_event_label.text = _main._bottom_event_text_for_ui()
 		_refresh_command_controls()
+		if _court_dock.visible and _compact:
+			_court_dock.refresh(self, _ff())
 	else:
 		if _command_panel != null:
 			_command_panel.visible = false

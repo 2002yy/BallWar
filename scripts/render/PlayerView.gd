@@ -89,7 +89,7 @@ static func court_cabinets(slots: Dictionary, me: int, view: Vector2) -> Diction
 	var step := (local.end.y - top - rail.y) * 0.5
 	if left < 120 or step < rail.y + 4 or local.end.y > view.y - 110:
 		return {}
-	var hero := local.size * (252.0 / local.size.y)
+	var hero := local.size * (LayoutCoordinator.COURT_LOCAL_HEIGHT / local.size.y)
 	var center := minf(93, left * 0.5)
 	var result := {}
 	for id in slots:

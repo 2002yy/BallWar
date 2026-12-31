@@ -11,6 +11,7 @@ This folder is a curated, import-ready asset tree.
 
 ## 2. Folder Layout / 目录结构
 
+- `assets/ui/court_dock.png` — original in-game resource and command symbols, authored for BallWar. No third-party inputs. Published from `art_reference/court_dock` by the project vector_ui pipeline.
 - `assets/landscape/` — V14-25 Royal Court
   - `highland.png`, `sea.png`, `citadel.png` are original 2D scenery generated with OpenAI ImageGen for this game. No third-party source images or licensed packs were used.
   - Use under the applicable OpenAI output terms. The game draws ownership, damage and moving pieces at runtime.

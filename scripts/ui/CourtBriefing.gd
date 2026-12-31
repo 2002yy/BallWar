@@ -150,6 +150,7 @@ func set_study(enabled: bool, hud) -> void:
 	for ch in hud.main.runtime.chambers.values():
 		ch.set_court_font(title if enabled else null)
 	panel.set_court_preview(enabled)
+	panel._court_dock.activate(panel, enabled)
 
 
 func update_info(hud, width: float, role: String, gates: int, mission: String, status: String) -> void:
@@ -319,22 +320,22 @@ func _draw_column() -> void:
 	_line(role, header_x, 31, 21 if narrow else 23, PAPER, true, 45)
 	_line(GameConfig.faction_name(_me), header_x, 51, 15, ink, false, 45)
 
-	# The cabinet fills y=66..318. The command bar already carries production
+	# The cabinet fills y=66..293. The command bar already carries production
 	# mode and ammunition, so reserve one line here for the chamber itself.
 	var flash: float = _state[8] / 12.0
 	if flash > 0:
-		draw_rect(Rect2(pad, 326, span, 28), Color("#ff9b57", 0.19 * flash))
+		draw_rect(Rect2(pad, 301, span, 28), Color("#ff9b57", 0.19 * flash))
 	var receipt: String = _state[7]
 	var pt := 15 if narrow else 16
 	var offset := maxf(pad, floorf((size.x - title.get_string_size(receipt, HORIZONTAL_ALIGNMENT_LEFT, -1, pt).x) / 2))
-	_line(receipt, offset, 346, pt, Color("#ffbe85") if _state[9] else ink, true, pad)
-	draw_line(Vector2(pad, 363), Vector2(size.x - pad, 363), RULE, 1)
-	_line(_state[2], pad, 391, 17 if narrow else 19, PAPER, true, pad)
-	_line(_state[5][0], pad, 415, 15, QUIET, false, pad)
-	draw_rect(Rect2(pad, 424, span, 4), RULE)
+	_line(receipt, offset, 321, pt, Color("#ffbe85") if _state[9] else ink, true, pad)
+	draw_line(Vector2(pad, 338), Vector2(size.x - pad, 338), RULE, 1)
+	_line(_state[2], pad, 366, 17 if narrow else 19, PAPER, true, pad)
+	_line(_state[5][0], pad, 390, 15, QUIET, false, pad)
+	draw_rect(Rect2(pad, 399, span, 4), RULE)
 	var progress: float = _state[5][1]
 	if progress > 0:
-		draw_rect(Rect2(pad, 424, span * progress, 4), Color("#ff9878") if role == Court.REBEL else ink)
+		draw_rect(Rect2(pad, 399, span * progress, 4), Color("#ff9878") if role == Court.REBEL else ink)
 	if _state[13]:
 		return # The action area now belongs to the two letters.
 	var coach: Array = _state[14]
@@ -342,19 +343,19 @@ func _draw_column() -> void:
 	if not coach.is_empty() and status == "点门楼或敌炮":
 		status = "下一步"
 	if not _state[15] and (status != "点门楼或敌炮" or messages.is_empty()):
-		_line(status, pad, 457, 15, MINT, true, pad)
+		_line(status, pad, 432, 15, MINT, true, pad)
 	if messages.is_empty() and _state[10] >= 0:
 		var info: Array = Court.Cards.CARDS[_state[10]]
-		_line(("已用 " if _state[11] else "锦囊 ") + info[0], pad, 492, 16, PAPER, true, pad)
-		_line(_state[12], pad, 516, 15, QUIET, false, pad)
+		_line(("已用 " if _state[11] else "锦囊 ") + info[0], pad, 467, 16, PAPER, true, pad)
+		_line(_state[12], pad, 491, 15, QUIET, false, pad)
 	elif not coach.is_empty():
-		_line(coach[0], pad, 489, 16, PAPER, true, pad)
-		_line(coach[1], pad, 513, 15, QUIET, false, pad)
+		_line(coach[0], pad, 464, 16, PAPER, true, pad)
+		_line(coach[1], pad, 488, 15, QUIET, false, pad)
 	# Keep the private deal and own promise ahead of a public declaration.
 	# Opponent orders are also visible in the roster and clues.
-	var y := minf(467, size.y - 136) if messages.size() > 1 else 479.0
+	var y := minf(442, size.y - 136) if messages.size() > 1 else 454.0
 	if _state[15]:
-		y = 455
+		y = 430
 	for message in messages:
 		var lines: PackedStringArray = message[0].split("\n", true, 1)
 		if y + 35 > size.y - 57:
