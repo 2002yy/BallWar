@@ -1333,7 +1333,7 @@ func _cabinet_layouts() -> void:
 		var own = rt.chambers[me]
 		if me == 2:
 			_check_coach(hud)
-		for size in [Vector2(1120, 720), Vector2(1152, 720), Vector2(1200, 720), Vector2(1240, 720), Vector2(1280, 720), Vector2(1366, 720), Vector2(1440, 810), Vector2(1120, 840)]:
+		for size in [Vector2(1120, 720), Vector2(1152, 720), Vector2(1200, 720), Vector2(1240, 720), Vector2(1280, 720), Vector2(1365, 768), Vector2(1366, 720), Vector2(1440, 810), Vector2(1120, 840)]:
 			_main._apply_view_size(size)
 			hud._process(0)
 			var rects: Dictionary = rt.current_layout.get("court_cabinets", {})
@@ -1356,6 +1356,28 @@ func _cabinet_layouts() -> void:
 				_t.that(is_equal_approx(hud.briefing.size.x, 182.0), "inset identity column stays one size smaller")
 			if front.visible:
 				_t.eq(hud.briefing.position.y, front.position.y, "both side panels share a top edge")
+				_t.eq(front.size.x, 182.0, "gate and diplomacy cards stay narrow")
+				if size == Vector2(1365, 768):
+					var column: Rect2 = rt.current_layout.court_column
+					_t.eq(column.size.x, front.size.x, "equal side widths at 1600x900")
+					_t.that(column.position.x >= 60 and absf(column.position.x - (size.x - front.get_rect().end.x)) <= 1, "balanced outer margins")
+					_t.eq(hud.briefing.position, column.position, "identity follows the moved column")
+					_t.eq(_panel()._top_left_buttons.position.x, column.position.x, "events align with identity")
+					_t.eq(scores.exit_button.get_rect().end.x, front.get_rect().end.x, "exit aligns with roster")
+					_t.eq(_panel()._quick_bar.position.x, column.position.x, "stock aligns with identity")
+					await process_frame
+					var sections: Array = _panel()._court_dock._sections
+					_t.eq(sections.size(), 3, "resources, message and orders have separate plates")
+					for i in 2:
+						_t.that(sections[i].get_rect().end.x + 14 <= sections[i+1].position.x, "footer groups have a clear gap")
+					var courier = hud.companion
+					courier._say(_main.match_tick, courier.Courier.Mood.SCOUT, "冰方占了两门，盯紧点！", 2)
+					courier.update(hud, false, 0)
+					var message: Label = _panel()._court_dock._message
+					_t.that(courier.visible and message.self_modulate.a == 0, "courier replaces status without overlap")
+					courier.clear_display()
+					_t.eq(message.self_modulate.a, 1.0, "message restored after courier")
+					_t.that(column.encloses(hud.help.get_rect()) and (not hud.tactic.visible or column.encloses(hud.tactic.get_rect())), "help and tactics stay inside the column")
 				var bar := Rect2(_panel()._quick_bar.get_rect())
 				_t.that(scores.top_panel.position.y >= 10 and bar.end.y <= size.y - 10, "outer breathing room above and below")
 				_t.eq(bar.size.y, 56.0, "room for command bar padding")
@@ -1418,6 +1440,9 @@ func _cabinet_layouts() -> void:
 					_t.that(ch == own and is_equal_approx(r.size.y, 227) and hud.briefing.get_rect().encloses(r), "reduced local cabinet inside column")
 				else:
 					left_count += int(r.get_center().x < board.get_center().x)
+					if size == Vector2(1365, 768):
+						var gap: float = r.position.x - hud.briefing.get_rect().end.x if r.get_center().x < board.get_center().x else front.position.x - r.end.x
+						_t.that(gap >= 20 and gap < 21, "equal inner gaps at 1600x900")
 					var baseline: float = _main._board_layout.chamber_size.x * _main._board_transform().get_scale().x
 					_t.that(is_equal_approx(r.size.x, baseline * 1.2), "each remote cabinet enlarged by 20 percent")
 			_t.eq(left_count, 3, "three cabinets per side")
@@ -1447,6 +1472,7 @@ func _cabinet_layouts() -> void:
 
 func _check_score_strip(scores, me: int) -> void:
 	_t.eq(scores.top_panel.size.y, 58.0, "compact scores leave room above the court")
+	_t.that(scores.settings_button.get_rect().position.x >= scores.top_panel.get_rect().end.x and scores.exit_button.get_rect().end.x <= _main._view_size.x, "header actions clear standings and screen edge")
 	_t.that(not scores.top_panel.get_rect().intersects(_panel()._top_left_buttons.get_rect()), "scores clear event controls")
 	_t.eq(scores.top_bar_name_labels[me].text, "我方", "own seat stays identifiable without an order row")
 	var previous: Rect2 = scores.timer_label.get_global_rect()

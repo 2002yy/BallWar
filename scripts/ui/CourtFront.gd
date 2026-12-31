@@ -43,10 +43,10 @@ func setup(parent) -> void:
 		button.pressed.connect(_inspect.bind(f))
 		factions[f] = button
 		var gun := Node2D.new()
-		gun.position = Vector2(23, 24)
+		gun.position = Vector2(17, 24)
 		gun.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		gun.rotation = -0.65
-		gun.scale = Vector2.ONE * 0.68
+		gun.scale = Vector2.ONE * 0.60
 		gun.draw.connect(_portrait.bind(gun, f))
 		button.add_child(gun)
 	hide()
@@ -82,15 +82,15 @@ func refresh(available: bool) -> void:
 		return
 	var main = hud.main
 	var me: int = main.runtime.human_faction
-	var edge: float = main._court_notice_rect().position.x + 14
-	var width := minf(248, floorf(main._view_size.x - edge - LayoutCoordinator.COURT_SIDE))
-	if width < 200:
+	var edge := ceilf(main._court_right_edge()) + LayoutCoordinator.COURT_RAIL_GAP
+	var width := LayoutCoordinator.COURT_COLUMN_WIDTH
+	if edge + width + LayoutCoordinator.COURT_SIDE > main._view_size.x:
 		hide()
 		return
 	var available_height: float = main._view_size.y - LayoutCoordinator.COURT_COLUMN_TOP - LayoutCoordinator.COURT_BOTTOM
 	var pitch := clampf((available_height - ROSTER_Y - 51) / 6.0, 43, 52)
 	size = Vector2(width, ROSTER_Y + 42 + pitch * 6 + 9)
-	position = Vector2(main._view_size.x - width - LayoutCoordinator.COURT_SIDE, LayoutCoordinator.COURT_COLUMN_TOP)
+	position = Vector2(edge, LayoutCoordinator.COURT_COLUMN_TOP)
 	_reserved = panel.joint_banner.reserves_notice(main.runtime.diplomacy, me, main.match_tick)
 	if _gates_bg.size.x != width or _gates_bg.mode != hud.glass_mode or _roster_bg.size.y != size.y - ROSTER_Y:
 		_gates_bg.fit(Rect2(0, 0, width, ROSTER_Y - 10), hud.glass_mode)
@@ -140,7 +140,7 @@ func _portrait(canvas: Node2D, f: int) -> void:
 func _text(value: String, x: float, y: float, px: int, tint: Color, bold := false, right := false) -> void:
 	var font: Font = hud.briefing.title if bold else hud.briefing.body
 	var align := HORIZONTAL_ALIGNMENT_RIGHT if right else HORIZONTAL_ALIGNMENT_LEFT
-	draw_string(font, Vector2(x, y), value, align, size.x - x - 16, px, tint)
+	draw_string(font, Vector2(x, y), value, align, size.x - x - 12, px, tint)
 
 
 func _highlight(button: Button, active: bool) -> void:
@@ -160,7 +160,7 @@ func _draw() -> void:
 	if not _reserved:
 		if hud.glass_mode == Glass.MATTE:
 			draw_style_box(_surface, Rect2(0, 0, size.x, ROSTER_Y - 10))
-		_text("门楼争夺", 15, 30, 19, PAPER, true)
+		_text("门楼争夺", 12, 30, 17, PAPER, true)
 		var age: int = tick - c.times[me]
 		var duration: int = c.player_duration(me)
 		var label := "点选集火"
@@ -176,13 +176,13 @@ func _draw() -> void:
 			var active: bool = c.focusing(main.runtime, me, tick)
 			var remaining: int = (duration if active else Court.RESET) - age
 			label = ("集火 %d秒" if active else "冷却 %d秒") % ceili(remaining / 60.0)
-		_text(label, 100, 29, 15, tint, false, true)
+		_text(label, 88, 29, 14, tint, false, true)
 		for i in 3:
 			_draw_gate(i, me, c.pending == Court.FIRST_GATE + i or (age < duration and c.targets[me] == Court.FIRST_GATE + i))
 	if hud.glass_mode == Glass.MATTE:
 		draw_style_box(_surface, Rect2(0, ROSTER_Y, size.x, size.y - ROSTER_Y))
-	_text("各方动向", 15, ROSTER_Y + 29, 19, PAPER, true)
-	_text("点选交涉", 100, ROSTER_Y + 28, 15, QUIET, false, true)
+	_text("各方动向", 12, ROSTER_Y + 29, 17, PAPER, true)
+	_text("点选交涉", 88, ROSTER_Y + 28, 14, QUIET, false, true)
 	var mail: Dictionary = c.diplomacy.letter(me, me, tick)
 	for f in factions:
 		_draw_faction(f, me, tick, mail)
@@ -198,8 +198,8 @@ func _draw_gate(i: int, me: int, active: bool) -> void:
 		var offset := Vector2i(cell % 3, cell / 3)
 		var f: int = field.owner_at(start + offset)
 		var tint := GameConfig.faction_color(f).lightened(0.18) if f >= 0 and f < field.faction_count else Color("#465e70")
-		draw_rect(Rect2(Vector2(17, y - 15) + Vector2(offset) * 11, Vector2(9, 9)), tint)
-	_text(Court.GATES[i], 60, y + 6, 17, PAPER, true)
+		draw_rect(Rect2(Vector2(14, y - 13) + Vector2(offset) * 10, Vector2(8, 8)), tint)
+	_text(Court.GATES[i], 51, y + 6, 16, PAPER, true)
 	var owner: int = hud.c.owners[i]
 	var mine: int = hud.c.progress[i][me] if not hud.c.progress[i].is_empty() else 0
 	var detail := "中立" if not mine else "我方 %d/5" % mine
@@ -214,7 +214,7 @@ func _draw_gate(i: int, me: int, active: bool) -> void:
 	if hud.c.pending == Court.FIRST_GATE + i:
 		detail = "待发·撤销"
 		tint = MINT
-	_text(detail, 100, y + 6, 16, tint, false, true)
+	_text(detail, 90, y + 6, 15, tint, false, true)
 
 
 func _location(gun) -> String:
@@ -237,7 +237,7 @@ func _draw_faction(f: int, me: int, tick: int, mail: Dictionary) -> void:
 	var ink := QUIET
 	_highlight(button, false)
 	if button.disabled:
-		clue = "出局 · " + c.visible_role(f, me, false)
+		clue = "出局·" + c.visible_role(f, me, false)
 		tint = QUIET
 	elif gun.is_destroyed:
 		clue = "主炮已毁"
@@ -268,18 +268,21 @@ func _draw_faction(f: int, me: int, tick: int, mail: Dictionary) -> void:
 				and c.targets[f] >= Court.FIRST_GATE and tick - c.times[f] < Court.DURATION:
 			relation = c.public_read(f, tick)
 	var named: String = faction + " " + ("君主" if f == 0 else hud.main.commander_name(f))
-	var available := size.x - 78.0 - maxf(clue.length() * 15.0, relation.length() * 14.0)
-	if (f == 0 or size.x >= 230) and hud.briefing.title.get_string_size(named, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x <= available:
+	var available := size.x - 44 - 12 - 5 - maxf(clue.length() * 14.0, relation.length() * 14.0)
+	var name_width: float = hud.briefing.title.get_string_size(named, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+	if name_width <= available:
 		faction = named
+	else:
+		name_width = hud.briefing.title.get_string_size(faction, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
 	var hurt: bool = not button.disabled and gun.health < gun.max_health
-	_text(faction, 52, y + (25 if hurt else 29), 16, tint, true)
+	_text(faction, 44, y + (25 if hurt else 29), 15, tint, true)
 	if not relation.is_empty():
 		var alert := relation.ends_with("目标") or relation.contains("却") or relation in ["手握两门", "围攻我方"]
-		_text(relation, 100, y + 40, 14, ALERT if alert else MINT, false, true)
-	_text(clue, 94, y + (19 if relation else 28), 15, ink, false, true)
+		_text(relation, 84, y + 40, 14, ALERT if alert else MINT, false, true)
+	_text(clue, 84, y + (19 if relation else 28), 14, ink, false, true)
 	if not hurt and not button.is_hovered():
 		return
-	var bar := Rect2(52, y + 35, size.x - 150, 3)
+	var bar := Rect2(44, y + 35, name_width, 3)
 	draw_rect(bar, Color("#31404d"))
 	bar.size.x *= clampf(float(gun.health) / maxi(1, gun.max_health), 0, 1)
 	draw_rect(bar, tint.darkened(0.15))

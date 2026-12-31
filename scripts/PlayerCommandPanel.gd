@@ -174,7 +174,7 @@ func _side_panel_rect(view: Vector2) -> Rect2:
 func refit(view_size: Vector2) -> void:
 	_view_size = view_size
 	var court: bool = is_instance_valid(_main) and _main.runtime != null and _main.runtime.current_layout.get("court_strip", false)
-	var edge := LayoutCoordinator.COURT_SIDE if court else 10.0
+	var edge: float = _main.runtime.current_layout.court_column.position.x if court else 10.0
 	var band := LayoutCoordinator.COURT_BAR_EDGE + LayoutCoordinator.COURT_BAR_H if court else BOTTOM_BAND
 	var mobile: bool = is_instance_valid(_main) and _main.is_mobile_layout
 	if mobile:
@@ -193,6 +193,9 @@ func refit(view_size: Vector2) -> void:
 				btn.custom_minimum_size.x = 48 if narrow else (56 if court else 58)
 		_debug_button.visible = not mobile
 		_top_left_buttons.reset_size()
+		if court:
+			var limit: float = _main._hud_ref("ui_canvas").top_panel.position.x - _top_left_buttons.size.x - 8
+			_top_left_buttons.position.x = clampf(edge, 10, maxf(10, limit))
 	var side_rect: Rect2 = _side_panel_rect(view_size)
 	_compact = side_rect.size.x <= 0.0
 	if _command_panel != null and is_instance_valid(_command_panel):
@@ -766,7 +769,7 @@ func _build_quick_bar() -> void:
 	row1.add_theme_constant_override("separation", 8)
 	_quick_bar.add_child(row1)
 	_court_dock = preload("res://scripts/ui/CourtDock.gd").new()
-	row1.add_child(_court_dock)
+	_court_dock.wrap(row1, _court_dock)
 	_quick_identity = Label.new()
 	_quick_identity.text = "我方"
 	NeutralThemeScript.apply_label(_quick_identity, 16, NeutralThemeScript.TEXT)
@@ -776,8 +779,7 @@ func _build_quick_bar() -> void:
 	NeutralThemeScript.apply_label(_quick_resources, 15, NeutralThemeScript.TEXT)
 	row1.add_child(_quick_resources)
 	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row1.add_child(spacer)
+	_court_dock.wrap(row1, spacer).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_field_hint = Label.new()
 	_field_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_field_hint.clip_text = true
@@ -787,6 +789,9 @@ func _build_quick_bar() -> void:
 	_field_hint.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	_field_hint.offset_bottom = 18
 	spacer.resized.connect(func(): _field_hint.visible = not _court_dock.visible and spacer.size.x >= 235)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 8)
+	_court_dock.wrap(row1, actions)
 	for mode_value in range(3):
 		var btn := Button.new()
 		btn.text = DIRECTION_LABELS[mode_value]
@@ -796,7 +801,7 @@ func _build_quick_bar() -> void:
 		_console_button(btn, 15)
 		_tighten_quick_button(btn)
 		_direction_tint(btn, mode_value)
-		row1.add_child(btn)
+		actions.add_child(btn)
 		_quick_direction_buttons.append(btn)
 	_quick_incoming_btn = Button.new()
 	_quick_incoming_btn.visible = false
@@ -805,9 +810,9 @@ func _build_quick_bar() -> void:
 	_console_button(_quick_incoming_btn, 15, true)
 	_tighten_quick_button(_quick_incoming_btn)
 	_quick_incoming_btn.add_theme_color_override("font_color", NeutralThemeScript.WARN)
-	row1.add_child(_quick_incoming_btn)
+	actions.add_child(_quick_incoming_btn)
 	# Incoming proposals use the flexible space, never shift the three mode buttons.
-	row1.move_child(_quick_incoming_btn, _quick_direction_buttons[0].get_index())
+	actions.move_child(_quick_incoming_btn, _quick_direction_buttons[0].get_index())
 	_quick_expand_btn = Button.new()
 	_quick_expand_btn.name = "QuickExpandButton"
 	_quick_expand_btn.text = "详情 ▲"
@@ -815,7 +820,7 @@ func _build_quick_bar() -> void:
 	_quick_expand_btn.pressed.connect(_on_expand_pressed)
 	_console_button(_quick_expand_btn, 15, true)
 	_tighten_quick_button(_quick_expand_btn)
-	row1.add_child(_quick_expand_btn)
+	actions.add_child(_quick_expand_btn)
 	_quick_event_label = Label.new()
 	_quick_event_label.name = "QuickEventLabel"
 	_quick_event_label.clip_text = true

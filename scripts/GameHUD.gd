@@ -109,7 +109,6 @@ func setup_static(controller_ref, view_size: Vector2, current_layout: Dictionary
 	var hud_positions: Dictionary = layout.get("hud_positions", {})
 	_collect_top_bar_nodes()
 	layout_scores(view_size, layout, mobile_mode)
-	_layout_side_buttons(view_size, mobile_mode, layout)
 	_layout_bottom_hud(view_size, mobile_mode, layout)
 	_try_attach_event_log(layout, view_size, mobile_mode)
 	_layout_pause_overlay(view_size)
@@ -155,6 +154,8 @@ func layout_scores(view_size: Vector2, layout: Dictionary, mobile_mode: bool) ->
 		top_panel_rect.size.y = LayoutCoordinator.COURT_SCORE_H
 	top_panel.position = top_panel_rect.position
 	top_panel.size = top_panel_rect.size
+	# F7 also refits this header without rebuilding the rest of the HUD.
+	_layout_side_buttons(view_size, mobile_mode, layout)
 	_strip = strip
 	set_score_material(glass_mode)
 	top_panel_bg.position = Vector2(4.0, 4.0)
@@ -461,6 +462,13 @@ func _layout_top_bar_segments(strip: bool = false, rounded := false) -> void:
 func _layout_side_buttons(view_size: Vector2, mobile_mode: bool, current_layout: Dictionary = {}) -> void:
 	var side_button_size: Vector2 = current_layout.get("side_button_size", Vector2(114.0, 46.0) if mobile_mode else Vector2(96.0, 42.0))
 	var side_button_positions: Dictionary = current_layout.get("side_button_positions", {})
+	if current_layout.get("court_strip", false):
+		var end: float = view_size.x - current_layout.court_column.position.x
+		var room := end - top_panel.get_rect().end.x - 8
+		side_button_size = Vector2(clampf(floorf((room - 8) / 3), 46, 58), 30)
+		var step := side_button_size.x + 4
+		var last := Vector2(end - side_button_size.x, 30)
+		side_button_positions = {"settings": last - Vector2(2 * step, 0), "pause": last - Vector2(step, 0), "exit": last}
 
 	_apply_button_layout(settings_button, side_button_positions.get("settings", Vector2(view_size.x - side_button_size.x - 18.0, 84.0)), side_button_size)
 	_apply_button_layout(pause_button, side_button_positions.get("pause", Vector2(settings_button.position.x, settings_button.position.y + side_button_size.y + 8.0)), side_button_size)

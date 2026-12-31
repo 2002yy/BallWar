@@ -253,14 +253,19 @@ func _chamber_screen_rects() -> Array:
 	return out
 
 
+func _court_right_edge() -> float:
+	var edge := 0.0
+	for r in runtime.current_layout.court_cabinets.values():
+		edge = maxf(edge, r.end.x)
+	return edge
+
+
 # Reserve a column for campaign notices beside the three right cabinets.
 # Its left edge follows the real rail even when the wide console is open.
 func _court_notice_rect() -> Rect2:
 	if not runtime.current_layout.has("court_cabinets"):
 		return Rect2()
-	var x := 0.0
-	for r in runtime.current_layout.court_cabinets.values():
-		x = maxf(x, r.end.x + 4)
+	var x := _court_right_edge() + 4
 	var panel := _player_side_panel_rect(_view_size)
 	var end := _view_size.x if not panel.has_area() else panel.position.x
 	return Rect2(x, 93, clampf(end - x - 4, 120, 196), _view_size.y - 145)
@@ -320,6 +325,8 @@ func _fit_court_cabinets(xf: Transform2D) -> void:
 		var own: Rect2 = cabinets[runtime.human_faction]
 		var inset := LayoutCoordinator.COURT_SIDE
 		var column_width := minf(LayoutCoordinator.COURT_COLUMN_WIDTH, floorf(rail_start) - inset - 8)
+		# Follow the left rail, yielding the gap before narrowing the column.
+		inset = maxf(inset, floorf(rail_start) - LayoutCoordinator.COURT_RAIL_GAP - column_width)
 		own.position.x = roundf(inset + (column_width - own.size.x) * 0.5)
 		var column_y := LayoutCoordinator.COURT_COLUMN_TOP
 		own.position.y = column_y + 66

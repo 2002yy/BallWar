@@ -14,7 +14,21 @@ var _names: Array[Label] = []
 var _counts: Array[Label] = []
 var _saved := {}
 var _message: Label
-var _skin: StyleBoxTexture
+var _sections: Array[PanelContainer] = []
+var _row: HBoxContainer
+var _empty := StyleBoxEmpty.new()
+var _skin := StyleBoxTexture.new()
+
+
+func wrap(row: HBoxContainer, content: Control) -> PanelContainer:
+	_row = row
+	var section := PanelContainer.new()
+	section.add_theme_stylebox_override("panel", _empty)
+	section.visible = content.visible
+	_sections.append(section)
+	row.add_child(section)
+	section.add_child(content)
+	return section
 
 
 func _icon(index: int) -> AtlasTexture:
@@ -36,6 +50,9 @@ func _label(parent: Control, value: String, px: int, tint: Color) -> Label:
 
 
 func _init() -> void:
+	_skin.texture = PLATE
+	for edge in 4:
+		_skin.set_texture_margin(edge, 16)
 	name = "CourtStock"
 	visible = false
 	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -69,11 +86,19 @@ func _init() -> void:
 
 
 func fit(width: float, mobile: bool, padded: bool) -> void:
-	if visible and _skin != null:
-		_skin.content_margin_top = 9 if padded and not mobile else 3
+	if visible:
+		var split := padded and not mobile
+		var bar := _row.get_parent() as PanelContainer
+		_skin.content_margin_top = 9 if split else 3
 		_skin.content_margin_bottom = _skin.content_margin_top
+		_skin.content_margin_left = 12 if split else 16
+		_skin.content_margin_right = 12 if split else 10
+		bar.add_theme_stylebox_override("panel", _empty if split else _skin)
+		_row.add_theme_constant_override("separation", 14 if split else 7)
+		for section in _sections:
+			section.add_theme_stylebox_override("panel", _skin if split else _empty)
 	var tight := width < 1100
-	add_theme_constant_override("separation", 8 if tight else 19)
+	add_theme_constant_override("separation", 8 if tight else (12 if padded else 19))
 	for label in _names:
 		label.visible = not tight
 	_side.visible = width >= 900
@@ -101,8 +126,11 @@ func refresh(panel, faction: int) -> void:
 
 func activate(panel, enabled: bool) -> void:
 	visible = enabled
-	var row := get_parent() as HBoxContainer
-	row.add_theme_constant_override("separation", 7 if enabled else 8)
+	_sections[0].visible = enabled
+	_row.add_theme_constant_override("separation", 7 if enabled else 8)
+	panel._quick_expand_btn.get_parent().add_theme_constant_override("separation", 7 if enabled else 8)
+	for section in _sections:
+		section.add_theme_stylebox_override("panel", _empty)
 	panel._quick_identity.visible = not enabled
 	panel._quick_resources.visible = not enabled
 	var space: Control = panel._field_hint.get_parent()
@@ -119,17 +147,7 @@ func activate(panel, enabled: bool) -> void:
 		_message.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_message.visible = enabled
 	if enabled:
-		var skin := StyleBoxTexture.new()
-		_skin = skin
-		skin.texture = PLATE
-		for edge in 4:
-			skin.set_texture_margin(edge, 16)
-		var mobile: bool = panel._main.is_mobile_layout
-		skin.content_margin_left = 16
-		skin.content_margin_right = 10
-		skin.content_margin_top = 3 if mobile else 9
-		skin.content_margin_bottom = 3 if mobile else 9
-		panel._quick_bar.add_theme_stylebox_override("panel", skin)
+		fit(panel._view_size.x, panel._main.is_mobile_layout, panel._main.runtime.current_layout.get("court_strip", false))
 		refresh(panel, panel._ff())
 	for action in panel._quick_direction_buttons + [panel._quick_expand_btn, panel._quick_incoming_btn]:
 		_style_button(action, enabled, action == panel._quick_expand_btn, action == panel._quick_incoming_btn)

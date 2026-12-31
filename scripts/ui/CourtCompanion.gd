@@ -110,28 +110,31 @@ func update(hud, hidden: bool, delta: float) -> void:
 		clear_display()
 		return
 	if panel._quick_bar.is_visible_in_tree():
-		var hint: Label = panel._field_hint
+		var single_line: bool = panel._court_dock.visible
+		var hint: Label = panel._court_dock._message if single_line else panel._field_hint
 		var strip: Control = hint.get_parent()
-		if strip.size.x < 310 or strip.size.y < 32:
+		var spoken := line.get_theme_font("font").get_string_size(_compact, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		if strip.size.x < (spoken + 50 if single_line else 310) or strip.size.y < 32:
 			clear_display()
 			return
 		_hint = hint
 		_event = panel._quick_event_label
 		_hint.self_modulate.a = 0
-		# Keep the live event on the second line. This replaces only the
-		# generic mouse tips, and owns no part of the input surface.
+		# The court has one shared message slot. The classic two-line
+		# layout keeps the event below the courier.
 		line.text = _compact
-		var spoken := line.get_theme_font("font").get_string_size(line.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
-		var width := minf(strip.size.x, maxf(spoken + 50, _event.get_theme_font("font").get_string_size(
-			_event.text, HORIZONTAL_ALIGNMENT_LEFT, -1, _event.get_theme_font_size("font_size")).x + 50))
-		_event.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		_event.offset_left = roundf((strip.size.x - width) * 0.5) + 44
+		var width := spoken + 50
+		if not single_line:
+			width = minf(strip.size.x, maxf(width, _event.get_theme_font("font").get_string_size(
+				_event.text, HORIZONTAL_ALIGNMENT_LEFT, -1, _event.get_theme_font_size("font_size")).x + 50))
+			_event.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			_event.offset_left = roundf((strip.size.x - width) * 0.5) + 44
 		size = Vector2(width, strip.size.y)
 		global_position = strip.global_position + Vector2(roundf((strip.size.x - width) * 0.5), 0)
 		bird.size = Vector2(40, 40)
 		bird.position = Vector2(0, -2)
 		line.autowrap_mode = TextServer.AUTOWRAP_OFF
-		line.position = Vector2(44, -2)
+		line.position = Vector2(44, (size.y - 20) * 0.5 if single_line else -2)
 		line.size = Vector2(width - 42, 20)
 	else:
 		if _hint != null:
