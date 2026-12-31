@@ -88,6 +88,13 @@ func set_surface(mode: int) -> void:
 	board.queue_redraw()
 
 
+var library = preload("res://scripts/ui/CourtLibrary.gd").new()
+var presets := Button.new()
+var card := -1
+var card_changed := false
+var seed_value := -1
+
+
 func setup() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	color = Color("#07111d")
@@ -98,6 +105,10 @@ func setup() -> void:
 	scroll.follow_focus = true
 	scroll.add_child(board)
 	board.draw.connect(_draw_tree)
+	presets.text = "预设分享"
+	presets.pressed.connect(library.open)
+	board.add_child(presets)
+	Academy.dress(presets,false)
 	for i in SKILLS.size():
 		for j in 2:
 			var button := Button.new()
@@ -162,6 +173,8 @@ func setup() -> void:
 	confirm.text = "应用方案"
 	for button in [study, confirm, cancel, reset, recommend, academy, kit, basic]:
 		Academy.dress(button, button == study or button == confirm)
+	board.add_child(library)
+	library.setup(self)
 	hide()
 
 
@@ -181,6 +194,8 @@ func refit(view: Vector2) -> void:
 	for i in choices.size():
 		choices[i].position = Vector2(25, 151 + i * 83)
 		choices[i].size = Vector2(line - 41, 76)
+	presets.position = Vector2(width - 615,25)
+	presets.size = Vector2(110,45)
 	academy.position = Vector2(width - 176, 29)
 	academy.size = Vector2(151, 48)
 	recommend.position = Vector2(width - 339, 29)
@@ -221,7 +236,9 @@ func edit(build: Dictionary, available: int, earned := 0, profile := {}, selecte
 
 
 func _back() -> void:
-	if inspecting:
+	if library.visible:
+		library.hide()
+	elif inspecting:
 		_switch_page(false)
 	elif recommending:
 		_switch_page(studying)
@@ -255,6 +272,7 @@ func _toggle_academy() -> void:
 
 
 func _switch_page(open: bool, advice := false, inspect_kit := false) -> void:
+	presets.visible = not (open or advice or inspect_kit)
 	inspecting = inspect_kit
 	academy.visible = not inspecting
 	recommend.visible = not inspecting

@@ -655,6 +655,9 @@ func _build() -> void:
 	_training_button.tooltip_text = Build.summary(_profile) + "\n完赛 +20 功勋和 5 军资，胜利、持门各另加 10 和 2。点此研修三阶。"
 	_training_button.pressed.connect(func():
 		_panel.hide()
+		_training.card = _card
+		_training.card_changed = false
+		_training.seed_value = int(_seed_edit.text.strip_edges()) if _seed_edit.text.strip_edges().is_valid_int() else -1
 		_training.edit(_profile.build, _profile.budget, _profile.merit, _profile, _faction_option.selected)
 	)
 	_header.add_child(_commander_row)
@@ -983,7 +986,11 @@ func _build() -> void:
 		_profile.build = plan
 		_training_button.tooltip_text = Build.summary(stats)
 	)
-	_training.applied.connect(func(build): _profile.build = build; _sync_seats())
+	_training.applied.connect(func(build):
+		_profile.build = build
+		if _training.card_changed:
+			_equip(_training.card)
+		_sync_seats())
 	_training.hidden.connect(func(): _panel.show())
 	NeutralThemeScript.apply_button(_draft_button, 16)
 	_draft_button.add_theme_color_override("font_color", Color("#ffda99"))
