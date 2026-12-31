@@ -3507,6 +3507,8 @@ func _save_on_pause() -> void:
 	var hint := "教学不存档，退出后可重新练习。"
 	if court_trial != null:
 		hint = "挑战不占用普通存档，退出后重新挑战。"
+		if court_trial.series != null:
+			hint = "退出后保留远征比分和补给，本场从头开始。"
 	elif first_siege == null:
 		var result := _save_game_progress()
 		hint = "进度已保存，可以继续或退出。" if result.get("ok", false) else "保存失败，请稍后重试。"
@@ -6016,14 +6018,22 @@ func start_court_trial(trial) -> bool:
 	_close_formal_setup()
 	court_trial = trial
 	trial.deploy(runtime)
-	_show_center_banner("双门坚守  ·  90 秒","点击乙门集火，连续控制两门 20 秒",Color("#ffda8b"),true)
+	var title := "双门坚守  ·  90 秒"
+	if trial.series != null:
+		title = "远征第 %d 战  ·  %s" % [trial.series.record.length()+1,trial.series.score()]
+	_show_center_banner(title,"点击乙门集火，连续控制两门 20 秒",Color("#ffda8b"),true)
 	_hud_ref("ui_canvas").save_exit_button.text = "退出挑战"
 	_update_battle_meta()
 	return true
 
 
 func _finish_court_trial() -> void:
+	if is_game_over:
+		return
 	is_game_over = true
+	if court_trial.series != null:
+		court_trial.series.settle(court_trial.won)
+		court_trial.series.save()
 	_war_review_summary(match_tick)
 	_stop_all_actions_for_game_over()
 	var layer := CanvasLayer.new()
@@ -6037,7 +6047,9 @@ func _finish_court_trial() -> void:
 
 func restart_formal_match() -> bool:
 	if court_trial != null:
-		return start_court_trial(preload("res://scripts/CourtTrial.gd").new())
+		if court_trial.series != null and is_game_over:
+			return false
+		return start_court_trial(preload("res://scripts/CourtTrial.gd").new(court_trial.series))
 	if first_siege != null:
 		return _start_first_siege()
 	if not runtime.formal_mode or runtime.formal_config.is_empty():

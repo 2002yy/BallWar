@@ -5,6 +5,8 @@ const LIMIT := 90 * SECOND
 const GOAL := 20 * SECOND
 const ME := 2
 const Court = preload("res://scripts/RoyalCourt.gd")
+const Series = preload("res://scripts/CourtExpedition.gd")
+var series
 var held := 0
 var best := 0
 var lost := -1
@@ -14,12 +16,16 @@ var reason := ""
 var gates := 0
 
 
+func _init(expedition = null) -> void:
+	series = expedition
+
+
 func config(slot: int) -> Dictionary:
 	var players := []
 	for side in 7:
 		players.append(FactionAIState.Controller.HUMAN if side == ME else FactionAIState.Controller.AI)
 	var map := MapRules.ROYAL_COURT
-	var seed_id := 731
+	var seed_id: int = 731 if series == null else Series.SEEDS[series.record.length()]
 	var cfg := FormalMatchConfig.make("command",ME,players,Court.personalities(seed_id,7),seed_id,
 		MapRules.default_grid_size(map),"elimination",15,ME,FactionAIState.PROFILE_VERSION,slot,false,map)
 	cfg.scenario = Court.MODE
@@ -30,9 +36,15 @@ func config(slot: int) -> Dictionary:
 
 func deploy(rt) -> void:
 	# A contested opening. One gate secured, one a single square away.
+	var garrison := 6
+	if series != null:
+		if series.supply == Series.Supply.FORTIFY:
+			garrison = 9
+		elif series.supply == Series.Supply.STORES:
+			rt.development.reserve.set_initial_balance(ME,rt.development.reserve_balance(ME)+12)
 	for i in 2:
 		var box: Rect2i = MapRules.COURT_GATES[i]
-		for k in (6 if i==0 else 4):
+		for k in (garrison if i==0 else 4):
 			rt.battlefield.claim_cell(box.position+Vector2i(k%3,k/3),ME)
 	rt.contest.measure(rt.battlefield,rt.turret_roster.live_factions())
 	gates = rt.contest.owners.count(ME)
@@ -67,5 +79,5 @@ func clock_text() -> String:
 
 
 func details() -> String:
-	var last := "未失守" if lost < 0 else "最近失守  %.2f 秒" % (float(lost)/SECOND)
+	var last := ("尚未同时控两门" if best == 0 else "未失守") if lost < 0 else "最近失守  %.2f 秒" % (float(lost)/SECOND)
 	return "用时  %.2f 秒     最长连续  %.2f 秒     %s" % [float(elapsed)/SECOND,float(best)/SECOND,last]

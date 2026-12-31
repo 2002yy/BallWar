@@ -14,6 +14,7 @@ const Court = preload("res://scripts/RoyalCourt.gd")
 var _training = preload("res://scripts/ui/CourtTraining.gd").new()
 var _training_button := Button.new()
 var _trial_button := Button.new()
+var _series_button := Button.new()
 var _trial_panel
 const Cards = preload("res://scripts/CourtCards.gd")
 var _draft = preload("res://scripts/ui/CourtDraft.gd").new()
@@ -548,6 +549,7 @@ func _sync_seats() -> void:
 	_court_ai.get_parent().visible = _training_button.visible
 	_draft_button.visible = _training_button.visible
 	_trial_button.visible = _training_button.visible
+	_series_button.visible = _training_button.visible
 	if _training_button.visible:
 		var build: Dictionary = _profile.build
 		var free: int = _profile.budget - Build.spent(build)
@@ -949,14 +951,13 @@ func _build() -> void:
 	_drill.tooltip_text = "独立演练 · 固定一号位，与三号位夹击耐久仅剩 12 的二号位。沿用所选存档槽。"
 	_drill.pressed.connect(_on_drill)
 	actions.add_child(_drill)
-	_trial_button.text = "残局挑战"
-	_trial_button.custom_minimum_size = Vector2(118,44)
-	NeutralThemeScript.apply_button(_trial_button,17,true)
-	_trial_button.pressed.connect(func():
-		_trial_panel = preload("res://scripts/ui/CourtTrialPanel.gd").new()
-		add_child(_trial_panel)
-		_trial_panel.open(_main))
-	actions.add_child(_trial_button)
+	for button in [_trial_button,_series_button]:
+		var series: bool = button == _series_button
+		button.text = "短线远征" if series else "残局挑战"
+		button.custom_minimum_size = Vector2(114,44)
+		NeutralThemeScript.apply_button(button,17,true)
+		button.pressed.connect(_open_trial.bind(series))
+		actions.add_child(button)
 	actions.add_child(_scenarios)
 	for key in VARIANTS:
 		var tab := Button.new()
@@ -1012,6 +1013,14 @@ func _build() -> void:
 	_draft.hidden.connect(func(): _panel.show())
 	paint_action(_start)
 	refit(_logical_view_size())
+
+
+func _open_trial(series: bool) -> void:
+	if is_instance_valid(_trial_panel) and _trial_panel.visible:
+		return
+	_trial_panel = preload("res://scripts/ui/CourtTrialPanel.gd").new()
+	add_child(_trial_panel)
+	_trial_panel.open(_main,null,series)
 
 
 func close_subpage() -> bool:

@@ -67,4 +67,5 @@ static func store(i: int, title: String, code: String) -> bool:
 		return false
 	cfg.set_value(str(i),"code",code)
 	cfg.set_value(str(i),"title",title.strip_edges().left(10))
-	return cfg.save(PATH + ".tmp") == OK and DirAccess.rename_absolute(PATH + ".tmp", PATH) == OK
+	var temp := PATH + ".%d.tmp" % OS.get_process_id()
+	return cfg.save(temp) == OK and DirAccess.rename_absolute(temp, PATH) == OK

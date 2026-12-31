@@ -30,6 +30,7 @@ func _initialize() -> void:
 		check(P.decode(bad).is_empty(),"reject "+bad)
 	check(P.preview({"points":[3,1,1,0,0],"style":1},{"budget":2,"learned":[]}).is_empty(),"custom")
 	_trial()
+	_series()
 	print("CourtModes ",checks," checks, ",failures," failures")
 	quit(int(failures>0))
 
@@ -50,3 +51,19 @@ func _trial() -> void:
 	check(trial.advance(5400,1,false,true) and not trial.won,"timeout")
 	check(Trial.new().advance(1,0,true,true),"early end")
 	check(Trial.new().advance(1,0,false,false),"elimination")
+
+
+func _series() -> void:
+	const Trial = preload("res://scripts/CourtTrial.gd")
+	for path in ["WW","LL","WLW","WLL","LWW","LWL"]:
+		var series := Trial.Series.new()
+		for i in path.length():
+			check(not series.finished(),"live")
+			if i>0:
+				check(series.choose(1) and not series.choose(2),"single supply")
+			var config := Trial.new(series).config(1)
+			check(FormalMatchConfig.validate(config).ok and config.seed==Trial.Series.SEEDS[i],"round config")
+			series.settle(path[i]=="W")
+			check(series.supply==0,"one round only")
+		series.settle(false)
+		check(series.finished() and series.record==path and not series.choose(1),"two decisions end series")
