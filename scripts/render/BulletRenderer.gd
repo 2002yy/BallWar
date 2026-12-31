@@ -46,8 +46,14 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 		color = color.lightened(0.08 + 0.20 * ratio)
 
 	var style: String = ArtStyle.slot_style(ArtStyle.SLOT_BULLET)
+	var court := bool(s.get("court", false)) and style == ArtStyle.MINIATURE_MODERN
 	if style == ArtStyle.MINIATURE_MODERN:
 		color = ArtStyle.bullet_color(color)
+	if court:
+		# A narrow dark rim separates a shot from its own territory.
+		# Salvo spacing and the one-quad pressure path stay intact.
+		radius *= 1.04 if s.get("salvo", false) else 1.10
+		color = color.lightened(0.08)
 
 	if style == ArtStyle.MINIATURE_MODERN and (s.get("reduce", false) or s.get("simple", false)):
 		var salvo := bool(s.get("salvo", false))
@@ -68,16 +74,46 @@ static func draw(c: CanvasItem, s: Dictionary) -> void:
 	if style == ArtStyle.MINIATURE_MODERN:
 		if remaining >= 2 and not reduce:
 			c.draw_circle(Vector2.ZERO, radius * (1.4 + 0.12 * remaining), Color(color, 0.28))
-		_miniature(c, color, radius, reduce, weight, remaining)
+		_miniature(c, color, radius, reduce, weight, remaining, court)
 	elif style == ArtStyle.MECHANIC:
 		_mechanic(c, color, radius, reduce, weight, remaining)
 	else:
 		_pinball(c, color, radius, reduce, weight, remaining)
 
 
+# One shared gradient per palette colour and fire tint. Keep the dark
+# silhouette inside a translucent fringe so a shot crosses both rock and grass.
+static var _court_shells: Dictionary = {}
+
+
+static func _court_shell(color: Color) -> GradientTexture2D:
+	if not _court_shells.has(color):
+		var gradient := Gradient.new()
+		gradient.offsets = PackedFloat32Array([0, 0.43, 0.59, 0.67, 0.71, 0.84, 0.87, 1.0])
+		var ink := Color("#101624")
+		gradient.colors = PackedColorArray([color.lightened(0.28), color, color.darkened(0.23),
+			color, ink, ink, Color(color.lightened(0.65), 0.62), Color(color, 0.0)])
+		var shell := GradientTexture2D.new()
+		shell.width = 32
+		shell.height = 32
+		shell.fill = GradientTexture2D.FILL_RADIAL
+		shell.fill_from = Vector2(0.5, 0.5)
+		shell.fill_to = Vector2(1, 0.5)
+		shell.gradient = gradient
+		_court_shells[color] = shell
+	return _court_shells[color]
+
+
 # V07-2 miniature shell: dark clean rim + bright faction bead + crisp white
 # specular over a muted territory field. Still <= 5 primitives at W=1.
-static func _miniature(c: CanvasItem, color: Color, r: float, reduce: bool, weight: int = 1, remaining: int = 1) -> void:
+static func _miniature(c: CanvasItem, color: Color, r: float, reduce: bool, weight: int = 1, remaining: int = 1, court := false) -> void:
+	if court:
+		var shell := _court_shell(color)
+		var extent := r * 1.48
+		c.draw_texture_rect(shell, Rect2(-extent, -extent, extent * 2, extent * 2), false)
+		c.draw_circle(Vector2(-0.30, -0.34) * r, r * 0.33, Color.WHITE, true, -1, true)
+		_heavy_core(c, r, weight, remaining, reduce)
+		return
 	if reduce:
 		c.draw_circle(Vector2.ZERO, r + 0.8, Color(0.085, 0.115, 0.145, 0.90))
 		c.draw_circle(Vector2.ZERO, r, color)

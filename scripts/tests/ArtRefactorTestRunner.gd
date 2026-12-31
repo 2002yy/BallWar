@@ -24,6 +24,7 @@ func _run() -> void:
 	_t = TestAssert.new()
 	print("[ArtRefactorTest] V07-2 miniature palette, cached frontier, renderers")
 	_test_palette()
+	_test_court_shell()
 	_test_style_switch()
 	await _test_battlefield_cache_and_frontiers()
 	await _test_runtime_art_contracts()
@@ -60,6 +61,17 @@ func _spread(c: Color) -> float:
 
 func _dist(a: Color, b: Color) -> float:
 	return Vector3(a.r - b.r, a.g - b.g, a.b - b.b).length()
+
+
+func _test_court_shell() -> void:
+	const Renderer = preload("res://scripts/render/BulletRenderer.gd")
+	var tint := GameConfig.faction_color(0)
+	var shell := Renderer._court_shell(tint)
+	_t.that(shell == Renderer._court_shell(tint), "identical court shots reuse the same texture")
+	_t.that(shell != Renderer._court_shell(GameConfig.faction_color(1)), "factions retain independent tints")
+	var ramp := shell.gradient
+	_t.that(ramp.sample(0.0).get_luminance() > ramp.sample(0.78).get_luminance(), "bright shot inside dark rim")
+	_t.eq(ramp.sample(1.0).a, 0.0, "no square edge on court shot")
 
 
 func _test_palette() -> void:

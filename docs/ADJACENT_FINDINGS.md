@@ -62,6 +62,7 @@ V14-5 试玩共 41 项。22 项已修，1 项实验归档，另 18 项保持开�
 
 | 编号 | 优先级 | 位置及风险 | 处理结果与下一步 |
 |---|---|---|---|
+| PT-56 | P2 | scripts/tests/ArtRefactorTestRunner.gd 的 _run 以断言列表判定成败。依赖脚本加载失败时仍可能打印 PASS，漏报运行错误。 | 开放。V14-26 本地 _G0_acceptance/v1426/ArtRefactor.log 第 3 行报 Bullet.gd 解析错误，第 632 行仍打印 PASS。已修该解析错误，重跑 pass-ArtRefactor.log 无报错。建议统一在测试入口检查依赖编译、退出码和 SCRIPT ERROR，并以故意损坏的临时依赖验证能拦截。 |
 | PT-55 | P3 | project.godot 和 export_presets.cfg 的 Android 启动图标。不同桌面的圆形遮罩可能裁掉徽章边缘，主题图标外观未知。 | 部分已修。V14-20 经美术管线补齐普通和自适应图标，调试导出不再报缺图，包内图层见本机 v1420/android/icon*.webp。自适应 XML 未引用单色层。待真机查看桌面裁切及主题模式，再决定是否补单色图。 |
 | PT-52 | P3 | 单机王城 scripts/Main.gd、AudioManager.gd 的退出路径。V14-16 至 V14-18 包脚本直接退出时偶报音频资源占用，干扰泄漏排查。 | 开放。V14-17 详细日志定位到 coda.ogg 和 turret_destroy_explosion_01.ogg，V14-18 的 final-fresh.log 与 final-legacy.log 再见 coda.ogg。V14-23 导出 EXE 加 --quit-after 8 的 debugprobe.log 定位到 council.ogg，实窗返回菜单后退出的 final.log 和 phone.log 未见该报错。V14-24 的 review2.log 另定位到战报测试停声后仍可发炮。改用退出排空流程，等待音效播放实例释放，WarReviewPage.log、BattlePresentation.log 和 Final.log 未再报错。强制 --quit-after 8 的 probe1/2.log 仍报警，建议对比正常关闭窗口与强制退出路径。尚未证实正常游玩会持续积累。 |
 | PT-51 | P3 | tools/playtest/README.md 的人工复核流程。V14-15 第二局三次选择有两次转交时超过 48 秒，可能把过期未执行误当作战术失败。 | 开放。建议本地复核面板合并采样时刻、有效倒计时和人工确认，保留主机回执核验。见本机 v1415/go-live-02/验收.md。 |

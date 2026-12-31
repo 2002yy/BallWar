@@ -625,9 +625,12 @@ func _draw() -> void:
 	if siege_start >= 0 and not simple_draw and not reduce_visual_effects:
 		draw_line(-direction * 16, Vector2.ZERO, Color("#ffbd58"), 3.0, true)
 		draw_line(-direction * 11, Vector2.ZERO, Color("#fff6dc"), 1.4, true)
+	var court: bool = battlefield is Battlefield and battlefield.court_art_enabled()
+	texture_filter = TEXTURE_FILTER_LINEAR if court else TEXTURE_FILTER_PARENT_NODE
 	BulletRendererScript.draw(self, {
 		"color": GameConfig.faction_color(faction_id),
 		"radius": _visual_radius(),
+		"court": court,
 		"salvo": is_flood,
 		"simple": simple_draw,
 		"reduce": reduce_visual_effects,

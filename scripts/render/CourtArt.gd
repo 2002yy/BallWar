@@ -52,19 +52,21 @@ static func draw_gun(c: CanvasItem, s: Dictionary, r: float) -> void:
 
 	# Footing stays still while the gun traverses around its hatch.
 	var angle := -c.get_global_transform_with_canvas().get_rotation()
-	var base := Rect2(-Vector2.ONE * r * 1.21, Vector2.ONE * r * 2.42)
-	c.draw_circle(shadow, r * 1.14, Color("#100d0a", 0.51), true, -1, true)
+	var base := Rect2(-Vector2.ONE * r * 1.33, Vector2.ONE * r * 2.66)
+	c.draw_circle(shadow * 1.2, r * 1.24, Color("#100d0a", 0.56), true, -1, true)
+	c.draw_circle(Vector2.ZERO, r * 1.27, Color("#101b25"), true, -1, true)
 	c.draw_set_transform(Vector2.ZERO, angle)
 	c.draw_texture_rect_region(CITADEL, base, BASE)
-	c.draw_arc(Vector2.ZERO, r * 1.1, 0.0, TAU, 40, Color(face, 0.85), 1.6, true)
+	c.draw_arc(Vector2.ZERO, r * 1.18, 0.0, TAU, 40, Color(face, 0.92), 2.2, true)
+	c.draw_arc(Vector2.ZERO, r * 1.23, PI * 1.08, PI * 1.63, 16, Color("#fff2cc"), 1.5, true)
 	c.draw_set_transform(Vector2.LEFT * recoil * recoil * 3.6)
 	var end := Vector2.RIGHT * r * 1.8
 	var scale := end.x / (MUZZLE_X - HATCH.x)
 	var body := Rect2((GUN.position - HATCH) * scale, GUN.size * scale)
 	_piece(c, body, GUN, shadow * 0.8)
-	var radius := scale * 68.0
+	var radius := scale * 82.0
 	c.draw_circle(Vector2.ZERO, radius, paint.darkened(0.55), true, -1, true)
-	c.draw_circle(light, radius * 0.87, Color(face, 0.83), true, -1, true)
+	c.draw_circle(light, radius * 0.88, Color(face, 0.96), true, -1, true)
 	c.draw_arc(Vector2.ZERO, radius * 0.9, light.angle() - 1.15, light.angle() + 1.15, 12, Color(STONE, 0.92), 1.3, true)
 	c.draw_circle(light * radius * 0.44, radius * 0.27, Color(Color.WHITE, 0.68), true, -1, true)
 	if recoil > 0.0:
@@ -83,20 +85,21 @@ static func draw_wall(c: CanvasItem, rect: Rect2, hp: int, low: bool, heat := 0.
 	var width := minf(rect.size.x, rect.size.y)
 	var shadow := _shadow(c)
 	if not low:
-		c.draw_rect(Rect2(rect.position + shadow, rect.size), SHADE)
+		c.draw_rect(Rect2(rect.position + shadow * 1.42, rect.size), Color("#191916", 0.29))
+		c.draw_rect(Rect2(rect.position + shadow * 0.7, rect.size), Color("#171923", 0.52))
 	c.draw_set_transform(rect.get_center(), PI / 2 if vertical else 0.0)
 	var bounds := Rect2(-length / 2, -width / 2, length, width)
 	c.draw_rect(bounds.grow(0.6), INK, true, -1, true)
 	if hp < 0:
 		var light := -shadow.rotated(-PI / 2 if vertical else 0.0).normalized()
 		c.draw_rect(bounds, Color("#625850"), true, -1, true)
-		c.draw_rect(Rect2(bounds.position + light * 1.15, bounds.size).grow(-0.55), ASH, true, -1, true)
+		c.draw_rect(Rect2(bounds.position + light * 1.40, bounds.size).grow(-0.65), ASH, true, -1, true)
 		if not low:
 			var blocks := roundi(length / width)
 			for i in blocks:
 				var x := (i + 0.5) * width - length / 2
 				_plate(c, Vector2(x, 0), Vector2(3.6, 3.4), 0.55, SLATE)
-				_plate(c, Vector2(x, 0) + light * 1.4, Vector2(3.4, 3.0), 0.55, STONE.lerp(Color("#b89e7d"), 0.3 + 0.26 * sin(7.8 * x)), light * 0.82)
+				_plate(c, Vector2(x, 0) + light * 1.4, Vector2(3.4, 3.0), 0.55, STONE.lerp(Color("#b89e7d"), 0.22 + 0.17 * sin(7.8 * x)), light)
 	else:
 		# Three clay-red leaves expose the remaining strength of a breach.
 		c.draw_rect(bounds, Color("#442c2d"))
@@ -124,7 +127,7 @@ const CORNERS := [Vector2(28.5, 28.5), Vector2(28.5, 43.5), Vector2(43.5, 28.5),
 
 
 static func tower_bounds(anchor: Vector2, cell: float) -> Rect2:
-	var size := cell * 3.18
+	var size := cell * 3.44
 	return Rect2(anchor - Vector2(0.5, 0.66) * size, Vector2.ONE * size)
 
 
@@ -136,7 +139,7 @@ static func draw_towers(c: CanvasItem, cell: float) -> void:
 		c.draw_set_transform(corner * cell, rotation)
 		c.draw_circle(Vector2(2, 4), cell * 1.36, SHADE, true, -1, true)
 		var bounds := tower_bounds(Vector2.ZERO, cell)
-		_piece(c, bounds.grow_individual(-cell * 0.22, 0, -cell * 0.22, 0), TOWER, Vector2(3, 5))
+		_piece(c, bounds.grow_individual(-cell * 0.22, 0, -cell * 0.22, 0), TOWER, Vector2(3, 6))
 	c.draw_set_transform(Vector2.ZERO)
 
 

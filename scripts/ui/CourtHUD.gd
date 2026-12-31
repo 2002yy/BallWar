@@ -186,6 +186,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	main.runtime.battlefield.toggle_court_art()
+	for bullet in main.runtime.bullet_pool.active_bullets:
+		bullet.queue_redraw()
+	if is_instance_valid(main.runtime.bullet_pool.trail_layer):
+		main.runtime.bullet_pool.trail_layer.queue_redraw()
 	for gun in main.runtime.turrets.values():
 		if is_instance_valid(gun):
 			gun.queue_redraw()

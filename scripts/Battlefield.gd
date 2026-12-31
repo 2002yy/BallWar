@@ -859,6 +859,7 @@ func _sync_court_plate() -> void:
 	if _court_plate == null:
 		_court_plate = Polygon2D.new()
 		_court_plate.texture = HIGHLAND
+		_court_plate.self_modulate = Color(0.79, 0.82, 0.87)
 		_court_plate.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		_court_plate.show_behind_parent = true
 		add_child(_court_plate)
@@ -904,7 +905,7 @@ func _draw() -> void:
 			_upload_cell_texture()
 		var tint := Color.WHITE
 		if _court_plate != null and _court_plate.visible:
-			tint.a = 0.45
+			tint.a = 0.56
 		draw_texture_rect(cell_texture, Rect2(Vector2.ZERO, Vector2(size, size)), false, tint)
 	else:
 		for x in range(grid_size):
@@ -928,14 +929,14 @@ func _draw_frontiers(size: float) -> void:
 	var ink := Color(0.065, 0.090, 0.115, 0.66 if not low else 0.55)
 	var rim := Color(0.96, 0.94, 0.88, 0.34)
 	if court_art_enabled():
-		ink.a = 0.44
-		rim.a = 0.13
+		ink.a = 0.63 if low else 0.54
+		rim.a = 0.18
 	var ink_w: float = 2.5 if not low else 1.8
 	var rim_w: float = 1.0
 	# Inset into the owned cell. Reuse the incremental frontier cache, including
 	# neutral areas and corridors; the opposite side keeps its faction color.
 	if local_player >= 0:
-		var trim := Color("#d8fff8", 0.62) if court_art_enabled() else Color("#ffe099")
+		var trim := Color("#d8fff8", 0.79) if court_art_enabled() else Color("#ffe099")
 		var shadow := Color("#101c2a", 0.18 if court_art_enabled() else 0.54)
 		for key in _frontier_h:
 			var cell: Vector2i = key

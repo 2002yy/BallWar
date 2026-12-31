@@ -129,6 +129,7 @@ func setup(
 		_surf.region_enabled = true
 		add_child(_surf)
 	if _surf != null:
+		_surf.self_modulate = Color(0.75, 0.75, 0.75) if _low else Color.WHITE
 		if _low:
 			_surf.material = null
 		elif _surf.material == null:

@@ -23,8 +23,9 @@ void fragment() {
 		vec3 terrain = texture(landscape,ground_uv).rgb;
 		vec3 ink = COLOR.rgb;
 		float lum = dot(terrain,vec3(0.25,0.64,0.11));
-		// Keep the rock faces and forest shadows, lay colour into midtones.
-		vec3 land = (terrain-0.42)*1.18+0.39;
+		// Compress local relief before tinting. Carry broad shadows through
+		// each faction without stamping bright rock highlights onto shots.
+		vec3 land = (terrain-0.42)*0.68+0.405;
 		vec2 local = fract(UV*72.0)-0.5;
 		vec2 step_uv = sign(local)/72.0;
 		vec4 dx = texture(TEXTURE,UV+vec2(step_uv.x,0.0))-COLOR;
@@ -38,12 +39,14 @@ void fragment() {
 		float chroma = max(max(ink.r,ink.g),ink.b)-min(min(ink.r,ink.g),ink.b);
 		float flag = smoothstep(0.10,0.19,chroma);
 		float mid = 1.0-abs(2.0*lum-1.0);
-		vec3 shade = mix(land,vec3(lum),0.22);
+		vec3 shade = mix(land,vec3(0.405+0.68*(lum-0.42)),0.40);
 		shade = mix(shade,vec3(lum*0.70+0.13)*vec3(0.88,0.96,1.04),1.0-flag);
-		vec3 cloth = pigment*(0.13+lum*1.62)+0.03;
-		vec3 final_land = mix(shade,cloth,0.13+0.23*mid+seam*0.50);
+		vec3 cloth = pigment*(0.54+0.92*lum)+0.015;
+		vec3 final_land = mix(shade,cloth,0.40+0.12*mid+seam*0.37);
 		// Keep forest shadows cool and sunlight warm across faction lines.
-		final_land += mix(vec3(-0.016,0.002,0.035),vec3(0.060,0.027,-0.012),smoothstep(0.21,0.72,lum));
+		final_land += mix(vec3(-0.012,0.002,0.024),vec3(0.028,0.013,-0.01),smoothstep(0.21,0.72,lum));
+		// Keep light over the fortress. A soft falloff avoids a visible ring.
+		final_land *= 1.0 - 0.16*smoothstep(10.0,35.0,length(p));
 		// Staggered, worn cobbles inside the real keep. A destroyed wall
 		// has no baked shadow here. Its shadow is drawn with the live wall.
 		float plaza = max(abs(p.x),abs(p.y));
@@ -54,12 +57,13 @@ void fragment() {
 		float mortar = smoothstep(0.39,0.50,max(joints.x,joints.y));
 		float stone = 0.46+0.30*lum+0.15*(hash(floor(block))-0.5)-0.14*mortar;
 		vec3 floor_color = mix(vec3(1.0,0.912,0.766),pigment,0.23+0.54*seam)*stone;
-		floor_color *= 1.0 - 0.30*smoothstep(5.7,7.8,plaza);
+		// Warm the keep centre and deepen the foot of standing parapets.
+		floor_color *= 1.06 - 0.39*smoothstep(5.2,7.65,plaza);
 		vec2 plinth = (ground_uv-0.5)*72.0/9.5;
 		vec4 base = texture(masonry,(vec2(939.0,929.0)+clamp(plinth,vec2(-0.48),vec2(0.48))*574.0)/1254.0);
 		float mask = 1.0-smoothstep(0.457,0.48,length(plinth));
-		floor_color = mix(floor_color,base.rgb*(0.79+0.28*pigment),mask*base.a*(0.98-0.68*seam));
+		floor_color = mix(floor_color,base.rgb*(vec3(0.98,0.91,0.78)+0.22*pigment),mask*base.a*(0.98-0.68*seam));
 		final_land = mix(final_land,floor_color,court);
-		COLOR.rgb = final_land*(1.0-0.24*rim);
+		COLOR.rgb = final_land*(1.0-0.31*rim);
 	}
 }

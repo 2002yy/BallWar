@@ -17,7 +17,7 @@ void fragment() {
 	vec3 sea = COLOR.rgb;
 	float glint = smoothstep(0.43,0.88,sea.g);
 	sea += vec3(0.012,0.19,0.14)*(1.0-smoothstep(0.5,5.0,surf));
-	sea = mix(sea,vec3(0.78,0.96,0.94),fringe*(0.19+foam*0.67));
+	sea = mix(sea,vec3(0.78,0.96,0.94),fringe*(0.18+foam*0.54));
 	sea *= 0.55+0.45*smoothstep(0.0,0.48,distance_to_land);
-	COLOR.rgb = sea+glint*0.09*sin(seconds*2.0+p.y*4.5);
+	COLOR.rgb = sea * 0.75 + glint*0.038*sin(seconds*2.0+p.y*4.5);
 }
