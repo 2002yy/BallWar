@@ -698,6 +698,7 @@ func presentation_snapshot() -> Dictionary:
 
 func _draw() -> void:
 	var snapshot := presentation_snapshot()
+	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS if snapshot.court else TEXTURE_FILTER_PARENT_NODE
 	TurretRendererScript.draw(self, snapshot)
 	if show_lab_aim and not is_destroyed:
 		var r := float(GameConfig.TURRET_RADIUS)

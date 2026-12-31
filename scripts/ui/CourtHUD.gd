@@ -210,6 +210,7 @@ func _sync_markers(study: bool) -> void:
 	if _study == study:
 		return
 	_study = study
+	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS if study else TEXTURE_FILTER_PARENT_NODE
 	# Refit the board only. Rebuilding the whole HUD during a paused F7
 	# comparison would refresh live controls against the next simulation tick.
 	main._sync_runtime_context(main._runtime_grid_size())

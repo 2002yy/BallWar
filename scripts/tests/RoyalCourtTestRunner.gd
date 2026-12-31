@@ -1794,6 +1794,18 @@ func _compare_art() -> void:
 	_t.eq(field.court_art_enabled(), initial, "second press restores presentation")
 	field._sync_court_ground()
 	_t.eq(field.material != null, detail and initial, "F7 restores ground lighting")
+	if detail and initial and field.material != null:
+		_t.eq(field.material.get_shader_parameter("landscape"), field.HIGHLAND, "court restores terrain after F7")
+		_t.eq(field.material.get_shader_parameter("masonry"), hud.CourtArt.CITADEL, "plaza uses citadel atlas")
+	_t.eq(field.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST, "ownership stays cell accurate")
+	_t.eq(field._court_plate != null and field._court_plate.visible, not detail and initial, "only reduced court uses static terrain")
+	if not detail and initial and field._court_plate != null:
+		var uv: PackedVector2Array = field._court_plate.uv
+		_t.eq(uv.size(), 6, "hexagon terrain uses explicit UV coordinates")
+		if uv.size() == 6:
+			_t.that(uv[0].distance_to(uv[3]) > field.HIGHLAND.get_width() * 0.95, "polygon UV spans source pixels")
+	for region in [hud.CourtArt.GUN, hud.CourtArt.GATE, hud.CourtArt.TOWER, hud.CourtArt.BASE]:
+		_t.that(Rect2(Vector2.ZERO, hud.CourtArt.CITADEL.get_size()).encloses(region), "citadel region inside texture")
 	_t.eq(hud._taken_at, gate_ticks, "comparison cannot replay capture cues")
 	hud._taken_at[0] = _main.match_tick - MatchClock.TICKS_PER_SECOND
 	_t.eq(hud._capture_pulse(0), 0.0, "cue expires after the capture")

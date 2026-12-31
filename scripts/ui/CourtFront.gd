@@ -44,6 +44,7 @@ func setup(parent) -> void:
 		factions[f] = button
 		var gun := Node2D.new()
 		gun.position = Vector2(23, 24)
+		gun.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		gun.rotation = -0.65
 		gun.scale = Vector2.ONE * 0.68
 		gun.draw.connect(_portrait.bind(gun, f))

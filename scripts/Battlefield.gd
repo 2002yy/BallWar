@@ -7,6 +7,7 @@ signal scores_changed(counts)
 
 const BattlefieldDecorLayerScript = preload("res://scripts/BattlefieldDecorLayer.gd")
 const FortressRendererScript = preload("res://scripts/render/FortressRenderer.gd")
+const HIGHLAND = preload("res://assets/landscape/highland.png")
 const CourtGround = preload("res://scripts/render/CourtGround.gdshader")
 const ArtStyleScript = preload("res://scripts/render/ArtStyle.gd")
 
@@ -22,6 +23,7 @@ var map_id: String = MapRules.DEFAULT_MAP
 # Local visual comparison only. Never written to FormalMatchConfig or a save.
 var court_study := OS.has_feature("android") or OS.get_environment("BALLWAR_COURT_STUDY") == "1"
 var _court_ground: ShaderMaterial
+var _court_plate: Polygon2D
 var effective_mask: Array = []
 var effective_cell_count: int = 0
 var owner_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
@@ -849,11 +851,43 @@ func toggle_court_art() -> void:
 	queue_redraw()
 
 
+# Low effects use one filtered polygon behind the unfiltered cell canvas.
+# The slight inset keeps the smooth coast inside the stepped boundary.
+func _sync_court_plate() -> void:
+	var span := float(grid_size * cell_size)
+	var angle := get_global_transform_with_canvas().get_rotation()
+	if _court_plate == null:
+		_court_plate = Polygon2D.new()
+		_court_plate.texture = HIGHLAND
+		_court_plate.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		_court_plate.show_behind_parent = true
+		add_child(_court_plate)
+	elif _court_plate.scale.x == span and is_equal_approx(_court_plate.texture_rotation, angle):
+		return
+	_court_plate.scale = Vector2.ONE * span
+	var points := PackedVector2Array()
+	for i in 6:
+		points.append(Vector2.UP.rotated(i * PI / 3.0) * 0.492 + Vector2.ONE * 0.5)
+	_court_plate.polygon = points
+	_court_plate.uv = Transform2D(0.0, HIGHLAND.get_size(), 0.0, Vector2.ZERO) * points
+	_court_plate.texture_rotation = angle
+	var half := HIGHLAND.get_size() * 0.5
+	_court_plate.texture_offset = half - half.rotated(angle)
+
+
 func _sync_court_ground() -> void:
-	if court_art_enabled() and not ArtStyleScript.low_effect():
+	var study := court_art_enabled()
+	var low := ArtStyleScript.low_effect()
+	if study and low:
+		_sync_court_plate()
+	if _court_plate != null:
+		_court_plate.visible = study and low
+	if study and not low:
 		if _court_ground == null:
 			_court_ground = ShaderMaterial.new()
 			_court_ground.shader = CourtGround
+			_court_ground.set_shader_parameter("landscape", HIGHLAND)
+			_court_ground.set_shader_parameter("masonry", preload("res://assets/landscape/citadel.png"))
 		if material != _court_ground:
 			material = _court_ground
 	elif _court_ground != null and material == _court_ground:
@@ -868,7 +902,10 @@ func _draw() -> void:
 	if cell_texture != null:
 		if cell_texture_dirty:
 			_upload_cell_texture()
-		draw_texture_rect(cell_texture, Rect2(Vector2.ZERO, Vector2(size, size)), false)
+		var tint := Color.WHITE
+		if _court_plate != null and _court_plate.visible:
+			tint.a = 0.45
+		draw_texture_rect(cell_texture, Rect2(Vector2.ZERO, Vector2(size, size)), false, tint)
 	else:
 		for x in range(grid_size):
 			for y in range(grid_size):

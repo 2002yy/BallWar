@@ -2,7 +2,7 @@ extends Node2D
 class_name BoardChassis
 
 const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
-const TIDE = preload("res://assets/ui/court_tide.png")
+const TIDE = preload("res://assets/landscape/sea.png")
 const Glass = preload("res://scripts/ui/CourtGlass.gd")
 var court_glass: Glass
 var glass_mode := Glass.FROST
@@ -11,7 +11,7 @@ var _surf_tick := -1
 
 
 func set_tide_tick(tick: int) -> void:
-	if _surf != null and _surf.visible and tick != _surf_tick:
+	if _surf != null and _surf.visible and not _low and tick != _surf_tick:
 		_surf_tick = tick
 		_surf.material.set_shader_parameter("seconds", float(tick) / MatchClock.TICKS_PER_SECOND)
 
@@ -121,14 +121,20 @@ func setup(
 	_chambers = chamber_rects.duplicate()
 	_low = low_effect
 	_layout = layout.duplicate(true)
-	if _layout.has("court_frame") and not _low and _surf == null:
+	if _layout.has("court_frame") and _surf == null:
 		_surf = Sprite2D.new()
 		_surf.centered = false
 		_surf.texture = TIDE
+		_surf.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		_surf.region_enabled = true
-		_surf.material = ShaderMaterial.new()
-		_surf.material.shader = preload("res://scripts/render/CourtSurf.gdshader")
 		add_child(_surf)
+	if _surf != null:
+		if _low:
+			_surf.material = null
+		elif _surf.material == null:
+			_surf.material = ShaderMaterial.new()
+			_surf.material.shader = preload("res://scripts/render/CourtSurf.gdshader")
+			_surf_tick = -1
 	refresh_glass(glass_mode)
 	setup_count += 1
 	_update_transform()
@@ -286,6 +292,8 @@ func _draw_miniature_flat() -> void:
 	var well: Rect2 = _board.grow(6.0)
 	if well.size.x > 20.0 and well.size.y > 20.0:
 		draw_style_box(_flat_style(ArtStyle.BOARD_BASE, ArtStyle.BOARD_EDGE, 12), well)
+		if _layout.has("court_frame"):
+			_draw_coast(_layout.court_frame)
 	for side in 2:
 		var tray: Rect2 = _miniature_side_tray_rect(side)
 		if tray.size.x > 30.0 and tray.size.y > 40.0:

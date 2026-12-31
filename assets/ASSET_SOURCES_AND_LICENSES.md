@@ -11,6 +11,10 @@ This folder is a curated, import-ready asset tree.
 
 ## 2. Folder Layout / 目录结构
 
+- `assets/landscape/` — V14-25 Royal Court
+  - `highland.png`, `sea.png`, `citadel.png` are original 2D scenery generated with OpenAI ImageGen for this game. No third-party source images or licensed packs were used.
+  - Use under the applicable OpenAI output terms. The game draws ownership, damage and moving pieces at runtime.
+
 - `assets/ui/`
   - curated UI frames, overlays, fonts, and icon sets
 - `assets/sfx/`
