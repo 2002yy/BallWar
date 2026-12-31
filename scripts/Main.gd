@@ -164,7 +164,12 @@ func _player_side_panel_rect(view: Vector2) -> Rect2:
 		return Rect2()
 	# Reserve a permanent command console only when the court can still fit
 	# beside it. At 16:9 use the same Details drawer at 720p and 1080p.
-	if view.x < (1400.0 if _court_dock_active() else 1240.0):
+	# The roomier court canvas must not switch a 16:9 monitor to the side
+	# console merely because the taskbar took some pixels off the height.
+	var threshold := 1400.0
+	if _court_canvas_base != Vector2i.ZERO:
+		threshold *= minf(view.y, 768.0) / 720.0
+	if view.x < (threshold if _court_dock_active() else 1240.0):
 		return Rect2()
 	var physical_h: int = 1080
 	if DisplayServer.get_name().to_lower() != "headless":
@@ -458,6 +463,7 @@ var _player_command_panel = null
 var first_siege = null
 var court_trial = null
 var _window_pixel_size: Vector2i = Vector2i.ZERO
+var _court_canvas_base := Vector2i.ZERO
 var _background_rect: ColorRect = null
 var selected_grid_size: int = 40
 var selected_palette_name: String = "默认随机"
@@ -674,6 +680,8 @@ func _ready() -> void:
 # be re-applied: the chassis, the HUD, and the add-ball buttons (which live on
 # their own CanvasLayer and therefore do not inherit board_root's transform).
 func _on_viewport_resized() -> void:
+	if _court_canvas_base != Vector2i.ZERO:
+		_fit_court_canvas()
 	if is_mobile_layout:
 		MobilePlay.refit(self)
 	var new_size: Vector2 = _resolve_view_size()
@@ -1020,6 +1028,11 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 		runtime.observed_faction = int(map_config.get("observed_faction", 0))
 		if not _apply_map_identity(map_config):
 			return
+	if not is_mobile_layout and runtime.map_id == MapRules.ROYAL_COURT and runtime.human_faction >= 0 \
+			and DisplayServer.get_name() != "headless":
+		_court_canvas_base = get_window().content_scale_size
+		_fit_court_canvas()
+		_view_size = _resolve_view_size()
 	# Cleanup clears any previous lab override; set the new match-local value
 	# only after cleanup so it is not wiped by this same start.
 	GameConfig.set_lab_time_limit_seconds(lab_time_limit_seconds)
@@ -3850,6 +3863,16 @@ func _cleanup_menu() -> void:
 	menu_continue_button = null
 	menu_status_label = null
 
+# Desk-sized windows have room for a taller logical canvas. Keep the
+# window's own stretch mode and restore the original canvas on exit.
+func _fit_court_canvas() -> void:
+	var window := get_window()
+	var roomy := window.size.x >= 1440 and window.size.y >= 810
+	var target := Vector2i(1194, 768) if roomy else _court_canvas_base
+	if window.content_scale_size != target:
+		window.content_scale_size = target
+
+
 func _cleanup_game_layer() -> void:
 	court_trial = null
 	first_siege = null
@@ -3876,6 +3899,14 @@ func _cleanup_game_layer() -> void:
 		game_layer.process_mode = Node.PROCESS_MODE_DISABLED
 		game_layer.queue_free()
 		game_layer = null
+	if _court_canvas_base != Vector2i.ZERO:
+		# The scale change schedules a redraw before queued controls are freed.
+		if is_instance_valid(_player_command_panel):
+			_player_command_panel.hide()
+		var base := _court_canvas_base
+		_court_canvas_base = Vector2i.ZERO
+		get_window().content_scale_size = base
+		_view_size = _resolve_view_size()
 	board_root = null
 	chamber_layer = null
 	player_view = null

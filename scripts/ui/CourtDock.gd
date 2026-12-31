@@ -14,6 +14,7 @@ var _names: Array[Label] = []
 var _counts: Array[Label] = []
 var _saved := {}
 var _message: Label
+var _skin: StyleBoxTexture
 
 
 func _icon(index: int) -> AtlasTexture:
@@ -67,9 +68,12 @@ func _init() -> void:
 			_counts.append(amount)
 
 
-func fit(width: float, mobile: bool) -> void:
+func fit(width: float, mobile: bool, padded: bool) -> void:
+	if visible and _skin != null:
+		_skin.content_margin_top = 9 if padded and not mobile else 3
+		_skin.content_margin_bottom = _skin.content_margin_top
 	var tight := width < 1100
-	add_theme_constant_override("separation", 8 if tight else 15)
+	add_theme_constant_override("separation", 8 if tight else 19)
 	for label in _names:
 		label.visible = not tight
 	_side.visible = width >= 900
@@ -98,7 +102,7 @@ func refresh(panel, faction: int) -> void:
 func activate(panel, enabled: bool) -> void:
 	visible = enabled
 	var row := get_parent() as HBoxContainer
-	row.add_theme_constant_override("separation", 4 if enabled else 8)
+	row.add_theme_constant_override("separation", 7 if enabled else 8)
 	panel._quick_identity.visible = not enabled
 	panel._quick_resources.visible = not enabled
 	var space: Control = panel._field_hint.get_parent()
@@ -116,13 +120,15 @@ func activate(panel, enabled: bool) -> void:
 	_message.visible = enabled
 	if enabled:
 		var skin := StyleBoxTexture.new()
+		_skin = skin
 		skin.texture = PLATE
 		for edge in 4:
 			skin.set_texture_margin(edge, 16)
-		skin.content_margin_left = 14
-		skin.content_margin_right = 6
-		skin.content_margin_top = 3
-		skin.content_margin_bottom = 3
+		var mobile: bool = panel._main.is_mobile_layout
+		skin.content_margin_left = 16
+		skin.content_margin_right = 10
+		skin.content_margin_top = 3 if mobile else 9
+		skin.content_margin_bottom = 3 if mobile else 9
 		panel._quick_bar.add_theme_stylebox_override("panel", skin)
 		refresh(panel, panel._ff())
 	for action in panel._quick_direction_buttons + [panel._quick_expand_btn, panel._quick_incoming_btn]:

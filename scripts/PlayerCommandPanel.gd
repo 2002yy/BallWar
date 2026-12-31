@@ -175,7 +175,7 @@ func refit(view_size: Vector2) -> void:
 	_view_size = view_size
 	var court: bool = is_instance_valid(_main) and _main.runtime != null and _main.runtime.current_layout.get("court_strip", false)
 	var edge := LayoutCoordinator.COURT_SIDE if court else 10.0
-	var band := LayoutCoordinator.COURT_EDGE + LayoutCoordinator.COURT_BAR_H if court else BOTTOM_BAND
+	var band := LayoutCoordinator.COURT_BAR_EDGE + LayoutCoordinator.COURT_BAR_H if court else BOTTOM_BAND
 	var mobile: bool = is_instance_valid(_main) and _main.is_mobile_layout
 	if mobile:
 		band = LayoutCoordinator.LEGACY_MOBILE_BOTTOM_RESERVE - 4
@@ -224,8 +224,8 @@ func refit(view_size: Vector2) -> void:
 	if _quick_bar != null and is_instance_valid(_quick_bar):
 		_quick_bar.visible = _compact and _command_live()
 		if _quick_bar.visible:
-			_court_dock.fit(view_size.x, mobile)
-			var qdesired := Vector2(maxf(320.0, view_size.x - 2 * edge), LayoutCoordinator.COURT_BAR_H)
+			_court_dock.fit(view_size.x, mobile, court)
+			var qdesired := Vector2(maxf(320.0, view_size.x - 2 * edge), LayoutCoordinator.COURT_BAR_H if court else 38.0)
 			if mobile:
 				qdesired.y = band - 4
 				for action in _quick_direction_buttons + [_quick_expand_btn, _quick_incoming_btn]:

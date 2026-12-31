@@ -87,10 +87,12 @@ func refresh(available: bool) -> void:
 	if width < 200:
 		hide()
 		return
-	size = Vector2(width, ROSTER_Y + 42 + ROW_HEIGHT * 6 + 9)
+	var available_height: float = main._view_size.y - LayoutCoordinator.COURT_COLUMN_TOP - LayoutCoordinator.COURT_BOTTOM
+	var pitch := clampf((available_height - ROSTER_Y - 51) / 6.0, 43, 52)
+	size = Vector2(width, ROSTER_Y + 42 + pitch * 6 + 9)
 	position = Vector2(main._view_size.x - width - LayoutCoordinator.COURT_SIDE, LayoutCoordinator.COURT_COLUMN_TOP)
 	_reserved = panel.joint_banner.reserves_notice(main.runtime.diplomacy, me, main.match_tick)
-	if _gates_bg.size.x != width or _gates_bg.mode != hud.glass_mode:
+	if _gates_bg.size.x != width or _gates_bg.mode != hud.glass_mode or _roster_bg.size.y != size.y - ROSTER_Y:
 		_gates_bg.fit(Rect2(0, 0, width, ROSTER_Y - 10), hud.glass_mode)
 		_roster_bg.fit(Rect2(0, ROSTER_Y, width, size.y - ROSTER_Y), hud.glass_mode)
 	_gates_bg.visible = not _reserved and hud.glass_mode != Glass.MATTE
@@ -100,9 +102,13 @@ func refresh(available: bool) -> void:
 		button.size.x = width - 14
 		button.disabled = not ready
 		button.mouse_default_cursor_shape = CURSOR_POINTING_HAND if ready else CURSOR_ARROW
+	var row := 0
 	for f in factions:
 		var button: Button = factions[f]
-		button.size.x = width - 14
+		button.position.y = ROSTER_Y + 42 + row * pitch
+		button.size = Vector2(width - 14, pitch)
+		button.get_child(0).position.y = pitch * 0.5
+		row += 1
 		button.disabled = not main._diplomacy_faction_alive(f)
 		button.mouse_default_cursor_shape = CURSOR_ARROW if button.disabled else CURSOR_POINTING_HAND
 		var gun = main.runtime.turrets[f]

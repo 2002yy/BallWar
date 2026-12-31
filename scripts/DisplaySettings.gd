@@ -24,7 +24,7 @@ const WINDOW_MODES: Array[String] = [
 	WINDOW_MODE_BORDERLESS,
 ]
 const WINDOW_MODE_LABELS: Array[String] = ["窗口化", "最大化", "无边框全屏"]
-const WINDOWED_DEFAULT_SIZE := Vector2i(1440, 810)
+const WINDOWED_DEFAULT_SIZE := Vector2i(1600, 900)
 const WINDOWED_MIN_SIZE := Vector2i(960, 600)
 # Opt-out for automated real-window probes that need an exact --resolution.
 const WINDOW_AUTOCONFIG_ENV := "BALLWAR_DISABLE_WINDOW_AUTOCONFIG"
@@ -82,8 +82,8 @@ static func should_auto_apply_window_mode() -> bool:
 # tested without touching a real window. `usable` uses the same desktop pixel
 # coordinate space as DisplayServer.window_set_position/size (negative origins
 # are legal on multi-monitor setups).
-# Windowed default follows the monitor DPI scale: a 1440x810 client area on a
-# 100% display becomes 2160x1215 on a 150% display instead of looking tiny.
+# Windowed default follows the monitor DPI scale: a 1600x900 client area on a
+# 100% display becomes 2400x1350 on a 150% display instead of looking tiny.
 static func default_windowed_size(dpi_scale: float) -> Vector2i:
 	var s: float = 1.0
 	if is_finite(dpi_scale):

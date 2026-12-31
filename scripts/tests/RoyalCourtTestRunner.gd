@@ -1350,14 +1350,17 @@ func _cabinet_layouts() -> void:
 			var bounds := _court_bounds(rt.battlefield, frame.get_center())
 			_t.that(bounds.position.y >= scores.top_panel.get_rect().end.y + 4 and bounds.end.y <= size.y - 43, "court clears both bars at %s seat %d: %s" % [size, me, bounds])
 			if size == Vector2(1200, 720):
-				_t.that(frame.size.x >= 660, "compact court uses available height")
+				_t.that(frame.size.x >= 625, "compact court fills the area above the taller footer")
 			if size == Vector2(1280, 720):
-				_t.that(frame.size.x >= 660 and front.visible, "16:9 fills the space between the inset bars")
+				_t.that(frame.size.x >= 625 and front.visible, "16:9 fills the space between the inset bars")
 				_t.that(is_equal_approx(hud.briefing.size.x, 182.0), "inset identity column stays one size smaller")
 			if front.visible:
 				_t.eq(hud.briefing.position.y, front.position.y, "both side panels share a top edge")
 				var bar := Rect2(_panel()._quick_bar.get_rect())
 				_t.that(scores.top_panel.position.y >= 10 and bar.end.y <= size.y - 10, "outer breathing room above and below")
+				_t.eq(bar.size.y, 56.0, "room for command bar padding")
+				_t.that(front.get_rect().end.y <= bar.position.y - 14, "clear space below shortcuts")
+				_t.that(hud.briefing.get_rect().end.y <= bar.position.y - 14, "clear space below own cabinet")
 				_t.that(bar.position.x >= 14 and bar.end.x <= size.x - 14, "quick bar stays inside both edges")
 				_t.that(rt.current_layout.court_column.position.x >= 14 and front.get_rect().end.x <= size.x - 14, "side panels inset")
 				_t.that(bounds.end.y <= bar.position.y - 6 and bounds.position.y >= scores.top_panel.get_rect().end.y + 6, "live map clears both inset bars at %s seat %d" % [size, me])
