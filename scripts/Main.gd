@@ -452,6 +452,7 @@ var game_layer
 var _formal_setup_panel = null
 var _player_command_panel = null
 var first_siege = null
+var court_trial = null
 var _window_pixel_size: Vector2i = Vector2i.ZERO
 var _background_rect: ColorRect = null
 var selected_grid_size: int = 40
@@ -3176,6 +3177,10 @@ func _settle_contest() -> void:
 			_show_center_banner("王座易主" if c.king >= 0 else "王座失守",
 				GameConfig.faction_name(c.king) + "开始守城" if c.king >= 0 else "重夺 9 格即可称王", Color("#ffd178"), true)
 	var result: Dictionary = c.verdict(runtime)
+	if court_trial != null:
+		if court_trial.advance(match_tick,c.owners.count(runtime.human_faction),result.ended,_diplomacy_faction_alive(runtime.human_faction)):
+			_finish_court_trial()
+		return
 	if c is Royal and c.trained:
 		c.settle_training(self, result.ended)
 	if result.ended:
@@ -3429,7 +3434,10 @@ func _update_battle_meta() -> void:
 	RuntimeHudController.update_meta(clock, _hud_ref("stage_label"), leader, current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count, _faction_display_names(), runtime.turrets)
 	if runtime.contest is Royal and is_instance_valid(leader):
 		leader.text = leader.text.replace("领先：", "领土 ").replace("并列：", "领土并列 ")
-	if is_instance_valid(clock) and runtime.fire_system != null and runtime.fire_system.opening_ticks_left > 0:
+	if court_trial != null and is_instance_valid(clock):
+		clock.text = court_trial.clock_text()
+		clock.add_theme_font_size_override("font_size",16)
+	elif is_instance_valid(clock) and runtime.fire_system != null and runtime.fire_system.opening_ticks_left > 0:
 		clock.text = "首轮 %d秒" % ceili(float(runtime.fire_system.opening_ticks_left) / MatchClock.TICKS_PER_SECOND)
 
 
@@ -3497,7 +3505,9 @@ func _toggle_pause() -> void:
 
 func _save_on_pause() -> void:
 	var hint := "教学不存档，退出后可重新练习。"
-	if first_siege == null:
+	if court_trial != null:
+		hint = "挑战不占用普通存档，退出后重新挑战。"
+	elif first_siege == null:
 		var result := _save_game_progress()
 		hint = "进度已保存，可以继续或退出。" if result.get("ok", false) else "保存失败，请稍后重试。"
 	var canvas = _hud_ref("ui_canvas")
@@ -3813,7 +3823,7 @@ func reset_menu_preferences() -> void:
 	_create_start_menu()
 
 func _save_and_exit_to_menu() -> void:
-	if runtime.battlefield != null and first_siege == null:
+	if runtime.battlefield != null and first_siege == null and court_trial == null:
 		var save_result: Dictionary = _save_game_progress()
 		if not bool(save_result.get("ok", true)):
 			# 退出是用户明确动作，恢复未完成时只能取消保存；把原因留在菜单上，
@@ -3833,6 +3843,7 @@ func _cleanup_menu() -> void:
 	menu_status_label = null
 
 func _cleanup_game_layer() -> void:
+	court_trial = null
 	first_siege = null
 	if is_instance_valid(battle_fx):
 		battle_fx.free()
@@ -5999,7 +6010,34 @@ func _formal_war_review_by_default() -> bool:
 	return play_mode == FormalMatchConfigScript.PLAY_SPECTATE or play_mode == FormalMatchConfigScript.PLAY_COMMAND
 
 
+func start_court_trial(trial) -> bool:
+	if not start_formal_match(trial.config(selected_save_slot)):
+		return false
+	_close_formal_setup()
+	court_trial = trial
+	trial.deploy(runtime)
+	_show_center_banner("双门坚守  ·  90 秒","点击乙门集火，连续控制两门 20 秒",Color("#ffda8b"),true)
+	_hud_ref("ui_canvas").save_exit_button.text = "退出挑战"
+	_update_battle_meta()
+	return true
+
+
+func _finish_court_trial() -> void:
+	is_game_over = true
+	_war_review_summary(match_tick)
+	_stop_all_actions_for_game_over()
+	var layer := CanvasLayer.new()
+	layer.layer = 125
+	game_layer.add_child(layer)
+	var panel = preload("res://scripts/ui/CourtTrialPanel.gd").new()
+	panel.name = "TrialResult"
+	layer.add_child(panel)
+	panel.open(self,court_trial)
+
+
 func restart_formal_match() -> bool:
+	if court_trial != null:
+		return start_court_trial(preload("res://scripts/CourtTrial.gd").new())
 	if first_siege != null:
 		return _start_first_siege()
 	if not runtime.formal_mode or runtime.formal_config.is_empty():
@@ -6640,6 +6678,8 @@ func _restore_gravity_lens(data, match_tick: int = -1) -> bool:
 
 
 func _save_game_progress() -> Dictionary:
+	if court_trial != null:
+		return {"ok": false,"error_message":"挑战不占普通存档"}
 	if first_siege != null:
 		return {"ok": false, "error_message": "首局教学不占存档"}
 	if _restore_barrier_active or bullet_restore_queue.pending_count() > 0:

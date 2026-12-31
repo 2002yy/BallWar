@@ -29,5 +29,24 @@ func _initialize() -> void:
 	for bad in ["","BW2-000000000","BW1-030020111","BW1-000000100","BW1-330000000","BW1-000000200","BW1-00000a000","BW1-0000000000"]:
 		check(P.decode(bad).is_empty(),"reject "+bad)
 	check(P.preview({"points":[3,1,1,0,0],"style":1},{"budget":2,"learned":[]}).is_empty(),"custom")
+	_trial()
 	print("CourtModes ",checks," checks, ",failures," failures")
 	quit(int(failures>0))
+
+
+func _trial() -> void:
+	const Trial = preload("res://scripts/CourtTrial.gd")
+	var trial := Trial.new()
+	check(FormalMatchConfig.validate(trial.config(1)).ok,"challenge config")
+	for i in range(1,1200):
+		trial.advance(i,2,false,true)
+	check(not trial.advance(1199,2,false,true) and trial.held==1199,"duplicate")
+	check(not trial.advance(1200,1,false,true) and trial.held==0 and trial.lost==1200,"reset")
+	for t in range(1201,5401):
+		trial.advance(t,3 if t>4200 else 1,false,true)
+	check(trial.won and trial.best==1200 and trial.elapsed==5400,"deadline wins")
+	check(trial.advance(5401,0,true,false) and trial.elapsed==5400,"idempotent")
+	trial = Trial.new()
+	check(trial.advance(5400,1,false,true) and not trial.won,"timeout")
+	check(Trial.new().advance(1,0,true,true),"early end")
+	check(Trial.new().advance(1,0,false,false),"elimination")

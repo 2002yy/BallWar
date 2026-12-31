@@ -457,7 +457,8 @@ func _process(delta: float) -> void:
 		width = minf(width, rect.position.x - 18.0)
 	brief.add_theme_font_size_override("font_size", 15 if width < 140 else 17)
 	brief.position = Vector2(10, main._view_size.y - 222)
-	brief.text = "%s  ·  %d 门\n%s\n%s" % [c.roles[me], c.owners.count(me), c.mission(me), status]
+	var mission: String = "双门坚守" if main.court_trial != null else c.mission(me)
+	brief.text = "%s  ·  %d 门\n%s\n%s" % [c.roles[me], c.owners.count(me), mission, status]
 	var column: Rect2 = rt.current_layout.get("court_column", Rect2())
 	var docked := _study and column.has_area()
 	help.visible = docked and not inspecting and column.size.x >= 132 and main.first_siege == null
@@ -501,7 +502,7 @@ func _process(delta: float) -> void:
 	if docked:
 		briefing.update_column(self, column.size, me, status)
 	elif briefing.visible:
-		briefing.update_info(self, width, c.roles[me], c.owners.count(me), c.mission(me), status)
+		briefing.update_info(self, width, c.roles[me], c.owners.count(me), mission, status)
 		briefing.position = clues.position - Vector2(0, briefing.size.y)
 	companion.update(self, not _study or main.first_siege != null or inspecting or book.visible, delta)
 	if c.volley.paired >= 0 and _last_pair != c.volley.paired:

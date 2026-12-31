@@ -210,6 +210,9 @@ func _draw() -> void:
 
 # Only public eliminations count toward the loyalists' objective.
 func _objective(hud, role: String) -> Array:
+	if _main.court_trial != null:
+		var run = _main.court_trial
+		return ["坚守 %.1f / 20 秒" % (floorf(run.held/6.0)/10.0),float(run.held)/run.GOAL]
 	if role == Court.CLAIMANT:
 		var held: int = hud.c.owners.count(_me)
 		return ["已占 %d 门" % held, minf(1.0, held / 2.0)]
@@ -228,6 +231,8 @@ func _objective(hud, role: String) -> Array:
 # Use the player's own mission and public orders only. A siege is evidence,
 # not proof of identity. Never suggest firing at an ally.
 func _next_move(c, me: int, tick: int) -> Array:
+	if _main.court_trial != null:
+		return ["同时守住两门","失守重新计时"] if c.owners.count(me)>=2 else ["点门楼抢占地格","九格占五格夺门"]
 	var rt = _main.runtime
 	# On continue the HUD is created before the diplomacy state is restored.
 	if rt.diplomacy == null or not _main._diplomacy_faction_alive(me):
@@ -292,7 +297,7 @@ func update_column(hud, extent: Vector2, me: int, status: String) -> void:
 	var coach := _next_move(hud.c, me, tick) if _main.first_siege == null and not letters and news.is_empty() and hud.c.card < 0 else []
 	if _main.first_siege != null and status == "点门楼或敌炮":
 		status = "教学 · 跟随亮框"
-	var next := [role, rt.development.mode(me), hud.c.mission(me), status, news, _objective(hud, role),
+	var next := [role, rt.development.mode(me), "双门坚守" if _main.court_trial != null else hud.c.mission(me), status, news, _objective(hud, role),
 		_main.get_faction_fire_inventory(me), notice, pulse, tick < _receipt_until, hud.c.card, hud.c.spent, hint, letters, coach,
 		hud.join.visible or hud.load_round.visible]
 	if _column and _state == next and size == extent:
