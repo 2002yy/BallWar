@@ -31,7 +31,6 @@ var clues := Button.new()
 var letters: Array[Button] = []
 var join := Button.new()
 var load_round := Button.new()
-var _last_pair := -1
 var tactic := Button.new()
 var book := preload("res://scripts/ui/CourtNotebook.gd").new()
 var help := Button.new()
@@ -505,10 +504,6 @@ func _process(delta: float) -> void:
 		briefing.update_info(self, width, c.roles[me], c.owners.count(me), mission, status)
 		briefing.position = clues.position - Vector2(0, briefing.size.y)
 	companion.update(self, not _study or main.first_siege != null or inspecting or book.visible, delta)
-	if c.volley.paired >= 0 and _last_pair != c.volley.paired:
-		_last_pair = c.volley.paired
-		if is_instance_valid(main.audio_manager):
-			main.audio_manager.play("cannon")
 	if c.trained:
 		tactic.visible = clues.visible
 		tactic.disabled = rt.turrets[me].is_destroyed or main.is_simulation_frozen()

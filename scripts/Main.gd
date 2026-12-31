@@ -76,8 +76,6 @@ func _bind_battle_fx() -> void:
 	runtime.battlefield.add_child(battle_fx)
 	battle_fx.setup(self, presentation_events)
 	runtime.battlefield.captured.connect(presentation_events.captured.emit)
-	if runtime.fire_system != null:
-		runtime.fire_system.flood_shot.connect(presentation_events.shot.emit)
 	for chamber in runtime.chambers.values():
 		chamber.peg_contact.connect(presentation_events.peg.emit)
 		chamber.gate_hit.connect(presentation_events.gate.emit)
@@ -86,11 +84,16 @@ func _bind_battle_fx() -> void:
 		_bind_visual_turret(turret)
 
 
+# Audio and effects share successful spawns even when drawing is disabled.
+func _bind_shot(signal_ref: Signal) -> void:
+	if not _headless_fast and not signal_ref.is_connected(presentation_events.shot.emit):
+		signal_ref.connect(presentation_events.shot.emit)
+
+
 func _bind_visual_turret(turret) -> void:
 	if battle_fx == null or turret == null or turret.presentation_bound:
 		return
 	turret.presentation_bound = true
-	turret.shot.connect(presentation_events.shot.emit)
 	turret.damaged.connect(_visual_damage.bind(turret))
 	turret.destroyed.connect(_visual_destroy.bind(turret))
 
@@ -1191,6 +1194,7 @@ func _create_turrets() -> void:
 		var t = runtime.turrets[fid]
 		if t == null or not is_instance_valid(t):
 			continue
+		_bind_shot(t.shot)
 		if t.has_signal("destroyed"):
 			var cb: Callable = Callable(self, "_on_turret_destroyed_sfx")
 			if not t.destroyed.is_connected(cb):
@@ -1680,6 +1684,7 @@ func _court_hit(attacker: int, victim: int, loss := 0, gun: Turret = null) -> vo
 
 
 func _bind_multi_turret_signals(turret: Turret, connect_sfx: bool) -> void:
+	_bind_shot(turret.shot)
 	var hit_cb := _court_hit.bind(turret)
 	if not turret.projectile_landed.is_connected(hit_cb):
 		turret.projectile_landed.connect(hit_cb)
@@ -6559,16 +6564,19 @@ func _restore_central_collapse(data, match_tick: int = -1) -> bool:
 	return true
 
 
-# F2: attach the shared fire inventory to a formal match. Called once the match
-# identity is final; classic/lab matches never call it and keep the locked
-# chamber pipeline.
+func _bind_fire_presentation() -> void:
+	_bind_shot(runtime.fire_system.flood_shot)
+	runtime.fire_system.event_sink = Callable(self, "_on_fire_flood_event")
+	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
+		runtime.bullet_pool.fire_system = runtime.fire_system
+
+
+# F2: attach shared inventory only to formal matches. Classic and lab keep the locked chamber pipeline.
 func _ensure_fire_system() -> void:
 	if runtime.fire_system == null:
 		runtime.fire_system = FireSystem.new()
 		runtime.fire_system.set_faction_count(runtime.faction_count)
-	runtime.fire_system.event_sink = Callable(self, "_on_fire_flood_event")
-	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
-		runtime.bullet_pool.fire_system = runtime.fire_system
+	_bind_fire_presentation()
 	# F2-C1: the new fire pipeline decouples material production from the
 	# auxiliary-built state (upgrades need materials too). Classic/lab matches
 	# never call this and keep the old economy rule.
@@ -6605,9 +6613,7 @@ func _restore_fire_system(block) -> bool:
 		return false
 	if runtime.formal_config.get("opening_volley", false):
 		runtime.fire_system.opening_ticks_left = maxi(0, FormalMatchConfigScript.OPENING_TICKS - match_tick)
-	runtime.fire_system.event_sink = Callable(self, "_on_fire_flood_event")
-	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
-		runtime.bullet_pool.fire_system = runtime.fire_system
+	_bind_fire_presentation()
 	# New-pipeline save: material production stays open after the auxiliary is
 	# built. A save without this block is restored on the legacy economy.
 	if runtime.development != null:

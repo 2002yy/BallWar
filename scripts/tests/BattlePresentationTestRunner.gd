@@ -102,6 +102,9 @@ func _play(enabled: bool) -> Dictionary:
 			frame.append([b.spawn_serial, b.faction_id, b.global_position, b.direction, b.age,
 				b.fire_weight, b.remaining_fire, b.last_cell, b.is_flood])
 		trace.append([m.match_tick, frame])
+	var audio = m.audio_manager
+	t.gt(audio.play_counts().barrage,0,"successful flood is audible independently of graphics")
+	t.eq(audio._pool.size(),audio.POOL_SIZE,"voice budget stays fixed")
 	var result := {"trajectories": trace}
 	t.that(m._save_game_progress().get("ok", false), "write real mid-match save")
 	var payload: Dictionary = Saves._read_save_dictionary(path).get("data", {})
@@ -137,7 +140,9 @@ func _play(enabled: bool) -> Dictionary:
 		t.eq(fx.effects.size(), 0, "low effects skip contact dust")
 		Art.set_low_effect(false)
 		t.that(not Art.low_effect(), "restore normal effects")
+		var previous: int = audio.play_counts().blast
 		bus.blast.emit(Vector2i.ONE, 3, 0)
+		t.eq(audio.play_counts().blast, previous+1, "territorial blast has its own sound")
 		m._continue_saved_game()
 		for i in 180:
 			await physics_frame

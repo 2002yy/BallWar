@@ -26,6 +26,7 @@ var _had_ink := false
 var _offer_cells: Array = []
 var _last_shot := {}
 var _last_hit := {}
+var _falloff := _make_falloff()
 var particles := 0
 var high_water := 0
 
@@ -576,7 +577,7 @@ func _break_wall(rect: Rect2, t: float, col: Color) -> void:
 		draw_rect(rect.grow(2.0), Color(HOT, 1.0 - 4.0 * t))
 	# The fragments start on the actual wall, with a short second bounce.
 	var fade := minf(1.0, (1.0 - u) * 3.5)
-	var up := get_global_transform_with_canvas().affine_inverse().basis_xform(Vector2.UP).normalized()
+	var up := _screen_up()
 	for i in 10:
 		var start := p + span * ((i % 5 - 2) * 0.19)
 		var dir := span.orthogonal().normalized().rotated(sin(i * 4.1) * 0.95)
@@ -594,20 +595,32 @@ func _break_wall(rect: Rect2, t: float, col: Color) -> void:
 
 func _scatter_armor(p: Vector2, t: float, angle: float, wreck: bool, tint: Color) -> void:
 	# Ballistic arc and a small bounce over the ground shadow, in board space.
-	var u := t / 0.72 if t < 0.72 else (t - 0.72) / 0.28
-	var lift := (28.0 if t < 0.72 else 4.0) * u * (1.0 - u) * 4.0
 	var alpha := minf(1.0, (1.0 - t) * 4.0)
+	var up := _screen_up()
 	for i in (9 if wreck else 3):
-		var a := angle + (TAU * i / 9 if wreck else (i - 1) * 0.44)
-		var travel := (62.0 if wreck else 39.0) + 12.0 * sin(i * 4.0)
-		var ground := p + Vector2.from_angle(a) * (14 + travel * t * (1.6 - t * 0.6))
-		var center := ground + Vector2.UP * lift * (0.73 + 0.13 * (i % 4))
-		var axis := Vector2.from_angle(a + (5.0 if i % 2 else -7.0) * t)
-		var half := 10.0 if wreck and i == 0 else 3.0 + (i % 3)
-		draw_circle(ground, half * 0.8, Color(INK, 0.37 * alpha))
-		draw_line(center - axis * half, center + axis * half, Color(INK, alpha), 6, true)
-		draw_line(center - axis * half, center + axis * half, Color(tint, alpha), 3, true)
-		draw_line(center, center + axis * half, Color(HOT, alpha), 1.5, true)
+		var a := angle + (TAU * i / 9 + sin(i*4.1)*0.24 if wreck else (i - 1) * 0.44)
+		var landing := 0.58 + 0.055 * (i % 5)
+		var airborne := t < landing
+		var u := t / landing if airborne else (t-landing)/(1.0-landing)
+		var lift := (22.0 + 4.0*(i%4) if airborne else 4.0) * u * (1.0-u) * 4.0
+		var travel := (56.0 if wreck else 39.0) + 18.0 * sin(i * 4.0)
+		var offset := u*(1.6-u*0.6) if airborne else 1.0+0.14*u*(2.0-u)
+		var ground := p + Vector2.from_angle(a) * (12.0 + travel * offset)
+		var center := ground + up * lift
+		var spin := (5.0 if i % 2 else -7.0) * (t if airborne else landing+0.09*u)
+		var half := 9.0 if wreck and i == 0 else 3.0 + (i % 4)
+		var axis := Vector2.from_angle(a+spin) * half
+		var side := axis.orthogonal() * (0.26+0.38*absf(sin(a+spin)))
+		draw_circle(ground,half*0.72,Color(INK,(0.44-lift*0.009)*alpha))
+		var metal := tint.lerp(Color("#392f31"),0.72) if wreck else tint
+		var ember := maxf(0.0,1.0-t*1.85)
+		var edge := center - axis - side * 0.38
+		var tip := center + axis - side
+		draw_colored_polygon(PackedVector2Array([edge,tip,center+axis*0.47+side,center-axis*0.64+side*0.78]), Color(metal,alpha))
+		draw_line(edge,tip,Color(Color("#b28f7e").lerp(HOT,ember),alpha),1.6,true)
+		draw_line(center-axis*0.64+side*0.78,center+axis*0.47+side,Color(INK,alpha),1.8,true)
+		if wreck:
+			_glow(center,half*2.5,Color("#ff6a1d",ember))
 
 
 # The event carries the actual clipped spawn point and direction. A fast
@@ -619,6 +632,7 @@ func _court_muzzle(p: Vector2, dir: Vector2, weight: int, salvo: bool, t: float,
 	var fade := (1.0 - t) * (1.0 - t)
 	if flare > 0:
 		var core := p + dir * 4
+		_glow(core + dir * 5, k * 29.0, Color("#ff8e2c",flare*0.75))
 		draw_circle(core, k * 15.0 * flare, Color("#ffb66e", 0.28 * flare), true, -1, true)
 		var tip := p + dir * (13.0 + 18.0 * flare) * k
 		var wing := side * (4.0 + 4.0 * flare) * k
@@ -631,6 +645,12 @@ func _court_muzzle(p: Vector2, dir: Vector2, weight: int, salvo: bool, t: float,
 				neck + fin * 1.52, neck + fin * 0.23]), Color("#ffbc51", flare))
 		draw_circle(core, k * 5.5, Color(HOT, flare), true, -1, true)
 		draw_line(p - dir * 3, p.lerp(tip, 0.76), Color("#fff9dc", flare), 5.0 * k, true)
+	if salvo:
+		for i in 4:
+			var jet := dir.rotated((i-1.5)*0.29)
+			var tip := p + jet*k*(12.0 + (28+i%2*14)*sqrt(t))
+			draw_line(tip-jet*10*fade,tip,Color(HOT,fade),1.6,true)
+			particles += 1
 	for signum in [-1, 1]:
 		var axis: Vector2 = (dir * 0.66 + side * float(signum)).normalized()
 		var q := p + axis * (6.0 + t * 19.0) * k
@@ -667,13 +687,86 @@ func _muzzle(p: Vector2, dir: Vector2, weight: int, salvo: bool, t: float, col: 
 		particles += 1
 
 
+func _screen_up() -> Vector2:
+	return get_global_transform_with_canvas().affine_inverse().basis_xform(Vector2.UP).normalized()
+
+
 func _plume(p: Vector2, phase: float, opacity: float, size: float) -> void:
+	var up := _screen_up()
 	for i in (2 if Art.low_effect() else 6):
 		var t := fposmod(phase + i * 0.167, 1.0)
-		var q := p + Vector2(10 * t + 3 * sin(t * 6 + i), -38 * t) * size
+		var q := p + (up*38*t - up.orthogonal()*(10*t + 3*sin(t*6+i))) * size
 		var r := (4 + 10 * t) * size
 		draw_circle(q, r, Color(INK, opacity * (1 - t) * 0.49))
 		draw_arc(q, r, 3.4, 5.2, 8, Color(HOT, opacity * (1 - t) * 0.23), 1.3)
+		particles += 1
+
+
+# One radial falloff per battlefield, reused by sparks, barrel flashes and smoke.
+func _make_falloff() -> GradientTexture2D:
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0,0.21,0.57,1.0])
+	ramp.colors = PackedColorArray([Color.WHITE,Color(1,1,1,0.85),Color(1,1,1,0.29),Color(1,1,1,0)])
+	var tex := GradientTexture2D.new()
+	tex.width = 96
+	tex.height = 96
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5,0.5)
+	tex.fill_to = Vector2(1.0,0.5)
+	tex.gradient = ramp
+	return tex
+
+
+func _glow(p: Vector2, r: float, tint: Color) -> void:
+	if r > 0.2 and tint.a > 0.01:
+		draw_texture_rect(_falloff, Rect2(p-Vector2.ONE*r,Vector2.ONE*2.0*r),false,tint)
+
+
+func _detonation(p: Vector2, t: float, radius: float, blast: bool, low: bool) -> void:
+	var r := minf(radius,86.0)
+	var up := _screen_up()
+	var heat := maxf(0,1.0-t*2.05)
+	var front := 1.0-pow(1.0-minf(t*3.1,1.0),3)
+	var seed_angle := p.dot(Vector2(0.083,0.047))
+	if not low:
+		# Delayed lobes drift in screen-up, independent of the player's seat.
+		for i in (4 if blast else 7):
+			var phase := clampf((t-0.012*(i%4))*1.06,0,1)
+			var d := Vector2.from_angle(seed_angle+i*2.4)
+			var spread := (0.19+0.14*sin(i*2.1))*front
+			var q := p+r*(d*spread + up*phase*(0.38+0.09*i))
+			var size := r*(0.08+0.27*sqrt(phase))*(1.0+0.23*sin(i*3.77))
+			var opacity := minf(1.0,phase*10.0)*(1.0-phase)*(0.59 if blast else 0.94)
+			_glow(q,size*1.74,Color("#241b22",opacity))
+			_glow(q+up*size*0.45,size,Color("#afa19c",opacity*0.42))
+			particles += 1
+	if heat > 0.0:
+		_glow(p,r*(0.7+front*0.58),Color("#ff6115",heat*0.95))
+		for i in (3 if low else 8):
+			var d := Vector2.from_angle(seed_angle+i*2.4)
+			var h := maxf(0.0,1-t*(2.54+0.49*sin(i*8.1)))
+			var q := p+d*r*front*(0.29+0.12*sin(i*6.91))+up*r*t*0.52
+			var size := r*(0.16+0.28*front)*h
+			_glow(q,size*1.57,Color("#fc4210",h))
+			_glow(q,size,Color("#ffb62e",minf(1,h*2)))
+			particles += 1
+		_glow(p+up*r*t*0.3,r*heat*0.61,Color("#fff8bd",minf(1,heat*2)))
+	if low:
+		return
+	# Analytic ballistic paths. No RNG calls, particle nodes or per-frame history.
+	for i in (8 if blast else 14):
+		var u := t*(1.3+0.12*(i%6))
+		if u >= 1.0:
+			continue
+		var dir := Vector2.from_angle(seed_angle+i*2.4)
+		var velocity := r*(dir*(0.48+0.55*absf(sin(i*7.13)))+up*0.66)
+		var tip := p+velocity*u*(2.0-u)-up*r*u*u*0.94
+		var tangent := velocity*(2.0-2.0*u)-up*r*u*1.88
+		var fade := 1.0-u
+		var back := tip-tangent*0.13*fade
+		draw_line(back,tip,Color("#b5320b",fade*0.72),3.0,true)
+		draw_line(back.lerp(tip,0.38),tip,Color("#ffd067",fade),1.45,true)
+		_glow(tip,5.0,Color("#ffad26",fade))
 		particles += 1
 
 
@@ -683,12 +776,17 @@ func _impact(p: Vector2, t: float, radius: float, kind: StringName, col: Color) 
 	var age := minf(1.0, t * 2.2)
 	var reach := radius * (1.0 - (1.0 - age) * (1.0 - age))
 	var alpha := 1.0 - t
+	var low := Art.low_effect()
 	if big:
-		draw_arc(p, reach, 0, TAU, 52, Color(HOT, 0.86 * alpha), 1.0 + alpha * 3.0, true)
+		var shock := maxf(0,1.0-t*2.4)
+		if shock > 0:
+			draw_arc(p,reach,0,TAU,48,Color(HOT,0.72*shock),1.0+shock*4.0,true)
 		if blast:
-			draw_circle(p, reach, Color(col, 0.32 * alpha))
-		else:
-			_plume(p, t * 1.25, alpha, 1.65)
+			draw_circle(p,reach,Color(col,0.24*alpha))
+			draw_arc(p,radius,0,TAU,48,Color(col,0.75*alpha),2.0,true)
+		_detonation(p,t,radius,blast,low)
+	else:
+		_glow(p,24*alpha,Color("#ff9d35",alpha*0.8))
 	if t < 0.24:
 		draw_circle(p, (0.24 - t) * radius * 1.9, Color(HOT, 0.88 - t * 3.4))
 	if not big and board is Battlefield and board.court_art_enabled() and not Art.low_effect():
@@ -696,16 +794,17 @@ func _impact(p: Vector2, t: float, radius: float, kind: StringName, col: Color) 
 		for i in 3:
 			var start := i * TAU / 3.0 + t
 			draw_arc(p, ripple, start, start + 1.4, 14, Color("#ffdfbd", alpha * alpha), 1.0 + alpha * 2.0, true)
-	var n := 4 if Art.low_effect() else (19 if big else 6)
+	var up := _screen_up() if big else Vector2.UP
+	var n := 4 if low else (10 if big else 7)
 	for i in n:
 		var d := Vector2.from_angle(i * 2.4 + p.x)
-		var dist := reach * (0.58 + 0.41 * sin(i * 4.68 + 0.5))
+		var dist := reach * (0.58 + 0.41 * sin(i * 4.68 + 0.5)) + (0.0 if big else t * 14.0)
 		var q := p + d * dist
 		if big and i % 3 == 0:
-			draw_circle(q, (3 + t * 13), Color("#ecd5ae", 0.36 * alpha))
+			_glow(q, (5 + t * 19), Color("#ecd5ae", 0.46 * alpha))
 		elif big and i % 3 == 1:
 			var lift := sin(PI * t) * (10 + i)
-			var chip := q + Vector2.UP * lift
+			var chip := q + up * lift
 			var axis := d.rotated(t * 8) * (2.0 + alpha * 4.0)
 			draw_circle(q, 3, Color(INK, 0.28 * alpha))
 			draw_line(chip - axis, chip + axis, Color(INK, alpha), 4.5)

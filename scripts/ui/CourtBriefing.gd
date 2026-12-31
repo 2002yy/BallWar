@@ -67,8 +67,6 @@ func _on_deposit(id: int, accepted: int) -> void:
 func _on_shot(gun, _origin: Vector2, _heading: Vector2, _weight: int, _wave: int) -> void:
 	if gun == _main.runtime.turret_roster.entity(_me + 1):
 		_shot_at = _main.match_tick
-		if _column and is_visible_in_tree() and is_instance_valid(_main.audio_manager):
-			_main.audio_manager.play("cannon")
 
 
 func _init() -> void:

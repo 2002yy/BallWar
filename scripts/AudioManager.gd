@@ -9,7 +9,7 @@ class_name AudioManager
 # Buses are created here instead of in project.godot so the audio graph is
 # reviewable in one place and the project file stays untouched.
 #
-# Voice budget: a fixed pool of players, round-robin with stealing. The bullet
+# Voice budget: a fixed pool of players, prefer idle voices, then quieter cues. The bullet
 # pool can hold 6000 bullets; giving each one a player would be the obvious way
 # to kill the frame budget, so sound is only emitted for discrete events and the
 # pool size is what bounds simultaneous voices.
@@ -41,7 +41,9 @@ const MIN_INTERVAL_MS := {
 	"keep": 130,
 	"peg": 130,
 	"load": 160,
-	"cannon": 110,
+	"cannon": 138,
+	"barrage": 197,
+	"blast": 210,
 	"command": 120,
 	"release": 95,
 	"hit": 130,
@@ -57,14 +59,16 @@ const MIN_INTERVAL_MS := {
 const KIND_TRIM_DB := {
 	"volley": -7.0,
 	"breach": -9.0,
-	"keep": 0.0,
-	"peg": -14.0,
+	"keep": -3.0,
+	"peg": -16.0,
 	"load": -15.0,
-	"cannon": -7.0,
+	"cannon": -13.0,
+	"barrage": -13.0,
+	"blast": -10.0,
 	"command": -7.0,
 	"release": -9.0,
-	"hit": -7.0,
-	"destroy": -3.0,
+	"hit": -9.5,
+	"destroy": -7.0,
 	"multiplier": -6.0,
 	"ball_land": -6.0,
 }
@@ -85,11 +89,13 @@ const SFX_PATHS := {
 	"keep": "res://assets/sfx/turret_destroy/turret_destroy_explosion_02.ogg",
 	"peg": "res://assets/sfx/chamber/chamber_gate_bong_01.ogg",
 	"load": "res://assets/sfx/bullets/bullet_fire_light_02.ogg",
-	"cannon": "res://assets/sfx/bullets/bullet_fire_light_01.ogg",
+	"cannon": "res://assets/sfx/artillery/cannon.wav",
+	"barrage": "res://assets/sfx/artillery/barrage.wav",
+	"blast": "res://assets/sfx/artillery/blast.wav",
 	"command": "res://assets/sfx/chamber/chamber_gate_pluck_01.ogg",
 	"release": "res://assets/sfx/bullets/bullet_fire_retro_01.ogg",
-	"hit": "res://assets/sfx/chamber/chamber_gate_bong_01.ogg",
-	"destroy": "res://assets/sfx/turret_destroy/turret_destroy_explosion_01.ogg",
+	"hit": "res://assets/sfx/artillery/armor.wav",
+	"destroy": "res://assets/sfx/artillery/wreck.wav",
 	"multiplier": "res://assets/sfx/chamber/chamber_gate_pluck_01.ogg",
 	"ball_land": "res://assets/sfx/chamber/chamber_gate_drop_01.ogg",
 }
@@ -190,16 +196,23 @@ func stop_all() -> void:
 
 
 func drain_for_exit() -> void:
+	# A stopped WAV can still be referenced until the next audio mix.
+	var pending: Array[WeakRef] = []
+	for player in _pool:
+		if player.has_stream_playback():
+			pending.append(weakref(player.get_stream_playback()))
 	set_enabled(false)
 	stop_all()
-	if music == null or not is_inside_tree():
+	if not is_inside_tree():
 		return
 	# The audio thread mixes in real time even when simulation frames are
 	# accelerated. Keep the stopped voices alive across mixer and main frames.
 	var tree := get_tree()
 	var until := Time.get_ticks_msec() + 600
 	var frames := 0
-	while frames < 3 or (music.has_live_voices() and Time.get_ticks_msec() < until):
+	while frames < 3 or Time.get_ticks_msec() < until:
+		if frames >= 3 and (music == null or not music.has_live_voices()) and not pending.any(func(ref): return ref.get_ref() != null):
+			break
 		await tree.process_frame
 		frames += 1
 
@@ -223,7 +236,7 @@ func leave_battle() -> void:
 
 
 func _stop_sfx() -> void:
-	_last_play_ms.erase("peg")
+	_last_play_ms.clear()
 	_peg_step = 0
 	for player in _pool:
 		if player != null and player.playing:
@@ -244,7 +257,8 @@ func bind_presentation(events) -> void:
 	_connect_once(events.siege, _on_siege)
 	if music != null:
 		_connect_once(events.finished, func(_winner): music.select(MatchMusic.Cue.CODA))
-		_connect_once(events.shot, _on_shot)
+	_connect_once(events.shot, _on_shot)
+	_connect_once(events.blast, _on_blast)
 	_connect_once(events.released, Callable(self, "_on_released"))
 	_connect_once(events.damaged, Callable(self, "_on_damaged"))
 	_connect_once(events.destroyed, Callable(self, "_on_destroyed"))
@@ -262,9 +276,15 @@ func _on_siege(kind: StringName, _side: int, _wall: int) -> void:
 		play(String(kind))
 
 
-func _on_shot(_turret, _origin: Vector2, _heading: Vector2, _weight: int, wave: int) -> void:
-	if wave >= 0:
+func _on_shot(turret, _origin: Vector2, _heading: Vector2, weight: int, wave: int) -> void:
+	if wave >= 0 and music != null:
 		music.accent(7.0)
+	if is_instance_valid(turret):
+		play("barrage" if wave >= 0 or weight >= 6 else "cannon", turret.faction_id != local_player)
+
+
+func _on_blast(_center: Vector2i, _radius: int, faction: int) -> void:
+	play("blast", local_player >= 0 and faction != local_player)
 
 
 func _on_released(_faction_id = null, _count = null) -> void:
@@ -333,6 +353,35 @@ func _set_bus_linear(bus_name: String, linear: float) -> void:
 	AudioServer.set_bus_volume_db(idx, linear_to_db(maxf(linear, 0.0001)))
 
 
+# A rolling volley must not truncate the collapse of a keep or an order cue.
+func _voice(kind: String, remote: bool) -> AudioStreamPlayer:
+	var priority := 1
+	if kind in ["destroy","keep","breach","command","blast","volley"]:
+		priority = 3
+	elif remote or kind in ["peg","load","ball_land"]:
+		priority = 0
+	elif kind in ["hit","barrage","multiplier"]:
+		priority = 2
+	var candidate := -1
+	var lowest := priority + 1
+	for offset in _pool.size():
+		var index := (_next_player + offset) % _pool.size()
+		var current: AudioStreamPlayer = _pool[index]
+		if not current.playing:
+			candidate = index
+			break
+		var level: int = current.get_meta("priority",0)
+		if level < lowest:
+			candidate = index
+			lowest = level
+	if candidate < 0:
+		return null
+	_next_player = (candidate + 1) % _pool.size()
+	var player: AudioStreamPlayer = _pool[candidate]
+	player.set_meta("priority",priority)
+	return player
+
+
 func play(kind: String, remote: bool = false) -> bool:
 	# Master at zero already silences the whole graph through the bus, so starting
 	# a player would buy nothing and still pay for it. Returning here is what makes
@@ -343,21 +392,32 @@ func play(kind: String, remote: bool = false) -> bool:
 	if not _streams.has(kind):
 		return false
 	var now: int = Time.get_ticks_msec()
-	var channel := kind + "_remote" if remote else kind
+	var gun := kind in ["cannon","barrage"]
+	var channel := "gun" if gun else kind
+	if remote:
+		channel += "_remote"
 	var last: int = int(_last_play_ms.get(channel, -100000))
 	var gap: int = int(MIN_INTERVAL_MS.get(kind, 50))
+	if remote and gun:
+		gap = 370
+		if now - int(_last_play_ms.get("gun",-100000)) < 120:
+			return false
 	if now - last < gap:
 		return false
+	var player := _voice(kind,remote)
+	if player == null:
+		return false
 	_last_play_ms[channel] = now
-	var player: AudioStreamPlayer = _pool[_next_player]
-	_next_player = (_next_player + 1) % _pool.size()
 	player.stream = _streams[kind]
 	player.volume_db = float(KIND_TRIM_DB.get(kind, 0.0)) - (5.0 if remote else 0.0)
-	if kind == "peg":
+	if gun:
+		player.volume_db -= 6.0 if remote else (3.0 if now-last < 340 else 0.0)
+		player.pitch_scale = (0.86 if remote else 1.0) + _rng.randf_range(-0.054,0.054)
+	elif kind == "peg":
 		_peg_step = 0 if now - last > 650 else mini(_peg_step + 1, PEG_PITCH.size() - 1)
 		player.pitch_scale = PEG_PITCH[_peg_step]
-	elif kind == "cannon" or kind == "load":
-		player.pitch_scale = 0.83 if kind == "cannon" else 0.88
+	elif kind == "load":
+		player.pitch_scale = 0.88
 	elif kind == "multiplier" and court_mix:
 		player.pitch_scale = 0.85
 	else:

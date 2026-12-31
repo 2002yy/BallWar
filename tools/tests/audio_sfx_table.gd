@@ -19,7 +19,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
-	var order: Array = ["release", "hit", "destroy", "multiplier", "ball_land"]
+	var order: Array = AudioManagerScript.SFX_PATHS.keys()
 	var manager = AudioManagerScript.new()
 	get_root().add_child(manager)
 	await process_frame
@@ -44,5 +44,5 @@ func _run() -> void:
 	OS.delay_msec(150)
 	get_root().remove_child(manager)
 	manager.free()
-	print("[SfxTable] every adjustment above is applied at play time; the five source files are unchanged")
+	print("[SfxTable] base levels before distance and repeat attenuation")
 	quit(0)
