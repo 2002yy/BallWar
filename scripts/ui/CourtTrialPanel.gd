@@ -12,6 +12,8 @@ var sheet := Control.new()
 var primary := Button.new()
 var back := Button.new()
 var alternate: Button
+var arsenal: Button
+var duel_panel
 var series
 var caption := "固定三号位   /   发育Ⅰ + 游击Ⅰ   /   不占存档槽，不计功勋"
 var headline := ""
@@ -55,10 +57,20 @@ func open(battle, result = null, expedition := false) -> void:
 		caption = "撤走的赏金仅计本局成绩，不计功勋" if trial.saved else "独立存档未能关闭，请检查可用空间"
 	elif trial == null and series == null:
 		alternate = Button.new()
-		_button(alternate, "赏金撤离", 270, 212, false)
+		back.size.x = 140
+		arsenal = Button.new()
+		_button(arsenal,"军械对决",192,157,false)
+		arsenal.pressed.connect(_arsenal)
+		_button(alternate, "赏金撤离", 359, 157, false)
 		alternate.pressed.connect(_select_bounty)
 		primary.text = "挑战双门"
 	primary.pressed.connect(_launch)
+
+
+func _arsenal() -> void:
+	sheet.hide()
+	duel_panel = preload("res://scripts/ui/ArsenalPanel.gd").new()
+	add_child(duel_panel)
 
 
 func _select_bounty() -> void:
@@ -72,6 +84,9 @@ func _select_bounty() -> void:
 		continuing = false
 		_launch()
 		return
+	arsenal.hide()
+	alternate.position.x = 270
+	alternate.size.x = 212
 	bounty = true
 	var prepared := Bounty.checkpoint()
 	var run := Bounty.new()

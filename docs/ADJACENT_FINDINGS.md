@@ -123,3 +123,10 @@ V14-5 试玩共 41 项。22 项已修，1 项实验归档，另 18 项保持开�
 | PT-12 | P2 | CourtDiplomacy、CourtHUD，first/0028、finalplay/0011。发令被误作兑现。 | 公开承诺区分待命中倒计时、到期未兑现与实击。RoyalCourt 覆盖期限和命中。 |
 | PT-13 | P2 | EventRouletteController、WarReviewSummary，finalplay/0014、0016。出局者出现在抽取中，副炮余血混作王城。 | 仅展示合资格阵营，发奖前复核，取消不重抽并保持事件计时。战报区分陷落和残余副炮。EventRouletteScene 覆盖过滤与拒奖，未认定旧版实际错发。 |
 | PT-14 | P2 | RoyalCourt.conflicts、bargain，V11-6 459、731。主动伪装试验可能暴露身份。 | 试验归档，未启用该策略。现行谋略密约保留同目标合作，V11-7 起覆盖双方交易、待命和读档。重启主动伪装时重新评估。 |
+
+## V14-32 军械对决 · 未修的邻近发现
+
+| 编号 | 优先级 | 位置和风险 | 建议与状态 |
+| --- | --- | --- | --- |
+| AR-01 | P2 | RoyalCourtTestRunner.gd 的 _relay、_breakthrough 读档后检查在 --fixed-fps 60 下报 live relay restored、real primary aims。基线 5b054d2 与本轮一致，可能误判读档或暴露时序差异。 | 开放。记录跨帧恢复、追击序号和首炮命令重建时点，区分测试时序与实际恢复缺陷。默认模式 11239 项通过。证据 v1432/RoyalBase.log、RoyalCourt.log、royal-default.log。 |
+| AR-02 | P2 | ui/ArsenalPanel.gd 的 _marks 与 _report。小窗口中炮台、门格和虚线偏小，双方相同指令读数重复，写实地形与小图标材质存在差异。可能影响快速理解交火过程。 | 开放。盲审后已调整选中态、交火分栏、双方箭头和归分条。下一步对比放大视觉标记与精简两侧信息，不改变碰撞尺寸，并测真人首次识别目标耗时。证据 v1432/combat-ship-review.json。 |

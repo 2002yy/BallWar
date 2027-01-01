@@ -27,6 +27,7 @@ var remaining_fire: int = 1
 var capture_feedback := Callable()
 # Optional observer for one physical round. No match or save state depends on it.
 var impact_feedback := Callable()
+var duel_piercing := false
 # A volley belongs to one treaty, even if a new one names the same foe.
 var siege_start := -1:
 	set(value):
@@ -86,6 +87,7 @@ func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, n
 	gravity_immune = false
 	fire_weight = 1
 	remaining_fire = 1
+	duel_piercing = false
 	capture_feedback = Callable()
 	impact_feedback = Callable()
 	siege_start = -1
@@ -134,6 +136,7 @@ func activate() -> void:
 func deactivate() -> void:
 	var previous_segments: int = get_trail_segment_count()
 	is_active = false
+	duel_piercing = false
 	capture_feedback = Callable()
 	if impact_feedback.is_valid():
 		_impact(&"recycled")
@@ -348,6 +351,7 @@ func step_tick(delta: float) -> void:
 				direction = step_dir
 				resolved = true
 				break
+			duel_piercing = false
 			siege_start = -1
 			if breach != null:
 				breach.deflect(spawn_serial)
@@ -362,6 +366,7 @@ func step_tick(delta: float) -> void:
 				terrain.record_reflection(wall_id, impact, wall_normal)
 			continue
 		if boundary_t <= 1.0:
+			duel_piercing = false
 			siege_start = -1
 			if breach != null:
 				breach.deflect(spawn_serial)
@@ -392,7 +397,7 @@ func step_tick(delta: float) -> void:
 		return
 
 	last_cell = cell
-	if siege_start >= 0 or breach != null:
+	if duel_piercing or siege_start >= 0 or breach != null:
 		return
 	# D1 ally immunity: a shell passes through allied territory without
 	# capturing and without spending fire. Third-party/own rules are unchanged.
@@ -622,7 +627,7 @@ func _visual_radius() -> float:
 	return GameConfig.BULLET_RADIUS * scale
 
 func _draw() -> void:
-	if siege_start >= 0 and not simple_draw and not reduce_visual_effects:
+	if (duel_piercing or siege_start >= 0) and not simple_draw and not reduce_visual_effects:
 		draw_line(-direction * 16, Vector2.ZERO, Color("#ffbd58"), 3.0, true)
 		draw_line(-direction * 11, Vector2.ZERO, Color("#fff6dc"), 1.4, true)
 	var court: bool = battlefield is Battlefield and battlefield.court_art_enabled()
