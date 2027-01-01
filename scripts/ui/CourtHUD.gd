@@ -166,6 +166,9 @@ func setup(battle) -> void:
 
 func _change_style() -> void:
 	if tactic.is_visible_in_tree() and not tactic.disabled and not main.is_simulation_frozen():
+		if main.bounty_active():
+			main.court_trial.withdraw()
+			return
 		c.style = 1 - c.style
 		main._confirm_player_action(main.runtime.human_faction, int(FactionAIState.Controller.HUMAN), Court.Build.STYLES[c.style])
 
@@ -462,6 +465,8 @@ func _process(delta: float) -> void:
 	brief.add_theme_font_size_override("font_size", 15 if width < 140 else 17)
 	brief.position = Vector2(10, main._view_size.y - 222)
 	var mission: String = "双门坚守" if main.court_trial != null else c.mission(me)
+	if main.bounty_active():
+		mission = "赏金 %d / 32" % main.court_trial.total()
 	brief.text = "%s  ·  %d 门\n%s\n%s" % [c.roles[me], c.owners.count(me), mission, status]
 	var column: Rect2 = rt.current_layout.get("court_column", Rect2())
 	var docked := _study and column.has_area()
@@ -525,6 +530,17 @@ func _process(delta: float) -> void:
 		var combo := Court.Build.combo(rt.formal_config.training)
 		if not combo.is_empty():
 			tactic.tooltip_text += "\n" + combo
+		if main.bounty_active():
+			var raid = main.court_trial
+			tactic.disabled = main.is_simulation_frozen() or not raid.can_leave()
+			tactic.text = "撤离" if raid.leaving < 0 else "撤·%d秒" % ceili(float(raid.leaving + raid.ESCAPE - raid.elapsed) / 60)
+			tactic.tooltip_text = "32 金可撤离，封箱后再等 4 秒。受伤达 15 点即失败。"
+			if not tactic.has_meta("bounty"):
+				tactic.set_meta("bounty", true)
+				var face := UI.card_style(GOLD)
+				face.bg_color = GOLD
+				tactic.add_theme_stylebox_override("normal", face)
+				tactic.add_theme_color_override("font_color", INK)
 	if book.visible:
 		shade.size = main._view_size
 		book.refresh(me, main.match_tick)

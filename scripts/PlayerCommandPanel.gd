@@ -1861,6 +1861,8 @@ func _refresh() -> void:
 			_field_hint.text = "对局结束  ·  点战报查看回顾" if _main.is_game_over else "点我方蓄火  ·  点敌炮外交  ·  点边境进攻"
 			if _main.court_trial != null:
 				_field_hint.text = "挑战结束" if _main.is_game_over else "点击门楼集火  ·  同时控制两门 20 秒"
+			if _main.bounty_active() and not _main.is_game_over:
+				_field_hint.text = _main.court_trial.hint()
 			_quick_event_label.text = _main._bottom_event_text_for_ui()
 		_refresh_command_controls()
 		if _court_dock.visible and _compact:

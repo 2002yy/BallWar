@@ -954,6 +954,8 @@ func _build() -> void:
 	for button in [_trial_button,_series_button]:
 		var series: bool = button == _series_button
 		button.text = "短线远征" if series else "残局挑战"
+		if not series:
+			button.tooltip_text = "双门坚守 / 赏金撤离"
 		button.custom_minimum_size = Vector2(114,44)
 		NeutralThemeScript.apply_button(button,17,true)
 		button.pressed.connect(_open_trial.bind(series))

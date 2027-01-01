@@ -66,7 +66,8 @@ func _row(y: float, height: float) -> Button:
 
 func _order(i: int) -> void:
 	if is_visible_in_tree() and gates[i].is_visible_in_tree() and not gates[i].disabled:
-		hud.c.command(hud.main, Court.FIRST_GATE + i)
+		var target: int = hud.main.court_trial.MARKS[i] if hud.main.bounty_active() else Court.FIRST_GATE + i
+		hud.c.command(hud.main, target)
 
 
 func _inspect(f: int) -> void:
@@ -102,6 +103,12 @@ func refresh(available: bool) -> void:
 		button.size.x = width - 14
 		button.disabled = not ready
 		button.mouse_default_cursor_shape = CURSOR_POINTING_HAND if ready else CURSOR_ARROW
+	if main.bounty_active():
+		for i in 3:
+			var f: int = main.court_trial.MARKS[i]
+			gates[i].disabled = not ready or main.runtime.turrets[f].is_destroyed or not hud.c._possible(main.runtime, me, f)
+			gates[i].mouse_default_cursor_shape = CURSOR_ARROW if gates[i].disabled else CURSOR_POINTING_HAND
+			gates[i].tooltip_text = "集火%s主炮，每点伤害得 %d 金，最多 20 金。" % [GameConfig.faction_name(f), 2 if f == 0 else 1]
 	var row := 0
 	for f in factions:
 		var button: Button = factions[f]
@@ -160,7 +167,7 @@ func _draw() -> void:
 	if not _reserved:
 		if hud.glass_mode == Glass.MATTE:
 			draw_style_box(_surface, Rect2(0, 0, size.x, ROSTER_Y - 10))
-		_text("门楼争夺", 12, 30, 17, PAPER, true)
+		_text("悬赏目标" if main.bounty_active() else "门楼争夺", 12, 30, 17, PAPER, true)
 		var age: int = tick - c.times[me]
 		var duration: int = c.player_duration(me)
 		var label := "点选集火"
@@ -178,7 +185,11 @@ func _draw() -> void:
 			label = ("集火 %d秒" if active else "冷却 %d秒") % ceili(remaining / 60.0)
 		_text(label, 88, 29, 14, tint, false, true)
 		for i in 3:
-			_draw_gate(i, me, c.pending == Court.FIRST_GATE + i or (age < duration and c.targets[me] == Court.FIRST_GATE + i))
+			if main.bounty_active():
+				var mark: int = main.court_trial.MARKS[i]
+				_draw_mark(i, mark, c.pending == mark or (age < duration and c.targets[me] == mark))
+			else:
+				_draw_gate(i, me, c.pending == Court.FIRST_GATE + i or (age < duration and c.targets[me] == Court.FIRST_GATE + i))
 	if hud.glass_mode == Glass.MATTE:
 		draw_style_box(_surface, Rect2(0, ROSTER_Y, size.x, size.y - ROSTER_Y))
 	_text("各方动向", 12, ROSTER_Y + 29, 17, PAPER, true)
@@ -186,6 +197,24 @@ func _draw() -> void:
 	var mail: Dictionary = c.diplomacy.letter(me, me, tick)
 	for f in factions:
 		_draw_faction(f, me, tick, mail)
+
+
+func _draw_mark(i: int, f: int, active: bool) -> void:
+	var button := gates[i]
+	_highlight(button, active)
+	var y := button.position.y + 24
+	var gold: int = hud.main.court_trial.haul[f]
+	var ink := GameConfig.faction_color(f).lightened(0.4)
+	var label := "王城 ×2" if f == 0 else GameConfig.faction_name(f)
+	var info := "已取满" if gold == 20 else "%d/20" % gold
+	if hud.main.runtime.turrets[f].is_destroyed:
+		info = "已毁"
+	elif hud.main.runtime.diplomacy.are_allies(2, f):
+		info = "盟友"
+	_text(label, 14, y, 16, ink, true)
+	_text(info, 82, y, 14, MINT if gold == 20 else PAPER, false, true)
+	draw_rect(Rect2(14, y + 11, size.x - 28, 4), Color("#344958"))
+	draw_rect(Rect2(14, y + 11, (size.x - 28) * gold / 20, 4), ink)
 
 
 func _draw_gate(i: int, me: int, active: bool) -> void:
@@ -294,6 +323,10 @@ func draw_locator(canvas: Control, xf: Transform2D) -> void:
 	var rt = hud.main.runtime
 	for i in 3:
 		if gates[i].visible and gates[i].is_hovered():
+			if hud.main.bounty_active():
+				var mark: int = hud.main.court_trial.MARKS[i]
+				_locate_gun(canvas, rt.turrets[mark], mark)
+				return
 			var cell := Rect2(MapRules.COURT_GATES[i]).get_center()
 			_brackets(canvas, xf * (cell * rt.battlefield.cell_size), MINT)
 			return
@@ -303,10 +336,14 @@ func draw_locator(canvas: Control, xf: Transform2D) -> void:
 			var gun = rt.turrets[f]
 			if gun.is_destroyed:
 				gun = rt.turret_roster.next_live_turret(f)
-			if is_instance_valid(gun):
-				var point: Vector2 = canvas.get_global_transform_with_canvas().affine_inverse() * gun.get_global_transform_with_canvas().origin
-				_brackets(canvas, point, GameConfig.faction_color(f).lightened(0.65))
+			_locate_gun(canvas, gun, f)
 			return
+
+
+func _locate_gun(canvas: Control, gun, f: int) -> void:
+	if is_instance_valid(gun) and not gun.is_destroyed:
+		var point: Vector2 = canvas.get_global_transform_with_canvas().affine_inverse() * gun.get_global_transform_with_canvas().origin
+		_brackets(canvas, point, GameConfig.faction_color(f).lightened(0.65))
 
 
 func _brackets(canvas: Control, center: Vector2, tint: Color) -> void:

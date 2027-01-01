@@ -2,8 +2,12 @@ extends ColorRect
 
 const A = preload("res://scripts/ui/CourtAcademy.gd")
 const Trial = preload("res://scripts/CourtTrial.gd")
+const Bounty = preload("res://scripts/CourtBounty.gd")
 var main
 var trial
+var bounty := false
+var continuing := false
+var confirming := false
 var sheet := Control.new()
 var primary := Button.new()
 var back := Button.new()
@@ -43,7 +47,43 @@ func open(battle, result = null, expedition := false) -> void:
 		series = trial.series
 	if series != null:
 		_present_series()
+	if trial is Bounty:
+		bounty = true
+		headline = "撤离成功" if trial.won else "行动失败"
+		detail = trial.reason
+		foot = trial.details()
+		caption = "撤走的赏金仅计本局成绩，不计功勋" if trial.saved else "独立存档未能关闭，请检查可用空间"
+	elif trial == null and series == null:
+		alternate = Button.new()
+		_button(alternate, "赏金撤离", 270, 212, false)
+		alternate.pressed.connect(_select_bounty)
+		primary.text = "挑战双门"
 	primary.pressed.connect(_launch)
+
+
+func _select_bounty() -> void:
+	if bounty:
+		if not confirming:
+			confirming = true
+			alternate.text = "确认重开"
+			caption = "重开会替换这次赏金行动，普通存档不受影响。"
+			sheet.queue_redraw()
+			return
+		continuing = false
+		_launch()
+		return
+	bounty = true
+	var prepared := Bounty.checkpoint()
+	var run := Bounty.new()
+	continuing = prepared.get("ok", false) and run.restore(prepared.data)
+	headline = "赏金撤离    ·    60 秒"
+	detail = "集火不同主炮赚 32 金，点撤离后再撑 4 秒。"
+	foot = "每点伤害得 1 金，王城翻倍，每方最多 20 金。主炮累计受伤 15 点或提前终局即失败。"
+	caption = "第 5 秒起每 16 秒全场补给 32 发。可冒险冲 40 / 50 金。暂停或退出独立存档。"
+	primary.text = "继续 · " + run.clock_text() if continuing else "开始行动"
+	alternate.visible = continuing
+	alternate.text = "放弃旧局并重开"
+	sheet.queue_redraw()
 
 
 func _present_series() -> void:
@@ -91,6 +131,12 @@ func _leave() -> void:
 
 
 func _launch(choice := Trial.Series.Supply.STORES) -> void:
+	if bounty:
+		var started: bool = main.resume_bounty() if continuing else main.start_court_trial(Bounty.new())
+		if not started and is_instance_valid(sheet):
+			detail = "无法启动赏金行动，请返回重试"
+			sheet.queue_redraw()
+		return
 	var next = series
 	if series != null:
 		if series.finished():

@@ -483,6 +483,7 @@ var game_layer
 var _formal_setup_panel = null
 var _player_command_panel = null
 var first_siege = null
+const Bounty = preload("res://scripts/CourtBounty.gd")
 var court_trial = null
 var _window_pixel_size: Vector2i = Vector2i.ZERO
 var _court_canvas_base := Vector2i.ZERO
@@ -1717,6 +1718,8 @@ func _create_development_panel() -> void:
 func _court_hit(attacker: int, victim: int, loss := 0, gun: Turret = null) -> void:
 	if runtime.contest is Royal and not is_game_over and not _restore_barrier_active:
 		var court = runtime.contest
+		if court_trial is Bounty and gun != null and runtime.turrets.get(victim) == gun:
+			court_trial.hit(attacker, victim, loss)
 		var pact: Dictionary = court.diplomacy.pact
 		var proof: int = pact.get("proof", 0)
 		var point: Vector2 = runtime.battlefield.to_local(gun.global_position) if gun != null else Vector2.INF
@@ -3225,8 +3228,10 @@ func _settle_contest() -> void:
 				GameConfig.faction_name(c.king) + "开始守城" if c.king >= 0 else "重夺 9 格即可称王", Color("#ffd178"), true)
 	var result: Dictionary = c.verdict(runtime)
 	if court_trial != null:
-		if court_trial.advance(match_tick,c.owners.count(runtime.human_faction),result.ended,_diplomacy_faction_alive(runtime.human_faction)):
+		if court_trial.step(self, result.ended):
 			_finish_court_trial()
+		elif bounty_active() and match_tick % MatchClock.TICKS_PER_SECOND == 0:
+			_update_battle_meta()
 		return
 	if c is Royal and c.trained:
 		c.settle_training(self, result.ended)
@@ -3552,7 +3557,9 @@ func _toggle_pause() -> void:
 
 func _save_on_pause() -> void:
 	var hint := "教学不存档，退出后可重新练习。"
-	if court_trial != null:
+	if court_trial is Bounty:
+		hint = "赏金行动已独立保存，可从残局挑战继续。" if _save_game_progress().ok else "行动保存失败，请恢复战斗后重试。"
+	elif court_trial != null:
 		hint = "挑战不占用普通存档，退出后重新挑战。"
 		if court_trial.series != null:
 			hint = "退出后保留远征比分和补给，本场从头开始。"
@@ -3872,7 +3879,7 @@ func reset_menu_preferences() -> void:
 	_create_start_menu()
 
 func _save_and_exit_to_menu() -> void:
-	if runtime.battlefield != null and first_siege == null and court_trial == null:
+	if runtime.battlefield != null and first_siege == null and (court_trial == null or (court_trial is Bounty and not is_game_over)):
 		var save_result: Dictionary = _save_game_progress()
 		if not bool(save_result.get("ok", true)):
 			# 退出是用户明确动作，恢复未完成时只能取消保存；把原因留在菜单上，
@@ -6083,6 +6090,13 @@ func start_court_trial(trial) -> bool:
 	_close_formal_setup()
 	court_trial = trial
 	trial.deploy(runtime)
+	if trial is Bounty:
+		trial.saved = Bounty.retire()
+		if not trial.saved:
+			pending_menu_status_message = "旧赏金行动未能关闭，请检查存档目录。"
+		_show_center_banner("赏金撤离  ·  60 秒", "点选不同敌炮集火，攒够 32 金后撤离", Color("#ffda8b"), true)
+		_update_battle_meta()
+		return true
 	var title := "双门坚守  ·  90 秒"
 	if trial.series != null:
 		title = "远征第 %d 战  ·  %s" % [trial.series.record.length()+1,trial.series.score()]
@@ -6092,10 +6106,30 @@ func start_court_trial(trial) -> bool:
 	return true
 
 
+func bounty_active() -> bool:
+	return court_trial is Bounty
+
+
+func resume_bounty() -> bool:
+	var prepared := Bounty.checkpoint()
+	var run := Bounty.new()
+	if not prepared.get("ok", false) or not run.restore(prepared.data):
+		return false
+	_continue_from_prepared_payload(prepared)
+	if runtime.battlefield == null or not runtime.contest is Royal:
+		return false
+	court_trial = run
+	_close_formal_setup()
+	_update_battle_meta()
+	return true
+
+
 func _finish_court_trial() -> void:
 	if is_game_over:
 		return
 	is_game_over = true
+	if court_trial is Bounty:
+		court_trial.saved = Bounty.retire()
 	if court_trial.series != null:
 		court_trial.series.settle(court_trial.won)
 		court_trial.series.save()
@@ -6111,6 +6145,8 @@ func _finish_court_trial() -> void:
 
 
 func restart_formal_match() -> bool:
+	if court_trial is Bounty:
+		return start_court_trial(Bounty.new())
 	if court_trial != null:
 		if court_trial.series != null and is_game_over:
 			return false
@@ -6756,7 +6792,8 @@ func _restore_gravity_lens(data, match_tick: int = -1) -> bool:
 
 
 func _save_game_progress() -> Dictionary:
-	if court_trial != null:
+	var raid := court_trial is Bounty
+	if court_trial != null and (not raid or is_game_over):
 		return {"ok": false,"error_message":"挑战不占普通存档"}
 	if first_siege != null:
 		return {"ok": false, "error_message": "首局教学不占存档"}
@@ -6766,7 +6803,7 @@ func _save_game_progress() -> Dictionary:
 	if runtime.central_collapse != null and runtime.central_collapse.has_failed():
 		# A failed neutralization transaction must never replace a valid save.
 		return {"ok": false, "error_message": "中央崩塌状态失败，不能覆盖存档"}
-	if runtime.formal_mode and runtime.formal_slot_was_occupied \
+	if not raid and runtime.formal_mode and runtime.formal_slot_was_occupied \
 		and not runtime.formal_overwrite_confirmed and not runtime.formal_save_written:
 		return {"ok": false, "error_message": "目标存档槽已有存档，请确认覆盖或选择空槽"}
 	var extra_state: Dictionary = {
@@ -6803,10 +6840,12 @@ func _save_game_progress() -> Dictionary:
 		"last_dispatched_turret": runtime.last_dispatched_turret,
 		"fortress": runtime.battlefield.fortress if runtime.battlefield != null else null,
 	}
+	if raid:
+		extra_state.bounty = court_trial.snapshot()
 	var result: Dictionary = SaveFlowController.write_game_progress_result(
 		selected_save_slot,
-		SAVE_PATH_TEMPLATE,
-		SAVE_SLOT_COUNT,
+		Bounty.PATH if raid else SAVE_PATH_TEMPLATE,
+		1 if raid else SAVE_SLOT_COUNT,
 		runtime.chambers,
 		runtime.turrets,
 		runtime.battlefield,
@@ -6824,7 +6863,7 @@ func _save_game_progress() -> Dictionary:
 		push_warning(pending_menu_status_message)
 		if _hud_ref("ui_canvas") != null:
 			_show_center_banner("保存失败", pending_menu_status_message, Color(1.0, 0.50, 0.36), true)
-	else:
+	elif not raid:
 		runtime.formal_save_written = true
 	return result
 

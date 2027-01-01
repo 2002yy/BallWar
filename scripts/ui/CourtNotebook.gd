@@ -182,10 +182,20 @@ func _teach(c, me: int, tick: int) -> void:
 			deal = "接力追击"
 			talk = "头一轮能穿过领地。谁先命中，另一方就有 5 秒补一炮！"
 	var lines := [[target, first], [deal, talk], [finish, last]]
+	if hud.main.bounty_active():
+		mission.text = "赏金撤离 · 限时 60 秒"
+		lines = [
+			["先选目标", "点悬赏目标或敌方炮塔集火。第 5 秒起每隔 16 秒，全场各补 32 发。"],
+			["一方最多 20 金", "主炮每损失 1 点耐久，射中它的人得 1 金，王城翻倍。取满就换目标。"],
+			["撤离要留 4 秒", "满 32 金可撤离，40 和 50 金提升评价。自己主炮累计受伤 15 点就失败。"]
+		]
 	for i in 3:
 		lesson[i][0].text = lines[i][0]
 		lesson[i][1].text = lines[i][1]
-	if c.offers.bids.any(_paid_siege):
+	if hud.main.bounty_active():
+		courier.pose(Courier.Mood.SALUTE)
+		live_tip.text = "阿啾　撤离后停止收金，王城战提前结束也会失败！"
+	elif c.offers.bids.any(_paid_siege):
 		courier.pose(Courier.Mood.LETTER)
 		live_tip.text = "阿啾　盟友缺弹？点「平分火力」，匀几发给他才好齐射！"
 	else:

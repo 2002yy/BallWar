@@ -211,6 +211,8 @@ func _draw() -> void:
 func _objective(hud, role: String) -> Array:
 	if _main.court_trial != null:
 		var run = _main.court_trial
+		if _main.bounty_active():
+			return ["赏金 %d / 32" % run.total(), minf(1, run.total() / 32.0)]
 		return ["坚守 %.1f / 20 秒" % (floorf(run.held/6.0)/10.0),float(run.held)/run.GOAL]
 	if role == Court.CLAIMANT:
 		var held: int = hud.c.owners.count(_me)
@@ -296,7 +298,12 @@ func update_column(hud, extent: Vector2, me: int, status: String) -> void:
 	var coach := _next_move(hud.c, me, tick) if _main.first_siege == null and not letters and news.is_empty() and hud.c.card < 0 else []
 	if _main.first_siege != null and status == "点门楼或敌炮":
 		status = "教学 · 跟随亮框"
-	var next := [role, rt.development.mode(me), "双门坚守" if _main.court_trial != null else hud.c.mission(me), status, news, _objective(hud, role),
+	var mission: String = "双门坚守" if _main.court_trial != null else hud.c.mission(me)
+	if _main.bounty_active():
+		mission = "赏金撤离"
+		news.clear()
+		coach = _main.court_trial.advice()
+	var next := [role, rt.development.mode(me), mission, status, news, _objective(hud, role),
 		_main.get_faction_fire_inventory(me), notice, pulse, tick < _receipt_until, hud.c.card, hud.c.spent, hint, letters, coach,
 		hud.join.visible or hud.load_round.visible]
 	if _column and _state == next and size == extent:
@@ -349,8 +356,9 @@ func _draw_column() -> void:
 		_line(("已用 " if _state[11] else "锦囊 ") + info[0], pad, 467, 16, PAPER, true, pad)
 		_line(_state[12], pad, 491, 15, QUIET, false, pad)
 	elif not coach.is_empty():
-		_line(coach[0], pad, 464, 16, PAPER, true, pad)
-		_line(coach[1], pad, 488, 15, QUIET, false, pad)
+		var top := minf(464, size.y - 83) if _main.bounty_active() else 464.0
+		_line(coach[0], pad, top, 16, PAPER, true, pad)
+		_line(coach[1], pad, top + 24, 15, QUIET, false, pad)
 	# Keep the private deal and own promise ahead of a public declaration.
 	# Opponent orders are also visible in the roster and clues.
 	var y := minf(442, size.y - 136) if messages.size() > 1 else 454.0

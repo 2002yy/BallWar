@@ -50,6 +50,11 @@ func deploy(rt) -> void:
 	gates = rt.contest.owners.count(ME)
 
 
+func step(main, ended: bool) -> bool:
+	var rt = main.runtime
+	return advance(main.match_tick, rt.contest.owners.count(ME), ended, main._diplomacy_faction_alive(ME))
+
+
 func advance(tick: int, controlled: int, ended: bool, alive: bool) -> bool:
 	if not reason.is_empty() or tick <= elapsed:
 		return not reason.is_empty()
