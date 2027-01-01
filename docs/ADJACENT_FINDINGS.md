@@ -138,6 +138,6 @@ V14-5 试玩共 41 项。22 项已修，1 项实验归档，另 18 项保持开�
 | 编号 | 优先级 | 位置与风险 | 建议与状态 |
 | --- | --- | --- | --- |
 | VA-01 | P2 | CourtBriefing、CourtHUD、FieldDesk 与 CourtDock。阵营身份、地图目标、生产高亮分散，首次操作可能偏离任务。 | V14-33 部分改善。王城标出阵营与可点目标，小窗单图仍选生产。开放，下一步用新玩家验证 5 秒首击，核对其他身份与携卡局。 |
-| VA-02 | P2 | GameHUD、PlayerCommandPanel、FieldDiplomacy。敌我弹仓和弹窗信息密集，次要操作分散注意。 | V14-33 王城适度降低其他弹仓亮度，保留待发和冷却。开放，测试玩家是否误按己仓发射，复核弹窗与普通地图敌情读取代价。 |
-| VA-03 | P2 | CourtDraft、CourtTraining、CourtLibrary。跳过锦囊比选牌显眼，解锁和应用路径易混。 | V14-33 已调整单卡选择、取消、确认和跳过，见 V1433_UI_SELECTION。开放，另测研修成本与应用路径，避免把预览当成购买。 |
-| AR-02 复核 | P2 | ArsenalPanel、CourtGround、TurretRenderer。小窗标记和不同材质的尺度差异影响读图。 | 原条目仍开放。独立美术复审见 visual-audit/art，优先比较显示尺寸、接触阴影和框线，不改变碰撞。 |
+| VA-02 | P2 | GameHUD、PlayerCommandPanel、FieldDiplomacy。敌我弹仓和弹窗信息密集，次要操作分散注意。 | V14-33 王城适度降低其他弹仓亮度，保留待发和冷却。V14-34 区分集火命令和公开宣言，普通外交保留原版。开放，观察弹窗已开时是否重复点地图或误点己仓发射。 |
+| VA-03 | P2 | CourtDraft、CourtTraining、CourtLibrary。跳过锦囊比选牌显眼，解锁和应用路径易混。 | V14-33 已调整单卡选择、取消、确认和跳过，见 V1433_UI_SELECTION。V14-34 研修报价和免费装配已调整，降阶预设无扣款。开放，验证玩家能否在装配后找到应用按钮。 |
+| AR-02 复核 | P2 | ArsenalPanel、CourtGround、TurretRenderer。小窗标记和不同材质的尺度差异影响读图。 | V14-34 增加炮位色环和攻门标签，实测换边与同门。开放，单图 ns 把南北门读反，复核箭头、标记和弹丸遮挡。未改碰撞和场景材质。 |
