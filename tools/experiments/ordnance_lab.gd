@@ -1,9 +1,58 @@
 extends SceneTree
-# External V14-31 probe only. No autoload, production changes, or artificial resupply.
+# External V14-31 probe only. No game changes. Only labeled economic arms inject fire.
 const Trial = preload("res://scripts/CourtTrial.gd")
 const Court = preload("res://scripts/RoyalCourt.gd")
-const SHELLS = ["sweep", "fan4", "fan6", "fan12", "cluster", "fork45", "fork90", "finish"]
+const SHELLS = ["blast2","blast4","fan1","fan2","fan3","fork15","fork30","fork65","sweep", "fan4", "fan6", "fan12", "cluster", "fork45", "fork90", "finish"]
 const ITEMS = ["one", "two", "half", "late", "take1", "take2", "take3"]
+# Live economic trials. Keep the chamber's fixed-step physics and advance its
+# own clock by extra integral ticks; all other clocks run at normal speed.
+const ECON = ["fast15","fast30","airQuick","airSmall","airLarge","save10","bank","air8","air12","box4","box8","boxwait","emptybox"]
+var crate := false
+var pickups := []
+var grants := []
+
+func on_capture(cell, faction):
+	if not crate or cell != gate.get_center():
+		return
+	if kind == "boxwait":
+		var owned := 0
+		for x in range(gate.position.x, gate.end.x):
+			for y in range(gate.position.y, gate.end.y):
+				if rt.battlefield.owner_at(Vector2i(x,y)) == faction:
+					owned += 1
+		if owned < 3:
+			return
+	crate = false
+	pickups.append([main.match_tick, faction])
+
+func economy(tick):
+	if kind.begins_with("fast") and tick < 1200:
+		var rate := int(kind.trim_prefix("fast"))
+		if (tick + 1) * rate / 100 != tick * rate / 100:
+			rt.chambers[me]._physics_process(1.0 / 60.0)
+	elif kind in ["air8","air12","airQuick","airSmall","airLarge","save10","bank"] and grants.is_empty():
+		if tick == 0:
+			check(main.set_development_mode(me,1,1), "reserve on")
+		var quick := {"save10":0, "airSmall":2, "airQuick":4, "airLarge":6}
+		var price := 10 if quick.has(kind) else 20
+		if rt.development.reserve_balance(me) >= price:
+			var count: int = quick.get(kind,0)
+			if kind in ["air8","air12"]:
+				count = int(kind.trim_prefix("air"))
+			if count > 0:
+				check(rt.development.spend_reserve(me,price), "reserve debit")
+				check(rt.fire_system.add(me,count) == count, "reserve delivery")
+			grants.append([tick,me,count])
+			check(main.set_development_mode(me,0,1), "restore production")
+	elif kind in ["emptybox","box4","box8","boxwait"]:
+		if grants.size() < pickups.size():
+			var side: int = pickups.back()[1]
+			var amount := 0 if kind == "emptybox" else (8 if kind == "box8" else 4)
+			check(rt.fire_system.add(side,amount) == amount, "crate overflow")
+			grants.append([tick,side,amount])
+		if tick % 960 == 0:
+			crate = true # unclaimed boxes do not stack
+
 var main
 var rt
 var me: int
@@ -76,9 +125,11 @@ func fired(_gun, origin, _heading, weight, _wave):
 		var angle := -3.0 if sample.rounds % 2 == 0 else 3.0
 		b.direction = b.direction.rotated(deg_to_rad(angle))
 		sample.changed += weight
+	elif kind.begins_with("blast") and weight >= 2:
+		armed[b.spawn_serial] = b
 	elif kind == "finish":
 		split(b, 3.0)
-	elif kind in ["cluster", "fork45", "fork90"] and weight >= 3:
+	elif (kind == "cluster" or kind.begins_with("fork")) and weight >= 3:
 		armed[b.spawn_serial] = b
 	elif kind.begins_with("fan") and weight >= 2:
 		split(b, float(kind.trim_prefix("fan")))
@@ -91,7 +142,30 @@ func burst_at_front():
 			armed.erase(serial)
 		elif b.remaining_fire < b.fire_weight:
 			armed.erase(serial)
+			if kind.begins_with("blast"):
+				blast(b)
+				continue
 			split(b, 55.0 if kind == "cluster" else float(kind.trim_prefix("fork")))
+
+# Cardinal splash once after the first capture. No diagonal shortcuts.
+func blast(b):
+	var field = rt.battlefield
+	var cell = b.last_cell
+	var budget := mini(b.remaining_fire, 1 if kind == "blast2" else 3)
+	for offset in [Vector2i.UP,Vector2i.DOWN,Vector2i.RIGHT,Vector2i.LEFT]:
+		if budget <= 0:
+			break
+		var p = cell + offset
+		if not field.is_inside(p) or (field.fortress != null and p in field.fortress.blocked_cells()):
+			continue
+		if rt.diplomacy.are_allies(me,field.owner_at(p)):
+			continue
+		if field.apply_bullet(p,me) in ["HIT_ENEMY_CELL","HIT_NEUTRAL_CELL"]:
+			budget -= 1
+			b.remaining_fire -= 1
+			sample.changed += 1
+	if b.remaining_fire == 0:
+		rt.bullet_pool.recycle_bullet(b)
 
 func load_ready() -> bool:
 	var ch = rt.chambers[me]
@@ -155,6 +229,11 @@ func simulate(args):
 	sample = {"seed":sd,"me":me,"gate":idx,"style":style,"weight":weight,"order":order,"kind":kind,
 		"start":-1,"fire":0,"changed":0,"children":0,"rounds":0,"skipped":0,
 		"held":0,"first":-1,"loaded":0,"at":-1,"before":0,"peak":0,"early":0}
+	crate = false
+	pickups.clear()
+	grants.clear()
+	if kind in ECON:
+		rt.battlefield.captured.connect(on_capture)
 	rt.turrets[me].shot.connect(fired)
 	var last := -1
 	var waiting := order < 0
@@ -175,6 +254,8 @@ func simulate(args):
 				sample.peak = 0
 				sample.fire = 0
 				sample.start = -1
+			if kind in ECON:
+				economy(tick)
 			if tick == order:
 				check(rt.contest.command(main,7+idx), "command rejected")
 			if not waiting and tick >= order:
@@ -193,6 +274,9 @@ func simulate(args):
 	var fs = rt.fire_system
 	check(last == limit - 1 and not main.is_game_over, "early exit")
 	check(fs.conservation_gap(me) == 0 and fs.emission_gap(me) == 0, "fire ledger")
+	if kind in ECON:
+		sample.grants = grants
+		sample.reserve = rt.development.reserve_balance(me)
 	sample.end = points()
 	sample.land = rt.battlefield.owner_counts[me]
 	sample.pending = rt.chambers[me].pending_count
@@ -207,7 +291,7 @@ func run():
 	var args = OS.get_cmdline_user_args()
 	for name in args[7].split(","):
 		kind = name
-		check(kind == "line" or kind in ITEMS or kind in SHELLS, "unknown variant")
+		check(kind == "line" or kind in ITEMS or kind in SHELLS or kind in ECON, "unknown variant")
 		await simulate(args)
 		if errors:
 			break
