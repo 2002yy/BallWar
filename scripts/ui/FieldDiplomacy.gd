@@ -1072,10 +1072,10 @@ func refresh() -> void:
 	if court_actions.visible:
 		var talking: bool = court.diplomacy.speaking(me, main.match_tick)
 		protect.visible = mode == Mode.OWN or focus_id == 0
-		protect.text = "召集护驾" if me == 0 else "护驾"
+		protect.text = "召集护驾" if me == 0 else "宣誓护驾"
 		protect.disabled = talking
 		denounce.visible = mode == Mode.INTEL and not friend
-		denounce.text = "借刀讨伐" if court.card == Court.Cards.LURE and not court.spent else "讨伐"
+		denounce.text = "借刀讨伐" if court.card == Court.Cards.LURE and not court.spent else "号召讨伐"
 		denounce.disabled = talking
 		whisper.visible = mode == Mode.INTEL
 		whisper.disabled = court.secret_choices(main, focus_id).is_empty()
@@ -1092,7 +1092,7 @@ func refresh() -> void:
 			warning.text += "\n上次宣言   " + env.statement(focus_id) + " · " + proof
 		court_fire.disabled = not court.ready(main, me) or not main._diplomacy_faction_alive(focus_id)
 		var target := "辅助塔" if main.runtime.turrets[focus_id].is_destroyed else "主炮"
-		court_fire.text = "集火%s  ·  10 秒" % target if not court_fire.disabled else "集火令暂不可用"
+		court_fire.text = "下令集火%s  ·  10 秒" % target if not court_fire.disabled else "集火令暂不可用"
 		if not court_fire.disabled and court.pending != Court.NONE:
 			court_fire.text = "撤销待发集火" if court.pending == focus_id else "改攻%s  ·  10 秒" % target
 	controls.visible = mode in [Mode.OWN, Mode.FRONT] or (friend and campaign)
@@ -1131,6 +1131,8 @@ func refresh() -> void:
 		surround.visible = campaign
 		surround.disabled = not campaign or d.has_ally(me) or _choices(me, true, true).is_empty()
 		note.text = "可谈判 · 可让边境 %d 格" % terms.eligible.size() if terms.ok else panel._diplomacy_reason(terms.reason, focus_id, me)
+		if court is Court and terms.ok and not friend and (court.card != Court.Cards.LURE or court.spent):
+			note.text = "可让 %d 格  ·  讨伐不自动开炮" % terms.eligible.size()
 		if d.are_allies(me, focus_id):
 			note.text = "我方盟友"
 			if campaign:

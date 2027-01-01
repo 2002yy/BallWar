@@ -177,7 +177,7 @@ func _paint() -> void:
 		var diff: int = duel.scores[me]-duel.scores[1-me]
 		phase = "平局" if diff == 0 else ("胜利" if diff > 0 else "落败")
 	elif duel.running:
-		phase = "自动交火  %.1f 秒" % ((D.TICKS-duel.tick)/60.0)
+		phase = "交火  %.1f 秒" % ((D.TICKS-duel.tick)/60.0)
 	A.center(sheet,phase,560,53,23,A.GOLD,154,true)
 	A.center(sheet,"终局" if duel.finished() else ("第 %d / 4 轮" % duel.round_no if duel.running else "等待下令"),560,82,16,A.TEXT,145)
 	for f in 2:
@@ -198,7 +198,7 @@ func _paint() -> void:
 	A.center(sheet,"每轮 16 火力   ·   储备 %d" % duel.reserve.balance(me),163,566,18,A.TEXT,260)
 	A.center(sheet,"四轮累计得分高者胜",163,599,18,A.GOLD,260)
 	A.center(sheet,ITEM_NOTE[order[2]],956,505,17,A.MINT,256)
-	A.center(sheet,_command(order),956,535,17,A.TEXT,252)
+	A.center(sheet,_command(order),956,535,17,A.GOLD,252)
 	A.rule(sheet,35,1085,623,A.BRASS)
 	A.center(sheet,"每轮结算   /   门内占格领先 +8 分，平手 0 分     ·     击伤敌炮每点 +1 分",560,656,19,A.TEXT,1030)
 	var footer := "先选目标和弹药，可加一件道具。双方同时开火 5 秒，领地保留到下一轮。"
@@ -269,20 +269,32 @@ func _marks() -> void:
 		var active: bool = i == order[0] and not duel.finished()
 		if duel.running:
 			active = i == duel.orders[0][0] or i == duel.orders[1][0]
+		A.frame(overlay,rect.grow(3),A.INK,5)
 		A.frame(overlay,rect.grow(2),A.GOLD if active else A.TEXT,3 if active else 1)
-		var value := "平手  0" if c[0]==c[1] else ("左 +8" if c[0]>c[1] else "右 +8")
+		if active and duel.running:
+			var label_y: float = rect.position.y-17 if i == 0 else rect.end.y+18
+			var mine: bool = duel.orders[me][0] == i
+			var theirs: bool = duel.orders[1-me][0] == i
+			var who := "双方" if mine and theirs else ("我方" if mine else "对方")
+			var tone := A.GOLD if mine and theirs else (A.MINT if mine else Color("#ffad91"))
+			overlay.draw_rect(Rect2(510,label_y-14,100,27),A.INK)
+			A.center(overlay,who+"攻"+D.TARGET[i],560,label_y+6,16,tone,98)
+		var value := "平手  0" if c[0]==c[1] else ("我 +8" if c[me]>c[1-me] else "敌 +8")
 		overlay.draw_rect(Rect2(441,y-25,238,34),Color("#081224ef"))
-		A.center(overlay,"%s   左 %d   右 %d    %s" % [D.TARGET[i],c[0],c[1],value],560,y,18,A.GOLD if active else A.TEXT,230)
+		A.center(overlay,"%s   我 %d   敌 %d    %s" % [D.TARGET[i],c[me],c[1-me],value],560,y,18,A.GOLD if active else A.TEXT,230)
 		for k in range(1,4):
 			var line := Color("#10192f99")
 			var corner := rect.position
 			overlay.draw_line(corner+Vector2(16*k,0),corner+Vector2(16*k,64),line)
 			overlay.draw_line(corner+Vector2(0,16*k),corner+Vector2(64,16*k),line)
 		var p := Vector2(376+i*368,359)
+		var side_color := A.MINT if me == i else Color("#ffad91")
+		overlay.draw_arc(p+Vector2(0,3),25,0,TAU,48,Color(A.INK,0.65),6,true)
+		overlay.draw_arc(p,28,0,TAU,48,side_color,3,true)
 		overlay.draw_rect(Rect2(p.x-25,389,50,7),A.INK)
 		overlay.draw_rect(Rect2(p.x-23,391,46.0*duel.guns[i].health/D.HP,3),A.MINT)
 		overlay.draw_rect(Rect2(p.x-37,403,74,29),Color("#07111ef0"))
-		A.center(overlay,"我方" if me==i else "对方",p.x,424,17,A.TEXT,70)
+		A.center(overlay,"我方" if me==i else "对方",p.x,424,17,side_color,70)
 		var gun = duel.guns[i]
 		if duel.running and gun.block > 0 and (gun.protected_until < 0 or duel.pool.step_calls < gun.protected_until):
 			overlay.draw_arc(p,38,0,TAU,48,A.MINT,3,true)
@@ -297,9 +309,10 @@ func _marks() -> void:
 		var v := (dest-src).normalized()
 		var tint := A.GOLD
 		if duel.running:
-			tint = Color("#9deaff") if side==0 else Color("#ffbb91")
+			tint = A.MINT if side == me else Color("#ffad91")
 			if target == 2:
 				src.y += 12 if side==0 else -12
 		var tip := src+v*(dest.distance_to(src)-47)
-		overlay.draw_dashed_line(src+v*42,tip,Color(tint,0.8),2,8)
+		overlay.draw_dashed_line(src+v*42,tip,A.INK,5,8)
+		overlay.draw_dashed_line(src+v*42,tip,tint,2.5,8)
 		overlay.draw_polyline(PackedVector2Array([tip-v.rotated(0.55)*12,tip,tip-v.rotated(-0.55)*12]),tint,3,true)

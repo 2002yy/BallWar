@@ -171,9 +171,11 @@ static func draw(p) -> void:
 		var left := 323 if p.basic.visible else 159
 		ink(c,"采用后可调整，点击「应用方案」生效",left,628,16,DIM,l-left-20)
 	elif learn:
-		var msg: String = "每系永久解锁一次，换组合免费" if p.notice.is_empty() else p.notice
+		var msg: String = "主修永久解锁，辅修免费。装配后点「应用方案」生效" if p.notice.is_empty() else p.notice
+		if p.primary in st.learned and p.notice.is_empty():
+			msg = "免费装配后，回加点页点「应用方案」"
 		if p.quoted:
-			msg = "确认研修%sⅢ？扣除后剩余 %d 军资" % [Build.SCHOOLS[p.primary],st.funds-Build.PRICES[st.learned.size()]]
+			msg = "永久解锁%sⅢ后，仍需装配并点击「应用方案」" % Build.SCHOOLS[p.primary]
 		ink(c,msg,166,631,17,GOLD if p.quoted else TEXT,l-182)
 	else:
 		ink(c,"射法",269,629,15,DIM,44)
@@ -326,11 +328,12 @@ static func _draw_details(p, l: float, w: float) -> void:
 	elif learn:
 		var n: int = p.stats.learned.size()
 		if main in p.stats.learned:
-			top = "已永久研修"
+			top = "已永久解锁  ·  装配免费"
 			bottom = "装配将替换当前的 5 点草案"
 		else:
-			top = "第 %d 系    Lv.%d    ·    %d 军资" % [n+1, Build.REQUIRED[n], Build.PRICES[n]]
-			bottom = "本次消耗只解锁主修，辅修免费"
+			var price: int = Build.PRICES[n]
+			top = "%sⅢ    Lv.%d   ·   %d 军资" % [Build.SCHOOLS[main], Build.REQUIRED[n], price]
+			bottom = "本次只解锁主修，辅修免费"
 	elif p.kit.visible:
 		center(c,("已进化  ·  " if plan.has("evolved") else "可选进化  ·  ") + Build.EVOLUTIONS[main],mid,497,16,GOLD,span-22)
 		return
@@ -342,10 +345,22 @@ static func _draw_details(p, l: float, w: float) -> void:
 		var numbers := values(plan)
 		var need: int = numbers[5]-numbers[3]
 		if need > 0:
-			bottom = "首援还缺 %d 储备" % need
+			bottom = ("战斗中首次驰援还缺 %d 储备" if learn else "首援还缺 %d 储备") % need
 			if rec:
 				bottom += "   ·   " + Build.STYLES[plan.style]
-			bottom_color = Color("#ffa477")
+			bottom_color = DIM if learn and main in p.stats.learned else Color("#ffa477")
+	if learn and p.quoted:
+		var price: int = Build.PRICES[p.stats.learned.size()]
+		var values_now := [p.stats.funds, price, p.stats.funds - price]
+		var labels := ["现有", "扣除", "剩余"]
+		var tones := [DIM, Color("#ffaf80"), MINT]
+		var step := (span - 24) / 3.0
+		center(c, "仅解锁" + Build.SCHOOLS[main] + "Ⅲ  ·  不会自动装配", mid, 502, 17, TEXT, span-24)
+		for i in 3:
+			var at := x + 12 + step * i
+			c.draw_rect(Rect2(at, 511, step-4, 39), Color(tones[i], 0.12))
+			center(c, "%s %d" % [labels[i], values_now[i]], at+step*0.5-2, 537, 17, tones[i], step-7)
+		return
 	center(c,top,mid,505,16,MINT,span-24)
 	center(c,bottom,mid,536,15,bottom_color,span-24)
 

@@ -919,6 +919,23 @@ func _career() -> void:
 	tree._choose(0, 2)
 	tree._choose(2, 1)
 	_t.eq(tree.draft.points, [1, 1, 1, 0, 0], "refund one and reassign")
+	var preview := {"points": [1,0,0,1,0], "style": 1}
+	var quote_profile := {"level": 7, "funds": 30, "learned": [], "budget": 5}
+	tree.edit(preview, 5, 500, quote_profile)
+	tree._toggle_academy()
+	tree._study()
+	_t.that(tree.quoted and tree.study.text.contains("30"), "price visible before spending")
+	_t.that(tree.stats.funds == 30 and tree.stats.learned.is_empty(), "quote is free")
+	tree._choose(2, 1)
+	_t.that(not tree.quoted and tree.draft == preview, "changing school clears quote and preserves draft")
+	tree._study()
+	tree._back()
+	_t.that(not tree.quoted and not tree.studying and tree.stats.funds == 30, "back cancels quote")
+	tree.edit(preview, 5, 500, Build.progress(old))
+	tree._toggle_academy()
+	_t.that(not tree.study.disabled and tree.study.text.contains("装配"), "learned school can be equipped with no funds")
+	tree._study()
+	_t.that(not tree.studying and tree.draft.points[0] == 3 and preview.points[0] == 1, "equipping changes only the draft")
 	tree.free()
 	if not await _boot(MapRules.ROYAL_COURT, "command", 2) or not _main.start_formal_match(cfg):
 		_t.that(false, "career starts")

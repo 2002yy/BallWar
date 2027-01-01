@@ -344,7 +344,7 @@ func _study() -> void:
 	budget = stats.budget
 	researched.emit(stats.duplicate(true))
 	if notice.is_empty():
-		notice = Build.SCHOOLS[primary] + "Ⅲ 已永久解锁，可免费装配"
+		notice = Build.SCHOOLS[primary] + "Ⅲ 已永久解锁，装配后请点「应用方案」"
 	_refresh()
 
 
@@ -416,7 +416,7 @@ func _refresh() -> void:
 			study.text = "还差 %d 军资" % (Build.PRICES[n] - stats.funds)
 			study.disabled = true
 		else:
-			study.text = ("确认花费 %d 军资" if quoted else "研修  ·  %d 军资") % Build.PRICES[n]
+			study.text = ("确认解锁  ·  %d 军资" if quoted else "预览费用  ·  %d 军资") % Build.PRICES[n]
 	for i in SKILLS.size():
 		for j in 2:
 			var btn := skills[2 * i + j]
