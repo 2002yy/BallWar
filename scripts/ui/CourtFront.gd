@@ -338,6 +338,8 @@ func draw_locator(canvas: Control, xf: Transform2D) -> void:
 				gun = rt.turret_roster.next_live_turret(f)
 			_locate_gun(canvas, gun, f)
 			return
+	if hud.keep_hint.visible:
+		_brackets(canvas, hud.keep_point, hud.GOLD, 28)
 
 
 func _locate_gun(canvas: Control, gun, f: int) -> void:
@@ -346,9 +348,9 @@ func _locate_gun(canvas: Control, gun, f: int) -> void:
 		_brackets(canvas, point, GameConfig.faction_color(f).lightened(0.65))
 
 
-func _brackets(canvas: Control, center: Vector2, tint: Color) -> void:
+func _brackets(canvas: Control, center: Vector2, tint: Color, radius := 24) -> void:
 	for dir in [Vector2(-1,-1), Vector2(-1,1), Vector2(1,-1), Vector2(1,1)]:
-		var corner: Vector2 = center.round() + dir * 24
+		var corner: Vector2 = center.round() + dir * radius
 		var line := PackedVector2Array([corner - Vector2(8 * dir.x, 0), corner, corner - Vector2(0, 8 * dir.y)])
 		canvas.draw_polyline(line, Color("#0e1b28"), 4)
 		canvas.draw_polyline(line, tint, 2)

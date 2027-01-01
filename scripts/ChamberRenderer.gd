@@ -101,6 +101,7 @@ static func _draw_miniature(c: CanvasItem, s: Dictionary) -> void:
 	var own: bool = bool(s.get("own_highlight", false))
 
 	var court := s.has("court_font")
+	var observer: bool = court and s.get("other_seat", false) and not damaged and not jam and not locked
 	var casing: Color = ArtStyle.cabinet_color(faction)
 	var glass: Color = Color("#1B2632").lerp(faction, 0.08)
 	var ink := Color("#16202A")
@@ -160,6 +161,10 @@ static func _draw_miniature(c: CanvasItem, s: Dictionary) -> void:
 	for i in range(pegs.size()):
 		var p: Vector2 = pegs[i]
 		var pr: float = float(peg_radii[i]) if i < peg_radii.size() else peg_radius
+		if observer:
+			c.draw_circle(p, pr, Color("#587486"), true, -1, true)
+			c.draw_circle(p - Vector2(0.6, 1.0), pr * 0.70, Color("#97b3c4"), true, -1, true)
+			continue
 		if court and not damaged:
 			# Steel caps stay centred on the actual collision circles.
 			c.draw_circle(p + Vector2(1, 2), pr + 1.0, Color("#07101a", 0.8), true, -1, true)
@@ -197,6 +202,10 @@ static func _draw_miniature(c: CanvasItem, s: Dictionary) -> void:
 		col_mult = col_mats
 	elif left_text == "储备":
 		col_mult = col_reserve
+	if observer:
+		col_mult = col_mult.lerp(glass, 0.22)
+		col_launch = Color("#98b1bd")
+		col_reserve = col_reserve.lerp(glass, 0.22)
 	if damaged:
 		col_mult = Color("#6E625C")
 		col_launch = Color("#6E625C")

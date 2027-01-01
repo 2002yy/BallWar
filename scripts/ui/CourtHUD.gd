@@ -4,6 +4,8 @@ const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
 const CourtArt = preload("res://scripts/render/CourtArt.gd")
 const Glass = preload("res://scripts/ui/CourtGlass.gd")
 const ActionSkin = preload("res://scripts/ui/CommandSkin.gd")
+var keep_hint := Button.new()
+var keep_point := Vector2.ZERO
 var glass_mode := Glass.FROST
 const Court = preload("res://scripts/RoyalCourt.gd")
 const UI = preload("res://scripts/ui/NeutralTheme.gd")
@@ -56,6 +58,21 @@ func setup(battle) -> void:
 	companion.bind(self)
 	add_child(front)
 	front.setup(self)
+	# The text sits outside the gun's normal hit radius. Both open the same order.
+	add_child(keep_hint)
+	keep_hint.hide()
+	keep_hint.text = "点王城"
+	keep_hint.focus_mode = FOCUS_NONE
+	keep_hint.mouse_default_cursor_shape = CURSOR_POINTING_HAND
+	for state in ["normal", "hover", "pressed"]:
+		keep_hint.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	keep_hint.add_theme_font_size_override("font_size", 19)
+	keep_hint.add_theme_constant_override("outline_size", 6)
+	keep_hint.add_theme_color_override("font_outline_color", INK)
+	keep_hint.add_theme_color_override("font_color", GOLD)
+	keep_hint.size = Vector2(72, 30)
+	keep_hint.pressed.connect(front._inspect.bind(0))
+	get_parent()._court_dock.keep_hint = keep_hint
 	add_child(dispatch)
 	dispatch.mouse_filter = MOUSE_FILTER_IGNORE
 	dispatch.add_theme_constant_override("separation", 10)
@@ -587,6 +604,12 @@ func _process(delta: float) -> void:
 			gate.position = sprite.position + sprite.size * Vector2(0.02, 0.16) - marker.position
 			gate.size = sprite.size * Vector2(0.96, 0.68)
 		marker.visible = not book.visible and not detail and not orders.hint.visible and (not inspecting or not marker.get_global_rect().intersects(orders.card.get_global_rect()))
+	var keep = rt.turrets[0]
+	keep_hint.visible = front.visible and not inspecting and not book.visible and briefing.highlights_keep() \
+			and c.ready(main, me) and is_instance_valid(keep) and not keep.is_destroyed and keep.health * 4 > keep.max_health
+	if keep_hint.visible:
+		keep_point = get_global_transform_with_canvas().affine_inverse() * keep.get_global_transform_with_canvas().origin
+		keep_hint.position = (keep_point - Vector2(0, 46) - keep_hint.size * 0.5).round()
 	queue_redraw()
 
 
@@ -939,6 +962,8 @@ func _draw() -> void:
 	_draw_volley()
 	if _study:
 		front.draw_locator(self, xf)
+		if keep_hint.visible:
+			return
 		pos += Vector2(-26, 4)
 		draw_string_outline(ThemeDB.fallback_font, pos + Vector2(-9, 6), "王", HORIZONTAL_ALIGNMENT_CENTER, 18, 17, 5, INK)
 		draw_string(ThemeDB.fallback_font, pos + Vector2(-9, 6), "王", HORIZONTAL_ALIGNMENT_CENTER, 18, 17, Color.WHITE)

@@ -188,18 +188,26 @@ func _draw() -> void:
 		# Fit between the bottom of the health bar and the southern gates.
 		tag = Vector2(0, 47)
 		half.y = 10
+	var named: bool = study and faction != 0 and not gun.is_auxiliary and GameConfig.faction_name(faction).length() == 2
+	if named:
+		half.x += 20
+		tag.x += signf(tag.x) * 20
 	var rect := Rect2(tag - half, half * 2)
 	_badge.set_corner_radius_all(7)
 	_badge.bg_color = Color(INK, 0.94)
-	_badge.set_border_width_all(0 if study else 1)
-	_badge.border_color = tint
+	var team := GameConfig.faction_color(faction).lightened(0.34).lerp(ALERT, warning) if study else tint
+	_badge.set_border_width_all(2 if study else 1)
+	_badge.border_color = team
 	draw_style_box(_badge, rect)
-	var diamond := tag - Vector2(19, 0)
+	var diamond := tag - Vector2(half.x - 11, 0)
 	draw_polyline(PackedVector2Array([diamond + Vector2.UP * 4, diamond + Vector2.RIGHT * 4,
-		diamond + Vector2.DOWN * 4, diamond + Vector2.LEFT * 4, diamond + Vector2.UP * 4]), tint, 1.7, true)
+		diamond + Vector2.DOWN * 4, diamond + Vector2.LEFT * 4, diamond + Vector2.UP * 4]), team, 1.7, true)
 	var resting := "蓄火" if _fire != null and _fire.is_stockpiling(faction) else "我方"
-	draw_string(ThemeDB.fallback_font, tag + Vector2(-10, 6), _label if pulse > 0.1 else resting,
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 16, IVORY)
+	var caption := _label if pulse > 0.1 else resting
+	if named and caption.length() <= 2:
+		caption += "·" + GameConfig.faction_name(faction)
+	draw_string(ThemeDB.fallback_font, tag + Vector2(20 - half.x, 6), caption,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 16, team if named else IVORY)
 	# The court's isolated cabinet already marks the player. Keep the
 	# corner cue for damage and confirmed actions instead of a fixed frame.
 	if is_instance_valid(chamber) and (not study or warning > 0.0 or pulse > 0.0):

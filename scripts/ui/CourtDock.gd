@@ -14,6 +14,7 @@ var _names: Array[Label] = []
 var _counts: Array[Label] = []
 var _saved := {}
 var _message: Label
+var keep_hint: Button
 var _sections: Array[PanelContainer] = []
 var _row: HBoxContainer
 var _empty := StyleBoxEmpty.new()
@@ -117,6 +118,8 @@ func refresh(panel, faction: int) -> void:
 	var feed: String = panel._quick_event_label.text.trim_prefix("战争事件：")
 	var hint: String = panel._field_hint.text
 	var show_hint: bool = feed.is_empty() or feed == "战局展开中" or panel._main.is_game_over or panel._main.court_trial != null
+	if show_hint and is_instance_valid(keep_hint) and keep_hint.is_visible_in_tree():
+		hint = "自动装弹  ·  点王城选集火" if _message.size.x >= 165 else "点王城选集火"
 	_message.text = hint if show_hint else feed
 	_message.tooltip_text = feed + "\n" + hint
 	if panel._field_desk != null and not panel._main.is_game_over:
@@ -156,7 +159,7 @@ func activate(panel, enabled: bool) -> void:
 		fit(panel._view_size.x, panel._main.is_mobile_layout, panel._main.runtime.current_layout.get("court_strip", false))
 		refresh(panel, panel._ff())
 	for action in panel._quick_direction_buttons + [panel._quick_expand_btn, panel._quick_incoming_btn]:
-		_style_button(action, enabled, action == panel._quick_expand_btn, action == panel._quick_incoming_btn)
+		_style_button(action, enabled, action == panel._quick_expand_btn, action == panel._quick_incoming_btn, panel._field_desk == null)
 	panel._sync_expand_caption()
 	panel._quick_expand_btn.icon = _icon(5) if enabled else null
 	if enabled:
@@ -165,7 +168,7 @@ func activate(panel, enabled: bool) -> void:
 		panel._quick_expand_btn.remove_theme_constant_override("icon_max_width")
 
 
-func _style_button(button: Button, enabled: bool, details: bool, incoming: bool) -> void:
+func _style_button(button: Button, enabled: bool, details: bool, incoming: bool, court: bool) -> void:
 	if not enabled:
 		for key in _saved.get(button, {}):
 			button.add_theme_stylebox_override(key, _saved[button][key])
@@ -187,6 +190,9 @@ func _style_button(button: Button, enabled: bool, details: bool, incoming: bool)
 			face.bg_color = GOLD if state == "hover_pressed" else Color("#e7bd7d")
 			face.border_width_top = 1
 			face.border_color = Color("#fff2c4")
+			if not details and not incoming and state == "pressed" and court:
+				face.bg_color = Color("#8ac8c6")
+				face.border_color = Color("#b7ede5")
 		elif state == "hover":
 			face.bg_color = Color("#38586a")
 		elif state == "disabled":

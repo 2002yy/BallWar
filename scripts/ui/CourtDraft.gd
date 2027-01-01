@@ -5,6 +5,7 @@ signal equipped(card: int)
 const Cards = preload("res://scripts/CourtCards.gd")
 const Training = preload("res://scripts/ui/CourtTraining.gd")
 const UI = preload("res://scripts/ui/NeutralTheme.gd")
+const Academy = preload("res://scripts/ui/CourtAcademy.gd")
 const HEIGHT := 646
 var scroll := ScrollContainer.new()
 var board := Control.new()
@@ -121,7 +122,13 @@ func _choose(i: int) -> void:
 
 
 func _refresh() -> void:
-	confirm.text = "携带「%s」  ▶" % Cards.CARDS[pick][0] if pick >= 0 else "不带锦囊   ▶"
+	if pick >= 0:
+		Academy.dress(confirm, true)
+	else:
+		UI.apply_button(confirm, 17)
+		confirm.remove_theme_color_override("font_focus_color")
+		confirm.remove_theme_font_override("font")
+	confirm.text = "携带「%s」  ▶" % Cards.CARDS[pick][0] if pick >= 0 else "不带锦囊"
 	for button in choices:
 		button.queue_redraw()
 	board.queue_redraw()
@@ -138,7 +145,7 @@ func _draw_page() -> void:
 	var w := board.size.x
 	board.draw_texture_rect_region(Training.ATLAS, Rect2(0, 0, w, HEIGHT), Rect2(0, 256, 1280, 640))
 	_line(board, "王城锦囊", 32, 47, 30, UI.TEXT, false)
-	_line(board, "免费三选一    /    达成条件后自动使用一次", 32, 79, 17, Training.MUTED, false)
+	_line(board, "免费三选一    /    点牌选择 → 确认携带，满足条件自动使用一次", 32, 79, 17, Training.MUTED, false)
 	board.draw_rect(Rect2(0, 550, w, 96), Color("#0d1b2a"))
 	board.draw_line(Vector2(32, 550), Vector2(w - 32, 550), UI.BORDER)
 	var hint := "点选一张锦囊，开战前可更换" if pick < 0 else "再次点击已选锦囊可取消携带"
@@ -178,4 +185,8 @@ func _draw_card(b: Button, slot: int) -> void:
 	_line(b, info[1], mid, 292, 18, UI.TEXT)
 	_line(b, info[2], mid, 329, 23, ink)
 	_line(b, info[3], mid, 362, 16, Training.MUTED)
-	_line(b, "✓   已选中" if chosen else "选择", mid, 405, 18, ink if lit else Training.MUTED)
+	var action := UI.card_style(ink if lit else Color(ink, 0.62))
+	action.set_corner_radius_all(9)
+	action.bg_color = ink if chosen or lit else Color("#102132").lerp(ink, 0.18)
+	b.draw_style_box(action, Rect2(mid - 102, 377, 204, 39))
+	_line(b, "已选中  ·  再点取消" if chosen else "选择" + info[0], mid, 403, 18, Academy.INK if lit else ink.lightened(0.20))

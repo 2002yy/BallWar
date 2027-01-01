@@ -1051,6 +1051,21 @@ func _cards() -> void:
 			schools.append(id / 2)
 			seeds[id] = n
 	_t.eq(seeds.size(), 10, "all cards reachable")
+	var draft := preload("res://scripts/ui/CourtDraft.gd").new()
+	root.add_child(draft)
+	draft.setup()
+	draft.edit(731, -1)
+	for trial in [false, true]:
+		draft._switch(trial)
+		_t.that(draft.confirm.get_theme_stylebox("normal") is StyleBoxFlat, "skip is secondary")
+		draft.choices[1].pressed.emit()
+		_t.eq(draft.pick, draft.hand[1], "select without leaving the draft")
+		_t.that(draft.visible and draft.confirm.text.contains(Cards.CARDS[draft.pick][0]), "confirm names selected card")
+		draft.choices[2].pressed.emit()
+		_t.eq(draft.pick, draft.hand[2], "change before confirming")
+		draft.choices[2].pressed.emit()
+		_t.that(draft.pick == -1 and draft.confirm.text == "不带锦囊" and not draft.confirm.disabled, "skip remains available")
+	draft.queue_free()
 	if not await _boot(MapRules.ROYAL_COURT, "command", 2):
 		_t.that(false, "court boot")
 		return
@@ -1331,6 +1346,8 @@ func _cabinet_layouts() -> void:
 			rt.battlefield.toggle_court_art()
 			hud._process(0)
 		var own = rt.chambers[me]
+		for seat in rt.chambers:
+			_t.eq(rt.chambers[seat]._other_seat, seat != me, "only other cabinets are subdued")
 		if me == 2:
 			_check_coach(hud)
 		for size in [Vector2(1120, 720), Vector2(1152, 720), Vector2(1200, 720), Vector2(1240, 720), Vector2(1280, 720), Vector2(1365, 768), Vector2(1366, 720), Vector2(1440, 810), Vector2(1120, 840)]:

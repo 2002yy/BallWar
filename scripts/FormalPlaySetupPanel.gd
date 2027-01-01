@@ -1010,7 +1010,6 @@ func _build() -> void:
 	_draft_button.add_theme_color_override("font_color", Color("#ffda99"))
 	add_child(_draft)
 	_draft.setup()
-	paint_action(_draft.confirm)
 	_draft.equipped.connect(_equip)
 	_draft.hidden.connect(func(): _panel.show())
 	paint_action(_start)

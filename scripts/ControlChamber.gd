@@ -414,7 +414,11 @@ func _compact_type() -> bool:
 	return (scale.x <= 0.60 or court_font != null) and ArtStyleScript.miniature_enabled()
 
 
-func set_court_font(face: Font) -> void:
+var _other_seat := false
+
+
+func set_court_font(face: Font, other_seat := false) -> void:
+	_other_seat = other_seat
 	_restyle_paused = get_tree().paused and not _last_paint.is_empty()
 	court_font = face
 	for label in [name_label, ball_label]:
@@ -1048,6 +1052,7 @@ func _draw() -> void:
 	_restyle_paused = false
 	if court_font != null:
 		_last_paint["court_font"] = court_font
+		_last_paint["other_seat"] = _other_seat
 	else:
 		_last_paint.erase("court_font")
 	ChamberRendererScript.draw(self, _last_paint)

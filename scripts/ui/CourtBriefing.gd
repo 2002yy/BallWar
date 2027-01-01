@@ -6,6 +6,7 @@ const ART = preload("res://assets/ui/court_seals.png")
 const ROLES := [Court.LORD, Court.GUARD, Court.REBEL, Court.CLAIMANT]
 const PAPER := Color("#f0f4f7")
 const QUIET := Color("#b1c5d4")
+const ATTACK_KEEP := ["点中央王城", "选「集火主炮」"]
 const MINT := Color("#92e2ce")
 const RULE := Color("#455968")
 var body := preload("res://assets/ui/fonts/Body.tres")
@@ -148,7 +149,7 @@ func set_study(enabled: bool, hud) -> void:
 		else:
 			value.remove_theme_font_override("font")
 	for ch in hud.main.runtime.chambers.values():
-		ch.set_court_font(title if enabled else null)
+		ch.set_court_font(title if enabled else null, panel._command_live() and ch.faction_id != _me)
 	panel.set_court_preview(enabled)
 	panel._court_dock.activate(panel, enabled)
 
@@ -254,7 +255,7 @@ func _next_move(c, me: int, tick: int) -> Array:
 			return ["暂时不能攻城", "留意两门归属"]
 		if c._attacking(me, 0, tick):
 			return ["先破墙再打主炮", "找人一起攻城"]
-		return ["点中央王城", "选「集火主炮」"]
+		return ATTACK_KEEP
 	for side in range(1, 7):
 		if c._attacking(side, 0, tick) and c._possible(rt, me, side):
 			return [GameConfig.faction_name(side) + "正在攻城", "点其主炮拦截"]
@@ -314,6 +315,10 @@ func update_column(hud, extent: Vector2, me: int, status: String) -> void:
 	queue_redraw()
 
 
+func highlights_keep() -> bool:
+	return _column and visible and not _state[15] and _state[3] == "点门楼或敌炮" and _state[14] == ATTACK_KEEP
+
+
 func _draw_column() -> void:
 	var narrow := size.x < 160
 	var role: String = _state[0]
@@ -325,7 +330,7 @@ func _draw_column() -> void:
 	draw_texture_rect(_icons[ROLES.find(role)], Rect2(pad, 32 - badge / 2, badge, badge), false)
 	var header_x := pad + badge + (5 if narrow else 9)
 	_line(role, header_x, 31, 21 if narrow else 23, PAPER, true, 45)
-	_line(GameConfig.faction_name(_me), header_x, 51, 15, ink, false, 45)
+	_line("我方 · " + GameConfig.faction_name(_me), header_x, 51, 15, ink, true, 10)
 
 	# The cabinet fills y=66..293. The command bar already carries production
 	# mode and ammunition, so reserve one line here for the chamber itself.
