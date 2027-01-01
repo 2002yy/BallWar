@@ -44,9 +44,8 @@ func _dispose_async(node) -> void:
 	if node == null or not is_instance_valid(node):
 		return
 	var audio = node.get("audio_manager")
-	if audio != null and is_instance_valid(audio) and audio.has_method("stop_all"):
-		audio.stop_all()
-	await create_timer(0.12).timeout
+	if is_instance_valid(audio):
+		await audio.drain_for_exit()
 	if node.get_parent() != null:
 		node.get_parent().remove_child(node)
 	node.free()

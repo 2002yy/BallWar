@@ -9,6 +9,7 @@ const Glass = preload("res://scripts/ui/CourtGlass.gd")
 var _score_glass: Glass
 var _plain_scores: StyleBox
 var _strip := false
+var _field_header := false
 var glass_mode := Glass.FROST
 var _neutral_styled: bool = false
 
@@ -126,7 +127,7 @@ func setup_static(controller_ref, view_size: Vector2, current_layout: Dictionary
 
 func set_score_material(mode: int) -> void:
 	glass_mode = mode
-	var enabled := _strip and mode != Glass.MATTE
+	var enabled := (_strip or _field_header) and mode != Glass.MATTE
 	if enabled and not is_instance_valid(_score_glass):
 		_plain_scores = top_panel.get_theme_stylebox("panel")
 		_score_glass = Glass.new()
@@ -141,23 +142,24 @@ func set_score_material(mode: int) -> void:
 func layout_scores(view_size: Vector2, layout: Dictionary, mobile_mode: bool) -> void:
 	var hud_positions: Dictionary = layout.get("hud_positions", {})
 	var strip: bool = layout.get("court_strip", false)
+	_field_header = layout.has("field_edge")
 
 	var top_panel_rect: Rect2 = hud_positions.get(
 		"top_panel_rect",
 		Rect2(Vector2((view_size.x - 710.0) * 0.5, 8.0), Vector2(710.0, 98.0 if mobile_mode else 90.0))
 	)
-	if strip:
+	if strip or _field_header:
 		# Keep the event buttons clear on the 1120 px desktop.
 		var inset := maxf(0, 184 - top_panel_rect.position.x)
 		top_panel_rect = top_panel_rect.grow_individual(-inset, 0, -inset, 0)
 		top_panel_rect.position.y = LayoutCoordinator.COURT_EDGE
-		top_panel_rect.size.y = LayoutCoordinator.COURT_SCORE_H
+		top_panel_rect.size.y = 72 if _field_header else LayoutCoordinator.COURT_SCORE_H
 	top_panel.position = top_panel_rect.position
 	top_panel.size = top_panel_rect.size
 	# F7 also refits this header without rebuilding the rest of the HUD.
 	_layout_side_buttons(view_size, mobile_mode, layout)
 	_strip = strip
-	set_score_material(glass_mode)
+	set_score_material(Glass.TITANIUM if _field_header else glass_mode)
 	top_panel_bg.position = Vector2(4.0, 4.0)
 	top_panel_bg.size = top_panel.size - Vector2(8.0, 8.0)
 	top_panel_accent.position = Vector2(12.0, 4.0)
@@ -168,16 +170,20 @@ func layout_scores(view_size: Vector2, layout: Dictionary, mobile_mode: bool) ->
 	var leader_label_rect: Rect2 = hud_positions.get("leader_label_rect", Rect2(top_panel.position + Vector2(16.0, 4.0), Vector2(176.0, 24.0)))
 	if strip:
 		leader_label_rect = Rect2(top_panel.position + Vector2(4, 30), Vector2(94, 22))
-	leader_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER if strip else HORIZONTAL_ALIGNMENT_LEFT
+	elif _field_header:
+		leader_label_rect = Rect2(top_panel.position + Vector2(4, 39), Vector2(132, 22))
+	leader_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER if strip or _field_header else HORIZONTAL_ALIGNMENT_LEFT
 	leader_label.mouse_filter = Control.MOUSE_FILTER_PASS if strip else Control.MOUSE_FILTER_IGNORE
 	leader_label.tooltip_text = "按存活阵营实际占地格数排名，百分比会取整。王城胜负由身份目标决定。" if strip else ""
-	leader_label.add_theme_font_size_override("font_size", 14 if strip else 15)
+	leader_label.add_theme_font_size_override("font_size", 13 if _field_header else (14 if strip else 15))
 	leader_label.position = leader_label_rect.position - top_panel.position
 	leader_label.size = leader_label_rect.size
 
 	var timer_label_rect: Rect2 = hud_positions.get("timer_label_rect", Rect2(top_panel.position + Vector2((top_panel.size.x - 110.0) * 0.5, 1.0), Vector2(110.0, 26.0)))
 	if strip:
 		timer_label_rect = Rect2(top_panel.position + Vector2(4, 4), Vector2(94, 26))
+	elif _field_header:
+		timer_label_rect = Rect2(top_panel.position + Vector2(4, 9), Vector2(132, 26))
 	timer_label.position = timer_label_rect.position - top_panel.position
 	timer_label.size = timer_label_rect.size
 
@@ -199,6 +205,8 @@ func layout_scores(view_size: Vector2, layout: Dictionary, mobile_mode: bool) ->
 	)
 	if strip:
 		bar_bg_rect = Rect2(top_panel.position + Vector2(100, 7), Vector2(top_panel.size.x - 112, 44))
+	elif _field_header:
+		bar_bg_rect = Rect2(top_panel.position + Vector2(140, 7), Vector2(top_panel.size.x - 152, 58))
 	top_bar_shell.position = bar_bg_rect.position - top_panel.position
 	top_bar_shell.size = bar_bg_rect.size
 
@@ -206,14 +214,14 @@ func layout_scores(view_size: Vector2, layout: Dictionary, mobile_mode: bool) ->
 		"bar_inner_rect",
 		Rect2(bar_bg_rect.position + Vector2(3.0, 3.0), bar_bg_rect.size - Vector2(6.0, 6.0))
 	)
-	if strip:
+	if strip or _field_header:
 		bar_inner_rect = bar_bg_rect
 	top_bar_inner.self_modulate.a = 0.0 if strip else 1.0
 	top_bar_inner.position = bar_inner_rect.position - bar_bg_rect.position
 	top_bar_inner.size = bar_inner_rect.size
 	top_bar_total_width = top_bar_inner.size.x
 	_ensure_faction_segments(int(layout.get("faction_count", 4)))
-	_layout_top_bar_segments(strip, layout.has("court_column"))
+	_layout_top_bar_segments(strip, _field_header or layout.has("court_column"))
 
 
 func update_court_strip(counts: Dictionary, me: int, eliminated: Dictionary, observed: int) -> void:
@@ -371,6 +379,8 @@ func _layout_top_bar_segments(strip: bool = false, rounded := false) -> void:
 		pad_x = 5.0
 	var track_w := maxf(0.0, card_w - pad_x * 2.0)
 	var value_w := 42.0 if strip else minf(58.0, floorf(track_w * 0.54))
+	if _field_header:
+		value_w = 36 if dense else 44
 	var name_w := maxf(0.0, track_w - value_w - 1.0)
 	var track_h := clampf(card_h - 39.0, 5.0, 9.0)
 	var track_y := 31.0 if strip else ceilf((card_h - track_h) * 0.5)
@@ -434,7 +444,10 @@ func _layout_top_bar_segments(strip: bool = false, rounded := false) -> void:
 			name_label.text = GameConfig.faction_name(faction_id)
 			name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT as HorizontalAlignment
 			name_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP as VerticalAlignment
-			name_label.add_theme_font_size_override("font_size", 15 if strip else maxi(11, name_px))
+			var font_size := 15 if strip else maxi(11, name_px)
+			if _field_header:
+				font_size = clampi(floori(name_w / (2.6 if count == 7 else 2.0)), 11, 15)
+			name_label.add_theme_font_size_override("font_size", font_size)
 			name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.42))
 
 		var value_label: Label = top_bar_labels.get(faction_id, null)
@@ -462,8 +475,8 @@ func _layout_top_bar_segments(strip: bool = false, rounded := false) -> void:
 func _layout_side_buttons(view_size: Vector2, mobile_mode: bool, current_layout: Dictionary = {}) -> void:
 	var side_button_size: Vector2 = current_layout.get("side_button_size", Vector2(114.0, 46.0) if mobile_mode else Vector2(96.0, 42.0))
 	var side_button_positions: Dictionary = current_layout.get("side_button_positions", {})
-	if current_layout.get("court_strip", false):
-		var end: float = view_size.x - current_layout.court_column.position.x
+	if current_layout.get("court_strip", false) or _field_header:
+		var end: float = view_size.x - (current_layout.field_edge if _field_header else current_layout.court_column.position.x)
 		var room := end - top_panel.get_rect().end.x - 8
 		side_button_size = Vector2(clampf(floorf((room - 8) / 3), 46, 58), 30)
 		var step := side_button_size.x + 4

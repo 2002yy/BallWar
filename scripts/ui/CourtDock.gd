@@ -85,11 +85,11 @@ func _init() -> void:
 			_counts.append(amount)
 
 
-func fit(width: float, mobile: bool, padded: bool) -> void:
+func fit(width: float, mobile: bool, padded: bool, short_bar := false) -> void:
 	if visible:
 		var split := padded and not mobile
 		var bar := _row.get_parent() as PanelContainer
-		_skin.content_margin_top = 9 if split else 3
+		_skin.content_margin_top = 9 if split and not short_bar else 3
 		_skin.content_margin_bottom = _skin.content_margin_top
 		_skin.content_margin_left = 12 if split else 16
 		_skin.content_margin_right = 12 if split else 10
@@ -119,6 +119,12 @@ func refresh(panel, faction: int) -> void:
 	var show_hint: bool = feed.is_empty() or feed == "战局展开中" or panel._main.is_game_over or panel._main.court_trial != null
 	_message.text = hint if show_hint else feed
 	_message.tooltip_text = feed + "\n" + hint
+	if panel._field_desk != null and not panel._main.is_game_over:
+		if panel._main.player_settings.get("show_performance_info", false):
+			_message.text = "%d FPS" % Engine.get_frames_per_second()
+			_message.tooltip_text = panel._main._hud_ref("fps_label").text
+		elif show_hint and _message.size.x < 260:
+			_message.text = "点炮外交 · 点边境进攻" if _message.size.x >= 145 else "点敌炮外交"
 	var tone := QUIET if show_hint else GOLD
 	if _message.get_theme_color("font_color") != tone:
 		_message.add_theme_color_override("font_color", tone)

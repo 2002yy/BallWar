@@ -6,6 +6,7 @@ render_mode unshaded;
 uniform sampler2D landscape : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2D masonry : source_color, filter_linear_mipmap, repeat_disable;
 varying vec2 ground_uv;
+uniform int field_grid = 0;
 
 void vertex() {
 	// Keep the baked afternoon light in screen space when changing seats.
@@ -18,7 +19,8 @@ float hash(vec2 p) {
 }
 
 void fragment() {
-	if (textureSize(TEXTURE, 0).x == 72) {
+	int cells = field_grid > 0 ? field_grid : 72;
+	if (textureSize(TEXTURE, 0) == ivec2(cells)) {
 		vec2 p = (UV - 0.5) * 72.0;
 		vec3 terrain = texture(landscape,ground_uv).rgb;
 		vec3 ink = COLOR.rgb;
@@ -26,8 +28,8 @@ void fragment() {
 		// Compress local relief before tinting. Carry broad shadows through
 		// each faction without stamping bright rock highlights onto shots.
 		vec3 land = (terrain-0.42)*0.68+0.405;
-		vec2 local = fract(UV*72.0)-0.5;
-		vec2 step_uv = sign(local)/72.0;
+		vec2 local = fract(UV*float(cells))-0.5;
+		vec2 step_uv = sign(local)/float(cells);
 		vec4 dx = texture(TEXTURE,UV+vec2(step_uv.x,0.0))-COLOR;
 		vec4 dy = texture(TEXTURE,UV+vec2(0.0,step_uv.y))-COLOR;
 		vec2 border = step(vec2(0.00001),vec2(dot(dx,dx),dot(dy,dy)));
@@ -48,29 +50,34 @@ void fragment() {
 		final_land += mix(vec3(-0.012,0.002,0.024),vec3(0.028,0.013,-0.01),smoothstep(0.21,0.72,lum));
 		// Keep light over the fortress. A soft falloff avoids a visible ring.
 		final_land *= 1.0 - 0.16*smoothstep(10.0,35.0,length(p));
-		// Staggered, worn cobbles inside the real keep. A destroyed wall
-		// has no baked shadow here. Its shadow is drawn with the live wall.
-		float plaza = max(abs(p.x),abs(p.y));
-		float court = 1.0-smoothstep(7.3,8.12,plaza+(lum-0.45)*1.3);
-		vec2 block = p*vec2(0.63,1.20);
-		block.x += 0.5*mod(floor(block.y),2.0);
-		vec2 joints = abs(fract(block)-0.5);
-		float mortar = smoothstep(0.39,0.50,max(joints.x,joints.y));
-		float stone = 0.46+0.30*lum+0.15*(hash(floor(block))-0.5)-0.14*mortar;
-		vec3 floor_color = mix(vec3(1.0,0.912,0.766),pigment,0.23+0.54*seam)*stone;
-		// Warm the keep centre and deepen the foot of standing parapets.
-		floor_color *= 1.06 - 0.39*smoothstep(5.2,7.65,plaza);
-		vec2 plinth = (ground_uv-0.5)*72.0/9.5;
-		vec4 base = texture(masonry,(vec2(939.0,929.0)+clamp(plinth,vec2(-0.48),vec2(0.48))*574.0)/1254.0);
-		float mask = 1.0-smoothstep(0.457,0.48,length(plinth));
-		floor_color = mix(floor_color,base.rgb*(vec3(0.98,0.91,0.78)+0.22*pigment),mask*base.a*(0.98-0.68*seam));
-		final_land = mix(final_land,floor_color,court);
-		// Soften only the outer half-cell. Never colour sea cells.
-		vec2 d = abs(p);
-		float shore = max(d.x,dot(d,vec2(0.5,0.8660254))) + 0.26*(lum-0.42);
-		float wet = smoothstep(29.9,31.2,shore);
-		final_land = mix(final_land,land*vec3(0.65,0.68,0.70),0.70*wet);
-		COLOR.rgb = final_land*(1.0-0.31*rim);
-		COLOR.a *= 1.0-smoothstep(30.64,31.54,shore);
+		if (field_grid > 0) {
+			// Ordinary maps keep their own silhouette, walls and neutral cells.
+			COLOR.rgb = mix(final_land, cloth, 0.16 * flag) * (1.0 - 0.31 * rim);
+		} else {
+			// Staggered, worn cobbles inside the real keep. A destroyed wall
+			// has no baked shadow here. Its shadow is drawn with the live wall.
+			float plaza = max(abs(p.x),abs(p.y));
+			float court = 1.0-smoothstep(7.3,8.12,plaza+(lum-0.45)*1.3);
+			vec2 block = p*vec2(0.63,1.20);
+			block.x += 0.5*mod(floor(block.y),2.0);
+			vec2 joints = abs(fract(block)-0.5);
+			float mortar = smoothstep(0.39,0.50,max(joints.x,joints.y));
+			float stone = 0.46+0.30*lum+0.15*(hash(floor(block))-0.5)-0.14*mortar;
+			vec3 floor_color = mix(vec3(1.0,0.912,0.766),pigment,0.23+0.54*seam)*stone;
+			// Warm the keep centre and deepen the foot of standing parapets.
+			floor_color *= 1.06 - 0.39*smoothstep(5.2,7.65,plaza);
+			vec2 plinth = (ground_uv-0.5)*72.0/9.5;
+			vec4 base = texture(masonry,(vec2(939.0,929.0)+clamp(plinth,vec2(-0.48),vec2(0.48))*574.0)/1254.0);
+			float mask = 1.0-smoothstep(0.457,0.48,length(plinth));
+			floor_color = mix(floor_color,base.rgb*(vec3(0.98,0.91,0.78)+0.22*pigment),mask*base.a*(0.98-0.68*seam));
+			final_land = mix(final_land,floor_color,court);
+			// Soften only the outer half-cell. Never colour sea cells.
+			vec2 d = abs(p);
+			float shore = max(d.x,dot(d,vec2(0.5,0.8660254))) + 0.26*(lum-0.42);
+			float wet = smoothstep(29.9,31.2,shore);
+			final_land = mix(final_land,land*vec3(0.65,0.68,0.70),0.70*wet);
+			COLOR.rgb = final_land*(1.0-0.31*rim);
+			COLOR.a *= 1.0-smoothstep(30.64,31.54,shore);
+		}
 	}
 }

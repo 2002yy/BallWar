@@ -112,12 +112,20 @@ func _board_avail_rect(view: Vector2) -> Rect2:
 	# V07-0: one shared region contract (top status band, central battlefield
 	# region, bottom feedback band) from LayoutCoordinator.
 	var region: Rect2 = LayoutCoordinator.board_display_rect(view, is_mobile_layout)
+	var side_rect: Rect2 = _player_side_panel_rect(view)
+	var field_desk := _field_desk_active()
+	if field_desk and _v071_formal_player_ui_active() and not side_rect.has_area():
+		# Tall windows need a minimum lane on either side of the live chambers.
+		var inset := maxf(148, region.position.x)
+		region.position.x = inset
+		region.size.x = view.x - 2 * inset
+		if _player_side_panel_enabled():
+			region.end.y = view.y - (LayoutCoordinator.COURT_BOTTOM if view.y >= 768 else 52.0)
 	# V07-1: wide-screen command side panel is reserved without scaling the
 	# board down; the field height still drives the fit.
 	# Leave the lower arc clear of the command strip at 720p.
-	if runtime.formal_mode and runtime.faction_count == 4 and PlayerView.controlled_faction(runtime) >= 0:
+	if runtime.formal_mode and runtime.faction_count == 4 and PlayerView.controlled_faction(runtime) >= 0 and not field_desk:
 		region.size.y -= 10.0
-	var side_rect: Rect2 = _player_side_panel_rect(view)
 	if side_rect.size.x > 0.0:
 		var right_limit: float = side_rect.position.x - 12.0
 		var width: float = maxf(320.0, right_limit - region.position.x)
@@ -131,6 +139,11 @@ func _board_avail_rect(view: Vector2) -> Rect2:
 		region.position.x = left
 		region.size.x = right - left
 	return region
+
+
+func _field_desk_active() -> bool:
+	return runtime.formal_mode and runtime.map_id != MapRules.ROYAL_COURT and not is_mobile_layout \
+		and preload("res://scripts/ui/CommandSkin.gd").enabled()
 
 
 func _court_dock_active() -> bool:
@@ -175,6 +188,8 @@ func _player_side_panel_rect(view: Vector2) -> Rect2:
 	if DisplayServer.get_name().to_lower() != "headless":
 		physical_h = DisplayServer.window_get_size().y
 	if physical_h < 950:
+		return Rect2()
+	if _field_desk_active() and (view.x < 1500 or view.aspect() < 1.94):
 		return Rect2()
 	# Keep the campaign notice between the cabinets and the command panel.
 	var side_w: float = clampf(view.x - 1010, 270, 294) if _court_dock_active() else 294.0
@@ -568,6 +583,8 @@ func _set_ui_runtime_ref(key: String, value) -> void:
 func _build_runtime_layout(grid_size: int) -> Dictionary:
 	var layout: Dictionary = LayoutProfiles.get_profile(grid_size).duplicate(true)
 	layout.merge(LayoutCoordinator.calculate_layout(grid_size, _view_size, is_mobile_layout, runtime.faction_count, runtime.map_id), true)
+	if _field_desk_active():
+		layout["field_edge"] = clampf(floorf((_view_size.x - 1120) * 0.26) + 14, 14, 72)
 	# V07-0: board-space layout is uniform-scaled by the board display transform.
 	# Everything that lives on the un-scaled UI layers (HUD, add-ball buttons,
 	# event log, chassis, roulette) consumes screen-space geometry derived from
@@ -625,6 +642,8 @@ func _build_board_layout(grid_size: int) -> Dictionary:
 	layout.merge(LayoutCoordinator.calculate_layout(grid_size, BOARD_SPACE, is_mobile_layout, runtime.faction_count, runtime.map_id), true)
 	PlayerView.orient_slots(layout, runtime)
 	layout["hide_add_ball_buttons"] = _hide_chamber_action_buttons()
+	if _field_desk_active():
+		layout["field_desk"] = true
 	return layout
 
 func _sync_runtime_context(grid_size: int) -> void:
@@ -1035,7 +1054,7 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 		runtime.observed_faction = int(map_config.get("observed_faction", 0))
 		if not _apply_map_identity(map_config):
 			return
-	if not is_mobile_layout and runtime.map_id == MapRules.ROYAL_COURT and runtime.human_faction >= 0 \
+	if (_field_desk_active() or (not is_mobile_layout and runtime.map_id == MapRules.ROYAL_COURT and runtime.human_faction >= 0)) \
 			and DisplayServer.get_name() != "headless":
 		_court_canvas_base = get_window().content_scale_size
 		_fit_court_canvas()
@@ -1111,6 +1130,8 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 func _create_battlefield(grid_size: int) -> void:
 	var scene_nodes: Dictionary = GameSceneBuilder.create_battlefield(self, board_root, grid_size, _board_layout, BOARD_SPACE, runtime.map_id, runtime.faction_count)
 	runtime.battlefield = scene_nodes.get("battlefield", null)
+	if _field_desk_active():
+		runtime.battlefield.enable_field_terrain()
 	runtime.bullet_pool = scene_nodes.get("bullet_container", null)
 	if is_instance_valid(runtime.bullet_pool):
 		runtime.bullet_pool.match_random = runtime.match_random

@@ -312,7 +312,7 @@ func _flat_style(bg: Color, border: Color, radius: int) -> StyleBoxFlat:
 
 func _miniature_mat_rect() -> Rect2:
 	# The dock already frames the cabinet and the arena separately.
-	if _layout.has("court_column"):
+	if _layout.has("court_column") or _layout.get("field_desk", false):
 		return Rect2()
 	var union := Rect2(_board.position, _board.size)
 	var positions: Dictionary = _layout.get("chamber_positions", {})
@@ -453,6 +453,8 @@ func _chamber_screen(fid: int) -> Rect2:
 
 
 func _button_screen(fid: int) -> Rect2:
+	if _layout.get("field_desk", false) and _layout.get("hide_add_ball_buttons", false):
+		return Rect2()
 	# The +ball buttons are re-positioned by the same board transform in Main,
 	# so a layout position maps to the screen exactly like a chamber does.
 	# Every consumer goes through this helper (recess, socket pad, collision
@@ -466,6 +468,12 @@ func _button_screen(fid: int) -> Rect2:
 
 
 func _side_factions(side: int) -> Array:
+	if _layout.get("field_desk", false):
+		var column := []
+		for id in _layout.chamber_positions:
+			if (_chamber_screen(id).get_center().x < _board.get_center().x) == (side == 0):
+				column.append(id)
+		return column
 	if _layout.has("court_cabinets"):
 		var ids := []
 		for id in _layout.court_cabinets:

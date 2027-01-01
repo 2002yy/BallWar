@@ -81,6 +81,7 @@ var _fire_gear_label: Label
 
 var _quick_bar: PanelContainer
 var _court_dock: Control
+var _field_desk: Control
 var _quick_identity: Label
 var _quick_resources: Label
 var _quick_direction_buttons: Array = []
@@ -115,6 +116,10 @@ func setup(main) -> void:
 	settlement.setup(self)
 	_root.add_child(field_orders)
 	field_orders.setup(self)
+	if main.runtime.current_layout.has("field_edge"):
+		_field_desk = preload("res://scripts/ui/FieldDesk.gd").new()
+		_root.add_child(_field_desk)
+		_field_desk.setup(self)
 	refit(_main._view_size)
 	_refresh()
 	set_process(true)
@@ -174,8 +179,14 @@ func _side_panel_rect(view: Vector2) -> Rect2:
 func refit(view_size: Vector2) -> void:
 	_view_size = view_size
 	var court: bool = is_instance_valid(_main) and _main.runtime != null and _main.runtime.current_layout.get("court_strip", false)
+	var grouped := court or is_instance_valid(_field_desk)
+	var short_bar := is_instance_valid(_field_desk) and view_size.y < 768
 	var edge: float = _main.runtime.current_layout.court_column.position.x if court else 10.0
-	var band := LayoutCoordinator.COURT_BAR_EDGE + LayoutCoordinator.COURT_BAR_H if court else BOTTOM_BAND
+	if is_instance_valid(_field_desk):
+		edge = _main.runtime.current_layout.field_edge
+	var band := LayoutCoordinator.COURT_BAR_EDGE + LayoutCoordinator.COURT_BAR_H if grouped else BOTTOM_BAND
+	if short_bar:
+		band = 44
 	var mobile: bool = is_instance_valid(_main) and _main.is_mobile_layout
 	if mobile:
 		band = LayoutCoordinator.LEGACY_MOBILE_BOTTOM_RESERVE - 4
@@ -190,10 +201,10 @@ func refit(view_size: Vector2) -> void:
 				btn.custom_minimum_size = Vector2(68 if narrow else 80, 48)
 				btn.add_theme_font_size_override("font_size", 16)
 			else:
-				btn.custom_minimum_size.x = 48 if narrow else (56 if court else 58)
+				btn.custom_minimum_size.x = 48 if narrow else (56 if grouped else 58)
 		_debug_button.visible = not mobile
 		_top_left_buttons.reset_size()
-		if court:
+		if grouped:
 			var limit: float = _main._hud_ref("ui_canvas").top_panel.position.x - _top_left_buttons.size.x - 8
 			_top_left_buttons.position.x = clampf(edge, 10, maxf(10, limit))
 	var side_rect: Rect2 = _side_panel_rect(view_size)
@@ -227,14 +238,14 @@ func refit(view_size: Vector2) -> void:
 	if _quick_bar != null and is_instance_valid(_quick_bar):
 		_quick_bar.visible = _compact and _command_live()
 		if _quick_bar.visible:
-			_court_dock.fit(view_size.x, mobile, court)
-			var qdesired := Vector2(maxf(320.0, view_size.x - 2 * edge), LayoutCoordinator.COURT_BAR_H if court else 38.0)
+			_court_dock.fit(view_size.x, mobile, grouped, short_bar)
+			var qdesired := Vector2(maxf(320.0, view_size.x - 2 * edge), LayoutCoordinator.COURT_BAR_H if grouped and not short_bar else 38.0)
 			if mobile:
 				qdesired.y = band - 4
 				for action in _quick_direction_buttons + [_quick_expand_btn, _quick_incoming_btn]:
 					action.custom_minimum_size = Vector2(92 if view_size.x >= 1240 else 78, 48)
 					action.add_theme_font_size_override("font_size", 17)
-			_quick_bar.position = Vector2(edge, view_size.y - band + (0 if court else 1))
+			_quick_bar.position = Vector2(edge, view_size.y - band + (0 if grouped else 1))
 			_quick_bar.custom_minimum_size = qdesired
 			_quick_bar.size = qdesired
 		else:
@@ -1351,6 +1362,7 @@ func _on_diplomacy_betray() -> void:
 func _on_event_log_pressed() -> void:
 	if _main != null and _main.has_method("_toggle_war_event_overlay"):
 		_main._toggle_war_event_overlay()
+		_refresh()
 
 
 func _on_war_review_pressed() -> void:
@@ -1863,6 +1875,8 @@ func _refresh() -> void:
 	settlement.refresh()
 	field_orders.refresh()
 	command_signals.refresh()
+	if is_instance_valid(_field_desk):
+		_field_desk.refresh()
 
 
 func _refit_dynamic_mode() -> void:

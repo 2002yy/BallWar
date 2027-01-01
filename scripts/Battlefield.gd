@@ -596,7 +596,7 @@ func _owner_draw_color(owner_id: int) -> Color:
 		return neutral
 	if ArtStyleScript.miniature_enabled():
 		var pigment := ArtStyleScript.territory_color(GameConfig.faction_color(owner_id))
-		return pigment.lerp(Color("#acbaca"), 0.19) if court_art_enabled() else pigment
+		return pigment.lerp(Color("#acbaca"), 0.19) if court_art_enabled() or _field_terrain else pigment
 	var c: Color = GameConfig.faction_color(owner_id).darkened(0.08)
 	c.a = 0.94
 	return c
@@ -610,7 +610,7 @@ func _territory_pixel_color(owner_id: int, x: int, y: int) -> Color:
 		return c
 	# CourtGround supplies its own grain. Adjacent cells of the same owner
 	# need identical texels or the bevel shader would etch a false grid.
-	if court_art_enabled():
+	if court_art_enabled() or _field_terrain:
 		return Color(c, 1.0)
 	# Gentle top-lit tabletop gradient + tiny deterministic per-cell grain.
 	# Both are baked into the cached 1-px-per-cell texture, so runtime cost is
@@ -838,6 +838,16 @@ func bounce_polygon_point(local_position: Vector2, direction: Vector2) -> Dictio
 	return {"position": center + rel * half, "direction": dir, "bounced": bounced}
 
 
+var _field_terrain := false
+
+
+func enable_field_terrain() -> void:
+	if ArtStyleScript.miniature_enabled():
+		_field_terrain = true
+		_rebuild_cell_texture()
+		queue_redraw()
+
+
 func court_art_enabled() -> bool:
 	return court_study and map_id == MapRules.ROYAL_COURT and ArtStyleScript.miniature_enabled()
 
@@ -884,10 +894,12 @@ func _sync_court_ground() -> void:
 		_sync_court_plate()
 	if _court_plate != null:
 		_court_plate.visible = study and low
-	if study and not low:
+	if (study or _field_terrain) and not low:
 		if _court_ground == null:
 			_court_ground = ShaderMaterial.new()
 			_court_ground.shader = CourtGround
+			if _field_terrain:
+				_court_ground.set_shader_parameter("field_grid", grid_size)
 			_court_ground.set_shader_parameter("landscape", HIGHLAND)
 			_court_ground.set_shader_parameter("masonry", preload("res://assets/landscape/citadel.png"))
 		if material != _court_ground:

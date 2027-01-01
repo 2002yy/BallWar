@@ -160,8 +160,11 @@ func _test_command_flow() -> void:
 			any_visible_button = true
 	_t.that(not any_visible_button, "duplicate chamber add-ball buttons hidden in command mode")
 	# Side panel does not cover the battlefield/chambers and board stays near target.
+	if _main._field_desk_active():
+		_main._apply_view_size(Vector2(1600, 800))
+		await process_frame
 	var view: Vector2 = _main._view_size
-	_t.that(not panel.is_compact_layout(), "headless default logical 1280x720 uses side command layout")
+	_t.that(not panel.is_compact_layout(), "wide logical viewport uses side command layout")
 	var cp: PanelContainer = panel._command_panel
 	_t.that(cp.visible, "side command panel visible")
 	var cp_rect := Rect2(cp.position, cp.size)
@@ -391,7 +394,7 @@ func _test_compact_and_spectate() -> void:
 	panel._quick_expand_btn.emit_signal("pressed")
 	await process_frame
 	_t.that(not panel._command_panel.visible, "collapsing detail sheet restores clean battlefield")
-	_main._apply_view_size(Vector2(1280, 720))
+	_main._apply_view_size(Vector2(1600, 800) if _main._field_desk_active() else Vector2(1280, 720))
 	await process_frame
 	_t.that(not panel.is_compact_layout(), "wide logical view returns to side command layout")
 	_t.that(panel._command_panel.visible, "side panel restored after resize back to wide")

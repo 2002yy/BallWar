@@ -69,6 +69,8 @@ func refit(view_size: Vector2) -> void:
 	if _panel_toggle_button != null and is_instance_valid(_panel_toggle_button):
 		var toggle_w: float = maxf(72.0, float(_panel_toggle_button.custom_minimum_size.x))
 		var toggle_x: float = clampf(14.0, 8.0, maxf(8.0, view_size.x - toggle_w - 8.0))
+		if _formal_mode and _main.runtime.current_layout.has("field_edge"):
+			toggle_x = minf(_main.runtime.current_layout.field_edge, (view_size.x - 780) * 0.5 - toggle_w - 8)
 		_panel_toggle_button.position = Vector2(toggle_x, 30.0)
 
 
@@ -111,6 +113,12 @@ func _build() -> void:
 	_panel_toggle_button.tooltip_text = "收起/展开策略指挥面板，便于观察棋盘；收起时保留当前发展方向"
 	_panel_toggle_button.pressed.connect(_toggle_panel_visibility)
 	add_child(_panel_toggle_button)
+	if _formal_mode and _main.runtime.current_layout.has("field_edge") and _main.runtime.formal_config.get("play_mode") == FormalMatchConfigScript.PLAY_LAB:
+		preload("res://scripts/ui/CommandSkin.gd").dress(_panel_toggle_button)
+		if _main.runtime.map_id == MapRules.RING_MAZE:
+			_panel_toggle_button.tooltip_text = "环形迷宫 · 击破闸门，争夺中央 64 格。展开实验室切换控制和发展方向。"
+		for ch in _main.runtime.chambers.values():
+			ch.set_court_font(preload("res://assets/ui/fonts/Strong.tres"))
 
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 4)
@@ -119,6 +127,8 @@ func _build() -> void:
 	var title := Label.new()
 	if _formal_mode:
 		title.text = FormalMatchConfigScript.play_mode_label(str(_main.runtime.formal_config.get("play_mode", "")))
+		if lab and _main.runtime.map_id == MapRules.RING_MAZE and _main.runtime.current_layout.has("field_edge"):
+			title.text += "  ·  环形迷宫    击破闸门，争夺中央 64 格"
 	else:
 		title.text = "综合发展实验"
 	title.add_theme_font_size_override("font_size", 16)
