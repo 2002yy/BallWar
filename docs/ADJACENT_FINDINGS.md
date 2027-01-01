@@ -130,3 +130,14 @@ V14-5 试玩共 41 项。22 项已修，1 项实验归档，另 18 项保持开�
 | --- | --- | --- | --- |
 | AR-01 | P2 | RoyalCourtTestRunner.gd 的 _relay、_breakthrough 读档后检查在 --fixed-fps 60 下报 live relay restored、real primary aims。基线 5b054d2 与本轮一致，可能误判读档或暴露时序差异。 | 开放。记录跨帧恢复、追击序号和首炮命令重建时点，区分测试时序与实际恢复缺陷。默认模式 11239 项通过。证据 v1432/RoyalBase.log、RoyalCourt.log、royal-default.log。 |
 | AR-02 | P2 | ui/ArsenalPanel.gd 的 _marks 与 _report。小窗口中炮台、门格和虚线偏小，双方相同指令读数重复，写实地形与小图标材质存在差异。可能影响快速理解交火过程。 | 开放。盲审后已调整选中态、交火分栏、双方箭头和归分条。下一步对比放大视觉标记与精简两侧信息，不改变碰撞尺寸，并测真人首次识别目标耗时。证据 v1432/combat-ship-review.json。 |
+
+## V14-32 全游戏画面复审 · 未修的邻近发现
+
+视觉假设待真人验证，详见 docs/design/V1432_VISUAL_AUDIT.md。桌面 visual-audit/index.html 可按画面名查原评。
+
+| 编号 | 优先级 | 位置与风险 | 建议与状态 |
+| --- | --- | --- | --- |
+| VA-01 | P2 | CourtBriefing、CourtHUD、FieldDesk 与 CourtDock。阵营身份、地图目标、生产高亮分散，首次操作可能偏离任务。 | 开放。试同形身份标记和首步目标提示，对照 5 秒内己方识别与首击。 |
+| VA-02 | P2 | GameHUD、PlayerCommandPanel、FieldDiplomacy。敌我弹仓和弹窗信息密集，次要操作分散注意。 | 开放。先收敛敌方弹仓，保留待发数和冷却，核对敌情读取代价。 |
+| VA-03 | P2 | CourtDraft、CourtTraining、CourtLibrary。跳过锦囊比选牌显眼，解锁和应用路径易混。 | 开放。三卡完全展开后仍复现识别疑问，强化单卡选择和研修成本，保留跳过与二次确认。 |
+| AR-02 复核 | P2 | ArsenalPanel、CourtGround、TurretRenderer。小窗标记和不同材质的尺度差异影响读图。 | 原条目仍开放。独立美术复审见 visual-audit/art，优先比较显示尺寸、接触阴影和框线，不改变碰撞。 |
