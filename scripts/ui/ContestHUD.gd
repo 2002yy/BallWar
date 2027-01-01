@@ -54,14 +54,26 @@ func setup(battle) -> void:
 
 
 func _fit() -> void:
-	var margin := 192.0
+	var margin: float = main._view_size.x
 	for rect in main._chamber_screen_rects():
 		margin = minf(margin, rect.position.x)
+	var inset := 0.0
+	var desk = get_parent()._field_desk
+	if desk != null:
+		# The objective controls share the briefing's left edge. Reserve space
+		# for both wing buttons before deciding whether to stack them.
+		inset = maxf(0, desk.edge - 12)
+		margin -= inset
 	slim = margin < 184
 	var width := clampf(floorf(margin - 16), 96, 164)
+	if desk != null:
+		width = minf(width, desk.width)
+		slim = slim or width < 164
 	# Keep the board overlay at canvas origin even when the narrow command
 	# column needs a negative inset. Godot culls off-screen control origins.
-	commands.position = Vector2(-4 if slim else 0, main._view_size.y - (248 if slim and not wings.is_empty() else 210))
+	var x := inset if desk != null else (-4.0 if slim else 0.0)
+	var bottom := 248 if slim and not wings.is_empty() else 210
+	commands.position = Vector2(x, main._view_size.y - bottom - (10 if desk != null else 0))
 	status.add_theme_font_size_override("font_size", 15 if slim else 16)
 	order.add_theme_font_size_override("font_size", 15 if slim else 16)
 	order.custom_minimum_size.x = width

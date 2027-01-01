@@ -63,6 +63,12 @@ func _check_desk(id: String, me: int) -> void:
 			continue
 		_t.that(desk.right.visible and view.encloses(desk.right.get_rect()), "roster " + ctx)
 		var bar: Rect2 = p._quick_bar.get_rect()
+		if rt.contest != null:
+			var objective = p.get_node("Objective")
+			_t.eq(objective.order.get_global_rect().position.x, desk.left.position.x, "aligned objective " + ctx)
+			for button in [objective.order] + objective.wings:
+				var bounds: Rect2 = button.get_global_rect()
+				_t.that(bounds.end.y + 8 <= bar.position.y and bounds.end.x <= desk.left.get_rect().end.x + 4, "objective clearance " + ctx)
 		_t.that(view.encloses(bar) and bar.position.y >= _main._board_screen_rect().end.y + 7, "board " + ctx)
 		_t.that(p._court_dock.visible and not p._quick_resources.visible, "one stock " + ctx)
 		_t.that(p._court_dock._message.size.x >= 100, "readable status " + ctx)
