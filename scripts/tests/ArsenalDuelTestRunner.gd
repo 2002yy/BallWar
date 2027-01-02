@@ -104,6 +104,25 @@ func _check_projections() -> void:
 		var sample: Array = samples[i]
 		t.eq(d.scores,sample[4],"banked first round")
 		t.that(d.start(sample[2],sample[3]),"projection second round")
+	# One south-gate swing crosses a two-tick tie. The last incoming shot
+	# in the shield fixture changes the lead in a single physics step.
+	var frames := {
+		122: [0,Vector4i(-1,0,0,1),Vector2i(16,1)],
+		126: [0,Vector4i(-1,-1,0,1),Vector2i(8,1)],
+		128: [0,Vector4i(-1,1,0,1),Vector2i(8,9)],
+		218: [2,Vector4i(-1,-1,8,10),Vector2i(8,10)],
+		219: [2,Vector4i(-1,-1,10,10),Vector2i(10,10)],
+	}
+	for tick in frames:
+		while games[0].running and games[0].tick < tick:
+			await physics_frame
+		var row: Array = frames[tick]
+		var game = games[row[0]]
+		var sources := PanelUI.score_sources(game)
+		t.eq(sources,row[1],"gate leaders and net damage at tick %d" % tick)
+		t.eq(PanelUI.projected_totals(game,PanelUI.gate_points(sources)),row[2],"live total at tick %d" % tick)
+		t.eq(game.scores,samples[row[0]][4],"preview is not banked at tick %d" % tick)
+	t.eq(PanelUI.gate_points(Vector4i(1,1,0,0)),Vector2i(0,16),"both gates can score for one seat")
 	while games[0].running and games[0].tick < 224:
 		await physics_frame
 	for i in samples.size():

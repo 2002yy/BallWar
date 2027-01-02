@@ -19,6 +19,10 @@ var watch := Button.new()
 var replay := false
 var external := false
 var me := 0
+# The four lanes track north, south, damage by the left gun and damage by the right.
+var _sources := Vector4i.ZERO
+var _accent_until := Vector4i.ZERO
+const ACCENT_TICKS := 48
 
 
 func _ready() -> void:
@@ -112,6 +116,9 @@ func _go() -> void:
 
 
 func _refresh() -> void:
+	if duel.running and duel.tick == 0:
+		_sources = score_sources(duel)
+		_accent_until = Vector4i.ZERO
 	for group in 3:
 		for i in buttons[group].size():
 			var b: Button = buttons[group][i]
@@ -156,6 +163,11 @@ func _dress_choice(b: Button, selected: bool) -> void:
 
 func _process(_delta: float) -> void:
 	if duel.running:
+		var current := score_sources(duel)
+		for i in 4:
+			if current[i] != _sources[i]:
+				_accent_until[i] = duel.tick + ACCENT_TICKS
+		_sources = current
 		sheet.queue_redraw()
 		overlay.queue_redraw()
 
@@ -213,24 +225,38 @@ func _paint() -> void:
 	A.center(sheet,ITEM_NOTE[order[2]],956,505,17,A.MINT,256)
 	A.center(sheet,command_text(order,me),956,535,17,A.GOLD,252)
 	A.rule(sheet,35,1085,623,A.BRASS)
+	if not duel.history.is_empty():
+		_scoreline(Vector2i(duel.scores[0],duel.scores[1]),false)
+		A.center(sheet,"占格保留  ·  每轮重算门分",560,691,18,A.MINT,310)
+		for f in 2:
+			A.center(sheet,"上轮 "+_summary(f),218+684*f,691,16,_side_color(f),356)
+		return
 	A.center(sheet,"每轮结算   /   门内占格领先 +8 分，平手 0 分     ·     击伤敌炮每点 +1 分",560,656,19,A.TEXT,1030)
 	var footer := "先选目标和弹药，可加一件道具。双方同时开火 5 秒，领地保留到下一轮。"
-	if not duel.orders.is_empty():
-		var prefix := "本轮" if duel.running or duel.finished() else "上轮"
-		footer = prefix+"    "+_summary(me)+"        "+_summary(1-me)
-	if replay and duel.orders.is_empty():
+	if replay:
 		footer = "两名 DeepSeek 玩家的首局实战记录  ·  以左炮视角逐轮重演  ·  离线播放"
 	A.center(sheet,footer,560,690,18,A.MINT,1040)
 
 
 # Preview from current ownership and cumulative damage. Never bank a gate twice.
-static func gate_preview(d) -> Vector2i:
+static func gate_owner(counts: Array) -> int:
+	return -1 if counts[0]==counts[1] else (0 if counts[0]>counts[1] else 1)
+
+
+static func score_sources(d) -> Vector4i:
+	return Vector4i(gate_owner(d.cells(0)),gate_owner(d.cells(1)),D.HP-d.guns[1].health,D.HP-d.guns[0].health)
+
+
+static func gate_points(sources: Vector4i) -> Vector2i:
 	var points := Vector2i.ZERO
 	for g in 2:
-		var counts: Array = d.cells(g)
-		if counts[0] != counts[1]:
-			points[0 if counts[0] > counts[1] else 1] += 8
+		if sources[g] >= 0:
+			points[sources[g]] += 8
 	return points
+
+
+static func gate_preview(d) -> Vector2i:
+	return gate_points(score_sources(d))
 
 
 static func projected_totals(d, gates: Vector2i) -> Vector2i:
@@ -250,7 +276,7 @@ static func standing(scores: Vector2i, viewer: int) -> String:
 
 func _report() -> void:
 	var final: bool = duel.finished()
-	var gates := gate_preview(duel) if not final else Vector2i.ZERO
+	var gates := gate_points(_sources) if not final else Vector2i.ZERO
 	var projected := projected_totals(duel,gates)
 	for f in 2:
 		var x := 163+793*f
@@ -270,18 +296,38 @@ func _report() -> void:
 			var aim := attack_label(me,f,shot[0])
 			A.center(sheet,aim,x,315,31,tint,250,true)
 			A.center(sheet,"弹药 "+D.AMMO[shot[1]]+"    道具 "+D.ITEM[shot[2]],x,360,19,A.TEXT,248)
-			A.center(sheet,"本轮预计   +%d" % delta,x,420,24,A.TEXT,254,true)
-			A.center(sheet,"门楼 +%d     炮击 +%d" % [gates[f],delta-gates[f]],x,457,18,A.DIM,246)
-			A.rule(sheet,x-102,x+102,483,A.BRASS)
-			A.center(sheet,"预计总分  %d" % projected[f],x,532,30,A.GOLD,254,true)
-			A.center(sheet,"在场弹丸   %d" % _in_flight(f),x,580,18,tint,230)
+			A.center(sheet,"本轮预计   +%d" % delta,x,415,26,A.GOLD,254,true)
+			A.rule(sheet,x-102,x+102,433,A.BRASS)
+			for i in 3:
+				var points: int = delta-gates[f] if i==2 else (8 if _sources[i]==f else 0)
+				var y := 467+36*i
+				var tone: Color = tint if points>0 else A.DIM
+				if points>0:
+					var recent: bool = duel.tick < _accent_until[2+f if i==2 else i]
+					sheet.draw_rect(Rect2(x-110,y-24,220,32),Color(tint,0.23 if recent else 0.11))
+					if recent:
+						A.diamond(sheet,Vector2(x-96,y-8),6,A.GOLD)
+				A.ink(sheet,"炮击" if i==2 else D.TARGET[i],x-83,y,20,tone,104)
+				A.ink(sheet,"+%d 分" % points,x+8,y,20,tone,75,HORIZONTAL_ALIGNMENT_RIGHT)
+			var flight := "在场弹丸   %d" % _in_flight(f)
+			if shot[2] == 3:
+				flight += "  ·  护盾已挡 %d 点" % duel.guns[f].absorbed
+			A.center(sheet,flight,x,580,18,tint,254)
 	A.rule(sheet,35,1085,623,A.BRASS)
-	var line := "四轮结算   ·   门楼得分与炮击得分相加"
-	if not final:
-		line = "若现在结算，%s     ·     每门 16 格，占格多者得 8 分，平手不得分" % standing(projected,me)
-	A.center(sheet,line,560,656,20,A.TEXT,1040)
-	var timing := "末轮" if final else "自动交火，倒计时结束结算"
-	A.center(sheet,timing+"    "+_summary(me)+"        "+_summary(1-me),560,692,17,A.DIM,1040)
+	if final:
+		A.center(sheet,"四轮结算   ·   门楼得分与炮击得分相加",560,656,20,A.TEXT,1040)
+		A.center(sheet,"末轮    "+_summary(me)+"        "+_summary(1-me),560,692,17,A.DIM,1040)
+		return
+	_scoreline(projected,true)
+	A.center(sheet,"自动交火，倒计时结束结算    ·    每门 16 格，占格多者得 8 分，平手 0 分    ·    击伤敌炮每点 +1 分",560,693,17,A.DIM,1030)
+
+
+func _scoreline(totals: Vector2i, live: bool) -> void:
+	var status := "若现在结算" if live else "上轮结算后"
+	A.center(sheet,status+"  ·  "+standing(totals,me),560,659,22,A.GOLD,392,true)
+	for f in 2:
+		var label := ("我方" if f==me else "对方")+("预计总分" if live else "累计总分")
+		A.center(sheet,"%s  %d" % [label,totals[f]],190+740*f,660,28,_side_color(f),292,true)
 
 
 func _in_flight(f: int) -> int:
@@ -323,10 +369,18 @@ func _marks() -> void:
 				var side := me if mine else 1-me
 				tone = _side_color(side)
 				nameplate = attack_label(me,side,i)
-		var value := "平手 0分" if c[0]==c[1] else ("我 +8分" if c[me]>c[1-me] else "敌 +8分")
-		var width := 364 if active and duel.running else 300
-		overlay.draw_rect(Rect2(560-width*0.5,y-25,width,34),Color("#081224ef"))
-		A.center(overlay,"%s   我 %d格   敌 %d格    %s" % [nameplate,c[me],c[1-me],value],560,y,18,tone,width-8)
+		var winner := gate_owner(c)
+		var value := "平手 0 分"
+		if winner>=0:
+			value = ("我方" if winner==me else "对方")+("暂得 8 分" if duel.running else "已计 8 分")
+		overlay.draw_rect(Rect2(342,y-25,436,34),Color("#081224f5"))
+		A.center(overlay,nameplate,407,y,18,tone,122)
+		for side in 2:
+			A.center(overlay,("我方" if side==me else "对方")+" %d格" % c[side],515+87*side,y,18,_side_color(side),84)
+		var award_color := A.TEXT if winner<0 else _side_color(winner)
+		if duel.running and duel.tick < _accent_until[i]:
+			overlay.draw_rect(Rect2(646,y-24,130,32),Color(award_color,0.19))
+		A.center(overlay,value,710,y,18,award_color,130)
 		for k in range(1,4):
 			var line := Color("#10192f99")
 			var corner := rect.position
