@@ -18,6 +18,7 @@ func _run() -> void:
 		t.eq(PanelUI.attack_label(side,side,2),mine,"opposite gun")
 		t.that(PanelUI.command_text([2,2,0],side,1-side).begins_with(theirs),"rival target in footer")
 		t.that(PanelUI.command_text([2,2,0],side).begins_with("敌炮"),"selection stays relative")
+	await _check_projections()
 	var cases := []
 	for target in 3:
 		for ammo in 3:
@@ -81,3 +82,43 @@ func _run() -> void:
 	await process_frame
 	t.report("ArsenalDuelTest")
 	quit(0 if t.failures.is_empty() else 1)
+
+# These second rounds respectively reverse the lead, preserve it and draw.
+func _check_projections() -> void:
+	const PanelUI = preload("res://scripts/ui/ArsenalPanel.gd")
+	var samples := [
+		[[1,1,0],[2,1,0],[2,0,0],[1,1,2],[8,1],Vector2i(8,9)],
+		[[1,1,2],[1,0,0],[2,0,0],[1,1,2],[8,0],Vector2i(13,8)],
+		[[2,2,3],[2,2,0],[2,2,0],[2,2,3],[8,2],Vector2i(10,10)],
+	]
+	var games := []
+	for sample in samples:
+		var d := Duel.new()
+		root.add_child(d)
+		games.append(d)
+		t.that(d.start(sample[0],sample[1]),"projection setup")
+	while games[0].running:
+		await physics_frame
+	for i in samples.size():
+		var d = games[i]
+		var sample: Array = samples[i]
+		t.eq(d.scores,sample[4],"banked first round")
+		t.that(d.start(sample[2],sample[3]),"projection second round")
+	while games[0].running and games[0].tick < 224:
+		await physics_frame
+	for i in samples.size():
+		var d = games[i]
+		var projected := PanelUI.projected_totals(d,PanelUI.gate_preview(d))
+		t.eq(projected,samples[i][5],"current gate control plus damage")
+		t.eq(d.scores,samples[i][4],"preview never banks points")
+		t.eq(PanelUI.standing(projected,1),["我方领先 1 分","对方领先 5 分","双方平分"][i],"right seat")
+		t.eq(PanelUI.standing(projected,0),["对方领先 1 分","我方领先 5 分","双方平分"][i],"left seat")
+	while games[0].running:
+		await physics_frame
+	for i in samples.size():
+		var d = games[i]
+		var actual := Vector2i(d.scores[0],d.scores[1])
+		t.eq(actual,samples[i][5],"no later change in these three fixtures")
+		t.eq(PanelUI.projected_totals(d,PanelUI.gate_preview(d)),actual,"no double count after settlement")
+		d.queue_free()
+	await process_frame
