@@ -431,11 +431,15 @@ func _check_training(t: Checks, court) -> void:
 	t.that(not page.study.disabled, "known school can be used for free")
 	page.study.pressed.emit()
 	t.eq(page.draft.points, [0,2,3,0,0], "equip pair")
+	t.that(page.has_changes() and page.deployment_label().contains("未带入"), "equipped pair is pending")
+	t.eq(court._profile.build.points, [1,2,0,0,0], "free equip has not changed deployment")
 	page.skills[3].pressed.emit()
 	page.skills[8].pressed.emit()
 	t.eq(page.draft.points, [0,1,3,0,1], "split the support into two first tiers")
 	t.eq(page.Build.combo(page.draft), "", "split drops combination reward")
 	page.cancel.pressed.emit()
+	t.eq(court._profile.build.points, [1,2,0,0,0], "discard leaves previous deployment intact")
+	t.eq(court._profile.learned, [2], "discard keeps research")
 	const Academy = preload("res://scripts/ui/CourtAcademy.gd")
 	var blank := {"points": [0,0,0,0,0], "style": 0}
 	var recruit := {"budget": 1, "level": 1, "merit": 0, "learned": [], "funds": 0}

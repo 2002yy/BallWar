@@ -148,9 +148,7 @@ func _apply() -> void:
 	_preview()
 	if reduced.is_empty():
 		return
-	host.card = offered
-	host.card_changed = true
-	host.edit(reduced,host.budget,host.merit,host.stats,host.seat)
+	host.load_preset(reduced, offered, reduced != proposed.plan)
 	hide()
 
 

@@ -21,6 +21,9 @@ const MUTED := Color("#b3c7d9")
 const ROWS := [148, 375]
 const HEIGHT := 668
 var draft: Dictionary
+var _deployed: Dictionary
+var _deployed_card := -1
+var _reduced_plan := {}
 var budget: int
 var merit: int
 var stats: Dictionary
@@ -57,7 +60,6 @@ var _progress := 0.0
 
 
 func style_actions() -> void:
-	confirm.text = "应用方案"
 	ActionSkin.reveal(board)
 	hidden.connect(_stop_pulse)
 
@@ -164,7 +166,6 @@ func setup() -> void:
 	reset.pressed.connect(func(): draft.points.fill(0); _refresh())
 	cancel.text = "返回"
 	cancel.pressed.connect(_back)
-	confirm.text = "应用方案    ▶"
 	confirm.pressed.connect(func(): applied.emit(draft.duplicate(true)); hide())
 	for button in [reset, cancel, confirm] + styles:
 		board.add_child(button)
@@ -201,8 +202,8 @@ func refit(view: Vector2) -> void:
 	recommend.position = Vector2(width - 339, 29)
 	recommend.size = Vector2(151, 48)
 	cancel.position = Vector2(24, 596)
-	cancel.size = Vector2(104, 49)
-	reset.position = Vector2(134, 596)
+	cancel.size = Vector2(114, 49)
+	reset.position = Vector2(144, 596)
 	reset.size = Vector2(118, 49)
 	basic.position = Vector2(139,596)
 	basic.size = Vector2(163,49)
@@ -220,15 +221,41 @@ func refit(view: Vector2) -> void:
 
 
 func edit(build: Dictionary, available: int, earned := 0, profile := {}, selected_seat := -1) -> void:
-	draft = build.duplicate(true)
+	# Loading a preset replaces the draft, never this deployment snapshot.
+	_deployed = build.duplicate(true)
+	_deployed_card = card
+	card_changed = false
+	_reduced_plan = {}
 	budget = available
 	merit = earned
 	stats = profile if profile.has("level") else {"merit": earned, "level": available, "funds": 0, "learned": [], "budget": available}
+	seat = selected_seat
+	_edit_draft(build)
+
+
+func load_preset(plan: Dictionary, offered: int, reduced: bool) -> void:
+	card = offered
+	card_changed = true
+	_reduced_plan = plan.duplicate(true) if reduced else {}
+	_edit_draft(plan)
+
+
+func has_changes() -> bool:
+	return draft != _deployed or (card_changed and card != _deployed_card)
+
+
+func deployment_label() -> String:
+	if draft == _reduced_plan:
+		return "预设已降阶  ·  尚未带入部署" if has_changes() else "预设已降阶  ·  与部署一致"
+	return "尚未带入部署" if has_changes() else "已带入部署  ·  可直接返回"
+
+
+func _edit_draft(build: Dictionary) -> void:
+	draft = build.duplicate(true)
 	primary = maxi(0, draft.points.find(3))
 	partner = Build.support(draft)
 	if partner < 0:
 		partner = (primary + 1) % 5
-	seat = selected_seat
 	_switch_page(false)
 	show()
 	scroll.scroll_vertical = 0
@@ -396,6 +423,11 @@ func _refresh() -> void:
 	kit.text = "查看 / 卸下进化" if draft.has("evolved") else "查看流派进化"
 	var free := budget - Build.spent(draft)
 	reset.disabled = free == budget
+	var pending := confirm.visible and has_changes()
+	cancel.text = "放弃草案" if pending else "返回"
+	cancel.tooltip_text = "放弃草案，保留已解锁的主修" if pending else ""
+	confirm.text = "应用方案  ·  免费带入部署" if pending else "返回部署"
+	confirm.tooltip_text = "应用后返回部署，开战后记住选择" if pending else "当前方案与部署一致"
 	if inspecting:
 		study.disabled = false
 		study.text = "卸下进化" if draft.has("evolved") else "装配进化"

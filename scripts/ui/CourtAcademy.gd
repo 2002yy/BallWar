@@ -275,6 +275,9 @@ static func _draw_details(p, l: float, w: float) -> void:
 	c.draw_rect(Rect2(x,115,span,445), Color("#0a1422"))
 	c.draw_texture_rect_region(DAWN,Rect2(x+2,117,span-4,168),Rect2(206,24,564,322))
 	c.draw_rect(Rect2(x+2,214,span-4,71),Color("#06101ddc"))
+	if p.confirm.visible:
+		c.draw_rect(Rect2(x+2,117,span-4,40),Color("#081625ed"))
+		center(c,p.deployment_label(),mid,144,19,GOLD if p.has_changes() else MINT,span-18)
 	frame(c,Rect2(x,115,span,445),BRASS,1.5)
 	center(c,name,mid,245,26,GOLD,span-20,true)
 	var sub := "暂未加点" if not Build.spent(plan) else Build.title(plan)
@@ -340,6 +343,9 @@ static func _draw_details(p, l: float, w: float) -> void:
 	else:
 		top = "完赛 +20 功勋  ·  +5 军资"
 		bottom = "首次占门或驰援解锁第 2 点" if p.budget==1 else "胜利、持门各另得 10 功勋和 2 军资"
+		if p.has_changes():
+			top = "点下方「应用方案」返回部署"
+			bottom = "放弃草案将保留原部署和已解锁主修"
 	var bottom_color := DIM
 	if comparing:
 		var numbers := values(plan)
