@@ -118,7 +118,10 @@ func refresh(panel, faction: int) -> void:
 	var feed: String = panel._quick_event_label.text.trim_prefix("战争事件：")
 	var hint: String = panel._field_hint.text
 	var show_hint: bool = feed.is_empty() or feed == "战局展开中" or panel._main.is_game_over or panel._main.court_trial != null
-	if show_hint and is_instance_valid(keep_hint) and keep_hint.is_visible_in_tree():
+	var action: String = panel.field_orders.dock_hint() if show_hint and not panel._main.is_game_over and panel._main.court_trial == null else ""
+	if not action.is_empty():
+		hint = action
+	elif show_hint and is_instance_valid(keep_hint) and keep_hint.is_visible_in_tree():
 		hint = "自动装弹  ·  点王城选集火" if _message.size.x >= 165 else "点王城选集火"
 	_message.text = hint if show_hint else feed
 	_message.tooltip_text = feed + "\n" + hint
@@ -126,7 +129,7 @@ func refresh(panel, faction: int) -> void:
 		if panel._main.player_settings.get("show_performance_info", false):
 			_message.text = "%d FPS" % Engine.get_frames_per_second()
 			_message.tooltip_text = panel._main._hud_ref("fps_label").text
-		elif show_hint and _message.size.x < 260:
+		elif show_hint and action.is_empty() and _message.size.x < 260:
 			_message.text = "点炮外交 · 点边境进攻" if _message.size.x >= 145 else "点敌炮外交"
 	var tone := QUIET if show_hint else GOLD
 	if _message.get_theme_color("font_color") != tone:

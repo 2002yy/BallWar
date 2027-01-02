@@ -161,7 +161,7 @@ func _teach(c, me: int, tick: int) -> void:
 		last = "今天帮咱守城的，也可能是野心家。盯着他占了几座门！"
 	elif role == Court.REBEL:
 		target = "队长，先凿个缺口！"
-		first = "点中央王城，选「集火主炮」。墙开了，炮弹才能钻进去。"
+		first = "点中央王城，选「我方集火」。墙开了，炮弹才能钻进去。"
 		finish = "小心有人抢功"
 		last = "破城那一刻，野心家要是还活着又占两门，就他一个人赢！"
 	elif role == Court.CLAIMANT:

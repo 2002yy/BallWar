@@ -242,6 +242,8 @@ static func _draw_miniature(c: CanvasItem, s: Dictionary) -> void:
 	var gate_text_color := Color("#17212B")
 	if damaged:
 		gate_text_color = Color("#EDE6DD")
+	if court and not compact and right_text == "发射":
+		right_text = "炮弹"
 	if compact:
 		left_text = {"建材": "材", "储备": "储", "短路": "阻"}.get(left_text, left_text)
 		right_text = {"发射": "发", "短路": "阻"}.get(right_text, right_text)

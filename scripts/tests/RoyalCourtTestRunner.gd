@@ -1338,6 +1338,25 @@ func _check_coach(hud) -> void:
 	_t.eq(br._next_move(c, me, tick), [], "defer advice while diplomacy is restoring")
 	_main.runtime.diplomacy = diplomacy
 	_t.eq(br._next_move(c, me, tick)[0], "点中央王城", "rebel opening")
+	var orders = _panel().field_orders
+	orders.inspect_gun(0)
+	hud._process(0)
+	_t.that(orders.can_order_keep() and orders.court_fire.text.contains("我方集火王城"), "keep order names the actor and target")
+	_t.that(not br.highlights_keep() and orders.title.text.contains("王城"), "open intel replaces the map hint")
+	var tap := InputEventMouseButton.new()
+	tap.button_index = MOUSE_BUTTON_LEFT
+	tap.pressed = true
+	var room: Rect2 = _main.runtime.current_layout.court_cabinets[me]
+	tap.position = room.get_center()
+	_t.that(orders.handle(tap) and orders.can_order_keep(), "cabinet click keeps order available without issuing it")
+	_t.eq(c.pending, Court.NONE, "no accidental order")
+	c.pending = 0
+	orders.refresh()
+	_t.that(not orders.can_order_keep() and orders.court_fire.text == "撤销待发集火", "pending order can only be revoked here")
+	c.pending = Court.NONE
+	tap.button_index = MOUSE_BUTTON_RIGHT
+	_t.that(orders.handle(tap) and orders.dock_hint().is_empty(), "right click still dismisses intel")
+	hud._process(0)
 	c.owners[0] = 1
 	c.owners[1] = 1
 	_t.eq(br._next_move(c, me, tick)[0], "先抢对方一座门", "rebel denies a possible theft")

@@ -6,7 +6,7 @@ const ART = preload("res://assets/ui/court_seals.png")
 const ROLES := [Court.LORD, Court.GUARD, Court.REBEL, Court.CLAIMANT]
 const PAPER := Color("#f0f4f7")
 const QUIET := Color("#b1c5d4")
-const ATTACK_KEEP := ["点中央王城", "选「集火主炮」"]
+const ATTACK_KEEP := ["点中央王城", "选「我方集火」"]
 const MINT := Color("#92e2ce")
 const RULE := Color("#455968")
 var body := preload("res://assets/ui/fonts/Body.tres")
@@ -277,7 +277,7 @@ func update_column(hud, extent: Vector2, me: int, status: String) -> void:
 	elif tick < _receipt_until and _deposited > 0 and _shot_at >= _receipt_until - MatchClock.TICKS_PER_SECOND:
 		notice = "入库 %d · 开火" % _deposited
 	elif tick >= _receipt_until and tick - _shot_at < 24:
-		notice = "主炮开火"
+		notice = "上一发已出膛"
 	var news := []
 	if hud.private_line.visible:
 		news.append([hud.private_line.text, MINT])
@@ -297,6 +297,16 @@ func update_column(hud, extent: Vector2, me: int, status: String) -> void:
 		pulse = clampi(12 - (tick - _shot_at), 0, 12)
 	var letters: bool = hud.c.offers.left(tick) > 0
 	var coach := _next_move(hud.c, me, tick) if _main.first_siege == null and not letters and news.is_empty() and hud.c.card < 0 else []
+	var orders = hud.get_parent().field_orders
+	if _main.first_siege == null and _main.court_trial == null and (orders.card.visible or orders.hint.visible):
+		# A map prompt is stale as soon as the player starts inspecting a gun.
+		var guide_keep: bool = coach == ATTACK_KEEP and orders.can_order_keep() and status == "点门楼或敌炮"
+		coach = []
+		if guide_keep:
+			status = "王城已选 · 未下令"
+			coach = ["点「我方集火」", "开火后持续 10 秒"]
+		elif status == "点门楼或敌炮" and news.is_empty():
+			status = "选择行动" if orders.card.visible else "选择炮塔"
 	if _main.first_siege != null and status == "点门楼或敌炮":
 		status = "教学 · 跟随亮框"
 	var mission: String = "双门坚守" if _main.court_trial != null else hud.c.mission(me)

@@ -331,6 +331,33 @@ func _anchors() -> Dictionary:
 	return out
 
 
+func can_order_keep() -> bool:
+	return mode == Mode.INTEL and focus_id == 0 and court_fire.is_visible_in_tree() \
+			and not court_fire.disabled and main.runtime.contest is Court and main.runtime.contest.pending == Court.NONE \
+			and not main.runtime.turrets[0].is_destroyed
+
+
+func dock_hint() -> String:
+	if mode == Mode.CLOSED or not is_visible_in_tree():
+		return ""
+	if hint.visible:
+		return "按亮圈选择炮塔" if not candidates.is_empty() else "暂无可选炮塔"
+	if not card.visible:
+		return ""
+	match mode:
+		Mode.INTEL:
+			if can_order_keep():
+				return "在情报面板下令"
+			return "在情报面板选择行动"
+		Mode.QUOTE:
+			return "核对条件后再确认" if not send.disabled else "当前无法提议"
+		Mode.RECEIPT:
+			return "查看提议结果"
+		Mode.BARGAIN:
+			return "查看协商条件"
+	return ""
+
+
 func handle(event: InputEvent) -> bool:
 	if not visible:
 		return false
@@ -364,6 +391,11 @@ func handle(event: InputEvent) -> bool:
 		if id < 0 and main.runtime.contest.direct_rush(main, ground):
 			return true
 	if id < 0:
+		# The cabinet gate marked 发射 is a readout, not a second fire button.
+		if can_order_keep():
+			var own: Rect2 = main.runtime.current_layout.get("court_cabinets", {}).get(panel._ff(), Rect2())
+			if own.has_point(event.position):
+				return true
 		if mode in [Mode.CLOSED, Mode.FRONT]:
 			var field = main.runtime.battlefield
 			var cell := Orders.border_at(main, panel._ff(), main._construction_cell_at(event.position))
@@ -1085,16 +1117,24 @@ func refresh() -> void:
 			whisper.text = "谈密约"
 	court_fire.visible = mode == Mode.INTEL and court is Court and not friend
 	if mode == Mode.INTEL and court is Court:
-		title.text = panel._faction_name(focus_id) + "  ·  " + court.clue(focus_id) + "  /  攻城 %d 次" % court.sieges[focus_id]
+		var subject: String = panel._faction_name(focus_id)
+		if focus_id == 0:
+			subject += "王城"
+		title.text = subject + "  ·  " + court.clue(focus_id) + "  /  攻城 %d 次" % court.sieges[focus_id]
 		var env = court.diplomacy
 		if env.words[focus_id].at >= 0:
 			var proof: String = env.proof_label(focus_id, main.match_tick)
 			warning.text += "\n上次宣言   " + env.statement(focus_id) + " · " + proof
 		court_fire.disabled = not court.ready(main, me) or not main._diplomacy_faction_alive(focus_id)
 		var target := "辅助塔" if main.runtime.turrets[focus_id].is_destroyed else "主炮"
-		court_fire.text = "下令集火%s  ·  10 秒" % target if not court_fire.disabled else "集火令暂不可用"
-		if not court_fire.disabled and court.pending != Court.NONE:
+		if court_fire.disabled:
+			court_fire.text = "集火令暂不可用"
+		elif court.pending != Court.NONE:
 			court_fire.text = "撤销待发集火" if court.pending == focus_id else "改攻%s  ·  10 秒" % target
+		elif focus_id == 0 and not main.runtime.turrets[0].is_destroyed:
+			court_fire.text = "我方集火王城主炮  ·  持续 10 秒"
+		else:
+			court_fire.text = "下令集火%s  ·  10 秒" % target
 	controls.visible = mode in [Mode.OWN, Mode.FRONT] or (friend and campaign)
 	# Hiding a pressed Button cancels the pending release, even if it is
 	# shown again during the same refresh. Only change visibility on transitions.
