@@ -44,9 +44,8 @@ func _dispose_async(node) -> void:
 	if node == null or not is_instance_valid(node):
 		return
 	var audio = node.get("audio_manager")
-	if audio != null and is_instance_valid(audio) and audio.has_method("stop_all"):
-		audio.stop_all()
-	await create_timer(0.12).timeout
+	if is_instance_valid(audio):
+		await audio.drain_for_exit()
 	if node.get_parent() != null:
 		node.get_parent().remove_child(node)
 	node.free()
@@ -96,7 +95,7 @@ func _test_registry(t: TestAssert) -> void:
 	t.that(MapRules.is_formal_available(MapRules.OCTAGON_8), "M1-2 octagon is formal-enabled")
 	t.that(MapRules.is_formal_available(MapRules.STRATEGIC_CROSSROADS), "M1-3 strategic crossroads is formal-enabled")
 	t.that(MapRules.is_formal_available(MapRules.FOUR_NATIONS), "M1-4 four nations formal-enabled")
-	t.eq(MapRules.formal_map_ids().size(), 8, "M1-5 formal map list includes all eight accepted maps")
+	t.eq(MapRules.formal_map_ids().size(), 9, "M1-5 formal map list includes all nine accepted maps")
 	t.eq(MapRules.default_grid_size(MapRules.STRATEGIC_CROSSROADS), 40, "M1-3 crossroads default grid is 40x40")
 	t.eq(MapRules.allowed_grid_sizes(MapRules.STRATEGIC_CROSSROADS), [40], "M1-3 crossroads only offers 40x40")
 	t.eq(MapRules.default_grid_size(MapRules.HEXAGON_6), 60, "M1 hexagon default grid candidate is 60x60")

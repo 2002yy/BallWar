@@ -69,12 +69,16 @@ func gate_enabled(faction: int) -> bool:
 # Returns the amount actually credited (0 when full/invalid); the caller then
 # falls back to the normal multiplier settlement.
 func claim_multiplier_materials(faction: int) -> int:
-	if not _valid_faction(faction):
+	return credit_materials(faction, MATERIAL_REWARD)
+
+
+func credit_materials(faction: int, amount: int) -> int:
+	if not _valid_faction(faction) or amount <= 0:
 		return 0
 	var space: int = CAPACITY - balance(faction)
 	if space <= 0:
 		return 0
-	var award: int = mini(MATERIAL_REWARD, space)
+	var award: int = mini(amount, space)
 	_balances[faction] += award
 	return award
 
@@ -89,7 +93,7 @@ func set_gate_enabled(faction: int, value: bool) -> bool:
 func auxiliary_cell(faction: int, grid_size: int) -> Vector2i:
 	# Fixed corner used only by tests/scripts; player construction uses active
 	# placement. Kept so deterministic fixtures do not need a second helper.
-	if not _valid_faction(faction) or not grid_size in [10, 20, 30, 40, 50, 60]:
+	if not _valid_faction(faction) or not grid_size in [10, 20, 30, 40, 50, 60, 72]:
 		return Vector2i(-1, -1)
 	var inset: int = mini(5, (grid_size >> 1) - 1)
 	var far: int = grid_size - 1 - inset

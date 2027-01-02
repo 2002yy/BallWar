@@ -20,6 +20,7 @@ func _run() -> void:
 	var t: TestAssert = TestAssert.new()
 	print("[MapSelectionTest] formal map list, setup panel, three map identities")
 	_test_map_rules(t)
+	_test_rotated_preview(t)
 	await _start_main(t)
 	await _test_setup_panel(t)
 	await _test_classic(t)
@@ -31,9 +32,29 @@ func _run() -> void:
 	quit(0 if t.failures.is_empty() else 1)
 
 
+func _test_rotated_preview(t: TestAssert) -> void:
+	var preview := MapPreview.new()
+	preview.size = Vector2(300, 300)
+	root.add_child(preview)
+	var original := preview.positions()
+	preview.mark_seat(1)
+	t.that(preview.positions()[1].is_equal_approx(original[2]), "player starts lower left")
+	var picks := []
+	preview.seat_selected.connect(func(id): picks.append(id))
+	var tap := InputEventMouseButton.new()
+	tap.button_index = MOUSE_BUTTON_LEFT
+	tap.pressed = true
+	tap.position = Vector2(75, 225)
+	preview._gui_input(tap)
+	t.eq(picks, [1], "rotated territory picks its real faction")
+	preview.mark_seat(-1)
+	t.eq(preview.positions(), original, "spectators retain map orientation")
+	preview.free()
+
+
 func _test_map_rules(t: TestAssert) -> void:
 	var ids: Array[String] = MapRules.formal_map_ids()
-	t.eq(ids.size(), 8, "C5 exactly eight formal maps")
+	t.eq(ids.size(), 9, "C5 exactly nine formal maps")
 	t.that(ids.has(MapRules.CLASSIC_PLAINS), "C5 classic plains is formal")
 	t.that(ids.has(MapRules.BORDER_FACILITY), "C5 border facility is formal")
 	t.that(ids.has(MapRules.BORDER_FORTRESS), "C5 border fortress is formal")
@@ -71,9 +92,35 @@ func _test_setup_panel(t: TestAssert) -> void:
 	t.that(panel != null and is_instance_valid(panel), "C5 setup panel opens")
 	if panel == null:
 		return
+	panel.refit(Vector2(1280, 720))
+	var current := GameConfig.get_palette_name()
+	_main.selected_palette_name = "默认随机"
+	panel._seed_edit.text = "20505"
+	panel._seed_edit.text_changed.emit("20505")
+	t.eq(GameConfig.get_palette_name(), current, "preview keeps live palette untouched")
+	GameConfig.set_random_palette(MatchRandom.new(20505).get_stream(MatchRandom.Stream.PALETTE))
+	for side in 4:
+		t.eq(panel._map_preview.preview_color(side), GameConfig.faction_color(side), "preview matches live color")
+		t.that(panel._seats[side].text.contains(GameConfig.faction_name(side)), "seat matches live name")
+		t.eq(panel._lab_box.get_child(side).get_child(0).text, GameConfig.faction_nickname(side), "lab matches live nickname")
+	for preset in GameConfig.get_palette_names():
+		GameConfig.set_palette_by_name(preset)
+		var names := {}
+		for side in 8:
+			names[GameConfig.faction_name(side)] = true
+		t.eq(names.size(), 8, "distinct diplomacy names " + preset)
+		var commanders := {}
+		for side in 8:
+			var label := GameConfig.faction_nickname(side)
+			commanders[label] = true
+			t.that(label.length() == 2 and not label.begins_with("小"), "compact commander name")
+		t.eq(commanders.size(), 8, "different names for each commander " + preset)
+	GameConfig.set_palette_by_name(current)
+	_main.selected_palette_name = "经典"
+	panel._refresh_palette("20505")
 	var option = panel._map_option
 	t.that(option != null, "C5 setup panel has a map selector")
-	t.eq(option.item_count, 8, "C5 setup panel lists eight maps")
+	t.eq(option.item_count, 9, "C5 setup panel lists nine maps")
 	t.eq(panel._aggregation_option.get_selected_id(), 1, "M1-6B setup defaults classic 4-faction to W=1")
 	for index in range(option.item_count):
 		option.select(index)
@@ -83,9 +130,68 @@ func _test_setup_panel(t: TestAssert) -> void:
 		t.eq(str(panel._map_preview.map_id), map_id, "C5 preview follows selection %s" % map_id)
 		t.that(str(panel._map_rules_label.text).contains(MapRules.display_name(map_id)),
 			"C5 rules label names %s" % map_id)
+		for frame in 3:
+			await process_frame
+		var guns: Array = panel._map_preview.positions()
+		t.eq(guns.size(), MapRules.faction_count(map_id), "one clickable position per seat")
+		t.that(not panel._scroll.get_v_scroll_bar().visible, "720p standard fits %s" % map_id)
+		t.that(panel._scroll.get_global_rect().encloses(panel._options_box.get_global_rect()), "right controls fit %s" % map_id)
+		t.that(not panel._options_scroll.get_v_scroll_bar().visible, "standard options fit %s" % map_id)
+		for seat in guns.size():
+			var ev := InputEventMouseButton.new()
+			ev.button_index = MOUSE_BUTTON_LEFT
+			# Each pick reorients the next view. Tap the new screen position.
+			ev.position = panel._map_preview.positions()[seat]
+			ev.pressed = true
+			panel._map_preview._gui_input(ev)
+			t.eq(panel._faction_option.selected, seat, "map picks seat %d on %s" % [seat, map_id])
+			t.eq(panel._map_preview.seat, seat, "map marks chosen faction")
+		panel._seats[0].pressed.emit()
+		t.eq(panel._map_preview.seat, 0, "faction button picks same seat")
+		if map_id == MapRules.BRIDGEHEADS:
+			var land := InputEventMouseButton.new()
+			land.button_index = MOUSE_BUTTON_LEFT
+			land.pressed = true
+			var center: Vector2 = panel._map_preview.size * 0.5
+			panel._seats[1].pressed.emit()
+			var spawns: Array = panel._map_preview._map_positions()
+			land.position = center + Vector2(0, 46).rotated((spawns[1] - center).angle_to(Vector2.DOWN))
+			panel._map_preview._gui_input(land)
+			t.eq(panel._map_preview.seat, 0, "blue enclave selects its owner")
+			land.position = center + Vector2(0, -118).rotated((spawns[0] - center).angle_to(Vector2.DOWN))
+			panel._map_preview._gui_input(land)
+			t.eq(panel._map_preview.seat, 6, "outer territory selects its owner")
+			land.position = Vector2(8, 8)
+			panel._map_preview._gui_input(land)
+			t.eq(panel._map_preview.seat, 6, "outside the octagon leaves seat unchanged")
 		var expected_w: int = FormalPlaySetupPanel.default_aggregation_weight_for_faction_count(MapRules.faction_count(map_id))
 		t.eq(panel._aggregation_option.get_selected_id(), expected_w,
 			"M1-6B setup recommends W=%d for %s" % [expected_w, map_id])
+	panel._mode_tabs[0].pressed.emit()
+	t.that(not panel._faction_row.visible and not panel._map_preview.selectable, "spectator seat selection hidden")
+	panel._mode_tabs[1].pressed.emit()
+	t.that(panel._faction_row.visible and panel._map_preview.selectable, "command seats return")
+	panel._advanced_toggle.pressed.emit()
+	await process_frame
+	for frame in 4:
+		await process_frame
+	t.that(panel._advanced_box.visible and panel._start.visible, "advanced controls reachable")
+	t.that(panel._scroll.get_global_rect().encloses(panel._map_preview.get_global_rect()), "full preview stays visible with advanced settings")
+	t.that(panel._options_scroll.scroll_vertical > 0 and panel._scroll.scroll_vertical == 0, "only settings scroll on desktop")
+	panel._advanced_toggle.pressed.emit()
+	for i in option.item_count:
+		panel._tiles[i].pressed.emit()
+		t.eq(option.selected, i, "gallery changes the real map option")
+		t.eq(panel._map_preview.map_id, panel._map_ids[i], "gallery changes preview")
+		t.that(panel._tiles[i].button_pressed and not panel._map_tip.text.is_empty(), "selected tile has a briefing")
+	panel._rule_option.select(1)
+	panel._refresh_rule_visibility()
+	panel._choose_tile(3)
+	t.eq(panel._selected_map_id(), MapRules.CLASSIC_PLAINS, "dynamic wars stay on plains")
+	t.that(panel._tiles[3].disabled, "gallery reflects dynamic map restriction")
+	panel._rule_option.select(0)
+	panel._refresh_rule_visibility()
+	t.that(not panel._tiles[3].disabled, "gallery unlocks in standard wars")
 	# Explicit manual choice survives later map changes.
 	var oct_index: int = panel._map_ids.find(MapRules.OCTAGON_8)
 	var classic_index: int = panel._map_ids.find(MapRules.CLASSIC_PLAINS)
@@ -190,6 +296,7 @@ func _test_m16c_initial_fire(t: TestAssert) -> void:
 		"M1-6C central initial 256 unchanged")
 
 	# Fresh classic start: exact 32 inventory, not accepted production, gap 0.
+	await _dispose_async()
 	GameConfig.reset_runtime_defaults()
 	_main = MainScene.new()
 	_main.name = "MapSelectionInitialFire"
@@ -279,9 +386,8 @@ func _test_m16c_initial_fire(t: TestAssert) -> void:
 func _dispose_async() -> void:
 	if _main != null and is_instance_valid(_main):
 		var audio = _main.get("audio_manager")
-		if audio != null and is_instance_valid(audio) and audio.has_method("stop_all"):
-			audio.stop_all()
-		await create_timer(0.1).timeout
+		if is_instance_valid(audio):
+			await audio.drain_for_exit()
 		if _main.get_parent() != null:
 			_main.get_parent().remove_child(_main)
 		_main.free()

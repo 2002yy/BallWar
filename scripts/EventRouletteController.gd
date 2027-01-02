@@ -138,6 +138,12 @@ func _physics_process(_delta: float) -> void:
 		_update_event_label_if_dirty()
 		return
 	if is_presenting_event:
+		var recipient: int = _pending_payload.get("faction_id", -1)
+		# Hide an invalid award immediately, but preserve the original event cadence.
+		if recipient >= 0 and not _pending_payload.get("cancelled", false) and not _eligible(recipient):
+			_cancel_award(_pending_payload)
+			if is_instance_valid(view_ref) and view_ref.has_method("cancel_event"):
+				view_ref.cancel_event()
 		_presentation_time_left -= delta
 		if _presentation_time_left <= 0.0:
 			var payload: Dictionary = _pending_payload.duplicate()
@@ -207,7 +213,7 @@ func _rebuild_pending_payload(saved: Dictionary) -> Dictionary:
 	return {
 		"faction_id": faction_id,
 		"faction_name": _faction_display_name(faction_id),
-		"faction_items": _faction_item_names(),
+		"faction_items": _faction_item_names(faction_id),
 		"faction_color": GameConfig.faction_color(faction_id),
 		"effect_sequence": sequence,
 		"effect_items": ["重转", "本次 +10", "本次 x2", "本次 x3", "加 1 球", "控制仓短路"],
@@ -237,7 +243,9 @@ func import_save_state(data: Dictionary) -> void:
 			_pending_payload = rebuilt
 			is_presenting_event = true
 			_presentation_time_left = maxf(0.0, float(data.get("presentation_time_left", 0.0)))
-			if view_ref != null and is_instance_valid(view_ref):
+			if not _eligible(rebuilt.faction_id):
+				_cancel_award(rebuilt)
+			elif view_ref != null and is_instance_valid(view_ref):
 				# 续局时从“已经播了多久”继续，而不是把整段动画重播一遍；
 				# 否则剩余 0.2 秒的事件会留下好几秒的遮罩，动画也会和生效时间脱节。
 				var full_duration: float = EventRouletteView.duration_for_effect_count(rebuilt["effect_sequence"].size())
@@ -286,7 +294,7 @@ func _resolve_event_result() -> Dictionary:
 	return {
 		"faction_id": faction_id,
 		"faction_name": _faction_display_name(faction_id),
-		"faction_items": _faction_item_names(),
+		"faction_items": _faction_item_names(faction_id),
 		"faction_color": GameConfig.faction_color(faction_id),
 		"effect_sequence": effect_sequence,
 		"effect_items": ["重转", "本次 +10", "本次 x2", "本次 x3", "加 1 球", "控制仓短路"],
@@ -314,10 +322,24 @@ func _roll_effect_sequence(out_sequence: Array) -> String:
 
 	return EFFECT_BONUS_10
 
+func _eligible(fid: int) -> bool:
+	var chamber = chambers.get(fid)
+	var turret = turrets.get(fid)
+	return is_instance_valid(chamber) and not chamber.is_damaged and (turrets.is_empty() or (is_instance_valid(turret) and not turret.is_destroyed))
+
+
+func _cancel_award(payload: Dictionary) -> void:
+	payload.result_text = GameConfig.faction_name(payload.faction_id) + "已出局，本轮事件取消"
+	payload["cancelled"] = true
+
+
 func _apply_resolved_event(payload: Dictionary) -> void:
 	var faction_id: int = int(payload.get("faction_id", -1))
 	var final_effect: String = str(payload.get("final_effect", ""))
-	if faction_id == -1 or final_effect == "":
+	if faction_id == -1 or final_effect == "" or payload.get("cancelled", false):
+		return
+	if not _eligible(faction_id):
+		_cancel_award(payload)
 		return
 
 	var chamber = chambers.get(faction_id, null)
@@ -550,10 +572,11 @@ func _effect_item_index(effect_name: String) -> int:
 func _faction_display_name(faction_id: int) -> String:
 	return GameConfig.faction_name(faction_id)
 
-func _faction_item_names() -> Array:
+func _faction_item_names(target: int) -> Array:
 	var names: Array = []
 	for fid in range(_faction_count()):
-		names.append(GameConfig.faction_name(fid))
+		if fid == target or _eligible(fid):
+			names.append(GameConfig.faction_name(fid))
 	return names
 
 func _random_effect() -> String:

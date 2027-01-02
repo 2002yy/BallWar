@@ -155,7 +155,7 @@ static var _palette_colors: Array = [
 	Color("#D3B55D"), # yellow
 ]
 static var _palette_names: Array = ["蓝方", "红方", "绿方", "黄方"]
-static var _palette_nicknames: Array = ["小蓝", "小红", "小绿", "小黄"]
+static var _palette_nicknames: Array = ["沧澜", "赤霄", "青岚", "鎏金"]
 
 static func get_turret_max_health(grid_size: int) -> int:
 	match grid_size:
@@ -169,7 +169,7 @@ static func get_turret_max_health(grid_size: int) -> int:
 			return 120
 		50:
 			return 150
-		60:
+		60, 72:
 			return 180
 		_:
 			return 30
@@ -399,65 +399,76 @@ static func get_safe_screen_size() -> Vector2i:
 
 	return DisplayServer.screen_get_size()
 
+static func roll_palette(random_source: RandomNumberGenerator) -> String:
+	var names := get_palette_names()
+	return str(names[random_source.randi() % names.size()])
+
 static func set_random_palette(random_source: RandomNumberGenerator = null) -> void:
-	var names: Array = get_palette_names()
-	if names.is_empty():
-		return
 	if random_source == null:
 		random_source = RandomNumberGenerator.new()
-	set_palette_by_name(str(names[random_source.randi() % names.size()]))
+	set_palette_by_name(roll_palette(random_source))
 
 static func set_palette_by_name(name: String) -> void:
-	var normalized: String = _normalize_palette_name(name)
-	_palette_name = normalized
+	var palette := palette_data(name)
+	_palette_name = palette.name
+	_palette_colors = palette.colors
+	_palette_names = palette.names
+	_palette_nicknames = palette.nicknames
 
+# A setup preview must not change the active palette or consume match RNG.
+static func palette_data(name: String) -> Dictionary:
+	var normalized := _normalize_palette_name(name)
+	var colors: Array
+	var names: Array
+	var nicknames: Array
 	match normalized:
 		"霓虹":
-			_palette_colors = [
+			colors = [
 				Color(0.00, 0.93, 1.00),
 				Color(1.00, 0.18, 0.62),
 				Color(0.52, 1.00, 0.18),
 				Color(1.00, 0.84, 0.10),
 			]
-			_palette_names = ["青方", "粉方", "荧方", "金方"]
-			_palette_nicknames = ["小青", "小粉", "小荧", "小金"]
+			names = ["冰方", "玫方", "荧方", "金方"]
+			nicknames = ["霜刃", "夜玫", "流萤", "金曜"]
 		"糖果":
-			_palette_colors = [
+			colors = [
 				Color(0.33, 0.73, 1.00),
 				Color(1.00, 0.46, 0.52),
 				Color(0.36, 0.88, 0.56),
 				Color(1.00, 0.77, 0.38),
 			]
-			_palette_names = ["莓方", "桃方", "糖方", "蜜方"]
-			_palette_nicknames = ["小莓", "小桃", "小糖", "小蜜"]
+			names = ["莓方", "桃方", "糖方", "蜜方"]
+			nicknames = ["绛雪", "桃夭", "星糖", "琥珀"]
 		"暗夜":
-			_palette_colors = [
+			colors = [
 				Color(0.26, 0.43, 0.95),
 				Color(0.85, 0.25, 0.28),
 				Color(0.22, 0.66, 0.34),
 				Color(0.82, 0.64, 0.18),
 			]
-			_palette_names = ["靛方", "赤方", "森方", "铜方"]
-			_palette_nicknames = ["小靛", "小赤", "小森", "小铜"]
+			names = ["靛方", "赤方", "森方", "铜方"]
+			nicknames = ["惊澜", "赤隼", "林鸮", "铜雀"]
 		"薄荷":
-			_palette_colors = [
+			colors = [
 				Color(0.23, 0.73, 0.95),
 				Color(0.93, 0.39, 0.56),
 				Color(0.38, 0.89, 0.73),
 				Color(0.96, 0.83, 0.41),
 			]
-			_palette_names = ["海方", "莓方", "荷方", "杏方"]
-			_palette_nicknames = ["小海", "小莓", "小荷", "小杏"]
+			names = ["海方", "莓方", "荷方", "杏方"]
+			nicknames = ["远帆", "绯月", "听荷", "杏雨"]
 		_:
-			_palette_name = "经典"
-			_palette_colors = [
+			normalized = "经典"
+			colors = [
 				Color("#628FC5"),
 				Color("#C96E65"),
 				Color("#63A47A"),
 				Color("#D3B55D"),
 			]
-			_palette_names = ["蓝方", "红方", "绿方", "黄方"]
-			_palette_nicknames = ["小蓝", "小红", "小绿", "小黄"]
+			names = ["蓝方", "红方", "绿方", "黄方"]
+			nicknames = ["沧澜", "赤霄", "青岚", "鎏金"]
+	return {"name": normalized, "colors": colors, "names": names, "nicknames": nicknames}
 
 static func get_palette_name() -> String:
 	return _palette_name
@@ -472,7 +483,7 @@ const EXTRA_FACTION_COLORS: Array = [
 	Color("#C583A9"), # pink
 ]
 const EXTRA_FACTION_NAMES: Array = ["\u7d2b\u65b9", "\u9752\u65b9", "\u6a59\u65b9", "\u7c89\u65b9"]
-const EXTRA_FACTION_NICKNAMES: Array = ["\u5c0f\u7d2b", "\u5c0f\u9752", "\u5c0f\u6a59", "\u5c0f\u7c89"]
+const EXTRA_FACTION_NICKNAMES: Array = ["紫电", "青锋", "逐日", "绯羽"]
 
 static func faction_color(id: int) -> Color:
 	if id >= 0 and id < _palette_colors.size():

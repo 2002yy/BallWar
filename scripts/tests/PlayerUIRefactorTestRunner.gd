@@ -27,6 +27,7 @@ func _run() -> void:
 	await _test_compact_and_spectate()
 	await _test_elimination_and_lab()
 	await _test_four_nations_names()
+	await _test_player_view()
 	await _dispose_main()
 	_t.report("PlayerUIRefactorTest")
 	quit(0 if _t.failures.is_empty() else 1)
@@ -121,6 +122,16 @@ func _kill_faction(fid: int) -> void:
 			turret.take_damage(99999)
 
 
+func _click_card(faction: int) -> void:
+	var card: Control = _main._ui_runtime_ref("top_bar_segments", {})[faction]
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = card.get_global_rect().get_center()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = down
+		root.push_input(event, true)
+
+
 func _test_command_flow() -> void:
 	var ok: bool = await _boot(MapRules.CLASSIC_PLAINS, "command", 0)
 	_t.that(ok, "V07-1 command match starts")
@@ -133,6 +144,7 @@ func _test_command_flow() -> void:
 	var legacy = _legacy()
 	_t.that(legacy != null and is_instance_valid(legacy), "legacy lab panel compatibility node exists")
 	if legacy != null:
+		_t.that(not legacy.is_processing(), "hidden lab panel has no periodic refresh")
 		var legacy_box = legacy.get("_panel_container")
 		_t.that(legacy_box != null and is_instance_valid(legacy_box), "legacy panel container exists")
 		if legacy_box != null:
@@ -148,8 +160,11 @@ func _test_command_flow() -> void:
 			any_visible_button = true
 	_t.that(not any_visible_button, "duplicate chamber add-ball buttons hidden in command mode")
 	# Side panel does not cover the battlefield/chambers and board stays near target.
+	if _main._field_desk_active():
+		_main._apply_view_size(Vector2(1600, 800))
+		await process_frame
 	var view: Vector2 = _main._view_size
-	_t.that(not panel.is_compact_layout(), "headless default logical 1280x720 uses side command layout")
+	_t.that(not panel.is_compact_layout(), "wide logical viewport uses side command layout")
 	var cp: PanelContainer = panel._command_panel
 	_t.that(cp.visible, "side command panel visible")
 	var cp_rect := Rect2(cp.position, cp.size)
@@ -319,7 +334,7 @@ func _test_command_flow() -> void:
 
 	# Enemy detail via top card click: read-only + observe does not change control.
 	var controllers_before: Array = runtime.ai_state.controller_kind.duplicate()
-	_main._on_hud_faction_card_clicked(1)
+	_click_card(1)
 	_t.that(panel._faction_popup.visible, "card click opens faction detail popup")
 	_t.that(panel._popup_title.text.contains("红方"), "faction popup shows clicked faction name")
 	_t.that(panel._popup_body.text.contains("仅查看信息"), "enemy popup marks read-only details")
@@ -343,6 +358,11 @@ func _test_command_flow() -> void:
 	_t.that(bool(_main._hud_ref("fps_label").visible), "debug entry shows FPS on demand")
 	panel._debug_button.emit_signal("pressed")
 	_t.that(not bool(_main._hud_ref("fps_label").visible), "debug entry hides FPS again")
+	var original_angle: float = _main.player_view.angle
+	primary.take_damage(99999)
+	_t.that(_main.player_view.gun == aux and _main.player_view.visible, "marker follows surviving gun")
+	_main._sync_player_view()
+	_t.eq(_main.player_view.angle, original_angle, "auxiliary does not change the camera anchor")
 
 
 func _test_compact_and_spectate() -> void:
@@ -374,7 +394,7 @@ func _test_compact_and_spectate() -> void:
 	panel._quick_expand_btn.emit_signal("pressed")
 	await process_frame
 	_t.that(not panel._command_panel.visible, "collapsing detail sheet restores clean battlefield")
-	_main._apply_view_size(Vector2(1280, 720))
+	_main._apply_view_size(Vector2(1600, 800) if _main._field_desk_active() else Vector2(1280, 720))
 	await process_frame
 	_t.that(not panel.is_compact_layout(), "wide logical view returns to side command layout")
 	_t.that(panel._command_panel.visible, "side panel restored after resize back to wide")
@@ -388,6 +408,7 @@ func _test_compact_and_spectate() -> void:
 		return
 	var legacy = _legacy()
 	if legacy != null:
+		_t.that(not legacy.is_processing(), "hidden lab panel has no periodic refresh")
 		var legacy_box = legacy.get("_panel_container")
 		_t.that(legacy_box != null and is_equal_approx(float(legacy_box.modulate.a), 0.0), "legacy panel hidden in spectate mode")
 	_t.that(not panel._command_panel.visible, "spectate default has no command panel")
@@ -395,7 +416,7 @@ func _test_compact_and_spectate() -> void:
 	_t.that(not bool(_main._hud_ref("fps_label").visible), "spectate hides FPS by default")
 	_t.that(not bool(_main._hud_ref("event_log_label").visible), "spectate hides full event log by default")
 	var controllers_before: Array = _main.runtime.ai_state.controller_kind.duplicate()
-	_main._on_hud_faction_card_clicked(2)
+	_click_card(2)
 	_t.that(panel._faction_popup.visible, "spectate card click opens read-only detail")
 	_t.that(panel._popup_body.text.contains("仅查看信息"), "spectate popup explicitly read-only")
 	panel._popup_observe_btn.emit_signal("pressed")
@@ -419,6 +440,7 @@ func _test_elimination_and_lab() -> void:
 	_kill_faction(0)
 	await create_timer(0.3).timeout
 	await process_frame
+	_t.that(not _main.player_view.visible, "no marker after elimination")
 	_t.that(panel._elimination_handled, "eliminated human switches UI to spectate state")
 	_t.that(panel._eliminated_notice.visible, "eliminated notice visible")
 	_t.that(not panel._command_panel.visible and not panel._quick_bar.visible, "command controls removed after elimination")
@@ -436,6 +458,7 @@ func _test_elimination_and_lab() -> void:
 	var lab_panel = _legacy()
 	_t.that(lab_panel != null and is_instance_valid(lab_panel), "lab retains FormalMatchPanel")
 	if lab_panel != null:
+		_t.that(lab_panel.is_processing(), "visible laboratory keeps live refresh")
 		var lab_box = lab_panel.get("_panel_container")
 		_t.that(lab_box != null and is_instance_valid(lab_box), "lab panel container exists")
 		if lab_box != null:
@@ -469,3 +492,96 @@ func _test_four_nations_names() -> void:
 	_main._on_hud_faction_card_clicked(1)
 	_t.that(panel._faction_popup.visible and panel._popup_title.text.contains(MapRules.faction_display_name(MapRules.FOUR_NATIONS, 1)), "four_nations detail popup uses target country name")
 	panel.close_faction_popup()
+
+
+func _test_player_view() -> void:
+	for map_id in MapRules.formal_map_ids():
+		for f in MapRules.faction_count(map_id):
+			var started: bool = _main.start_formal_match(_config(map_id, "command", f))
+			_t.that(started, "start %s seat %d" % [map_id, f])
+			if not started:
+				continue
+			await process_frame
+			_check_seat(map_id, f)
+			var rt = _main.runtime
+			var field: Battlefield = rt.battlefield
+			var pos: Vector2 = rt.turrets[f].global_position
+			var cell := Vector2i(12, 14)
+			var local := (Vector2(cell) + Vector2.ONE * 0.5) * field.cell_size
+			var screen := field.get_global_transform_with_canvas() * local
+			_t.eq(_main._construction_cell_at(screen), cell, "rotated construction cell")
+			_t.that(local.distance_to(_main._local_gravity_center_at(screen)) < 0.01, "rotated targeting")
+			var before: Transform2D = _main.board_root.transform
+			_main.set_observed_faction((f + 1) % rt.faction_count)
+			_t.eq(_main.board_root.transform, before, "observing a rival keeps camera")
+			_main._apply_view_size(Vector2(1152, 720))
+			_t.eq(rt.turrets[f].global_position, pos, "view changes leave simulation coordinates intact")
+			_check_seat(map_id, f)
+			if map_id == MapRules.OCTAGON_8 and f == 5:
+				await _check_view_restore(f)
+	await _boot(MapRules.HEXAGON_6, "spectate")
+	_t.that(not _main.player_view.visible and _main.player_view.angle == 0.0, "no spectator marker or rotation")
+	_t.eq(_main.runtime.battlefield.local_player, -1, "spectator has no personal border")
+	await _boot(MapRules.RING_MAZE, "lab", 1)
+	_check_seat(MapRules.RING_MAZE, 1)
+	var ai := int(FactionAIState.Controller.AI)
+	var human := int(FactionAIState.Controller.HUMAN)
+	_main.set_faction_controller(2, human)
+	_t.eq(_main.player_view.faction, -1, "multiple humans share neutral lab view")
+	_main.set_faction_controller(1, ai)
+	_check_seat(MapRules.RING_MAZE, 2)
+	_main.set_faction_controller(2, ai)
+	_t.eq(_main.player_view.faction, -1, "all AI has no marker")
+
+
+func _check_seat(map_id: String, f: int) -> void:
+	var rt = _main.runtime
+	var gun = rt.turrets[f]
+	var field: Battlefield = rt.battlefield
+	var anchor: Vector2 = gun.get_global_transform_with_canvas().origin
+	var offset := anchor - (_main._board_screen_rect() as Rect2).get_center()
+	var name := "%s seat %d" % [map_id, f]
+	_t.that(_main.player_view.gun == gun and field.local_player == f and _main.audio_manager.local_player == f, name + " identity")
+	if map_id == MapRules.CENTRAL_CITADEL and f == 0:
+		_t.that(offset.length() < 0.1, name + " center")
+	elif rt.faction_count == 4:
+		_t.that(offset.x < 0 and offset.y > 0, name + " lower left")
+	else:
+		_t.that(absf(offset.x) < 0.1 and offset.y > 0, name + " bottom")
+	var ch: Transform2D = rt.chambers[f].get_global_transform_with_canvas()
+	_t.that(is_zero_approx(ch.get_rotation()), name + " upright chamber")
+	var seen := {}
+	for other in rt.chambers:
+		var p: Vector2 = rt.chambers[other].get_global_transform_with_canvas().origin
+		seen[p] = true
+		_t.that(p.x >= ch.origin.x - 0.1 and p.y <= ch.origin.y + 0.1, name + " chamber anchored")
+	_t.eq(seen.size(), int(rt.faction_count), name + " distinct chambers")
+	if map_id in [MapRules.CLASSIC_PLAINS, MapRules.HEXAGON_6, MapRules.OCTAGON_8]:
+		for other in rt.turrets.values():
+			_t.that(gun.upgrade_level == other.upgrade_level and gun.max_health == other.max_health,
+				name + " identical initial level and health")
+
+
+func _check_view_restore(f: int) -> void:
+	var audio = _main.audio_manager
+	audio.set_enabled(true)
+	var count: int = audio.play_counts().command
+	_t.that(not _main.set_development_mode(f, 99, 1), "invalid command rejected")
+	_t.eq(audio.play_counts().command, count, "invalid command stays silent")
+	_t.that(_main.set_development_mode(f, 1, 1), "human reserve command accepted")
+	_t.eq(audio.play_counts().command, count + 1, "one real command sound")
+	_t.eq(_main.player_view._label, "储备", "order echoes at main gun")
+	audio.set_enabled(false)
+	var saved: Dictionary = _main._save_game_progress()
+	_t.that(saved.get("ok", false), "rotated match saved")
+	if not saved.get("ok", false):
+		return
+	var old_field = _main.runtime.battlefield
+	_main._continue_saved_game()
+	for i in 1200:
+		await process_frame
+		if not _main.is_simulation_frozen() and _main.bullet_restore_queue.pending_count() == 0:
+			break
+	_t.that(_main.runtime.battlefield != old_field and not _main.is_simulation_frozen(), "rotated match restored")
+	_check_seat(MapRules.OCTAGON_8, f)
+	SaveFlowController._remove_if_exists(_main._get_save_path(SLOT))

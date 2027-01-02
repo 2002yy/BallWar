@@ -51,6 +51,10 @@ static func stop_actions_for_game_over(turrets: Dictionary, chambers: Dictionary
 	for turret in turrets.values():
 		if turret == null or not is_instance_valid(turret):
 			continue
+		# Inventory fire also runs on idle ticks, independently of queued bursts.
+		# Restarts construct fresh turrets.
+		if turret is Turret:
+			turret.set_physics_process(false)
 		if turret.has_method("cancel_burst"):
 			turret.cancel_burst()
 		else:

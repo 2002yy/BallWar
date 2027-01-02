@@ -33,6 +33,19 @@ const DESKTOP_BOTTOM_FEEDBACK_H: float = 40.0
 # feedback text band (starts at view.y - 40), so 7/8-faction chambers never
 # touch the bottom band edge.
 const DESKTOP_BOTTOM_RESERVE: float = 42.0
+
+# Court command view, in logical pixels. The well has a 7 px outer rim.
+const COURT_SIDE := 14.0
+const COURT_COLUMN_TOP := 94.0
+const COURT_COLUMN_WIDTH := 182.0
+const COURT_RAIL_GAP := 20.0
+const COURT_LOCAL_HEIGHT := 227.0
+const COURT_EDGE := 10.0
+const COURT_SCORE_H := 58.0
+const COURT_BAR_H := 56.0
+const COURT_BAR_EDGE := 14.0
+const COURT_TOP := COURT_EDGE + COURT_SCORE_H + 8.0
+const COURT_BOTTOM := COURT_BAR_EDGE + COURT_BAR_H + 16.0
 const DESKTOP_TOP_PANEL_Y: float = 4.0
 const DESKTOP_TOP_PANEL_H: float = 84.0
 const LEGACY_MOBILE_TOP_RESERVE: float = 100.0
@@ -183,7 +196,7 @@ static func get_cell_size(grid_size: int) -> float:
 			return 13.0
 		50:
 			return 11.0
-		60:
+		60, 72:
 			return 9.0
 		_:
 			return 13.0
@@ -469,7 +482,7 @@ static func _calculate_hud_positions(
 	#
 	# header  6..28   (22)   leader | timer | stage + mode
 	# gap     28..30  (2)
-	# cards   30..80  (50)   bar_bg, bar_inner inset 3 -> 44 px card
+	# cards   30..80  (50)   bar_bg, 1 px vertical inset for both text rows
 	# pad     80..88  (8)
 	var header_h: float = 22.0
 	var header_y: float = top_panel_rect.position.y + 6.0
@@ -488,7 +501,7 @@ static func _calculate_hud_positions(
 		Vector2(top_panel_rect.position.x + 18.0, header_y + header_h + 2.0),
 		Vector2(top_panel_w - 36.0, bar_h)
 	)
-	var bar_inner_rect := Rect2(bar_bg_rect.position + Vector2(3.0, 3.0), bar_bg_rect.size - Vector2(6.0, 6.0))
+	var bar_inner_rect := Rect2(bar_bg_rect.position + Vector2(3.0, 1.0), bar_bg_rect.size - Vector2(6.0, 2.0))
 	var winner_label_rect := Rect2(Vector2(0.0, float(profile.get("winner_y", 666.0))), Vector2(viewport_size.x, 34.0))
 
 	# Bottom row. Player event line on the left, developer readout on the right,

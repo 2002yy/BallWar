@@ -31,6 +31,7 @@ signal blast(center: Vector2i, radius: int, faction: int)
 signal proposal(proposer: int, target: int)
 signal eliminated(faction: int)
 signal finished(winner: int)
+signal siege(kind: StringName, side: int, wall: int)
 signal peg(faction: int, point: Vector2)
 signal gate(faction: int, kind: String, pending: int, award: int, ball_id: int)
 

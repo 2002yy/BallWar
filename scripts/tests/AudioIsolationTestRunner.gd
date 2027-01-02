@@ -60,6 +60,7 @@ func _run() -> void:
 	_test_no_global_rng_in_presentation(t)
 	_test_private_jitter_stream_is_live(t)
 
+	await _test_mix(t)
 	await _build_match()
 	if _main == null:
 		t.that(false, "match did not build, claims B and C were not tested")
@@ -183,6 +184,43 @@ func _test_private_jitter_stream_is_live(t: TestAssert) -> void:
 
 # --- B. simulation state ----------------------------------------------------
 
+func _test_mix(t: TestAssert) -> void:
+	var mix = AudioManagerScript.new()
+	root.add_child(mix)
+	mix.local_player = 0
+	var bus := PresentationEvents.new()
+	mix.bind_presentation(bus)
+	mix.bind_presentation(bus)
+	var gun := Turret.new()
+	gun.faction_id = 0
+	t.neq(mix._streams.hit, mix._streams.peg,"steel and chamber contacts are distinct")
+	bus.shot.emit(gun,Vector2.ZERO,Vector2.RIGHT,1,-1)
+	t.eq(mix.play_counts().cannon,1,"single shell")
+	for i in 100:
+		bus.shot.emit(gun,Vector2.ZERO,Vector2.RIGHT,1,-1)
+	t.eq(mix.play_counts().cannon,1,"one voice per burst")
+	mix._last_play_ms.clear()
+	gun.faction_id = 1
+	bus.shot.emit(gun,Vector2.ZERO,Vector2.RIGHT,1,-1)
+	gun.faction_id = 0
+	bus.shot.emit(gun,Vector2.ZERO,Vector2.RIGHT,1,0)
+	t.eq(mix.play_counts().barrage,1,"remote shots cannot block local salvo")
+	mix.stop_all()
+	for i in mix.POOL_SIZE:
+		mix._last_play_ms.clear()
+		t.that(mix.play("destroy"),"fill pool")
+	t.that(not mix.play("peg"),"peg cannot steal destruction")
+	mix.on_pause_changed(true)
+	t.that(mix._pool.all(func(p): return not p.playing),"pause releases voices")
+	mix.set_enabled(false)
+	bus.blast.emit(Vector2i.ONE,3,0)
+	t.eq(mix.play_counts().blast,0,"mute blocks blast")
+	gun.free()
+	await mix.drain_for_exit()
+	mix.queue_free()
+	await process_frame
+
+
 func _build_match() -> void:
 	GameConfig.reset_runtime_defaults()
 	GameConfig.set_quality_by_name(GameConfig.QUALITY_MEDIUM)
@@ -275,6 +313,9 @@ func _test_events_do_not_write_simulation(t: TestAssert) -> void:
 		events.emit_destroyed(3)
 		events.emit_ball_landed(4, 2)
 		events.emit_multiplier_applied(1, 2, 5)
+		events.siege.emit(&"volley", 1, 0)
+		events.siege.emit(&"keep", 1, 0)
+		events.siege.emit(&"breach", 1, 0)
 	var after: String = _sim_signature()
 	t.eq(after, before, "B: simulation signature changed after presentation events")
 

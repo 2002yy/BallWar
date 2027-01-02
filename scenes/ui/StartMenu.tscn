@@ -3,12 +3,12 @@
 [ext_resource type="Script" uid="uid://crbx0lclp4a2d" path="res://scripts/StartMenu.gd" id="1_script"]
 [ext_resource type="Script" path="res://scripts/ui/MechShell.gd" id="2_shell"]
 [ext_resource type="Script" path="res://scripts/ui/MechStage.gd" id="3_stage"]
-[ext_resource type="Texture2D" path="res://assets/ui/brand/logo_ballwar.svg" id="4_logo"]
-[ext_resource type="Texture2D" path="res://assets/ui/nav/nav_start.svg" id="5_nav_start"]
-[ext_resource type="Texture2D" path="res://assets/ui/nav/nav_continue.svg" id="6_nav_continue"]
-[ext_resource type="Texture2D" path="res://assets/ui/nav/nav_settings.svg" id="7_nav_settings"]
-[ext_resource type="Texture2D" path="res://assets/ui/nav/nav_help.svg" id="8_nav_help"]
-[ext_resource type="Texture2D" path="res://assets/ui/nav/nav_quit.svg" id="9_nav_quit"]
+[ext_resource type="Texture2D" path="res://assets/ui/menu_insignia.png" id="4_sheet"]
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_mark"]
+atlas = ExtResource("4_sheet")
+region = Rect2(0, 0, 384, 384)
+filter_clip = true
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_root"]
 bg_color = Color(0.0784314, 0.109804, 0.145098, 1)
@@ -62,63 +62,55 @@ offset_right = 1052.0
 offset_bottom = 618.0
 
 [node name="ActionColumn" type="VBoxContainer" parent="RootPanel/Columns"]
+texture_filter = 4
 offset_right = 311.0
 theme_override_constants/separation = 8
 
 [node name="LogoBlock" type="Control" parent="RootPanel/Columns/ActionColumn"]
-custom_minimum_size = Vector2(0, 108)
+custom_minimum_size = Vector2(0, 94)
 
-[node name="LogoSwoosh" type="TextureRect" parent="RootPanel/Columns/ActionColumn/LogoBlock"]
-anchors_preset = 15
-anchor_right = 1.0
+[node name="Emblem" type="TextureRect" parent="RootPanel/Columns/ActionColumn/LogoBlock"]
+anchor_left = 0.035
+anchor_right = 0.335
 anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-modulate = Color(1, 1, 1, 0.92)
 mouse_filter = 2
-texture = ExtResource("4_logo")
+texture = SubResource("AtlasTexture_mark")
 expand_mode = 1
 stretch_mode = 5
 
-[node name="BrandKicker" type="Label" parent="RootPanel/Columns/ActionColumn/LogoBlock"]
-offset_left = 56.0
-offset_top = 2.0
-offset_right = 306.0
-offset_bottom = 14.0
-theme_type_variation = &"LogoKickerLabel"
-text = "微缩沙盘 · 领土争夺"
-vertical_alignment = 1
-
 [node name="BrandTitle" type="Label" parent="RootPanel/Columns/ActionColumn/LogoBlock"]
-offset_left = 50.0
-offset_top = 12.0
-offset_right = 306.0
+anchor_left = 0.335
+anchor_right = 0.98
+offset_top = 2.0
 offset_bottom = 62.0
 theme_type_variation = &"LogoWordLabel"
 text = "领土战争"
+horizontal_alignment = 1
 vertical_alignment = 1
 
 [node name="BrandLatin" type="Label" parent="RootPanel/Columns/ActionColumn/LogoBlock"]
-offset_left = 56.0
-offset_top = 62.0
-offset_right = 306.0
+anchor_left = 0.335
+anchor_right = 0.98
+offset_top = 60.0
 offset_bottom = 86.0
 theme_type_variation = &"LogoLatinLabel"
-text = "B A L L W A R"
+text = "B  A  L  L  W  A  R"
+horizontal_alignment = 1
 vertical_alignment = 1
 
 [node name="TaglinePill" type="PanelContainer" parent="RootPanel/Columns/ActionColumn"]
-theme_type_variation = &"CardPanel"
+theme_type_variation = &"MottoPanel"
 
 [node name="TaglineLabel" type="Label" parent="RootPanel/Columns/ActionColumn/TaglinePill"]
 theme_type_variation = &"TaglineLabel"
-text = "操控彩球 · 争夺领土 · 赢取胜利"
+text = "弹珠供火   ·   炮塔夺地   ·   联军合围"
 horizontal_alignment = 1
 clip_text = true
 
 [node name="SubTagline" type="Label" parent="RootPanel/Columns/ActionColumn"]
 theme_type_variation = &"HintLabel"
-text = "简单易上手的领土对抗策略游戏"
+text = "八方飞地可结盟、增援、合围敌炮"
+visible = false
 horizontal_alignment = 1
 autowrap_mode = 3
 
@@ -128,64 +120,61 @@ theme_override_constants/separation = 7
 [node name="NavStartButton" type="Button" parent="RootPanel/Columns/ActionColumn/NavList"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 50)
-theme_type_variation = &"PrimaryButton"
+theme_type_variation = &"DeployButton"
 text = "开始游戏"
-icon = ExtResource("5_nav_start")
 alignment = 0
 
 [node name="NavContinueButton" type="Button" parent="RootPanel/Columns/ActionColumn/NavList"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 50)
+custom_minimum_size = Vector2(0, 46)
 theme_type_variation = &"NavButton"
 toggle_mode = true
 text = "继续游戏"
-icon = ExtResource("6_nav_continue")
 alignment = 0
 
 [node name="NavConfigButton" type="Button" parent="RootPanel/Columns/ActionColumn/NavList"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 50)
+custom_minimum_size = Vector2(0, 46)
 theme_type_variation = &"NavButton"
 toggle_mode = true
 text = "对局设置"
-icon = ExtResource("7_nav_settings")
 alignment = 0
 
 [node name="NavHelpButton" type="Button" parent="RootPanel/Columns/ActionColumn/NavList"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 50)
+custom_minimum_size = Vector2(0, 46)
 theme_type_variation = &"NavButton"
 toggle_mode = true
 text = "玩法说明"
-icon = ExtResource("8_nav_help")
 alignment = 0
 
 [node name="NavQuitButton" type="Button" parent="RootPanel/Columns/ActionColumn/NavList"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 50)
+custom_minimum_size = Vector2(0, 46)
 theme_type_variation = &"NavButton"
 text = "退出游戏"
-icon = ExtResource("9_nav_quit")
 alignment = 0
 
 [node name="NavSpacer" type="Control" parent="RootPanel/Columns/ActionColumn"]
 size_flags_vertical = 3
 
 [node name="SummaryPanel" type="PanelContainer" parent="RootPanel/Columns/ActionColumn"]
+theme_type_variation = &"BriefPanel"
 
 [node name="SummaryVBox" type="VBoxContainer" parent="RootPanel/Columns/ActionColumn/SummaryPanel"]
 theme_override_constants/separation = 6
 
 [node name="SummaryTitle" type="Label" parent="RootPanel/Columns/ActionColumn/SummaryPanel/SummaryVBox"]
 theme_type_variation = &"SectionLabel"
-text = "当前配置"
+text = "经典对局配置"
+horizontal_alignment = 1
 
 [node name="SummaryCards" type="HBoxContainer" parent="RootPanel/Columns/ActionColumn/SummaryPanel/SummaryVBox"]
 theme_override_constants/separation = 6
 
 [node name="ModeCard" type="PanelContainer" parent="RootPanel/Columns/ActionColumn/SummaryPanel/SummaryVBox/SummaryCards"]
 size_flags_horizontal = 3
-theme_type_variation = &"CardPanel"
+theme_type_variation = &"BriefFirst"
 
 [node name="VBox" type="VBoxContainer" parent="RootPanel/Columns/ActionColumn/SummaryPanel/SummaryVBox/SummaryCards/ModeCard"]
 theme_override_constants/separation = 1
@@ -204,7 +193,7 @@ clip_text = true
 
 [node name="MapCard" type="PanelContainer" parent="RootPanel/Columns/ActionColumn/SummaryPanel/SummaryVBox/SummaryCards"]
 size_flags_horizontal = 3
-theme_type_variation = &"CardPanel"
+theme_type_variation = &"BriefField"
 
 [node name="VBox" type="VBoxContainer" parent="RootPanel/Columns/ActionColumn/SummaryPanel/SummaryVBox/SummaryCards/MapCard"]
 theme_override_constants/separation = 1
@@ -223,7 +212,7 @@ clip_text = true
 
 [node name="QualityCard" type="PanelContainer" parent="RootPanel/Columns/ActionColumn/SummaryPanel/SummaryVBox/SummaryCards"]
 size_flags_horizontal = 3
-theme_type_variation = &"CardPanel"
+theme_type_variation = &"BriefField"
 
 [node name="VBox" type="VBoxContainer" parent="RootPanel/Columns/ActionColumn/SummaryPanel/SummaryVBox/SummaryCards/QualityCard"]
 theme_override_constants/separation = 1
@@ -274,7 +263,7 @@ offset_top = 0.0
 offset_right = 160.0
 offset_bottom = 33.0
 theme_type_variation = &"FooterStrongLabel"
-text = "游戏主菜单"
+text = "战场预览"
 vertical_alignment = 1
 
 [node name="StageHeaderSub" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/MainMenuPage"]
@@ -284,7 +273,7 @@ offset_top = 0.0
 offset_right = 500.0
 offset_bottom = 33.0
 theme_type_variation = &"HintLabel"
-text = "领土战争 BALLWAR · 策略领地对抗游戏"
+text = "在战场部署中选择八方飞地，点击炮塔发起外交"
 vertical_alignment = 1
 clip_text = true
 
@@ -314,7 +303,7 @@ theme_override_constants/separation = 2
 
 [node name="ChipTitle" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/MainMenuPage/PreviewChip/ChipVBox"]
 theme_type_variation = &"ChipTitleLabel"
-text = "对战预览"
+text = "经典对局"
 
 [node name="ChipDesc" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/MainMenuPage/PreviewChip/ChipVBox"]
 theme_type_variation = &"ChipDescLabel"
@@ -341,7 +330,7 @@ theme_override_constants/separation = 8
 
 [node name="ModePageTitle" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/ModeSelectPage/ModeBody/ModeLeft"]
 theme_type_variation = &"PageHeadLabel"
-text = "选择玩法"
+text = "经典对局   /   选择玩法"
 
 [node name="ModePageHint" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/ModeSelectPage/ModeBody/ModeLeft"]
 unique_name_in_owner = true
@@ -402,7 +391,7 @@ clip_text = true
 
 [node name="DetailNote" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/ModeSelectPage/ModeBody/ModeRight/ModeDetailPanel/VBox"]
 theme_type_variation = &"HintLabel"
-text = "切换玩法只改变胜负条件。"
+text = "选好玩法后，可调地图大小和配色。"
 clip_text = true
 
 [node name="ModeNavRow" type="HBoxContainer" parent="RootPanel/Columns/StageColumn/PageHost/ModeSelectPage/ModeBody/ModeRight"]
@@ -431,7 +420,7 @@ theme_override_constants/separation = 12
 
 [node name="ConfigPageTitle" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/MatchConfigPage/VBox"]
 theme_type_variation = &"PageHeadLabel"
-text = "对局设置"
+text = "经典对局   /   对局设置"
 
 [node name="MatchSummaryLabel" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/MatchConfigPage/VBox"]
 unique_name_in_owner = true
@@ -659,7 +648,7 @@ text = "玩法说明"
 
 [node name="HelpIntro" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox"]
 theme_type_variation = &"HelpBodyLabel"
-text = "四名玩家各据一角，弹珠从控制仓落进战场并不断扩张领土；炮台被摧毁即出局。"
+text = "第一次玩可选四方入门。点地图选阵营，开战后点炮塔下令。"
 clip_text = true
 
 [node name="Rule" type="ColorRect" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox"]
@@ -674,61 +663,61 @@ columns = 2
 [node name="Head1" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(110, 0)
 theme_type_variation = &"HelpHeadLabel"
-text = "基础模式"
+text = "四方入门"
 
 [node name="Body1" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(280, 0)
 size_flags_horizontal = 3
 theme_type_variation = &"HelpBodyLabel"
-text = "消灭所有对手炮台即可获胜。"
+text = "弹珠落左门翻倍，右门开火。摧毁所有敌炮。"
 clip_text = true
 
 [node name="Head2" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(110, 0)
 theme_type_variation = &"HelpHeadLabel"
-text = "占领模式"
+text = "七方王城"
 
 [node name="Body2" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(280, 0)
 size_flags_horizontal = 3
 theme_type_variation = &"HelpBodyLabel"
-text = "领土达到 75% 即可获胜。"
+text = "禁卫保君，叛军攻城。破城时野心家活着且控两门就能独胜。"
 clip_text = true
 
 [node name="Head3" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(110, 0)
 theme_type_variation = &"HelpHeadLabel"
-text = "限时模式"
+text = "八方外交"
 
 [node name="Body3" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(280, 0)
 size_flags_horizontal = 3
 theme_type_variation = &"HelpBodyLabel"
-text = "倒计时结束后，领土最多的一方获胜。"
+text = "点远邻谈结盟，再点近敌指定合围目标。"
 clip_text = true
 
 [node name="Head4" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(110, 0)
 theme_type_variation = &"HelpHeadLabel"
-text = "狂野模式"
+text = "中央王座"
 
 [node name="Body4" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(280, 0)
 size_flags_horizontal = 3
 theme_type_variation = &"HelpBodyLabel"
-text = "全局 x3 倍率，单次上限更高，事件更频繁。"
+text = "中央占 9 格夺位，保住至少 4 格，守满 30 秒。"
 clip_text = true
 
 [node name="Head5" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(110, 0)
 theme_type_variation = &"HelpHeadLabel"
-text = "控制仓与炮台"
+text = "双都暗战"
 
 [node name="Body5" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
 custom_minimum_size = Vector2(280, 0)
 size_flags_horizontal = 3
 theme_type_variation = &"HelpBodyLabel"
-text = "控制仓攒球，炮台负责把球打向战场。"
+text = "两都各有两名暗卫。击毁敌都主炮，全队获胜。"
 clip_text = true
 
 [node name="Head6" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpGrid"]
@@ -752,7 +741,7 @@ theme_override_constants/separation = 9
 
 [node name="TipHead" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpTipPanel/TipVBox"]
 theme_type_variation = &"HelpHeadLabel"
-text = "操作提示"
+text = "八方外交   /   合围与援助"
 
 [node name="TipRule" type="ColorRect" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpTipPanel/TipVBox"]
 custom_minimum_size = Vector2(0, 1)
@@ -760,15 +749,16 @@ color = Color(0.203922, 0.27451, 0.352941, 1)
 
 [node name="TipBody" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpTipPanel/TipVBox"]
 theme_type_variation = &"HelpBodyLabel"
-text = "选玩法 → 调配置 → 开局。对局中可用控制仓按钮加球，右侧面板可暂停、调整音量或退出。"
-clip_text = true
+theme_override_font_sizes/font_size = 16
+text = "点敌炮查看威胁，向远邻提议结盟。结盟后，点另一座敌炮指定合围目标。\n点盟友炮塔协商互援。合围最后 15 秒可谈续约，保护期后可和平解盟。"
+autowrap_mode = 3
 
 [node name="TipSpacer" type="Control" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpTipPanel/TipVBox"]
 size_flags_vertical = 3
 
 [node name="TipNote" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox/HelpTipPanel/TipVBox"]
 theme_type_variation = &"HintLabel"
-text = "手机建议横屏游玩；Esc 或安卓返回键会回到上一级，不会直接退出游戏。"
+text = "Esc 或安卓返回键可返回上一级。"
 clip_text = true
 
 [node name="HelpNavRow" type="HBoxContainer" parent="RootPanel/Columns/StageColumn/PageHost/HelpPage/VBox"]
@@ -828,7 +818,7 @@ color = Color(0.203922, 0.27451, 0.352941, 1)
 
 [node name="InfoBody" type="Label" parent="RootPanel/Columns/StageColumn/PageHost/ContinuePage/VBox/SlotInfoPanel/InfoVBox"]
 theme_type_variation = &"HelpBodyLabel"
-text = "暂停或退出对局时，当前进度会写入所选槽位。选中已有存档的槽位后，右下角的读取按钮才会启用。"
+text = "暂停或退出时保存到所选槽。选择有效存档后，可在此读取，也可回首页继续。"
 clip_text = true
 
 [node name="InfoSpacer" type="Control" parent="RootPanel/Columns/StageColumn/PageHost/ContinuePage/VBox/SlotInfoPanel/InfoVBox"]

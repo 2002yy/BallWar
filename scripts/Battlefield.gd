@@ -2,10 +2,13 @@
 class_name Battlefield
 
 signal captured(cell: Vector2i, faction: int)
+signal neutral_captured(cell: Vector2i, faction: int)
 signal scores_changed(counts)
 
 const BattlefieldDecorLayerScript = preload("res://scripts/BattlefieldDecorLayer.gd")
 const FortressRendererScript = preload("res://scripts/render/FortressRenderer.gd")
+const HIGHLAND = preload("res://assets/landscape/highland.png")
+const CourtGround = preload("res://scripts/render/CourtGround.gdshader")
 const ArtStyleScript = preload("res://scripts/render/ArtStyle.gd")
 
 var grid_size: int = GameConfig.GRID_SIZE
@@ -17,6 +20,10 @@ var owners: Array = []
 var faction_count: int = 4
 var shape_id: String = ""
 var map_id: String = MapRules.DEFAULT_MAP
+# Local visual comparison only. Never written to FormalMatchConfig or a save.
+var court_study := OS.has_feature("android") or OS.get_environment("BALLWAR_COURT_STUDY") == "1"
+var _court_ground: ShaderMaterial
+var _court_plate: Polygon2D
 var effective_mask: Array = []
 var effective_cell_count: int = 0
 var owner_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
@@ -50,6 +57,8 @@ var decor_layer: BattlefieldDecorLayer
 # _frontier_h(x, y) is the horizontal edge above cell (x, y); _frontier_v(x, y)
 # is the vertical edge left of cell (x, y). Updated incrementally with each
 # cell paint, never rescanned per frame. Presentation only.
+var local_player := -1
+# Keys include all borders for gameplay. Values indicate two playable sides.
 var _frontier_h: Dictionary = {}
 var _frontier_v: Dictionary = {}
 
@@ -95,7 +104,7 @@ static func cell_size_for_grid(grid_size: int) -> int:
 			return 13
 		50:
 			return 11
-		60:
+		60, 72:
 			return 9
 		_:
 			return GameConfig.CELL_SIZE
@@ -291,7 +300,9 @@ func reset_polygon_territory() -> bool:
 		return false
 	var polygon_spec: Dictionary = MapRules.initial_polygon_partition(map_id)
 	var partition: Dictionary = {}
-	if not polygon_spec.is_empty():
+	if map_id == MapRules.BRIDGEHEADS:
+		partition = MapDefinition.bridgeheads(grid_size)
+	elif not polygon_spec.is_empty():
 		# M1-5: polygon shape with map-defined inner region + outer sectors
 		# (faction count is independent from polygon side count).
 		partition = MapDefinition.partition_cells_inner_region(
@@ -312,6 +323,7 @@ func reset_polygon_territory() -> bool:
 			var owner: int = int(owners[x][y])
 			if owner >= 0:
 				owner_counts[owner] = int(owner_counts.get(owner, 0)) + 1
+	apply_initial_neutral_regions()
 	_rebuild_cell_texture()
 	return true
 
@@ -402,7 +414,7 @@ func set_owner_grid(grid: Array, allow_neutral: bool) -> bool:
 	return rebuild_owner_counts()
 
 
-# Territory-only region neutralization for the controlled C2 experiment.
+# Territory-only region neutralization for C2 and fallen court factions.
 # Validates every target first, deduplicates, commits in stable x/y order, then
 # refreshes rendering/scoring once. Invalid input changes nothing.
 func neutralize_region(cells: Array) -> int:
@@ -509,6 +521,8 @@ func apply_bullet(cell: Vector2i, faction_id: int) -> String:
 	_paint_cached_cell(cell, faction_id)
 	_request_visual_update()
 	_request_score_emit()
+	if old == neutral_owner_id():
+		neutral_captured.emit(cell, faction_id)
 	captured.emit(cell, faction_id)
 	return "HIT_NEUTRAL_CELL" if old == neutral_owner_id() else "HIT_ENEMY_CELL"
 
@@ -581,7 +595,8 @@ func _owner_draw_color(owner_id: int) -> Color:
 		neutral.a = 0.94
 		return neutral
 	if ArtStyleScript.miniature_enabled():
-		return ArtStyleScript.territory_color(GameConfig.faction_color(owner_id))
+		var pigment := ArtStyleScript.territory_color(GameConfig.faction_color(owner_id))
+		return pigment.lerp(Color("#acbaca"), 0.19) if court_art_enabled() or _field_terrain else pigment
 	var c: Color = GameConfig.faction_color(owner_id).darkened(0.08)
 	c.a = 0.94
 	return c
@@ -593,6 +608,10 @@ func _territory_pixel_color(owner_id: int, x: int, y: int) -> Color:
 	var c: Color = _owner_draw_color(owner_id)
 	if owner_id < 0 or not ArtStyleScript.miniature_enabled():
 		return c
+	# CourtGround supplies its own grain. Adjacent cells of the same owner
+	# need identical texels or the bevel shader would etch a false grid.
+	if court_art_enabled() or _field_terrain:
+		return Color(c, 1.0)
 	# Gentle top-lit tabletop gradient + tiny deterministic per-cell grain.
 	# Both are baked into the cached 1-px-per-cell texture, so runtime cost is
 	# unchanged; ownership is still exactly one pixel per cell (no smoothing).
@@ -623,7 +642,7 @@ func _refresh_frontier_h(x: int, y: int) -> void:
 	var below: int = _cell_border_state(x, y)
 	var edge: bool = above != below and not (above == CELL_EXCLUDED and below == CELL_EXCLUDED)
 	if edge:
-		_frontier_h[key] = true
+		_frontier_h[key] = above != CELL_EXCLUDED and below != CELL_EXCLUDED
 	else:
 		_frontier_h.erase(key)
 
@@ -633,7 +652,7 @@ func _refresh_frontier_v(x: int, y: int) -> void:
 	var right: int = _cell_border_state(x, y)
 	var edge: bool = left != right and not (left == CELL_EXCLUDED and right == CELL_EXCLUDED)
 	if edge:
-		_frontier_v[key] = true
+		_frontier_v[key] = left != CELL_EXCLUDED and right != CELL_EXCLUDED
 	else:
 		_frontier_v.erase(key)
 
@@ -725,6 +744,16 @@ func contains_local_point(point: Vector2, margin: float = 0.0) -> bool:
 	return true
 
 
+# Muzzle flashes, trails and new shots share the same position. A corner
+# turret's fan may extend past a square board before the first physics step.
+func muzzle_position(world: Vector2) -> Vector2:
+	if shape_id != "":
+		return world
+	var local := to_local(world)
+	var clipped := local.clamp(Vector2.ZERO, Vector2.ONE * map_pixel_size())
+	return world if local == clipped else to_global(clipped)
+
+
 # M1-3 T0: earliest boundary crossing fraction t in [0, 1] along a local
 # movement segment, or INF when the segment stays inside the board/polygon.
 # Used by Bullet to order wall and boundary contacts within one tick.
@@ -733,6 +762,11 @@ func boundary_contact_fraction(local_start: Vector2, local_end: Vector2) -> floa
 		return INF
 	var map_size: float = map_pixel_size()
 	if shape_id == "":
+		# A corner muzzle can already be beyond an edge when a flood fans out.
+		# Reuse the normal clamp/bounce unless the step returns inside that edge.
+		if maxf(local_start.x, local_end.x) < 0.0 or minf(local_start.x, local_end.x) > map_size \
+			or maxf(local_start.y, local_end.y) < 0.0 or minf(local_start.y, local_end.y) > map_size:
+			return 0.0
 		var best: float = INF
 		if local_end.x < 0.0 and local_start.x >= 0.0 and local_end.x != local_start.x:
 			best = minf(best, (0.0 - local_start.x) / (local_end.x - local_start.x))
@@ -804,14 +838,88 @@ func bounce_polygon_point(local_position: Vector2, direction: Vector2) -> Dictio
 	return {"position": center + rel * half, "direction": dir, "bounced": bounced}
 
 
+var _field_terrain := false
+
+
+func enable_field_terrain() -> void:
+	if ArtStyleScript.miniature_enabled():
+		_field_terrain = true
+		_rebuild_cell_texture()
+		queue_redraw()
+
+
+func court_art_enabled() -> bool:
+	return court_study and map_id == MapRules.ROYAL_COURT and ArtStyleScript.miniature_enabled()
+
+
+func toggle_court_art() -> void:
+	if map_id != MapRules.ROYAL_COURT or not ArtStyleScript.miniature_enabled():
+		return
+	court_study = not court_study
+	_rebuild_cell_texture()
+	if is_instance_valid(fortress_renderer):
+		fortress_renderer.queue_redraw()
+	queue_redraw()
+
+
+# Low effects use one filtered polygon behind the unfiltered cell canvas.
+# The slight inset keeps the smooth coast inside the stepped boundary.
+func _sync_court_plate() -> void:
+	var span := float(grid_size * cell_size)
+	var angle := get_global_transform_with_canvas().get_rotation()
+	if _court_plate == null:
+		_court_plate = Polygon2D.new()
+		_court_plate.texture = HIGHLAND
+		_court_plate.self_modulate = Color(0.79, 0.82, 0.87)
+		_court_plate.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		_court_plate.show_behind_parent = true
+		add_child(_court_plate)
+	elif _court_plate.scale.x == span and is_equal_approx(_court_plate.texture_rotation, angle):
+		return
+	_court_plate.scale = Vector2.ONE * span
+	var points := PackedVector2Array()
+	for i in 6:
+		points.append(Vector2.UP.rotated(i * PI / 3.0) * 0.492 + Vector2.ONE * 0.5)
+	_court_plate.polygon = points
+	_court_plate.uv = Transform2D(0.0, HIGHLAND.get_size(), 0.0, Vector2.ZERO) * points
+	_court_plate.texture_rotation = angle
+	var half := HIGHLAND.get_size() * 0.5
+	_court_plate.texture_offset = half - half.rotated(angle)
+
+
+func _sync_court_ground() -> void:
+	var study := court_art_enabled()
+	var low := ArtStyleScript.low_effect()
+	if study and low:
+		_sync_court_plate()
+	if _court_plate != null:
+		_court_plate.visible = study and low
+	if (study or _field_terrain) and not low:
+		if _court_ground == null:
+			_court_ground = ShaderMaterial.new()
+			_court_ground.shader = CourtGround
+			if _field_terrain:
+				_court_ground.set_shader_parameter("field_grid", grid_size)
+			_court_ground.set_shader_parameter("landscape", HIGHLAND)
+			_court_ground.set_shader_parameter("masonry", preload("res://assets/landscape/citadel.png"))
+		if material != _court_ground:
+			material = _court_ground
+	elif _court_ground != null and material == _court_ground:
+		material = null
+
+
 func _draw() -> void:
+	_sync_court_ground()
 	redraw_calls_this_second += 1
 	var size: float = grid_size * cell_size
 
 	if cell_texture != null:
 		if cell_texture_dirty:
 			_upload_cell_texture()
-		draw_texture_rect(cell_texture, Rect2(Vector2.ZERO, Vector2(size, size)), false)
+		var tint := Color.WHITE
+		if _court_plate != null and _court_plate.visible:
+			tint.a = 0.56
+		draw_texture_rect(cell_texture, Rect2(Vector2.ZERO, Vector2(size, size)), false, tint)
 	else:
 		for x in range(grid_size):
 			for y in range(grid_size):
@@ -831,25 +939,54 @@ func _draw_frontiers(size: float) -> void:
 		return
 	var cs: float = float(cell_size)
 	var low: bool = ArtStyleScript.low_effect()
+	var horizontal := _frontier_h.keys()
+	var vertical := _frontier_v.keys()
+	var court := court_art_enabled()
+	if court:
+		# Waves mark the coast. Only playable cells share a front.
+		horizontal = horizontal.filter(func(k): return _frontier_h[k])
+		vertical = vertical.filter(func(k): return _frontier_v[k])
 	var ink := Color(0.065, 0.090, 0.115, 0.66 if not low else 0.55)
 	var rim := Color(0.96, 0.94, 0.88, 0.34)
+	if court:
+		ink.a = 0.63 if low else 0.54
+		rim.a = 0.18
 	var ink_w: float = 2.5 if not low else 1.8
 	var rim_w: float = 1.0
-	for key in _frontier_h.keys():
+	# Inset into the owned cell. Reuse the incremental frontier cache, including
+	# neutral areas and corridors; the opposite side keeps its faction color.
+	if local_player >= 0:
+		var trim := Color("#d8fff8", 0.79) if court else Color("#ffe099")
+		var shadow := Color("#101c2a", 0.18 if court else 0.54)
+		for key in horizontal:
+			var cell: Vector2i = key
+			var side := -1 if _cell_border_state(cell.x, cell.y - 1) == local_player else 1
+			if side < 0 or _cell_border_state(cell.x, cell.y) == local_player:
+				var start := Vector2(cell) * cs + Vector2(0, side * 2.1)
+				draw_line(start, start + Vector2(cs, 0), shadow, 4.0)
+				draw_line(start, start + Vector2(cs, 0), trim, 2.0)
+		for key in vertical:
+			var cell: Vector2i = key
+			var side := -1 if _cell_border_state(cell.x - 1, cell.y) == local_player else 1
+			if side < 0 or _cell_border_state(cell.x, cell.y) == local_player:
+				var start := Vector2(cell) * cs + Vector2(side * 2.1, 0)
+				draw_line(start, start + Vector2(0, cs), shadow, 4.0)
+				draw_line(start, start + Vector2(0, cs), trim, 2.0)
+	for key in horizontal:
 		var k: Vector2i = key
 		var y: float = float(k.y) * cs
 		draw_line(Vector2(float(k.x) * cs, y), Vector2(float(k.x + 1) * cs, y), ink, ink_w, true)
-	for key in _frontier_v.keys():
+	for key in vertical:
 		var k2: Vector2i = key
 		var x: float = float(k2.x) * cs
 		draw_line(Vector2(x, float(k2.y) * cs), Vector2(x, float(k2.y + 1) * cs), ink, ink_w, true)
 	if low:
 		return
-	for key in _frontier_h.keys():
+	for key in horizontal:
 		var k3: Vector2i = key
 		var y3: float = float(k3.y) * cs
 		draw_line(Vector2(float(k3.x) * cs, y3), Vector2(float(k3.x + 1) * cs, y3), rim, rim_w, true)
-	for key in _frontier_v.keys():
+	for key in vertical:
 		var k4: Vector2i = key
 		var x4: float = float(k4.x) * cs
 		draw_line(Vector2(x4, float(k4.y) * cs), Vector2(x4, float(k4.y + 1) * cs), rim, rim_w, true)

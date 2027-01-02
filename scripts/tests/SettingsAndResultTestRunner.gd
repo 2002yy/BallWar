@@ -110,13 +110,18 @@ func _test_frame_rate_settings(t: TestAssert) -> void:
 	var loaded := PlayerSettingsStore.load_settings()
 	t.eq(int(loaded["fps_limit"]), 60, "legacy settings default fps_limit=60")
 	t.eq(bool(loaded["vsync_enabled"]), true, "legacy settings default vsync=on")
+	t.eq(loaded.court_surface, "paired", "old files get contextual surfaces")
+	for invalid in [true, 3, null, {}, "unrecognized"]:
+		t.eq(PlayerSettingsStore.sanitize_settings({"court_surface": invalid}).court_surface, "paired", "unknown surface falls back")
 
 	var prefs := PlayerSettingsStore.default_settings()
 	prefs["fps_limit"] = 120
+	prefs.court_surface = "crystal"
 	prefs["vsync_enabled"] = false
 	PlayerSettingsStore.save_settings(prefs)
 	var back := PlayerSettingsStore.load_settings()
 	t.eq(int(back["fps_limit"]), 120, "persist fps_limit=120")
+	t.eq(back.court_surface, "crystal", "surface choice survives a settings reload")
 	t.eq(bool(back["vsync_enabled"]), false, "persist vsync=off")
 
 	t.eq(int(PlayerSettingsStore.sanitize_settings({"fps_limit": 999})["fps_limit"]), 60, "invalid fps falls back to 60")
@@ -211,6 +216,7 @@ func _test_performance_toggle(t: TestAssert) -> void:
 	print("  [P2] performance panel -> persisted setting -> runtime HUD")
 	var prefs := PlayerSettingsStore.default_settings()
 	prefs["show_performance_info"] = false
+	prefs["low_effect_mode"] = true
 	PlayerSettingsStore.save_settings(prefs)
 	var main = load("res://scripts/Main.gd").new()
 	get_root().add_child(main)
@@ -224,12 +230,21 @@ func _test_performance_toggle(t: TestAssert) -> void:
 	main._toggle_settings_panel()
 	var panel = main.runtime.hud_ref("settings_panel")
 	t.that(panel.visible, "settings button opens the real panel")
+	t.that(not main.CommandSkin.motion_enabled(), "stored low effects skip action tweens")
+	t.that(main.ArtStyleScript.low_effect(), "stored low effects reach battlefield")
+	panel.low_effect_check.button_pressed = false
+	t.that(not main.ArtStyleScript.player_low_effect, "unchecking clears player preference")
+	panel.low_effect_check.button_pressed = true
+	t.that(not main.CommandSkin.motion_enabled(), "live low effects skip action tweens")
+	t.that(main.ArtStyleScript.low_effect(), "live low effects reach battlefield")
+	panel.low_effect_check.button_pressed = false
 	var checkbox: CheckButton = panel.get_node("PanelMargin/MainVBox/PerformanceCheck")
 	t.that(not checkbox.button_pressed, "panel reloads saved preference")
 	checkbox.button_pressed = true
 	t.that(RuntimeHudController.performance_visible, "panel signal applies performance=true")
 	t.that(main.runtime.hud_ref("fps_label").visible, "performance label visible after toggle")
 	t.that(bool(PlayerSettingsStore.load_settings()["show_performance_info"]), "panel choice persisted")
+	await main.audio_manager.drain_for_exit()
 	main.queue_free()
 	await _flush()
 
@@ -285,6 +300,7 @@ func _test_event_log_toggle(t: TestAssert) -> void:
 		t.that(log_label.visible, "explicit event preference change shows the log again")
 		t.eq(ec.event_history.size(), recorded, "collapse and preference edits preserve history")
 	_cleanup_save_slot(9)
+	await main.audio_manager.drain_for_exit()
 	main.queue_free()
 	await _flush()
 

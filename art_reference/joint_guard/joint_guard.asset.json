@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "asset": "joint_guard",
+  "type": "vector_ui",
+  "sources": {
+    "canonical": "source/joint_guard.svg"
+  },
+  "publish": {
+    "directory": "out/joint_guard",
+    "required_artifacts": [
+      "png"
+    ]
+  },
+  "validation": {
+    "sha256_required": true,
+    "visual_required": true,
+    "width": 128,
+    "height": 128
+  },
+  "consumers": [
+    {
+      "engine": "godot",
+      "profile": "vector_ui",
+      "project": "consumer"
+    }
+  ]
+}

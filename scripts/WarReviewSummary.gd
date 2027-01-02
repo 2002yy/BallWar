@@ -150,6 +150,12 @@ static func build(records: Array, meta: Dictionary = {}) -> Dictionary:
 					"draw": bool(payload.get("draw", false)),
 					"sub_text": str(payload.get("sub_text", "")),
 				}
+				if payload.get("winners") is Array:
+					end["winners"] = payload.winners.duplicate()
+					if payload.get("court", false):
+						end["court"] = true
+						end["fallen"] = payload.get("fallen", end.sub_text.begins_with("王城陷落"))
+						end["teams"] = str(payload.get("teams", ""))
 
 	var has_history: bool = not records.is_empty()
 	if not has_history:

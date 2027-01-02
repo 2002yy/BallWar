@@ -1,0 +1,10 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Texture2D" path="res://agp_consumer/assets/asset.png" id="1"]
+
+[node name="Root" type="Node2D"]
+
+[node name="Badge" type="Sprite2D" parent="."]
+position = Vector2(320, 180)
+scale = Vector2(0.39, 0.39)
+texture = ExtResource("1")

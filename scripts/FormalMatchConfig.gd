@@ -9,6 +9,9 @@ const PLAY_SPECTATE: String = "spectate"
 const PLAY_COMMAND: String = "command"
 const PLAY_LAB: String = "lab"
 const PLAY_CLASSIC: String = "classic"
+const OPENING_FIRE := 6
+const DEFAULT_CALLSIGN := "长风"
+const OPENING_TICKS := 2 * MatchClock.TICKS_PER_SECOND
 const PLAY_MODES: Array[String] = [PLAY_SPECTATE, PLAY_COMMAND, PLAY_LAB, PLAY_CLASSIC]
 
 const WIN_ELIMINATION: String = "elimination"
@@ -112,9 +115,22 @@ static func resolve_dynamic(config) -> Dictionary:
 	var seed_raw = result.get("seed", DEFAULT_SEED)
 	if not seed_raw is int:
 		return result
-	var event_id: String = draw_dynamic_event(int(seed_raw))
-	result["event_id"] = event_id
 	result["event_pool_version"] = EVENT_POOL_VERSION
+	return _set_event_window(result, draw_dynamic_event(int(seed_raw)))
+
+
+# Only the laboratory may explicitly choose a scenario from the setup UI.
+# A resolved save or a non-lab config must never be rewritten by this helper.
+static func choose_lab_event(config: Dictionary, event_id: String) -> Dictionary:
+	if config.get("play_mode") != PLAY_LAB or config.get("rule_preset") != RULE_DYNAMIC \
+			or config.get("map_id") != MapRules.CLASSIC_PLAINS or event_id not in EVENT_POOL \
+			or config.get("event_id") != EVENT_POOL_UNRESOLVED or config.get("event_pool_version") != 0:
+		return config
+	return _set_event_window(config.duplicate(true), event_id)
+
+
+static func _set_event_window(result: Dictionary, event_id: String) -> Dictionary:
+	result["event_id"] = event_id
 	match event_id:
 		EVENT_CENTRAL_COLLAPSE:
 			result["event_version"] = EVENT_VERSION_CENTRAL
@@ -324,6 +340,8 @@ static func validate(config) -> Dictionary:
 	var map_definition: Dictionary = MapRules.resolve(map_id, map_version)
 	if map_definition.is_empty():
 		return {"ok": false, "error": "formal map identity", "config": {}}
+	if not MapRules.is_formal_available(map_id) and MapRules.is_experimental_available(map_id) and play_mode != PLAY_LAB:
+		return {"ok": false, "error": "experimental map requires war lab", "config": {}}
 	var faction_count: int = int(map_definition.get("faction_count", 4))
 	if faction_count < 2 or faction_count > 8:
 		return {"ok": false, "error": "formal map faction count", "config": {}}
@@ -392,7 +410,7 @@ static func validate(config) -> Dictionary:
 	if not grid_raw is int:
 		return {"ok": false, "error": "formal grid type", "config": {}}
 	var grid_size: int = int(grid_raw)
-	if not ALLOWED_GRIDS.has(grid_size):
+	if not ALLOWED_GRIDS.has(grid_size) and not MapRules.is_scenario(map_id):
 		return {"ok": false, "error": "formal grid", "config": {}}
 	if not MapRules.allowed_grid_sizes(map_id).has(grid_size):
 		return {"ok": false, "error": "formal map grid", "config": {}}
@@ -537,18 +555,83 @@ static func validate(config) -> Dictionary:
 	var overwrite = config.get("overwrite_confirmed", false)
 	if not overwrite is bool:
 		return {"ok": false, "error": "formal overwrite flag", "config": {}}
-	return {
-		"ok": true,
-		"error": "",
-		"config": make(
+	var scenario = config.get("scenario", "")
+	if not scenario is String or scenario not in ["", "throne", "capitals", "court"] \
+			or (scenario == "court") != (map_id == MapRules.ROYAL_COURT) \
+			or (scenario == "throne") != (map_id == MapRules.THRONE) \
+			or (scenario == "capitals" and map_id != MapRules.HEXAGON_6) \
+			or (scenario != "" and (play_mode != PLAY_COMMAND or rule_preset != RULE_STANDARD or win_condition != WIN_ELIMINATION)):
+		return {"ok": false, "error": "scenario configuration", "config": {}}
+	var clean := make(
 			play_mode, human_faction, controllers, personalities, int(seed_value), grid_size,
 			win_condition, minutes, observed_faction, profile, slot, bool(overwrite),
 			map_id, map_version, territory_rule, rule_preset, event_id, event_version,
 			preview_tick, apply_tick, event_width,
 			end_tick, outer_ratio, turn_rate, core_cells, falloff, model,
 			event_pool_version, fire_aggregation_weight
-		),
-	}
+		)
+	if scenario != "":
+		clean["scenario"] = scenario
+	if config.has("court_ai"):
+		if scenario != "court" or not config.court_ai is int or config.court_ai not in [0, 1, 2]:
+			return {"ok": false, "error": "court AI level", "config": {}}
+		clean.court_ai = config.court_ai
+	if config.has("callsign"):
+		if play_mode != PLAY_COMMAND or not valid_callsign(config.callsign):
+			return {"ok": false, "error": "commander callsign", "config": {}}
+		clean.callsign = config.callsign
+	if config.has("opening_volley"):
+		if not config.opening_volley is bool or not config.opening_volley or not can_preload(map_id, play_mode):
+			return {"ok": false, "error": "opening volley", "config": {}}
+		clean.opening_volley = true
+	if config.has("career_id"):
+		var run = config.career_id
+		if not config.has("training") or not run is String or run.length() > 48 or not run.is_valid_int() or run.left(1) in ["+", "-"]:
+			return {"ok": false, "error": "court career", "config": {}}
+		clean.career_id = run
+	if config.has("training"):
+		const Build = preload("res://scripts/CourtBuild.gd")
+		var cap := Build.MAX_POINTS if clean.has("career_id") else 2
+		if scenario != "court" or not clean.has("opening_volley") or not Build.valid(config.training, cap):
+			return {"ok": false, "error": "court training", "config": {}}
+		clean.training = config.training.duplicate(true)
+	if config.has("trial_cards"):
+		if not config.trial_cards is bool or not config.trial_cards or not config.has("stratagem"):
+			return {"ok": false, "error": "court trial", "config": {}}
+		clean.trial_cards = true
+	if config.has("stratagem"):
+		const Cards = preload("res://scripts/CourtCards.gd")
+		var offers := Cards.TRIAL if clean.has("trial_cards") else Cards.deal(seed_value)
+		if not clean.has("training") or not config.stratagem is int or seed_value < 0 \
+				or config.stratagem not in offers:
+			return {"ok": false, "error": "court stratagem", "config": {}}
+		clean.stratagem = config.stratagem
+	return {"ok": true, "error": "", "config": clean}
+
+
+static func valid_callsign(value) -> bool:
+	if not value is String or value.is_empty() or value.length() > 4:
+		return false
+	for i in value.length():
+		var ch: int = value.unicode_at(i)
+		if not ((ch >= 0x4e00 and ch <= 0x9fff) or (ch >= 48 and ch <= 57) \
+				or (ch >= 65 and ch <= 90) or (ch >= 97 and ch <= 122)):
+			return false
+	return true
+
+
+static func commander_name(base: String, id: int, human: int, callsign: String) -> String:
+	if callsign.is_empty():
+		return base
+	if id == human:
+		return callsign
+	return DEFAULT_CALLSIGN if base == callsign.left(2) else base
+
+
+static func can_preload(map_id: String, mode: String) -> bool:
+	return mode in [PLAY_COMMAND, PLAY_SPECTATE] and map_id in [MapRules.HEXAGON_6, MapRules.THRONE,
+		MapRules.ROYAL_COURT, MapRules.BORDER_FACILITY, MapRules.BORDER_FORTRESS, MapRules.STRATEGIC_CROSSROADS] \
+		and MapRules.initial_fire_inventory(map_id) == 0 and MapRules.faction_setup(map_id).is_empty()
 
 
 static func play_mode_label(play_mode: String) -> String:

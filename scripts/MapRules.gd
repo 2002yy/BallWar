@@ -10,8 +10,13 @@ const BORDER_FACILITY: String = "border_facility"
 const BORDER_FORTRESS: String = "border_fortress"
 # M1 maps. hexagon_6 (M1-1) and octagon_8 (M1-2) are formal-enabled; four_nations
 # stays formal-unavailable until M1-4 flips its definition gate.
+const ROYAL_COURT := "royal_court"
+const COURT_GATES := [Rect2i(50, 44, 3, 3), Rect2i(19, 44, 3, 3), Rect2i(35, 16, 3, 3)]
+const THRONE := "throne_bastion"
 const HEXAGON_6: String = "hexagon_6"
 const OCTAGON_8: String = "octagon_8"
+const BRIDGEHEADS: String = "bridgeheads_8"
+const RING_MAZE: String = "ring_maze"
 const FOUR_NATIONS: String = "four_nations"
 const STRATEGIC_CROSSROADS: String = "strategic_crossroads"
 const CENTRAL_CITADEL: String = "central_citadel"
@@ -53,6 +58,57 @@ const DEFINITIONS: Dictionary = {
 		"fortress_wall_types": "permanent",
 		"formal_available": true,
 	},
+	# Command-only scenarios are selected within the matching seat count.
+	ROYAL_COURT: {
+		"display": "七方王城",
+		"version": 1,
+		"entity_capacity": 14,
+		"allows_neutral": true,
+		"formal_available": false,
+		"scenario": true,
+		"initial_neutral_regions": [
+			{"origin": [49, 43], "size": [5, 5]},
+			{"origin": [18, 43], "size": [5, 5]},
+			{"origin": [34, 15], "size": [5, 5]},
+		],
+		"facility_layout": "",
+		"fortress_layout": "royal",
+		"faction_count": 7,
+		"shape": "hexagon_6",
+		"layout": "polygon_inner_region_sector",
+		"default_grid_size": 72,
+		"allowed_grid_sizes": [72],
+		"initial_polygon_partition": {
+			"inner_faction": 0,
+			"inner_scale": 0.42,
+			"outer_factions": [1, 2, 3, 4, 5, 6],
+		},
+		"turret_spawns": [
+			{"faction": 0, "cell": [36, 36], "aim": "ring360", "scan_speed": 0.95},
+			{"faction": 1, "polar": {"center": [36, 36], "radius": 28, "angle_deg": 0}, "aim": "center"},
+			{"faction": 2, "polar": {"center": [36, 36], "radius": 28, "angle_deg": 60}, "aim": "center"},
+			{"faction": 3, "polar": {"center": [36, 36], "radius": 28, "angle_deg": 120}, "aim": "center"},
+			{"faction": 4, "polar": {"center": [36, 36], "radius": 28, "angle_deg": 180}, "aim": "center"},
+			{"faction": 5, "polar": {"center": [36, 36], "radius": 28, "angle_deg": 240}, "aim": "center"},
+			{"faction": 6, "polar": {"center": [36, 36], "radius": 28, "angle_deg": 300}, "aim": "center"},
+		],
+	},
+	THRONE: {
+		"display": "中央王座",
+		"version": 1,
+		"entity_capacity": 12,
+		"allows_neutral": true,
+		"initial_neutral_regions": [{"origin": [22, 22], "size": [28, 28]}],
+		"facility_layout": "",
+		"fortress_layout": "throne",
+		"faction_count": 6,
+		"shape": "hexagon_6",
+		"layout": "polygon_equal_angle_sector",
+		"default_grid_size": 72,
+		"allowed_grid_sizes": [72],
+		"formal_available": false,
+		"scenario": true,
+	},
 	HEXAGON_6: {
 		"display": "正六边形·六方争霸",
 		"version": 1,
@@ -82,6 +138,21 @@ const DEFINITIONS: Dictionary = {
 		# M1-6C / V07-0 ruling: symmetric silent starting fire for new matches.
 		"initial_fire_inventory": 32,
 		"formal_available": true,
+	},
+	RING_MAZE: {
+		"display": "环形迷宫",
+		"version": 1,
+		"entity_capacity": 8,
+		"allows_neutral": true,
+		"facility_layout": "",
+		"fortress_layout": RING_MAZE,
+		"faction_count": 4,
+		"default_grid_size": 40,
+		"allowed_grid_sizes": [40],
+		"initial_neutral_regions": [{"origin": [16, 16], "size": [8, 8]}],
+		"initial_fire_inventory": 32,
+		"experimental_available": true,
+		"formal_available": false,
 	},
 	STRATEGIC_CROSSROADS: {
 		"display": "战略十字路口",
@@ -184,6 +255,21 @@ const DEFINITIONS: Dictionary = {
 		"experimental_available": true,
 		"formal_available": true,
 	},
+	BRIDGEHEADS: {
+		"display": "八方飞地",
+		"version": 1,
+		"entity_capacity": 16,
+		"allows_neutral": false,
+		"facility_layout": "",
+		"fortress_layout": "",
+		"faction_count": 8,
+		"shape": "octagon_8",
+		"layout": "bridgeheads_8",
+		"default_grid_size": 60,
+		"allowed_grid_sizes": [60],
+		"initial_fire_inventory": 32,
+		"formal_available": true,
+	},
 }
 
 
@@ -243,7 +329,11 @@ static func is_experimental_available(map_id: String) -> bool:
 
 
 static func is_playable_available(map_id: String) -> bool:
-	return is_formal_available(map_id) or is_experimental_available(map_id)
+	return is_formal_available(map_id) or is_experimental_available(map_id) or is_scenario(map_id)
+
+
+static func is_scenario(map_id: String) -> bool:
+	return bool(definition(map_id).get("scenario", false))
 
 
 static func initial_neutral_regions(map_id: String) -> Array:
@@ -591,10 +681,9 @@ static func validate_initial_conditions(map_id: String, grid_size: int) -> Dicti
 
 # Neutral ownership is allowed when the legacy territory rule requests it or
 # when the map definition itself declares initial neutral regions (M1-3).
-# Polygon maps continue to reject neutral territory in this slice.
 static func neutral_allowed_for_map(map_id: String, territory_rule: String) -> bool:
 	if uses_polygon_layout(map_id):
-		return false
+		return is_scenario(map_id)
 	return territory_allows_neutral(territory_rule) or has_initial_neutral_regions(map_id)
 
 
@@ -775,16 +864,24 @@ static func rules_summary(map_id: String) -> String:
 			return "4 主炮 + 2 中立设施（LR）+ 每方 1 座辅助塔；容量 10"
 		BORDER_FORTRESS:
 			return "4 主炮 + B1 永久反射墙 + 每方 1 座辅助塔；容量 8"
+		ROYAL_COURT:
+			return "门楼九格占五格。王城陷落时，活着且占两门的野心家独胜。"
+		THRONE:
+			return "双重城门 · 夺下中央 16 格中的 9 格，守住 30 秒。"
 		HEXAGON_6:
 			return "正六边形 6 方 · 60° 旋转对称 · 扇区初始领土"
 		OCTAGON_8:
 			return "正八边形 8 方 · 45° 旋转对称 · 扇区初始领土"
+		BRIDGEHEADS:
+			return "八方飞地 · 每家一块中央飞地，隔两席也能议价。可结成三方联军。"
+		RING_MAZE:
+			return "环形迷宫 · 实验室专属\n三层环墙各有四处缺口，外环另有四道可击破的铜色闸门。中央 64 格开局中立。"
 		STRATEGIC_CROSSROADS:
 			return "战略十字路口 · 4 方 · 永久墙/可破坏闸口 · 中央 8×8 中立领土"
 		FOUR_NATIONS:
 			return "四国纷争 · 1600格不对称 4 方\n要塞 336格 · 1球 · I级 · 2道永久墙\n工业 380格 · 2球 · I级（经济优势）\n扩张 504格 · 1球 · I级（地缘/外交优势）\n军事 380格 · 1球 · II级炮台 · 初始火力 200"
 		CENTRAL_CITADEL:
-			return "中央孤城 · 七方自由战争 · 60×60 正六边形\n中央：416格 · 3球 · II级 · 256初始火力 · 6组永久墙 · 360°环形扫描\n外围六国：约320格 · 1球 · I级；与中央接壤但彼此争夺"
+			return "中央孤城 · 七方混战 · 60×60 正六边形\n中央 416格 · 3球 · II级 · 初始火力256\n6组永久墙 · 360°扫描 · 与六国接壤\n外围各约320格 · 1球 · I级 · 彼此争夺"
 		_:
 			return "4 主炮 + 每方 1 座辅助塔；无中立设施与墙体；容量 8"
 

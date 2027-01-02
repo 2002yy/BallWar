@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="384" height="384" viewBox="0 0 384 384">
+  <!-- Crown, guard, rebels, claimant. All role marks are private. -->
+  <g fill="#ffda96">
+    <path d="M14 35 43 54 64 16 85 54 114 35 101 84H27Z"/>
+    <path d="M28 91H100V103H28Z"/>
+    <path fill="#805034" d="M64 47 74 62 64 76 54 62Z"/>
+  </g>
+  <g transform="translate(128 0)" fill="#a5d9eb">
+    <path d="M64 10 110 27V56Q108 91 64 116Q20 91 18 56V27Z"/>
+    <path fill="#264c68" d="M64 26 96 38V56Q93 82 64 99Z"/>
+    <path fill="#f2f8fa" d="M58 13H70V82L64 96 58 82Z"/>
+  </g>
+  <g transform="translate(256 0)" fill="#ff9983">
+    <path d="M13 12 37 19 89 74 100 62 108 70 96 83 115 102 103 114 84 95 71 107 63 99 75 87 20 36Z"/>
+    <path d="M115 12 91 19 69 43 84 58 108 36ZM44 66 29 81 18 70 10 79 22 91 10 103 22 115 34 103 46 115 55 106 44 95 59 80Z"/>
+    <path fill="#ffddbc" d="M13 12 37 19 86 72 28 29Z"/>
+  </g>
+  <g transform="translate(0 128)" fill="#cbb9ff">
+    <path d="M64 9 85 34 64 26 43 34ZM64 119 85 94 64 102 43 94Z"/>
+    <path fill-rule="evenodd" d="M6 64Q64 1 122 64Q64 127 6 64ZM26 64Q64 104 102 64Q64 24 26 64Z"/>
+    <circle cx="64" cy="64" r="14"/>
+  </g>
+  <!-- Commands: production, reserve, build, clues and ammunition. -->
+  <g transform="translate(128 128)" fill="#ffffff">
+    <path d="M67 8Q107 52 86 69Q99 65 105 51Q125 100 74 117Q90 97 60 73Q61 93 47 96Q42 105 53 117Q3 100 24 47Q28 63 40 69Q33 45 67 8Z"/>
+  </g>
+  <g transform="translate(256 128)" fill="#ffffff">
+    <path d="M12 26 64 9 116 26 64 46ZM12 38 58 56V116L12 98ZM70 56 116 38V98L70 116Z"/>
+  </g>
+  <g transform="translate(0 256)" fill="#ffffff">
+    <path d="M13 27 35 9 94 68 74 88 62 75 24 114 10 100 48 61ZM77 90 100 67 118 85 95 108Z"/>
+  </g>
+  <g transform="translate(128 256)" fill="none" stroke="#ffffff" stroke-width="12">
+    <circle cx="52" cy="52" r="34"/>
+    <path d="M77 77 113 113" stroke-width="18"/>
+  </g>
+  <g transform="translate(256 256)" fill="#ffffff">
+    <path d="M34 87V58Q35 32 64 7Q93 32 94 58V87ZM31 95H97V113H31Z"/>
+  </g>
+</svg>

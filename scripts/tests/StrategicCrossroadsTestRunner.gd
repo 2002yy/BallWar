@@ -196,7 +196,7 @@ func _test_entry_and_save_restore(t: TestAssert) -> void:
 	var controllers: Array = [2, 2, 2, 2]
 	var personalities: Array = [0, 1, 2, 3]
 	t.that(MapRules.is_formal_available(MAP_ID), "M1-3 strategic crossroads is open as a formal map")
-	t.eq(MapRules.formal_map_ids().size(), 8, "M1-3 formal map list now has eight maps after M1-5")
+	t.eq(MapRules.formal_map_ids().size(), 9, "M1-3 formal map list now has nine maps")
 	t.eq(MapRules.formal_map_ids()[5] if MapRules.formal_map_ids().size() > 5 else "", MAP_ID,
 		"M1-3 strategic crossroads appears in formal map list")
 	if not MapRules.is_formal_available(MAP_ID):
@@ -239,7 +239,7 @@ func _test_entry_and_save_restore(t: TestAssert) -> void:
 	var setup_panel = _main._formal_setup_panel
 	t.that(setup_panel != null, "M1-3 formal setup panel opens")
 	if setup_panel != null:
-		t.eq(setup_panel._map_option.item_count, 8, "M1-3 setup lists eight formal maps")
+		t.eq(setup_panel._map_option.item_count, 9, "M1-3 setup lists nine formal maps")
 		var cross_index: int = setup_panel._map_ids.find(MAP_ID)
 		t.that(cross_index >= 0, "M1-3 setup includes strategic_crossroads")
 		if cross_index >= 0:

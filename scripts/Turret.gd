@@ -9,10 +9,15 @@ const TurretHudOverlayScript = preload("res://scripts/render/TurretHudOverlay.gd
 
 signal shot(turret, origin: Vector2, heading: Vector2, weight: int, wave: int)
 var presentation_bound := false
+var _court_bearing := 0.0
 var salvo_kick := 0.0
 
 signal destroyed(faction_id)
 signal damaged(faction_id, amount)
+signal projectile_landed(attacker: int, victim: int, loss: int)
+
+# Assigned only for the projectile that actually deals lethal damage.
+var final_shooter := -1
 signal burst_lock_changed(faction_id, locked)
 signal burst_progress(faction_id, remaining)
 # G4-A: a neutral facility asks the owner (Main) to run the claim transaction.
@@ -131,6 +136,12 @@ func _physics_process(_delta: float) -> void:
 			rotation = center_angle + sweep_phase
 		else:
 			rotation = center_angle + sin(sweep_phase) * sweep_amplitude
+		if bullet_container is BulletPool and bullet_container.diplomacy != null:
+			var orders: Dictionary = bullet_container.diplomacy.orders
+			if orders.has(faction_id):
+				var order: Dictionary = orders[faction_id]
+				if order.gun == get_instance_id():
+					rotation = lerp_angle(rotation, order.angle, order.weight)
 
 	if burst_remaining > 0 and not is_destroyed:
 		burst_timer -= delta
@@ -169,6 +180,10 @@ func _physics_process(_delta: float) -> void:
 # spawns one physical shell per W points (tail remainder flushes when no drawable
 # fire is left, so no fire is lost or stuck).
 func _tick_inventory_fire(delta: float) -> void:
+	if bullet_container is BulletPool and bullet_container.diplomacy is DiplomacyState \
+			and (bullet_container.diplomacy.preparing_gun == get_instance_id() \
+			or bullet_container.diplomacy.holding.get(faction_id) == get_instance_id()):
+		return
 	var fs = _fire_system()
 	if fs == null:
 		if burst_timer < 0.0:
@@ -289,6 +304,12 @@ func _stockpile_view() -> Dictionary:
 	}
 
 func _process(delta: float) -> void:
+	# Godot caches local draw commands as the node turns. Refresh the
+	# stationary plinth whenever the barrel turns, including very slow sweeps.
+	if battlefield is Battlefield and battlefield.court_study and not is_auxiliary and not is_destroyed \
+			and rotation != _court_bearing and battlefield.court_art_enabled():
+		_court_bearing = rotation
+		queue_redraw()
 	# F2-C0 presentation: the stockpile ring only redraws when its enabled state
 	# or fill ratio changes, so a quiet battlefield keeps zero extra redraws.
 	var stockpile_view: Dictionary = _stockpile_view()
@@ -371,6 +392,10 @@ func receive_projectile_hit(attacker: int, damage: int, tick: int) -> bool:
 		return false
 	if tick >= 0 and claim_guard_tick == tick:
 		return true
+	if damage > 0 and not is_destroyed:
+		projectile_landed.emit(attacker, faction_id, mini(damage, health))
+		if not is_destroyed and damage >= health:
+			final_shooter = attacker
 	take_damage(damage)
 	return true
 
@@ -571,6 +596,8 @@ func _spawn_bullet(fire_weight: int = 1) -> bool:
 	# 移除 lateral_wave 出生点横向摆动，避免炮口方向与弹道看起来不一致。
 	var muzzle_distance: float = GameConfig.TURRET_RADIUS + 17.0
 	var spawn_position: Vector2 = global_position + shot_direction * muzzle_distance
+	if battlefield is Battlefield:
+		spawn_position = battlefield.muzzle_position(spawn_position)
 
 	if _bullet_container_can_spawn:
 		var spawned = bullet_container.spawn_bullet(
@@ -578,6 +605,10 @@ func _spawn_bullet(fire_weight: int = 1) -> bool:
 		)
 		if spawned == null:
 			return false
+		if spawned is Bullet and spawned.diplomacy is DiplomacyState:
+			var order: Dictionary = spawned.diplomacy.orders.get(faction_id, {})
+			if order.get("gun") == get_instance_id():
+				spawned.siege_start = order.get("siege_start", -1)
 	else:
 		var bullet = Bullet.new()
 		bullet.setup(faction_id, spawn_position, shot_direction, battlefield, all_turrets, projectile_random)
@@ -636,12 +667,12 @@ func _destroy() -> void:
 	destroyed.emit(faction_id)
 	queue_redraw()
 
-func _draw() -> void:
+func presentation_snapshot() -> Dictionary:
 	var neutral: bool = is_neutral()
 	var color: Color = Color(0.62, 0.70, 0.78) if neutral else GameConfig.faction_color(faction_id)
 	if is_destroyed:
 		color = Color(0.28, 0.28, 0.28)
-	TurretRendererScript.draw(self, {
+	return {
 		"color": color,
 		"radius": GameConfig.TURRET_RADIUS,
 		"health_ratio": float(health) / float(maxi(1, max_health)),
@@ -661,12 +692,19 @@ func _draw() -> void:
 		"upgrade_level": int(upgrade_level),
 		"upgrade_flash": float(upgrade_flash),
 		"auxiliary": is_auxiliary,
-	})
+		"court": not is_auxiliary and not neutral and battlefield is Battlefield and battlefield.court_art_enabled(),
+	}
+
+
+func _draw() -> void:
+	var snapshot := presentation_snapshot()
+	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS if snapshot.court else TEXTURE_FILTER_PARENT_NODE
+	TurretRendererScript.draw(self, snapshot)
 	if show_lab_aim and not is_destroyed:
 		var r := float(GameConfig.TURRET_RADIUS)
 		var muzzle := Vector2.RIGHT * r * 1.8
 		var tip := muzzle + Vector2.RIGHT * (24.0 if shows_next_volley else 17.0)
 		draw_line(muzzle, tip, Color(0.08, 0.1, 0.14, 0.85), 3.0, true)
-		draw_line(muzzle, tip, Color.WHITE if shows_next_volley else color.lightened(0.45), 1.5, true)
+		draw_line(muzzle, tip, Color.WHITE if shows_next_volley else snapshot.color.lightened(0.45), 1.5, true)
 		if shows_next_volley:
 			draw_colored_polygon(PackedVector2Array([tip + Vector2(3, 0), tip + Vector2(-3, -3), tip + Vector2(-3, 3)]), Color.WHITE)

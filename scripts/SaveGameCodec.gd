@@ -284,6 +284,13 @@ static func validate_bullet_fire_fields(payload: Dictionary) -> Dictionary:
 	for entry in bullets:
 		if not (entry is Dictionary):
 			continue
+		if entry.has("siege_start"):
+			var start = entry.siege_start
+			var tick = payload.get("match_tick")
+			if not start is int or start < 0 or start > 1000000000 or not tick is int \
+					or tick - start < DiplomacyState.SALVO_PERIOD or entry.get("is_flood", false) \
+					or _save_map_id(payload) not in [MapRules.HEXAGON_6, MapRules.THRONE, MapRules.ROYAL_COURT, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]:
+				return {"ok": false, "error": "invalid siege projectile"}
 		var has_weight: bool = (entry as Dictionary).has("fire_weight")
 		var has_remaining: bool = (entry as Dictionary).has("remaining_fire")
 		if not has_weight and not has_remaining:
@@ -471,6 +478,8 @@ static func collect_bullet_states(bullet_container) -> Array:
 			# historical save shapes stay byte-identical for ordinary bullets.
 			if float(node.lifetime) != GameConfig.BULLET_MAX_LIFETIME:
 				entry["lifetime"] = node.lifetime
+			if node.siege_start >= 0:
+				entry["siege_start"] = node.siege_start
 			if bool(node.is_flood):
 				entry["is_flood"] = true
 			if bool(node.gravity_immune):
@@ -1146,6 +1155,15 @@ static func validate_formal_state_block(clean: Dictionary) -> Dictionary:
 	if not bool(check.get("ok", false)):
 		return {"ok": false, "error": str(check.get("error", "formal config"))}
 	var clean_config: Dictionary = check.get("config", {})
+	if clean_config.get("scenario") == "court":
+		var court = preload("res://scripts/RoyalCourt.gd")
+		if not court.valid_court(block.get("contest"), int(clean.get("match_tick", -1)), clean_config.human_faction, clean_config.has("training"), clean_config.get("stratagem", -1), clean_config.get("court_ai", court.STANDARD), clean_config.get("training", {})):
+			return {"ok": false, "error": "invalid court"}
+		var royal: Dictionary = block.contest
+		if royal.has("siege") and not court.Siege.valid_links(royal.siege, clean, clean_config.human_faction, royal.envoys.pact.partner):
+			return {"ok": false, "error": "invalid court siege"}
+	elif not preload("res://scripts/Contest.gd").valid(clean_config, block.get("contest"), int(clean.get("match_tick", -1))):
+		return {"ok": false, "error": "invalid contest"}
 	var identity: Dictionary = MapRules.parse_save_identity(clean)
 	if not bool(identity.get("ok", false)):
 		return {"ok": false, "error": str(identity.get("error", "map identity"))}
@@ -1348,6 +1366,25 @@ static func validate_diplomacy_block(clean: Dictionary) -> Dictionary:
 	var temp = DiplomacyState.new(expected_count)
 	if not temp.import_state(block, expected_count):
 		return {"ok": false, "error": "diplomacy import failed"}
+	if not temp.compatible_terms(_save_map_id(clean)):
+		return {"ok": false, "error": "treaty terms on unsupported map"}
+	if not temp.talks.is_empty():
+		if not clean.formal_state is Dictionary:
+			return {"ok": false, "error": "settlement requires formal match"}
+		var human = clean.formal_state.get("human_faction", -1)
+		for row in temp.talks:
+			if row.b == human or _save_map_id(clean) not in [MapRules.HEXAGON_6, MapRules.THRONE, MapRules.ROYAL_COURT, MapRules.OCTAGON_8, MapRules.BRIDGEHEADS]:
+				return {"ok": false, "error": "settlement map or commander"}
+	if not temp.sector.is_empty():
+		var formal = clean.get("formal_state")
+		var order: Dictionary = temp.sector
+		var grid := int(clean.get("grid_size", 0))
+		if not formal is Dictionary or formal.get("play_mode") != FormalMatchConfigScript.PLAY_COMMAND \
+				or order.side != formal.get("human_faction") or order.x >= grid or order.y >= grid:
+			return {"ok": false, "error": "sector commander or cell"}
+		var shape := MapRules.shape_id(_save_map_id(clean))
+		if not shape.is_empty() and not MapDefinition.effective_mask(shape, grid)[order.x][order.y]:
+			return {"ok": false, "error": "sector outside map"}
 	var match_check: Dictionary = temp.validate_against_match(int(match_tick_raw), alive)
 	if not bool(match_check.get("ok", false)):
 		return {"ok": false, "error": "diplomacy match mismatch: %s" % str(match_check.get("error", "unknown"))}
@@ -1701,7 +1738,10 @@ static func validate_save_data(data: Dictionary) -> Dictionary:
 		var shape_owner: String = MapRules.shape_id(map_id_owner)
 		var neutral_owner_value: int = MapDefinition.neutral_owner_for_faction_count(fc_owner)
 		var max_owner: int = neutral_owner_value if allow_neutral else fc_owner - 1
-		if shape_owner != "" and allow_neutral:
+		if (grid_size == 72 or MapRules.is_scenario(map_id_owner)) and (not clean.has("formal_state") or not MapRules.is_scenario(map_id_owner) or grid_size != 72):
+			clean["_invalid_reason"] = "throne map identity"
+			return clean
+		if shape_owner != "" and allow_neutral and not MapRules.is_scenario(map_id_owner):
 			clean["_invalid_reason"] = "polygon map cannot use neutral owner"
 			return clean
 		var faction_counts: Array[int] = []

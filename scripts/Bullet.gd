@@ -23,6 +23,17 @@ var gravity_immune: bool = false
 # points; `remaining_fire` drops by 1 per captured hostile/neutral cell.
 var fire_weight: int = 1
 var remaining_fire: int = 1
+# Transient presentation only, cleared on both sides of pool reuse.
+var capture_feedback := Callable()
+# Optional observer for one physical round. No match or save state depends on it.
+var impact_feedback := Callable()
+var duel_piercing := false
+# A volley belongs to one treaty, even if a new one names the same foe.
+var siege_start := -1:
+	set(value):
+		if siege_start != value:
+			siege_start = value
+			queue_redraw()
 var controlled: bool = false
 var spawn_serial: int = 0
 var spawn_frame: int = -1
@@ -40,7 +51,7 @@ var gravity_field = null
 # D2 active local gravity system reference (set by BulletPool). Each bullet
 # asks only for its own faction's field; flood/gravity_immune shots ignore it.
 var local_gravity = null
-# D1 diplomacy read-only reference (set by BulletPool). Ally cells/turrets are
+# Diplomacy reference (set by BulletPool). Ally cells/turrets are
 # checked at hit time using the current relation (option B in pre-research).
 var diplomacy = null
 # G5-E3-C diagnostics. Off by default; enabling it only writes these counters
@@ -76,6 +87,10 @@ func setup(new_faction_id: int, new_position: Vector2, new_direction: Vector2, n
 	gravity_immune = false
 	fire_weight = 1
 	remaining_fire = 1
+	duel_piercing = false
+	capture_feedback = Callable()
+	impact_feedback = Callable()
+	siege_start = -1
 	diplomacy = null
 	local_gravity = null
 	gravity_diag_entered = false
@@ -121,6 +136,10 @@ func activate() -> void:
 func deactivate() -> void:
 	var previous_segments: int = get_trail_segment_count()
 	is_active = false
+	duel_piercing = false
+	capture_feedback = Callable()
+	if impact_feedback.is_valid():
+		_impact(&"recycled")
 	spawn_serial = 0
 	visible = false
 	set_process(false)
@@ -172,6 +191,7 @@ func restore_from_state(state: Dictionary, new_battlefield, new_target_turrets =
 	age = clampf(float(state.get("age", 0.0)), 0.0, GameConfig.BULLET_MAX_LIFETIME)
 	lifetime = clampf(float(state.get("lifetime", GameConfig.BULLET_MAX_LIFETIME)), 0.05, GameConfig.BULLET_MAX_LIFETIME)
 	is_flood = bool(state.get("is_flood", false))
+	siege_start = int(state.get("siege_start", -1))
 	gravity_immune = bool(state.get("gravity_immune", false))
 	# Historical ordinary bullets carry no fields: default 1/1. The codec has
 	# already validated explicit values; clamp defensively for direct callers.
@@ -193,6 +213,12 @@ func restore_from_state(state: Dictionary, new_battlefield, new_target_turrets =
 	else:
 		restored_trail_points.append(global_position)
 	replace_trail_points(restored_trail_points)
+
+func _impact(kind: StringName, subject := -1, loss := 0, destroyed := false) -> void:
+	var notify := impact_feedback
+	impact_feedback = Callable()
+	notify.call(spawn_serial, kind, subject, loss, destroyed)
+
 
 func _despawn() -> void:
 	if pool != null and is_instance_valid(pool):
@@ -222,6 +248,8 @@ func step_tick(delta: float) -> void:
 
 	age += delta
 	if age >= lifetime:
+		if impact_feedback.is_valid():
+			_impact(&"expired")
 		# F3 explicit sink: any remaining fire dissipates with the expired
 		# shell; it is never returned to the inventory (it was already drawn).
 		remaining_fire = 0
@@ -265,12 +293,20 @@ func step_tick(delta: float) -> void:
 	# movement keeps checking for further walls and the boundary. A boundary hit
 	# with no earlier wall keeps the historical discrete clamp/projection bounce.
 	var terrain = battlefield.fortress
+	var breach = diplomacy.court_siege if diplomacy is DiplomacyState else null
+	if breach != null and not breach.pierces(faction_id, spawn_serial, diplomacy.combat_tick):
+		breach = null
 	var map_shape: String = ""
 	if battlefield != null and battlefield.get("shape_id") != null:
 		map_shape = str(battlefield.get("shape_id"))
 	var step_start: Vector2 = start_local
 	var step_dir: Vector2 = direction
-	var step_remaining: Vector2 = step_dir * speed * delta
+	# A direct salvo is ballistic. Turrets, walls and gravity still intercept
+	# it. A rebound or dissolution ends the bypass, even before the next tick.
+	if siege_start >= 0 and (not diplomacy is DiplomacyState or diplomacy.goal(faction_id) < 0 \
+			or diplomacy.alliance_started_tick[diplomacy.host(faction_id)] != siege_start):
+		siege_start = -1
+	var step_remaining: Vector2 = step_dir * speed * delta * (2.0 if siege_start >= 0 else 1.0)
 	var local_position: Vector2 = start_local + step_remaining
 	var wall_reflections: int = 0
 	var max_wall_reflections: int = FortressTerrain.MAX_REFLECTIONS
@@ -298,7 +334,15 @@ func step_tick(delta: float) -> void:
 				# F3 explicit sink: all remaining fire is spent on the breakable
 				# wall as damage; the shell is consumed. This also applies when a
 				# permanent wall earlier in the same tick redirected the shell.
-				terrain.damage_wall(wall_id, GameConfig.BULLET_DAMAGE * maxi(1, remaining_fire))
+				var damage := GameConfig.BULLET_DAMAGE * maxi(1, remaining_fire)
+				var before: int = terrain.wall_hp(wall_id) if impact_feedback.is_valid() else 0
+				if breach != null:
+					breach.strike(terrain, wall_id, faction_id, damage, diplomacy.combat_tick, spawn_serial)
+				else:
+					terrain.damage_wall(wall_id, damage)
+				if impact_feedback.is_valid():
+					var after: int = terrain.wall_hp(wall_id)
+					_impact(&"wall", wall_id, before - after, before > 0 and after == 0)
 				remaining_fire = 0
 				_despawn()
 				return
@@ -307,6 +351,11 @@ func step_tick(delta: float) -> void:
 				direction = step_dir
 				resolved = true
 				break
+			duel_piercing = false
+			siege_start = -1
+			if breach != null:
+				breach.deflect(spawn_serial)
+				breach = null
 			wall_reflections += 1
 			var flip := Vector2(-1.0 if wall_normal.x != 0.0 else 1.0, -1.0 if wall_normal.y != 0.0 else 1.0)
 			step_dir = (step_dir * flip).normalized()
@@ -317,6 +366,11 @@ func step_tick(delta: float) -> void:
 				terrain.record_reflection(wall_id, impact, wall_normal)
 			continue
 		if boundary_t <= 1.0:
+			duel_piercing = false
+			siege_start = -1
+			if breach != null:
+				breach.deflect(spawn_serial)
+				breach = null
 			var boundary_result: Dictionary = _apply_boundary_bounce(move_end, step_dir, map_shape, map_size)
 			local_position = boundary_result.get("position", move_end)
 			direction = boundary_result.get("direction", step_dir)
@@ -343,6 +397,8 @@ func step_tick(delta: float) -> void:
 		return
 
 	last_cell = cell
+	if duel_piercing or siege_start >= 0 or breach != null:
+		return
 	# D1 ally immunity: a shell passes through allied territory without
 	# capturing and without spending fire. Third-party/own rules are unchanged.
 	if diplomacy != null and battlefield.has_method("owner_at"):
@@ -351,10 +407,14 @@ func step_tick(delta: float) -> void:
 			return
 	var result = battlefield.apply_bullet(cell, faction_id)
 	if result == "HIT_ENEMY_CELL" or result == "HIT_NEUTRAL_CELL":
+		if capture_feedback.is_valid():
+			capture_feedback.call(cell, faction_id)
 		# F3: each successful capture consumes 1 logical fire; remaining fire
 		# keeps the shell flying to the next cells. W=1 despawns as before.
 		remaining_fire -= 1
 		if remaining_fire <= 0:
+			if impact_feedback.is_valid():
+				_impact(&"land")
 			remaining_fire = 0
 			_despawn()
 		else:
@@ -516,7 +576,26 @@ func _try_hit_enemy_turret() -> bool:
 			var damage: int = GameConfig.BULLET_DAMAGE * maxi(1, remaining_fire)
 			var consumed: bool = false
 			if turret.has_method("receive_projectile_hit"):
+				var joint: bool = diplomacy is DiplomacyState and turret is Turret and turret.faction_id >= 0 \
+						and diplomacy.goal(faction_id) == turret.faction_id and (tick < 0 or tick != turret.claim_guard_tick)
+				if joint:
+					damage = DiplomacyState.Joint.hit(diplomacy, faction_id, turret.faction_id, int(target_id),
+						diplomacy.combat_tick, direction, damage, turret.health)
+				var siege = diplomacy.court_siege if diplomacy is DiplomacyState and turret is Turret else null
+				if siege != null and (siege.objective != turret.faction_id or (siege.objective == 0 and int(target_id) != 1)):
+					siege = null
+				var observe: bool = impact_feedback.is_valid() and turret is Turret
+				var hp: int = turret.health if siege != null or observe else 0
+				var victim: int = turret.faction_id
 				consumed = bool(turret.receive_projectile_hit(faction_id, damage, tick))
+				if observe and consumed:
+					_impact(&"turret", victim, hp - turret.health, hp > 0 and turret.is_destroyed)
+				if siege != null and siege.objective != 0:
+					siege.raid_hit(faction_id, spawn_serial, diplomacy.combat_tick, hp - turret.health)
+				elif siege != null:
+					siege.core_hit(faction_id, spawn_serial, diplomacy.combat_tick, hp - turret.health)
+				if joint:
+					diplomacy.lethal_attacker = -1
 			else:
 				turret.take_damage(damage)
 				consumed = true
@@ -548,9 +627,15 @@ func _visual_radius() -> float:
 	return GameConfig.BULLET_RADIUS * scale
 
 func _draw() -> void:
+	if (duel_piercing or siege_start >= 0) and not simple_draw and not reduce_visual_effects:
+		draw_line(-direction * 16, Vector2.ZERO, Color("#ffbd58"), 3.0, true)
+		draw_line(-direction * 11, Vector2.ZERO, Color("#fff6dc"), 1.4, true)
+	var court: bool = battlefield is Battlefield and battlefield.court_art_enabled()
+	texture_filter = TEXTURE_FILTER_LINEAR if court else TEXTURE_FILTER_PARENT_NODE
 	BulletRendererScript.draw(self, {
 		"color": GameConfig.faction_color(faction_id),
 		"radius": _visual_radius(),
+		"court": court,
 		"salvo": is_flood,
 		"simple": simple_draw,
 		"reduce": reduce_visual_effects,

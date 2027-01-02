@@ -38,7 +38,7 @@ func _init(grid_size: int, cell_size: int, walls_breakable: bool = false, breaka
 	_grid_size = grid_size
 	_cell_size = cell_size
 	_shape_id = shape_id
-	if not grid_size in [10, 20, 30, 40, 50, 60] or cell_size < 1 or cell_size > 1024:
+	if not grid_size in [10, 20, 30, 40, 50, 60, 72] or cell_size < 1 or cell_size > 1024:
 		return
 	if not _shape_id.is_empty() and not MapDefinition.is_shape(_shape_id):
 		return
@@ -364,8 +364,18 @@ func first_contact(start: Vector2, movement: Vector2) -> Dictionary:
 	var best: float = INF
 	var hit_id: int = 0
 	var normal: Vector2 = Vector2.ZERO
-	for wall_id in active_wall_ids():
-		var wall: Rect2 = wall_rect(wall_id)
+	# Most steps are shorter than one cell. Cull only disjoint bounds, keeping
+	# exact face/corner contacts, inside starts and the original wall ID order.
+	var finish := start + movement
+	var low := start.min(finish)
+	var high := start.max(finish)
+	for index in _rects.size():
+		if _health[index] <= 0:
+			continue
+		var wall: Rect2 = _rects[index]
+		if high.x < wall.position.x or low.x > wall.end.x or high.y < wall.position.y or low.y > wall.end.y:
+			continue
+		var wall_id := index + 1
 		if start.x > wall.position.x and start.x < wall.end.x and start.y > wall.position.y and start.y < wall.end.y:
 			return {"ok": false, "error": "start inside active wall"}
 		if movement == Vector2.ZERO:

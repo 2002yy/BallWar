@@ -20,6 +20,9 @@ var _on_close: Callable = Callable()
 
 
 func _faction_label(faction: int) -> String:
+	var sides: Dictionary = _meta.get("court_sides", {})
+	if sides.has(faction):
+		return sides[faction]
 	var names = _meta.get("faction_names", {})
 	if names is Dictionary:
 		if (names as Dictionary).has(faction):
@@ -132,7 +135,7 @@ func setup(summary: Dictionary, meta: Dictionary, on_close: Callable) -> void:
 	_on_close = on_close
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build()
 
 
@@ -220,6 +223,18 @@ func _add_header() -> void:
 	_root_panel.add_child(_close_button)
 
 
+func offer_rematch(action: Callable) -> void:
+	var replay := Button.new()
+	replay.name = "Rematch"
+	replay.text = "同配置再战"
+	replay.position = Vector2(PLATE_W - 244, 14)
+	replay.size = Vector2(126, 32)
+	replay.add_theme_stylebox_override("normal", _button_style(Color("#245c64")))
+	replay.pressed.connect(action, CONNECT_DEFERRED | CONNECT_ONE_SHOT)
+	_root_panel.add_child(replay)
+	_close_button.text = "看战场"
+
+
 func _sample_text() -> String:
 	var last: int = int(_summary.get("last_summary_second", -1))
 	if last < 0:
@@ -249,9 +264,9 @@ func _empty_state() -> void:
 
 func _add_chart() -> void:
 	_section("领土走势", Vector2(24.0, 84.0))
-	var legend_x: float = 250.0
+	var legend_x: float = 128.0
 	var factions: Array = _summary.get("factions", [])
-	var legend_step: float = 86.0 if factions.size() <= 4 else 72.0
+	var legend_step: float = minf(90.0, 592.0 / (factions.size() + 1))
 	for faction in range(factions.size()):
 		var entry: Dictionary = factions[faction]
 		var share_text: String = "未采样"
@@ -261,7 +276,8 @@ func _add_chart() -> void:
 			_faction_label(int(entry.get("faction", faction))),
 			share_text,
 		]
-		var label := _label(name, 12, GameConfig.faction_color(int(entry.get("faction", faction))))
+		var label := _label(name, 12, GameConfig.faction_color(int(entry.get("faction", faction))).lightened(0.16))
+		label.clip_text = true
 		label.position = Vector2(legend_x, 88.0)
 		label.size = Vector2(legend_step - 2.0, 18.0)
 		_root_panel.add_child(label)
@@ -313,9 +329,14 @@ func _faction_card(entry: Dictionary) -> Control:
 	var card := Panel.new()
 	card.add_theme_stylebox_override("panel", _card_style(color))
 	card.custom_minimum_size = Vector2(276.0, 100.0)
-	var name := _label(_faction_label(int(entry.get("faction", 0))), 15, color)
+	var faction := int(entry.get("faction", 0))
+	var identity := _faction_label(faction)
+	if _meta.has("court_sides"):
+		identity += " · " + str(_meta.faction_names[faction])
+	var name := _label(identity, 15, color)
 	name.position = Vector2(12.0, 6.0)
-	name.size = Vector2(120.0, 20.0)
+	name.size = Vector2(180.0, 20.0)
+	name.clip_text = true
 	card.add_child(name)
 
 	var sampled: bool = bool(entry.get("sampled", false))
@@ -331,6 +352,8 @@ func _faction_card(entry: Dictionary) -> Control:
 	if eliminated:
 		var eliminated_second: int = int(entry.get("eliminated_second", -1))
 		status = "已淘汰 %s" % _clock(eliminated_second) if eliminated_second >= 0 else "已淘汰 · 时间未记录"
+	elif sampled and int(entry.get("faction", -1)) == 0 and _summary.get("end", {}).get("fallen", false):
+		status = "王城已陷 · 剩余炮台 %d 座 · 共 %d 血" % [entry.live, entry.health]
 	elif sampled:
 		status = "存活 · 炮台生命 %d · 存活炮台 %d" % [
 			int(entry.get("health", 0)), int(entry.get("live", 0)),
@@ -453,9 +476,33 @@ func _add_timeline() -> void:
 		if faction >= 0:
 			row_text += " · %s" % _faction_label(faction)
 		var detail: String = str(entry.get("detail", ""))
-		if detail != "":
+		var payload: Dictionary = entry.get("payload", {})
+		var kind: String = entry.get("kind", "")
+		if kind == "turret_destroyed":
+			row_text += " · 主炮" if payload.get("primary", false) else " · 副炮或设施"
+			var shooter: int = int(payload.get("shooter", -1))
+			if shooter >= 0:
+				row_text += " · %s最后一击" % _faction_label(shooter)
+		elif kind in ["elimination", "facility_claim", "end"]:
+			if kind == "end":
+				row_text = _end_text()
+		elif kind == "turret_upgrade":
+			row_text += " · 升至 %d 级" % int(payload.get("level", 1))
+		elif kind in ["buy_ball", "buy_blast", "build"] and payload.has("cost"):
+			row_text += " · 消耗 %d%s" % [int(payload.cost), " 建材" if kind == "build" else " 储备"]
+		elif detail == "campaign_won" and payload.has_all(["contribution", "joint_kill", "objective", "breaks"]):
+			row_text += " · %s · %s出局 · 破防 %d 次\n%s" % [
+				"联军合击" if payload.joint_kill else "合围结束", _faction_label(payload.objective),
+				payload.breaks, payload.contribution]
+		elif entry.get("kind") == "diplomacy" and detail in DiplomacyState.Terms.LABELS and payload.get("partner") is int:
+			row_text += " 与 %s · %s" % [_faction_label(payload.partner), DiplomacyState.Terms.LABELS[detail]]
+		elif detail == "settlement":
+			row_text += " · 战后划界 · " + str(payload.get("outcome", ""))
+		elif kind == "diplomacy":
+			row_text += " · " + _diplomacy_text(payload)
+		elif detail != "":
 			row_text += " · %s" % _friendly_detail(str(entry.get("kind", "")), detail)
-		var row := _label(row_text, 11, color)
+		var row := _label(row_text, 14, color)
 		row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		row.custom_minimum_size = Vector2(list_width - 18.0, 0.0)
 		column.add_child(row)
@@ -470,7 +517,7 @@ func _add_notes() -> void:
 		notes.append("有 %d 条普通摘要被压缩，曲线在缺口处断开；关键事件完整保留。" % int(_summary.get("compacted", 0)))
 	if warnings.has("no_summary"):
 		notes.append("本局没有摘要采样，只有关键事件。")
-	notes.append("只读页面：打开、关闭或切换都不会改变对局。曲线来自战报摘要，不推断因果。")
+	notes.append("曲线按战报采样绘制。查看战报不会改变对局。")
 	var text: String = "  ".join(notes)
 	var label := _label(text, 10, Color(0.58, 0.72, 0.82))
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -485,15 +532,47 @@ func _end_text() -> String:
 		return "对局进行中 · 战报随对局持续更新"
 	if bool(end.get("draw", false)):
 		return "终局 · 平局"
+	if end.get("winners") is Array and not end.winners.is_empty():
+		var names := PackedStringArray()
+		for id in end.winners:
+			if id is int and id >= 0 and id < (7 if end.get("court", false) else 6):
+				names.append(_faction_label(id))
+		if not names.is_empty():
+			if end.get("court", false):
+				return "%s · %s · %s" % [end.sub_text, "、".join(names), _clock(int(end.get("second", 0)))]
+			return "双都暗战 · %s 共同获胜 · %s" % ["、".join(names), _clock(int(end.get("second", 0)))]
 	var faction: int = int(end.get("faction", -1))
 	var who: String = _faction_label(faction) if faction >= 0 else "未知阵营"
 	return "终局 · %s 获胜 · %s" % [who, _clock(int(end.get("second", 0)))]
 
 
+func _diplomacy_text(payload: Dictionary) -> String:
+	var id := int(payload.get("partner", payload.get("target", payload.get("ally", payload.get("b", -1)))))
+	var who := _faction_label(id) if id >= 0 else "对方"
+	var foe := int(payload.get("objective", -1))
+	match str(payload.get("phase", "")):
+		"propose": return "邀请%s合围%s" % [who, _faction_label(foe)] if foe >= 0 else "向%s提议结盟" % who
+		"accept": return "与%s合围%s" % [who, _faction_label(foe)] if foe >= 0 else "与%s结盟" % who
+		"reject":
+			var reason := str(payload.get("reason", ""))
+			if reason.begins_with("terms_changed"): return "补偿地块变化，提案失效"
+			if reason == "two_left": return "只剩两方，提案失效"
+			if reason == "counter_refused": return "拒绝加价"
+			return "%s拒绝提案" % who
+		"proposal_expire": return "向%s的提案到期" % who
+		"counter": return "要求%s加价至%d格" % [who, int(payload.get("cells", 0))]
+		"ally_eliminated", "forced_dissolve": return "与%s解除盟约" % who
+		"betray": return "背弃与%s的盟约" % who
+		"aid": return "向%s增援%d火力" % [who, int(payload.get("fire", 0))]
+		"protection_end": return "盟约保护期结束"
+		"campaign_end": return "合围期满"
+	return "盟约变动"
+
+
 func _friendly_detail(kind: String, detail: String) -> String:
 	if kind == "event_apply" and detail.contains("changed="):
-		return "changed=%s" % detail.get_slice("changed=", 1)
-	return detail
+		return "影响 %d 格" % int(detail.get_slice("changed=", 1))
+	return "已记录" if "=" in detail else detail
 
 
 func _status_label(status: String) -> String:

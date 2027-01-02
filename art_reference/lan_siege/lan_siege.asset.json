@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "asset": "lan_siege",
+  "type": "vector_ui",
+  "sources": {
+    "canonical": "source/lan_siege.svg"
+  },
+  "publish": {
+    "directory": "out/lan_siege",
+    "required_artifacts": [
+      "png"
+    ]
+  },
+  "validation": {
+    "sha256_required": true,
+    "visual_required": true,
+    "width": 1024,
+    "height": 512
+  },
+  "consumers": [
+    {
+      "engine": "godot",
+      "profile": "vector_ui",
+      "project": "consumer"
+    }
+  ]
+}

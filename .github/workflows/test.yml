@@ -69,6 +69,18 @@ jobs:
               TurretUpgradeTestRunner.gd
               FireAggregationTestRunner.gd
               DiplomacyTestRunner.gd
+              AllianceCampaignTestRunner.gd
+              ReliefTestRunner.gd
+              FieldDiplomacyTestRunner.gd
+              FieldOrdersTestRunner.gd
+              JointOffensiveTestRunner.gd
+              AftermathTestRunner.gd
+              SiegeTestRunner.gd
+              CommandSignalTestRunner.gd
+              TreatyTermsTestRunner.gd
+              ContestTestRunner.gd
+              RoyalCourtTestRunner.gd
+              BattleEntryTestRunner.gd
               LocalGravityTestRunner.gd
               ChamberV033TestRunner.gd
               MapDefinitionTestRunner.gd
@@ -118,6 +130,7 @@ jobs:
               Hexagon6TestRunner.gd
               Octagon8TestRunner.gd
               StrategicCrossroadsTestRunner.gd
+              RingMazeTestRunner.gd
               FourNationsTestRunner.gd
               CentralCitadelTestRunner.gd
               GlobalPhaseEventTestRunner.gd
@@ -127,6 +140,7 @@ jobs:
               EndToEndContinueMainTestRunner.gd
               BoardCoordinatesTestRunner.gd
               AudioIsolationTestRunner.gd
+              MatchMusicTestRunner.gd
     steps:
       - uses: actions/checkout@v4
       - name: Restore cached Godot

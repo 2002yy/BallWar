@@ -114,8 +114,12 @@ func _draw() -> void:
 			var tail := to_local(points[end])
 			var tip := to_local(bullet.global_position)
 			var mid := to_local(points[end >> 1])
-			draw_line(tail, mid, Color(base, 0.21 * alpha_mul), radius * 0.68)
-			draw_line(mid, tip, Color(base.lightened(0.25), 0.49 * alpha_mul), radius * 1.12)
+			if bullet.battlefield is Battlefield and bullet.battlefield.court_art_enabled():
+				draw_line(tail, mid, Color(base, 0.39 * alpha_mul), radius * 0.64)
+				draw_line(mid, tip, Color(base.lightened(0.48), 0.78 * alpha_mul), radius * 0.90)
+			else:
+				draw_line(tail, mid, Color(base, 0.21 * alpha_mul), radius * 0.68)
+				draw_line(mid, tip, Color(base.lightened(0.25), 0.49 * alpha_mul), radius * 1.12)
 			continue
 		_draw_single_trail(bullet.trail_points, base, radius, alpha_mul, severity, bullet.reduce_visual_effects)
 	if not stale_bullets.is_empty():

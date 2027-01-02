@@ -1,0 +1,17 @@
+[gd_resource type="FontVariation" load_steps=4 format=3]
+
+[ext_resource type="FontFile" path="res://assets/ui/fonts/Inter.ttf" id="1_latin"]
+[ext_resource type="FontFile" path="res://assets/ui/fonts/NotoSansSC.ttf" id="2_cjk"]
+
+[sub_resource type="FontVariation" id="FontVariation_sc"]
+base_font = ExtResource("2_cjk")
+spacing_top = -1
+spacing_bottom = -1
+variation_opentype = {2003265652: 420.0}
+
+[resource]
+base_font = ExtResource("1_latin")
+spacing_top = -1
+spacing_bottom = -1
+variation_opentype = {2003265652: 475.0}
+fallbacks = Array[Font]([SubResource("FontVariation_sc")])

@@ -3,10 +3,7 @@ class_name GlassButtonSkin
 
 # 战场按钮的统一"玻璃机械"皮肤。纯 draw_* 绘制：无贴图、无 Shader、无 StyleBox。
 #
-# 为什么不用 StyleBoxFlat：本项目机器语言靠 45° 直角切削与 1px 机加工高光立住，
-# StyleBoxFlat 只能做圆角。主菜单的 MechShell.gd 已经用同一套办法画外壳，
-# 这里沿用同一套办法画按钮，材质语言才不会在菜单和战场之间断层。
-#
+# 圆弧按上下两段取样，钢框和玻璃内沿共用轮廓。
 # 材质分工（三层，和 BoardChassis 的 body / face / lip 三档材料同源）：
 #   1 钢制外框  BEZEL         —— 亮于玻璃，负责"框住"
 #   2 玻璃面板  PANE(accent)  —— 深色，透出阵营色，负责"身份"与"可读性"
@@ -14,7 +11,7 @@ class_name GlassButtonSkin
 #
 # 关于"保留足够深的底色"（V03.2 裁定要求）：
 #   玻璃面板 alpha 固定 0.97，且底色 PANE 本身接近黑。机身底板、走线、百叶窗
-#   透过来的影响 <3%，文字永远落在深色面上。玻璃感来自顶部高光带 + 切削 +
+#   透过来的影响 <3%，文字永远落在深色面上。玻璃感来自顶部高光带 + 圆弧 +
 #   1px 亮边，不来自真的透明 —— 真的透明会让走线穿过文字，这正是裁定禁止的。
 #
 # 纯展示层：不读也不写任何玩法状态。
@@ -52,28 +49,27 @@ const SEAM_ALPHA: Array = [0.72, 0.98, 0.52, 0.14]
 const GLOW_ALPHA: Array = [0.20, 0.58, 0.14, 0.0]
 
 
-# 45° 切削矩形。顺序：上左 → 上右 → 右下 → 左下，顺时针。
-# 索引固定，_top_edge / _bottom_edge 依赖这个顺序。
-static func chamfer(r: Rect2, cut: float) -> PackedVector2Array:
-	var c: float = clampf(cut, 0.0, minf(r.size.x, r.size.y) * 0.5)
-	return PackedVector2Array([
-		Vector2(r.position.x + c, r.position.y),
-		Vector2(r.end.x - c, r.position.y),
-		Vector2(r.end.x, r.position.y + c),
-		Vector2(r.end.x, r.end.y - c),
-		Vector2(r.end.x - c, r.end.y),
-		Vector2(r.position.x + c, r.end.y),
-		Vector2(r.position.x, r.end.y - c),
-		Vector2(r.position.x, r.position.y + c),
-	])
+# Keep the two bevel highlights on their respective halves of the outline.
+const ARC_STEPS := 6
+
+
+static func rounded(r: Rect2, radius: float) -> PackedVector2Array:
+	var c := clampf(radius, 0.0, minf(r.size.x, r.size.y) * 0.5)
+	var points := PackedVector2Array()
+	for i in 4:
+		var center := Vector2(r.position.x + c if i == 0 or i == 3 else r.end.x - c,
+			r.position.y + c if i < 2 else r.end.y - c)
+		for j in ARC_STEPS + 1:
+			points.append(center + Vector2.from_angle(PI + (i + float(j) / ARC_STEPS) * PI / 2) * c)
+	return points
 
 
 static func _top_edge(pts: PackedVector2Array) -> PackedVector2Array:
-	return PackedVector2Array([pts[7], pts[0], pts[1], pts[2]])
+	return pts.slice(0, pts.size() / 2)
 
 
 static func _bottom_edge(pts: PackedVector2Array) -> PackedVector2Array:
-	return PackedVector2Array([pts[3], pts[4], pts[5], pts[6]])
+	return pts.slice(pts.size() / 2)
 
 
 static func _closed(pts: PackedVector2Array) -> PackedVector2Array:
@@ -122,16 +118,16 @@ static func paint(c: CanvasItem, rect: Rect2, accent: Color, state: int, opts: D
 	var low: bool = bool(opts.get("low_effect", false))
 	var mix: float = float(opts.get("tint_mix", 0.22))
 	var body: Rect2 = rect.grow(-1.0)
-	var cut: float = float(opts.get("cut", minf(6.0, minf(body.size.x, body.size.y) * 0.26)))
+	var cut: float = float(opts.get("cut", minf(9.0, minf(body.size.x, body.size.y) * 0.26)))
 	var press: Vector2 = Vector2(0.0, 1.0) if state == State.PRESSED else Vector2.ZERO
 
 	# 1. 落影：机身底板已经很暗，纯靠 1.5px 下移把按钮从底板上抬起来。
 	if not low:
-		c.draw_colored_polygon(chamfer(Rect2(body.position + Vector2(0.0, 1.5), body.size), cut), DROP_SHADOW)
+		c.draw_colored_polygon(rounded(Rect2(body.position + Vector2(0.0, 1.5), body.size), cut), DROP_SHADOW)
 
 	# 2. 钢框：填充 + 外围 1px 暗轮廓 + 上沿高光 / 下沿阴影。
 	#    暗轮廓是必需的：钢框亮度接近机身立板时，没有它按钮会"融进"底板。
-	var body_pts: PackedVector2Array = chamfer(body, cut)
+	var body_pts: PackedVector2Array = rounded(body, cut)
 	c.draw_colored_polygon(body_pts, BEZEL_PRESSED if state == State.PRESSED else BEZEL)
 	c.draw_polyline(_closed(body_pts), BEZEL_OUTER, 1.0, true)
 	c.draw_polyline(_top_edge(body_pts), BEZEL_HI, 1.0, true)
@@ -141,7 +137,7 @@ static func paint(c: CanvasItem, rect: Rect2, accent: Color, state: int, opts: D
 	#    按下时整块玻璃一起下沉 1px，只有内容位移会读成"文字跳了一下"。
 	var pane: Rect2 = Rect2(body.position + Vector2(2.5, 2.5) + press, body.size - Vector2(5.0, 5.0))
 	var pane_cut: float = maxf(2.0, cut - 2.0)
-	var pane_pts: PackedVector2Array = chamfer(pane, pane_cut)
+	var pane_pts: PackedVector2Array = rounded(pane, pane_cut)
 	c.draw_colored_polygon(pane_pts, pane_color(accent, state, mix))
 
 	# 4. 玻璃厚度：上沿 1px 亮边 + 内侧两条极淡的结霜线 + 下沿两层暗边。
@@ -169,7 +165,7 @@ static func paint(c: CanvasItem, rect: Rect2, accent: Color, state: int, opts: D
 	var glow: float = float(GLOW_ALPHA[clampi(state, 0, GLOW_ALPHA.size() - 1)])
 	if glow > 0.01 and not low and bool(opts.get("glow", true)):
 		var outer: Rect2 = Rect2(rect.position + Vector2(0.5, 0.5), rect.size - Vector2(1.0, 1.0))
-		var loop: PackedVector2Array = chamfer(outer, cut + 0.5)
+		var loop: PackedVector2Array = rounded(outer, cut + 0.5)
 		loop.append(loop[0])
 		# 发光色往白里提 30%：设置按钮的钢蓝 accent 太暗，纯 accent 做悬停
 		# 几乎看不出来。提亮保留色相，但保证三个按钮的悬停一样清楚。
@@ -185,10 +181,10 @@ static func paint(c: CanvasItem, rect: Rect2, accent: Color, state: int, opts: D
 
 
 # 键盘焦点环。自绘皮肤会把引擎默认的焦点框一起清掉，所以要自己补一圈：
-# 4px 暗环打底 + 2px 亮环压上，浅底和深底都能读出来；轮廓跟着按钮的切削走。
+# 4px 暗环打底 + 2px 亮环压上，浅底和深底都能读出来；轮廓跟着按钮的圆角走。
 static func draw_focus_ring(c: CanvasItem, rect: Rect2, accent: Color, cut: float = 5.0) -> void:
 	var glow: Color = accent.lerp(Color.WHITE, 0.55)
-	var loop: PackedVector2Array = chamfer(rect, cut)
+	var loop: PackedVector2Array = rounded(rect, cut)
 	loop.append(loop[0])
 	c.draw_polyline(loop, Color(0.0, 0.0, 0.0, 0.72), 4.0, true)
 	c.draw_polyline(loop, Color(glow.r, glow.g, glow.b, 0.95), 2.0, true)

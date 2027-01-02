@@ -281,7 +281,7 @@ func _test_entry_initial_ui_and_ring(t: TestAssert) -> void:
 	var formal_now: bool = MapRules.is_formal_available(MAP_ID)
 	t.eq(formal_now, true, "M1-5 central_citadel is open as a formal map after acceptance")
 	var formal_ids: Array[String] = MapRules.formal_map_ids()
-	t.eq(formal_ids.size(), 8, "M1-5 formal map list has eight maps")
+	t.eq(formal_ids.size(), 9, "M1-5 formal map list has nine maps")
 	t.that(formal_ids.has(MAP_ID), "M1-5 central_citadel appears in formal map list")
 	# Normal formal entry (no experimental flag) and experimental-flag path.
 	await _fresh_main("CentralCitadel_NormalEntry")
@@ -434,7 +434,7 @@ func _test_entry_initial_ui_and_ring(t: TestAssert) -> void:
 	var setup_panel = _main._formal_setup_panel
 	t.that(setup_panel != null, "M1-5 setup panel opens")
 	if setup_panel != null:
-		t.eq(setup_panel._map_option.item_count, 8, "M1-5 setup lists eight formal maps")
+		t.eq(setup_panel._map_option.item_count, 9, "M1-5 setup lists nine formal maps")
 		var idx: int = setup_panel._map_ids.find(MAP_ID)
 		t.that(idx >= 0, "M1-5 setup includes central_citadel")
 		if idx >= 0:

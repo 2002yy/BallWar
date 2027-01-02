@@ -1,7 +1,12 @@
 # AI_HANDOFF_CURRENT
 
-Last updated: 2026-11-27
+Last updated: 2026-12-19
 Role / 作用: handoff card only / 仅作快速接管卡片
+
+### V07-4 桌面验收中
+
+- 以 [路线图](../ROADMAP.md) 和 [战场指南](../design/V07_BATTLEFIELD.md) 接续开发。V07-3 已合入 `b1570d5`，含发射、命中、重伤、占领、引力与外交反馈。本批增加选图、实验室指定事件和分轨配乐。以下旧记录中的资源缺口、测试数量只代表当时的版本。
+- 音频入口在 `AudioManager`、`presentation/MatchMusic`。暂停、静音和结束的行为分别验证。地图入口在 `FormalPlaySetupPanel`，实验室显式事件和随机事件共用 `FormalMatchConfig` 的时间窗口。先核对 V07-4 的桌面慢帧，再推进新地图。
 
 ### 2026-11-27 A4 audio layer / 音频层（PR #30）
 

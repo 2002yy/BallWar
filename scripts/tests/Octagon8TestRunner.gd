@@ -198,7 +198,7 @@ func _test_oct_entry_runtime_and_save(t: TestAssert) -> void:
 	var faction6_color: Color = GameConfig.faction_color(6)
 	var faction4_color: Color = GameConfig.faction_color(4)
 	t.that(faction7_color != faction6_color and faction7_color != faction4_color, "M1-2 faction 7 pink is distinct from orange/purple")
-	t.eq(GameConfig.faction_nickname(7), "\u5c0f\u7c89", "M1-2 faction 7 has the pink nickname")
+	t.eq(GameConfig.faction_nickname(7), "绯羽", "M1-2 faction 7 has the pink callsign")
 	t.eq(runtime.turrets.size(), 8, "M1-2 eight primary turrets created")
 	t.eq(runtime.chambers.size(), 8, "M1-2 eight control chambers created")
 	t.eq(runtime.combat_turrets.size(), 8, "M1-2 eight combat entities created")
@@ -709,7 +709,7 @@ func _test_oct_setup_ui(t: TestAssert) -> void:
 	t.that(panel != null, "M1-2 setup panel opens")
 	if panel == null:
 		return
-	t.eq(panel._map_option.item_count, 8, "M1-2 setup lists eight formal maps")
+	t.eq(panel._map_option.item_count, 9, "M1-2 setup lists nine formal maps")
 	var oct_index: int = panel._map_ids.find(OCT)
 	t.that(oct_index >= 0, "M1-2 setup includes octagon_8")
 	panel._map_option.select(oct_index)

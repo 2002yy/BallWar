@@ -21,6 +21,7 @@ const PINBALL: String = "pinball"
 const LEGACY: String = "legacy"
 
 static var _low_effect: bool = false
+static var player_low_effect := false
 
 const SLOT_TURRET: String = "turret"
 const SLOT_BULLET: String = "bullet"
@@ -105,7 +106,7 @@ const _LOW_EFFECT_ENV: String = "BALLWAR_LOW_EFFECT"
 
 
 static func low_effect() -> bool:
-	if _low_effect:
+	if _low_effect or player_low_effect:
 		return true
 	var env: String = OS.get_environment(_LOW_EFFECT_ENV).strip_edges().to_lower()
 	return env == "1" or env == "true" or env == "on"

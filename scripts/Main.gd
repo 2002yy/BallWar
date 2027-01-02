@@ -1,5 +1,9 @@
 extends Node2D
 
+const FieldOrders = preload("res://scripts/FieldOrders.gd")
+const MobilePlay = preload("res://scripts/ui/MobilePlay.gd")
+const AllianceCampaign = preload("res://scripts/AllianceCampaign.gd")
+
 # Main orchestration boundary:
 # Allowed here:
 # - create runtime systems
@@ -47,9 +51,13 @@ const FORTRESS_BREAKABLE_WALL_IDS: Array[int] = [2, 3]
 const BoardChassisScript = preload("res://scripts/render/BoardChassis.gd")
 const FortressLayoutsScript = preload("res://scripts/FortressLayouts.gd")
 const ArtStyleScript = preload("res://scripts/render/ArtStyle.gd")
+const CommandSkin = preload("res://scripts/ui/CommandSkin.gd")
 const AudioManagerScript = preload("res://scripts/AudioManager.gd")
 const PresentationEventsScript = preload("res://scripts/presentation/PresentationEvents.gd")
 
+const PlayerView = preload("res://scripts/render/PlayerView.gd")
+var player_view: PlayerView
+var chamber_layer: CanvasLayer
 var board_root: CanvasLayer = null
 var board_chassis: Node2D = null
 var audio_manager = null
@@ -68,8 +76,6 @@ func _bind_battle_fx() -> void:
 	runtime.battlefield.add_child(battle_fx)
 	battle_fx.setup(self, presentation_events)
 	runtime.battlefield.captured.connect(presentation_events.captured.emit)
-	if runtime.fire_system != null:
-		runtime.fire_system.flood_shot.connect(presentation_events.shot.emit)
 	for chamber in runtime.chambers.values():
 		chamber.peg_contact.connect(presentation_events.peg.emit)
 		chamber.gate_hit.connect(presentation_events.gate.emit)
@@ -78,11 +84,16 @@ func _bind_battle_fx() -> void:
 		_bind_visual_turret(turret)
 
 
+# Audio and effects share successful spawns even when drawing is disabled.
+func _bind_shot(signal_ref: Signal) -> void:
+	if not _headless_fast and not signal_ref.is_connected(presentation_events.shot.emit):
+		signal_ref.connect(presentation_events.shot.emit)
+
+
 func _bind_visual_turret(turret) -> void:
 	if battle_fx == null or turret == null or turret.presentation_bound:
 		return
 	turret.presentation_bound = true
-	turret.shot.connect(presentation_events.shot.emit)
 	turret.damaged.connect(_visual_damage.bind(turret))
 	turret.destroyed.connect(_visual_destroy.bind(turret))
 
@@ -101,14 +112,44 @@ func _board_avail_rect(view: Vector2) -> Rect2:
 	# V07-0: one shared region contract (top status band, central battlefield
 	# region, bottom feedback band) from LayoutCoordinator.
 	var region: Rect2 = LayoutCoordinator.board_display_rect(view, is_mobile_layout)
+	var side_rect: Rect2 = _player_side_panel_rect(view)
+	var field_desk := _field_desk_active()
+	if field_desk and _v071_formal_player_ui_active() and not side_rect.has_area():
+		# Tall windows need a minimum lane on either side of the live chambers.
+		var inset := maxf(148, region.position.x)
+		region.position.x = inset
+		region.size.x = view.x - 2 * inset
+		if _player_side_panel_enabled():
+			region.end.y = view.y - (LayoutCoordinator.COURT_BOTTOM if view.y >= 768 else 52.0)
 	# V07-1: wide-screen command side panel is reserved without scaling the
 	# board down; the field height still drives the fit.
-	var side_rect: Rect2 = _player_side_panel_rect(view)
+	# Leave the lower arc clear of the command strip at 720p.
+	if runtime.formal_mode and runtime.faction_count == 4 and PlayerView.controlled_faction(runtime) >= 0 and not field_desk:
+		region.size.y -= 10.0
 	if side_rect.size.x > 0.0:
 		var right_limit: float = side_rect.position.x - 12.0
 		var width: float = maxf(320.0, right_limit - region.position.x)
 		region = Rect2(region.position, Vector2(width, region.size.y))
+	if _court_dock_active():
+		# At 1120 px, cap the base span so even tall windows leave room for
+		# the local cabinet, its 10 px inset and the opposing rail.
+		var compact := not side_rect.has_area()
+		var right := view.x - 245.0 if compact else side_rect.position.x - 134.0
+		var left := minf(245.0, right - 704.0) if compact else 160.0
+		region.position.x = left
+		region.size.x = right - left
 	return region
+
+
+func _field_desk_active() -> bool:
+	return runtime.formal_mode and runtime.map_id != MapRules.ROYAL_COURT and not is_mobile_layout \
+		and preload("res://scripts/ui/CommandSkin.gd").enabled()
+
+
+func _court_dock_active() -> bool:
+	return not is_mobile_layout and runtime.map_id == MapRules.ROYAL_COURT \
+		and is_instance_valid(runtime.battlefield) and runtime.battlefield.court_art_enabled() \
+		and runtime.formal_config.get("play_mode") == FormalMatchConfigScript.PLAY_COMMAND
 
 
 func _v071_formal_player_ui_active() -> bool:
@@ -134,14 +175,24 @@ func _player_side_panel_enabled() -> bool:
 func _player_side_panel_rect(view: Vector2) -> Rect2:
 	if not _player_side_panel_enabled() or is_mobile_layout:
 		return Rect2()
-	if view.x < 1240.0:
+	# Reserve a permanent command console only when the court can still fit
+	# beside it. At 16:9 use the same Details drawer at 720p and 1080p.
+	# The roomier court canvas must not switch a 16:9 monitor to the side
+	# console merely because the taskbar took some pixels off the height.
+	var threshold := 1400.0
+	if _court_canvas_base != Vector2i.ZERO:
+		threshold *= minf(view.y, 768.0) / 720.0
+	if view.x < (threshold if _court_dock_active() else 1240.0):
 		return Rect2()
 	var physical_h: int = 1080
 	if DisplayServer.get_name().to_lower() != "headless":
 		physical_h = DisplayServer.window_get_size().y
 	if physical_h < 950:
 		return Rect2()
-	var side_w: float = 294.0
+	if _field_desk_active() and (view.x < 1500 or view.aspect() < 1.94):
+		return Rect2()
+	# Keep the campaign notice between the cabinets and the command panel.
+	var side_w: float = clampf(view.x - 1010, 270, 294) if _court_dock_active() else 294.0
 	var top: float = 92.0
 	var bottom: float = view.y - 42.0
 	var h: float = bottom - top
@@ -207,6 +258,8 @@ func _board_screen_rect() -> Rect2:
 
 
 func _chamber_screen_rects() -> Array:
+	if runtime.current_layout.has("court_cabinets"):
+		return runtime.current_layout.court_cabinets.values()
 	var xf: Transform2D = _board_transform()
 	var out: Array = []
 	var size: Vector2 = _board_layout.get("chamber_size", Vector2.ZERO)
@@ -215,11 +268,176 @@ func _chamber_screen_rects() -> Array:
 	return out
 
 
+func _court_right_edge() -> float:
+	var edge := 0.0
+	for r in runtime.current_layout.court_cabinets.values():
+		edge = maxf(edge, r.end.x)
+	return edge
+
+
+# Reserve a column for campaign notices beside the three right cabinets.
+# Its left edge follows the real rail even when the wide console is open.
+func _court_notice_rect() -> Rect2:
+	if not runtime.current_layout.has("court_cabinets"):
+		return Rect2()
+	var x := _court_right_edge() + 4
+	var panel := _player_side_panel_rect(_view_size)
+	var end := _view_size.x if not panel.has_area() else panel.position.x
+	return Rect2(x, 93, clampf(end - x - 4, 120, 196), _view_size.y - 145)
+
+
+func _court_frame(base: Transform2D) -> Rect2:
+	var square: Rect2 = base * _board_layout.battlefield_rect
+	if not _court_dock_active() or not OS.get_environment("BALLWAR_BOARD_SCALE").is_empty():
+		return square
+	# Fit the flat-top hexagon between the cabinet rails. On the 72-cell
+	# court the stepped outline fills just under 89% of the square's height.
+	var panel := _player_side_panel_rect(_view_size)
+	var compact := not panel.has_area()
+	var right := _view_size.x - 234 if compact else panel.position.x - 129
+	var rail: float = _board_layout.chamber_size.x * base.get_scale().x * 1.2 + 4
+	var a := maxf(0, square.position.x - rail - 158)
+	var b := maxf(0, right - square.end.x - rail)
+	var top := LayoutCoordinator.COURT_TOP if compact else 96.0
+	var bottom := _view_size.y - (LayoutCoordinator.COURT_BOTTOM if compact else 45.0)
+	var height_limit := (bottom - top) / 0.89
+	var target := minf(square.size.x * 1.20, height_limit)
+	var extra := clampf(target - square.size.x, 0, a + b)
+	var left := clampf(extra * 0.5, extra - b, a)
+	var frame := square.grow_individual(left, extra * 0.5, extra - left, extra * 0.5)
+	frame.position.y = (top + bottom - frame.size.y) * 0.5
+	return frame
+
+
+func _fit_court_cabinets(xf: Transform2D) -> void:
+	if runtime.map_id != MapRules.ROYAL_COURT or not is_instance_valid(runtime.battlefield) or runtime.chambers.size() != 7:
+		return
+	var layout: Dictionary = runtime.current_layout
+	var slots := {}
+	var size: Vector2 = _board_layout.chamber_size * xf.get_scale().x
+	for id in _board_layout.chamber_positions:
+		slots[id] = Rect2(xf * _board_layout.chamber_positions[id], size)
+	var cabinets := {}
+	if _court_dock_active():
+		cabinets = PlayerView.court_cabinets(slots, runtime.human_faction, _view_size)
+	var docked := not cabinets.is_empty()
+	# Only this layout has the six live opponents alongside the board.
+	layout["court_strip"] = docked and not _player_side_panel_rect(_view_size).has_area()
+	if not docked:
+		layout.erase("court_cabinets")
+		layout.erase("court_column")
+		cabinets = slots
+	else:
+		var frame := _court_frame(xf)
+		var square: Rect2 = xf * _board_layout.battlefield_rect
+		var rail_start := INF
+		for id in cabinets:
+			if id != runtime.human_faction:
+				var r: Rect2 = cabinets[id]
+				r.position.x += frame.position.x - square.position.x if r.end.x < square.get_center().x else frame.end.x - square.end.x
+				rail_start = minf(rail_start, r.position.x)
+				cabinets[id] = r
+		var own: Rect2 = cabinets[runtime.human_faction]
+		var inset := LayoutCoordinator.COURT_SIDE
+		var column_width := minf(LayoutCoordinator.COURT_COLUMN_WIDTH, floorf(rail_start) - inset - 8)
+		# Follow the left rail, yielding the gap before narrowing the column.
+		inset = maxf(inset, floorf(rail_start) - LayoutCoordinator.COURT_RAIL_GAP - column_width)
+		own.position.x = roundf(inset + (column_width - own.size.x) * 0.5)
+		var column_y := LayoutCoordinator.COURT_COLUMN_TOP
+		own.position.y = column_y + 66
+		cabinets[runtime.human_faction] = own
+		layout["court_cabinets"] = cabinets
+		var bottom := LayoutCoordinator.COURT_BOTTOM if layout.court_strip else 48.0
+		layout["court_column"] = Rect2(inset, column_y, column_width, _view_size.y - column_y - bottom)
+	var inverse := xf.affine_inverse()
+	for id in cabinets:
+		var rect: Rect2 = cabinets[id]
+		var ch = runtime.chambers[id]
+		layout.chamber_positions[id] = rect.position
+		ch.position = inverse * rect.position if docked else _board_layout.chamber_positions[id]
+		ch.scale = Vector2.ONE * (rect.size.x / size.x * chamber_scale)
+		ch.queue_redraw()
+	# A paused comparison must move existing peg flashes with their cabinet.
+	if is_instance_valid(battle_fx):
+		battle_fx.queue_redraw()
+
+
 func _apply_board_transform() -> void:
 	if board_root == null or not is_instance_valid(board_root):
 		return
 	var xf: Transform2D = _board_transform()
-	board_root.transform = xf
+	if chamber_layer != null:
+		chamber_layer.transform = xf
+		_fit_court_cabinets(xf)
+	board_root.transform = _arena_transform(xf)
+	if is_instance_valid(runtime.event_view) and runtime.event_view.has_method("setup"):
+		runtime.event_view.setup(_view_size, runtime.current_layout, is_mobile_layout)
+	if player_view != null:
+		player_view.queue_redraw()
+
+
+func _display_turret_positions(base: Transform2D) -> Dictionary:
+	var xf := _arena_transform(base)
+	var positions := {}
+	if player_view != null:
+		for f in runtime.turrets:
+			positions[f] = xf * runtime.turrets[f].global_position
+	else:
+		for f in _board_layout.get("turret_positions", {}):
+			positions[f] = xf * _board_layout.turret_positions[f]
+	return positions
+
+
+func _arena_transform(base: Transform2D) -> Transform2D:
+	if player_view == null:
+		return base
+	var center: Vector2 = _board_layout.battlefield_rect.get_center()
+	var angle := player_view.angle
+	# The court hexagon leaves room inside its square board. Enlarge only
+	# the playfield, keeping the six cabinets and hit testing on their layers.
+	if not _court_dock_active():
+		return base * Transform2D(angle, center - center.rotated(angle))
+	var frame := _court_frame(base)
+	var scale_factor: float = frame.size.x / _board_layout.battlefield_rect.size.x
+	return Transform2D(angle, Vector2.ONE * scale_factor, 0.0, frame.get_center() - center.rotated(angle) * scale_factor)
+
+
+func _sync_player_view() -> void:
+	var f := PlayerView.controlled_faction(runtime)
+	if player_view == null:
+		player_view = PlayerView.new()
+		player_view.name = "PlayerView"
+		board_root.add_child(player_view)
+	var field: Battlefield = runtime.battlefield
+	var angle := 0.0
+	# The active representative may become an auxiliary after a defeat.
+	# Keep the original primary anchor even when loading that later state.
+	var primary = runtime.turret_roster.entity(f + 1) if f >= 0 else null
+	if is_instance_valid(primary):
+		var offset: Vector2 = primary.global_position - _board_layout.battlefield_rect.get_center()
+		angle = PlayerView.camera_angle(offset, field.shape_id == "")
+		if runtime.map_id == MapRules.ROYAL_COURT and f == 0:
+			angle = -PI / 6.0 # Flat top, like all six outer seats.
+	player_view.bind(runtime, f, angle, battle_fx_enabled)
+	# Lab controllers may have changed since start, including across a save.
+	if runtime.formal_config.get("play_mode") == FormalMatchConfigScript.PLAY_LAB:
+		_apply_view_size(_view_size)
+		for id in runtime.chambers:
+			runtime.chambers[id].position = _board_layout.chamber_positions[id]
+	runtime.current_layout["turret_positions"] = _display_turret_positions(_board_transform())
+	field.local_player = f
+	field.queue_redraw()
+	if audio_manager != null:
+		audio_manager.local_player = f
+	_apply_board_transform()
+
+
+func _confirm_player_action(f: int, actor: int, label: String) -> void:
+	if player_view == null or player_view.faction != f or actor != int(FactionAIState.Controller.HUMAN):
+		return
+	player_view.confirm(label)
+	if audio_manager != null:
+		audio_manager.play("command")
 
 
 const DevSpeedPanelScript = preload("res://scripts/DevSpeedPanel.gd")
@@ -259,12 +477,16 @@ var runtime = GameRuntimeContextScript.new()
 var current_score_counts: Dictionary = {0: 0, 1: 0, 2: 0, 3: 0}
 var is_mobile_layout: bool = false
 var player_settings: Dictionary = {}
-
+signal court_surface_changed(mode: int)
 var menu_layer
 var game_layer
 var _formal_setup_panel = null
 var _player_command_panel = null
+var first_siege = null
+const Bounty = preload("res://scripts/CourtBounty.gd")
+var court_trial = null
 var _window_pixel_size: Vector2i = Vector2i.ZERO
+var _court_canvas_base := Vector2i.ZERO
 var _background_rect: ColorRect = null
 var selected_grid_size: int = 40
 var selected_palette_name: String = "默认随机"
@@ -275,6 +497,9 @@ var selected_save_slot: int = 1
 var game_elapsed_time: float = 0.0
 # G5-A1 authority tick: one unit per completed normal simulation step. It is
 # independent of the debug speed panel, wall clock, FPS and render frames.
+const Royal = preload("res://scripts/RoyalCourt.gd")
+const CourtBuild = preload("res://scripts/CourtBuild.gd")
+const Contest = preload("res://scripts/Contest.gd")
 var match_tick: int = 0
 # G5-D1: true while restoring, so imported history is not recorded twice.
 var _war_review_suppress: bool = false
@@ -359,6 +584,8 @@ func _set_ui_runtime_ref(key: String, value) -> void:
 func _build_runtime_layout(grid_size: int) -> Dictionary:
 	var layout: Dictionary = LayoutProfiles.get_profile(grid_size).duplicate(true)
 	layout.merge(LayoutCoordinator.calculate_layout(grid_size, _view_size, is_mobile_layout, runtime.faction_count, runtime.map_id), true)
+	if _field_desk_active():
+		layout["field_edge"] = clampf(floorf((_view_size.x - 1120) * 0.26) + 14, 14, 72)
 	# V07-0: board-space layout is uniform-scaled by the board display transform.
 	# Everything that lives on the un-scaled UI layers (HUD, add-ball buttons,
 	# event log, chassis, roulette) consumes screen-space geometry derived from
@@ -382,10 +609,7 @@ func _build_runtime_layout(grid_size: int) -> Dictionary:
 		layout["add_ball_positions"] = moved
 		var button_size: Vector2 = _board_layout.get("add_ball_button_size", Vector2.ZERO) * scale_x
 		layout["add_ball_button_size"] = button_size
-		var turrets := {}
-		for fid in _board_layout.get("turret_positions", {}).keys():
-			turrets[fid] = xf * Vector2(_board_layout["turret_positions"][fid])
-		layout["turret_positions"] = turrets
+		layout["turret_positions"] = _display_turret_positions(xf)
 		# Action buttons adapt to the transformed board extent: vertical right
 		# rail when it fits, compact top-band row on narrow 16:10/4:3 views.
 		var content_rect: Rect2 = _board_content_rect(layout)
@@ -417,7 +641,10 @@ func _build_board_layout(grid_size: int) -> Dictionary:
 	# not a second layout system.
 	var layout: Dictionary = LayoutProfiles.get_profile(grid_size).duplicate(true)
 	layout.merge(LayoutCoordinator.calculate_layout(grid_size, BOARD_SPACE, is_mobile_layout, runtime.faction_count, runtime.map_id), true)
+	PlayerView.orient_slots(layout, runtime)
 	layout["hide_add_ball_buttons"] = _hide_chamber_action_buttons()
+	if _field_desk_active():
+		layout["field_desk"] = true
 	return layout
 
 func _sync_runtime_context(grid_size: int) -> void:
@@ -445,6 +672,7 @@ func _ready() -> void:
 		dev_speed.setup(self)
 		dev_speed.clock.step_completed.connect(_flush_battle_view)
 	player_settings = PlayerSettingsStore.load_settings()
+	_apply_effect_setting()
 	DisplaySettings.apply(player_settings)
 	# V07-0: real desktop launches default to maximized and honour an explicit
 	# saved display mode; headless/test/probe runs are skipped inside.
@@ -452,11 +680,17 @@ func _ready() -> void:
 	_window_pixel_size = get_window().size if get_window() != null else Vector2i.ZERO
 	_view_size = _resolve_view_size()
 	is_mobile_layout = _detect_mobile_layout()
+	if is_mobile_layout:
+		get_tree().quit_on_go_back = false
+		RenderingServer.set_default_clear_color(Color("#08111c"))
+		MobilePlay.refit(self)
 	presentation_events = PresentationEventsScript.new()
 	audio_manager = AudioManagerScript.new()
 	audio_manager.name = "AudioManager"
 	add_child(audio_manager)
 	audio_manager.bind_presentation(presentation_events)
+	if get_tree().current_scene == self and OS.has_feature("pc") and DisplayServer.get_name() != "headless":
+		bind_desktop_close()
 	_apply_audio_settings()
 	_apply_performance_setting()
 	_load_menu_preferences()
@@ -473,6 +707,10 @@ func _ready() -> void:
 # be re-applied: the chassis, the HUD, and the add-ball buttons (which live on
 # their own CanvasLayer and therefore do not inherit board_root's transform).
 func _on_viewport_resized() -> void:
+	if _court_canvas_base != Vector2i.ZERO:
+		_fit_court_canvas()
+	if is_mobile_layout:
+		MobilePlay.refit(self)
 	var new_size: Vector2 = _resolve_view_size()
 	var new_pixels: Vector2i = get_window().size if get_window() != null else Vector2i.ZERO
 	if new_size.is_equal_approx(_view_size) and new_pixels == _window_pixel_size:
@@ -508,8 +746,6 @@ func _apply_view_size(new_size: Vector2) -> void:
 		# _layout_top_bar_segments resets default card names; restore custom map
 		# names, statuses and own/observed highlights after every layout pass.
 		_on_scores_changed(current_score_counts)
-	if runtime.event_view != null and is_instance_valid(runtime.event_view) and runtime.event_view.has_method("setup"):
-		runtime.event_view.setup(_view_size, runtime.current_layout, is_mobile_layout)
 	# V07-0: update add-ball buttons in place. Recreating the CanvasLayer on
 	# every resize left the old nodes alive until the end of the frame (duplicate
 	# visuals/flicker) and re-ran signal wiring; in-place layout keeps identity,
@@ -536,6 +772,8 @@ func _apply_view_size(new_size: Vector2) -> void:
 
 
 func _physics_process(_delta: float) -> void:
+	if first_siege != null and first_siege.waiting(self):
+		return
 	# Observation runs on the boundary of the tick that already completed: Main
 	# is processed before its children, so at this point the world is exactly the
 	# state produced by `match_tick` steps. See _observe_battle_tick().
@@ -625,13 +863,10 @@ func _process(delta: float) -> void:
 	hud_meta_update_timer -= delta
 	if hud_meta_update_timer <= 0.0:
 		hud_meta_update_timer = HUD_META_UPDATE_INTERVAL
-		RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count, _faction_display_names())
+		_update_battle_meta()
 
-	UIAnimationController.animate_menu_and_title(
+	UIAnimationController.animate_battle_titles(
 		ui_time,
-		menu_title_label,
-		menu_start_button,
-		menu_continue_button,
 		_hud_ref("game_title_label"),
 		_hud_ref("winner_label")
 	)
@@ -642,7 +877,21 @@ func _process(delta: float) -> void:
 		ui_time
 	)
 
+func _notification(what: int) -> void:
+	if not is_mobile_layout or not is_node_ready() or not is_inside_tree():
+		return
+	match what:
+		NOTIFICATION_WM_GO_BACK_REQUEST:
+			MobilePlay.back(self)
+		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT:
+			MobilePlay.suspend_match(self)
+		NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN:
+			_on_viewport_resized.call_deferred()
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch and (event.canceled or event.index != 0):
+		return
 	if _handle_local_gravity_targeting_input(event):
 		return
 	if _construction_faction >= 0 and not get_tree().paused and not is_game_over:
@@ -671,6 +920,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_update_construction_preview(cell)
 			get_viewport().set_input_as_handled()
 			return
+	if is_instance_valid(_player_command_panel) and _player_command_panel.field_orders.handle(event):
+		get_viewport().set_input_as_handled()
+		return
 	if not event is InputEventKey:
 		return
 	if not OS.is_debug_build():
@@ -725,6 +977,8 @@ func _create_background() -> void:
 	_background_rect = background
 
 func _create_start_menu() -> void:
+	if audio_manager != null:
+		audio_manager.show_menu()
 	if menu_layer != null:
 		menu_layer.queue_free()
 
@@ -739,10 +993,14 @@ func _create_start_menu() -> void:
 		var formal_button = instance.nav_start_button.duplicate()
 		formal_button.name = "NavFormalButton"
 		formal_button.unique_name_in_owner = false
-		formal_button.text = "正式玩法"
-		formal_button.pressed.connect(_show_formal_setup)
+		formal_button.text = "返回战场选择"
+		formal_button.tooltip_text = "返回首页选择玩法和阵营"
+		instance.nav_start_button.text = "经典对局"
+		instance.nav_start_button.theme_type_variation = &"NavButton"
+		formal_button.pressed.connect(instance.show_page.bind("main"))
 		nav_list.add_child(formal_button)
-		nav_list.move_child(formal_button, 1)
+		nav_list.move_child(formal_button, 0)
+		instance.install_battle_entry()
 
 	menu_layer = menu_nodes.get("menu_layer", null)
 	menu_title_label = menu_nodes.get("menu_title_label", null)
@@ -797,11 +1055,18 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 		runtime.observed_faction = int(map_config.get("observed_faction", 0))
 		if not _apply_map_identity(map_config):
 			return
+	if (_field_desk_active() or (not is_mobile_layout and runtime.map_id == MapRules.ROYAL_COURT and runtime.human_faction >= 0)) \
+			and DisplayServer.get_name() != "headless":
+		_court_canvas_base = get_window().content_scale_size
+		_fit_court_canvas()
+		_view_size = _resolve_view_size()
 	# Cleanup clears any previous lab override; set the new match-local value
 	# only after cleanup so it is not wiped by this same start.
 	GameConfig.set_lab_time_limit_seconds(lab_time_limit_seconds)
 	runtime.match_random = match_random
 	get_tree().paused = false
+	if audio_manager != null:
+		audio_manager.start_battle()
 	_sync_runtime_context(grid_size)
 	# 对局配置只在开局时快照一次：窗口缩放、UI 重建都不应该重新解释地图与武器规则。
 	runtime.set_match_config(MatchConfig.capture_current(grid_size, effective_seed))
@@ -840,6 +1105,11 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 	# transform is applied when drawing, so global_position stays in the design
 	# space and the simulation is untouched - verified with
 	# tools/tests/coord_semantics_probe.gd.
+	if runtime.formal_mode:
+		chamber_layer = CanvasLayer.new()
+		chamber_layer.name = "UprightChambers"
+		chamber_layer.layer = 1
+		game_layer.add_child(chamber_layer)
 	board_root = CanvasLayer.new()
 	board_root.name = "BoardRoot"
 	board_root.layer = 1
@@ -861,6 +1131,8 @@ func _start_game(grid_size: int, suppress_banner: bool = false, clear_save: bool
 func _create_battlefield(grid_size: int) -> void:
 	var scene_nodes: Dictionary = GameSceneBuilder.create_battlefield(self, board_root, grid_size, _board_layout, BOARD_SPACE, runtime.map_id, runtime.faction_count)
 	runtime.battlefield = scene_nodes.get("battlefield", null)
+	if _field_desk_active():
+		runtime.battlefield.enable_field_terrain()
 	runtime.bullet_pool = scene_nodes.get("bullet_container", null)
 	if is_instance_valid(runtime.bullet_pool):
 		runtime.bullet_pool.match_random = runtime.match_random
@@ -901,6 +1173,25 @@ func _on_gate_multiplier_sfx(faction_id = null, multiplier = null, pending = nul
 			int(pending) if pending != null else 0)
 
 
+func bind_desktop_close() -> void:
+	var window := get_window()
+	if not window.close_requested.is_connected(quit_after_audio):
+		window.close_requested.connect(quit_after_audio)
+		get_tree().auto_accept_quit = false
+
+
+var _quitting := false
+
+func quit_after_audio() -> void:
+	if _quitting:
+		return
+	_quitting = true
+	var tree := get_tree()
+	tree.paused = true
+	await audio_manager.drain_for_exit()
+	tree.quit()
+
+
 func _apply_audio_settings() -> void:
 	if audio_manager == null:
 		return
@@ -915,12 +1206,26 @@ func _refresh_chassis() -> void:
 		return
 	# 布局字典是机架结构的唯一几何来源（底座/承重梁/立板/仪表塔都从它推导），
 	# 不在这里做任何坐标换算；机架内部用棋盘缩放比把设计坐标映射到屏幕坐标。
+	var design := _board_layout
+	var well := _board_screen_rect()
+	if runtime.current_layout.has("court_cabinets"):
+		design = runtime.current_layout.duplicate(false)
+		design["docked_faction"] = runtime.human_faction
+		design["add_ball_button_positions"] = {}
+		var frame := _court_frame(_board_transform())
+		design["court_frame"] = frame
+		well.position.x = frame.position.x + 4
+		well.size.x = frame.size.x - 8
+		well.position.y = LayoutCoordinator.COURT_TOP + 7 if design.court_strip else 98
+		var bottom := LayoutCoordinator.COURT_BOTTOM + 7 if design.court_strip else 50.0
+		well.size.y = _view_size.y - bottom - well.position.y
+		design["battlefield_rect"] = well
 	board_chassis.setup(
 		_view_size,
-		_board_screen_rect(),
+		well,
 		_chamber_screen_rects(),
 		ArtStyleScript.low_effect(),
-		_board_layout
+		design
 	)
 
 
@@ -932,6 +1237,7 @@ func _create_turrets() -> void:
 		var t = runtime.turrets[fid]
 		if t == null or not is_instance_valid(t):
 			continue
+		_bind_shot(t.shot)
 		if t.has_signal("destroyed"):
 			var cb: Callable = Callable(self, "_on_turret_destroyed_sfx")
 			if not t.destroyed.is_connected(cb):
@@ -1288,7 +1594,9 @@ func _start_development_match(
 	lucky_blast_price: int = DevelopmentState.COMBINED_DEFAULT_LUCKY_BLAST_PRICE,
 	map_config: Dictionary = {}
 ) -> bool:
-	if not grid_size in [20, 30, 40, 50, 60] or _restore_barrier_active:
+	if grid_size == 72 and not MapRules.is_scenario(str(map_config.get("map_id", ""))):
+		return false
+	if not grid_size in [20, 30, 40, 50, 60, 72] or _restore_barrier_active:
 		return false
 	if not DevelopmentState.is_valid_add_ball_price(add_ball_price):
 		return false
@@ -1378,8 +1686,11 @@ func set_development_mode(faction_id: int, target: int, actor: int = 0) -> bool:
 	if target == int(DevelopmentState.Mode.CONSTRUCTION) and runtime.development.is_built(faction_id) \
 		and not runtime.development.materials_after_build:
 		return false
+	var changed: bool = runtime.development.mode(faction_id) != target
 	if not runtime.development.set_mode(faction_id, target):
 		return false
+	if changed:
+		_confirm_player_action(faction_id, actor, ["生产", "储备", "建设"][target])
 	if runtime.telemetry != null and target == int(DevelopmentState.Mode.CONSTRUCTION):
 		# A new direction invalidates the previous site probe.
 		runtime.telemetry.set_buildable(faction_id, int(BattleTelemetry.Buildable.UNKNOWN))
@@ -1404,7 +1715,24 @@ func _create_development_panel() -> void:
 		panel.refit(_view_size)
 
 
+func _court_hit(attacker: int, victim: int, loss := 0, gun: Turret = null) -> void:
+	if runtime.contest is Royal and not is_game_over and not _restore_barrier_active:
+		var court = runtime.contest
+		if court_trial is Bounty and gun != null and runtime.turrets.get(victim) == gun:
+			court_trial.hit(attacker, victim, loss)
+		var pact: Dictionary = court.diplomacy.pact
+		var proof: int = pact.get("proof", 0)
+		var point: Vector2 = runtime.battlefield.to_local(gun.global_position) if gun != null else Vector2.INF
+		court.diplomacy.hit(court, runtime.human_faction, attacker, victim, match_tick, loss, point)
+		if proof != 3 and pact.get("proof") == 3:
+			court.volley.confirm_hits(pact, match_tick)
+
+
 func _bind_multi_turret_signals(turret: Turret, connect_sfx: bool) -> void:
+	_bind_shot(turret.shot)
+	var hit_cb := _court_hit.bind(turret)
+	if not turret.projectile_landed.is_connected(hit_cb):
+		turret.projectile_landed.connect(hit_cb)
 	var destroyed_cb: Callable = Callable(self, "_on_turret_destroyed")
 	if turret.destroyed.is_connected(destroyed_cb):
 		turret.destroyed.disconnect(destroyed_cb)
@@ -1443,7 +1771,11 @@ func _install_lab_route_switchers() -> void:
 		switcher.name = "SwitchNextTurret"
 		switcher.flat = true
 		card.add_child(switcher)
-		switcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		if runtime.formal_mode and runtime.formal_config.get("play_mode") == FormalMatchConfigScript.PLAY_COMMAND:
+			switcher.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+			switcher.offset_top = -18
+		else:
+			switcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		switcher.tooltip_text = "切换下一批火力的发射位置；当前弹幕继续发射"
 		switcher.pressed.connect(_switch_next_turret.bind(faction_id, int(FactionAIState.Controller.HUMAN)))
 		_refresh_lab_route(faction_id)
@@ -1488,6 +1820,7 @@ func _refresh_lab_route(faction_id: int) -> void:
 	var count: int = runtime.turret_roster.live_ids(faction_id).size()
 	var allowed: bool = _actor_allowed(faction_id, int(FactionAIState.Controller.HUMAN))
 	switcher.disabled = count < 2 or not allowed
+	switcher.mouse_filter = Control.MOUSE_FILTER_IGNORE if switcher.disabled else Control.MOUSE_FILTER_STOP
 	switcher.tooltip_text = "切换下一发射炮台" if allowed else "AI 控制，无法切换"
 	var next := _next_lab_turret(faction_id)
 	for turret: Turret in runtime.combat_turrets.values():
@@ -1502,7 +1835,7 @@ func _refresh_lab_route(faction_id: int) -> void:
 
 
 func _create_control_chambers() -> void:
-	runtime.chambers = GameSceneBuilder.create_control_chambers(self, board_root, runtime.battlefield, runtime.turrets, _board_layout, chamber_scale, BOARD_SPACE, runtime.match_random)
+	runtime.chambers = GameSceneBuilder.create_control_chambers(self, chamber_layer if chamber_layer != null else board_root, runtime.battlefield, runtime.turrets, _board_layout, chamber_scale, BOARD_SPACE, runtime.match_random)
 	for fid in runtime.chambers.keys():
 		var ch = runtime.chambers[fid]
 		if ch == null or not is_instance_valid(ch):
@@ -1513,6 +1846,9 @@ func _create_control_chambers() -> void:
 			["gate_multiplier_applied", "_on_gate_multiplier_sfx"],
 		]:
 			var signal_name: String = String(pair[0])
+			# The court reports actual deposits below, including partial fills.
+			if runtime.map_id == MapRules.ROYAL_COURT and signal_name == "release_requested":
+				continue
 			if not ch.has_signal(signal_name):
 				continue
 			var callback: Callable = Callable(self, String(pair[1]))
@@ -1807,6 +2143,8 @@ func _on_chamber_release_requested(faction_id, bullet_count, chamber) -> bool:
 		# handed over is now the faction inventory, and the next round is gated by
 		# a short submission cooldown instead.
 		chamber.commit_submission(accepted)
+		if runtime.map_id == MapRules.ROYAL_COURT:
+			_on_release_sfx(faction_id, accepted)
 		_refresh_add_ball_button(faction_id)
 		return true
 	return false
@@ -1892,9 +2230,10 @@ func _request_fire_flood(faction_id: int, actor: int = 0) -> Dictionary:
 	var result: Dictionary = runtime.fire_system.cast_flood(faction_id, float(turret.rotation), entity_id)
 	if bool(result.get("ok", false)):
 		var amount: int = int(result.get("amount", 0))
+		_confirm_player_action(faction_id, actor, "泄洪")
 		# The war-review record for the reserve phase is emitted by FireSystem's
 		# event sink at cast time; fired/cancel phases are recorded the same way.
-		_show_center_banner("火力泄洪", "%s 释放 %d 发" % [GameConfig.faction_nickname(faction_id), amount], GameConfig.faction_color(faction_id), true)
+		_show_center_banner("火力泄洪", "%s 释放 %d 发" % [commander_name(faction_id), amount], GameConfig.faction_color(faction_id), true)
 		_refresh_add_ball_button(faction_id)
 	return result
 
@@ -1914,6 +2253,7 @@ func set_fire_reserve_target(faction_id: int, actor: int, target: int) -> bool:
 		return false
 	if not runtime.fire_system.set_reserve_target(faction_id, target):
 		return false
+	_confirm_player_action(faction_id, actor, "蓄力" if target > 0 else "连发")
 	_refresh_add_ball_button(faction_id)
 	return true
 
@@ -1971,6 +2311,8 @@ func upgrade_turret(entity_id: int, faction_id: int, actor: int = 0) -> Dictiona
 		return {"ok": false, "reason": "spend_failed", "cost": cost, "level": level}
 	turret.upgrade_level = level + 1
 	turret.upgrade_flash = 1.0
+	if turret == runtime.turrets.get(faction_id):
+		_confirm_player_action(faction_id, actor, "升级")
 	presentation_events.structure.emit(&"upgrade", turret)
 	turret.queue_redraw()
 	_war_review_record("turret_upgrade", faction_id, "entity=%d level=%d cost=%d" % [entity_id, int(turret.upgrade_level), cost], entity_id, {"level": int(turret.upgrade_level), "cost": cost})
@@ -2069,7 +2411,7 @@ func _fire_flood_direction_value(faction_id: int, turret) -> float:
 	var local_origin: Vector2 = field.to_local(turret.global_position)
 	var base_angle: float = float(turret.rotation)
 	var half: float = GameConfig.FIRE_FLOOD_HALF_ANGLE_RAD
-	var ally_id: int = runtime.diplomacy.ally_of(faction_id) if runtime.diplomacy != null else -1
+	var relations: DiplomacyState = runtime.diplomacy
 	var enemy_samples: int = 0
 	var neutral_samples: int = 0
 	var relevant_samples: int = 0
@@ -2083,7 +2425,7 @@ func _fire_flood_direction_value(faction_id: int, turret) -> float:
 			if not field.is_inside(cell):
 				continue
 			var owner: int = int(field.owners[cell.x][cell.y])
-			if owner == faction_id or owner == ally_id:
+			if owner == faction_id or (relations != null and relations.are_allies(faction_id, owner)):
 				continue
 			if owner < 0 or owner == field.neutral_owner_id():
 				neutral_samples += 1
@@ -2266,7 +2608,13 @@ func _construction_materials_reward(faction_id: int) -> int:
 	# built, because they are also the turret upgrade currency.
 	if state.auxiliary_id(faction_id) != 0 and not _materials_after_build_enabled():
 		return 0
-	return state.claim_multiplier_materials(faction_id)
+	var received := state.claim_multiplier_materials(faction_id)
+	if received > 0 and runtime.contest is Royal and runtime.contest.evolution != null and faction_id == runtime.human_faction:
+		var tax: int = runtime.contest.evolution.withhold(received, match_tick)
+		if tax > 0:
+			state.spend(faction_id, tax)
+			received -= tax
+	return received
 
 
 func _materials_after_build_enabled() -> bool:
@@ -2426,13 +2774,13 @@ func _find_default_construction_cell(faction_id: int, personality_preference: bo
 	if personality_preference and runtime.ai_state != null:
 		personality = int(runtime.ai_state.personality[faction_id])
 		var cell_size: float = float(field.cell_size)
-		var ally_id: int = runtime.diplomacy.ally_of(faction_id) if runtime.diplomacy != null else -1
+		var relations: DiplomacyState = runtime.diplomacy
 		var live_turrets: Array = runtime.combat_turrets.values()
 		for t in live_turrets:
 			if t == null or not is_instance_valid(t) or bool(t.is_destroyed):
 				continue
 			var tf: int = int(t.faction_id)
-			if tf < 0 or tf == faction_id or tf == ally_id or tf >= runtime.faction_count:
+			if tf < 0 or tf == faction_id or (relations != null and relations.are_allies(faction_id, tf)) or tf >= runtime.faction_count:
 				continue
 			enemy_points.append(field.to_local(t.global_position) / cell_size)
 		if enemy_points.is_empty():
@@ -2583,6 +2931,7 @@ func _try_build_auxiliary(faction_id: int, cell: Vector2i, actor: int = 0) -> bo
 	if not state.commit_build(faction_id, entity_id):
 		_abort_construction_internal_error("construction: failed to commit build for faction %d" % faction_id)
 		return false
+	_confirm_player_action(faction_id, actor, "建成")
 	if _development_active():
 		# G4-C ruling D2: a successful build closes CONSTRUCTION and returns the
 		# faction to production. This internal transition is part of the already
@@ -2617,6 +2966,8 @@ func _abort_construction_internal_error(message: String) -> void:
 	if is_game_over:
 		return
 	is_game_over = true
+	if audio_manager != null:
+		audio_manager.leave_battle()
 	_stop_all_actions_for_game_over()
 
 
@@ -2640,7 +2991,7 @@ func _buy_add_ball(faction_id: int, actor: int = 0) -> bool:
 			economy.add_ball_cost(), chamber.balls.size()
 		], 0, {"cost": economy.add_ball_cost(), "balls": chamber.balls.size()})
 		_show_center_banner(
-			"购买加球",
+			GameConfig.faction_name(faction_id) + " · 购买加球",
 			"储备 -%d；控制球 %d/%d" % [economy.add_ball_cost(), chamber.balls.size(), GameConfig.MAX_CONTROL_BALLS_PER_CHAMBER],
 			GameConfig.faction_color(faction_id),
 			true
@@ -2691,6 +3042,9 @@ func _lucky_blast_candidates(faction_id: int) -> Array:
 			var cell := Vector2i(x, y)
 			if not field.is_effective_cell(cell):
 				continue
+			if (runtime.map_id == MapRules.THRONE and Contest.KEEP.has_point(cell)) \
+					or (runtime.map_id == MapRules.ROYAL_COURT and Royal.gate_at(cell) >= 0):
+				continue
 			var owner: int = int(field.owners[x][y])
 			if owner < 0 or owner == faction_id:
 				continue
@@ -2715,6 +3069,10 @@ func _apply_lucky_blast(center: Vector2i, radius: int, faction_id: int) -> int:
 			if dx * dx + dy * dy > radius * radius:
 				continue
 			var cell := center + Vector2i(dx, dy)
+			# Random territorial blasts cannot bypass the inner gates.
+			if (runtime.map_id == MapRules.THRONE and Contest.KEEP.has_point(cell)) \
+					or (runtime.map_id == MapRules.ROYAL_COURT and Royal.gate_at(cell) >= 0):
+				continue
 			# D1 ally immunity: a blast radius never takes allied territory.
 			if runtime.diplomacy != null and runtime.diplomacy.are_allies(faction_id, field.owner_at(cell)):
 				continue
@@ -2739,6 +3097,38 @@ func _on_turret_burst_lock_changed(faction_id, locked, source: Turret = null) ->
 			chamber.set_locked(locked)
 	_refresh_add_ball_button(faction_id)
 
+func _court_finish(victim: int, source: Turret, eliminated: bool) -> void:
+	if not runtime.contest is Royal or not is_instance_valid(source):
+		return
+	var me: int = runtime.human_faction
+	var killer := source.final_shooter
+	var released := 0
+	if eliminated and victim > 0:
+		var cells: Array = runtime.contest.release_land(runtime, victim, source)
+		released = cells.size()
+	var env = runtime.contest.diplomacy
+	var p: Dictionary = env.pact
+	var joined: bool = p.get("foe") == victim and p.status == Royal.Envoys.AGREED and env.remaining(match_tick) > 0 and killer in [me, p.partner]
+	if me < 0 or (killer != me and not joined):
+		if released > 0 and me >= 0 and victim != me and _diplomacy_faction_alive(me):
+			_show_center_banner(GameConfig.faction_name(victim) + "溃败", "%d 格失守 · 点空地抢占" % released, Color("#ffda8b"), true)
+		return
+	var together: bool = joined and p.proof == 3
+	var who := "我方" if killer == me else GameConfig.faction_name(killer)
+	var title := "联手击溃" if together else who + "击溃"
+	if not eliminated:
+		title = "联手拆炮" if together else who + "拆炮"
+	var detail := GameConfig.faction_name(victim) + ("出局" if eliminated else "仍有炮塔存活")
+	if together:
+		detail += "  ·  " + who + "最后一击"
+	if released > 0:
+		title += " · " + GameConfig.faction_name(victim)
+		detail = "%s · 点空地连占" % (who + "收尾" if together else "%d 格失守" % released)
+	_show_center_banner(title, detail, GameConfig.faction_color(killer).lightened(0.4), true)
+	if is_instance_valid(battle_fx) and battle_fx_enabled and (eliminated or together):
+		battle_fx.joint_win(source, [me, p.partner] if together else [killer])
+
+
 func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 	# A neutral facility can be destroyed only through a state that should not
 	# occur in v1 (no re-claim, no neutral damage). Keep the handler safe anyway:
@@ -2752,7 +3142,8 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 	if eliminated:
 		presentation_events.eliminated.emit(faction_id)
 	_war_review_record("turret_destroyed", faction_id, "entity=%d" % entity_id, entity_id, {
-		"primary": runtime.turrets.get(faction_id) == source,
+		"primary": entity_id == faction_id + 1,
+		"shooter": source.final_shooter if is_instance_valid(source) else -1,
 		"eliminated": eliminated,
 	})
 	if eliminated:
@@ -2767,6 +3158,22 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 		# is immediate for any later bullet/collision in the same tick; the
 		# final-two rule is enforced right here too (no next-tick window).
 		if runtime.diplomacy != null:
+			var treaties: DiplomacyState = runtime.diplomacy
+			for side in treaties.faction_count:
+				if treaties.objective[side] == faction_id and side < treaties.ally_of(side):
+					var result := DiplomacyState.Joint.report(treaties, side, faction_id, match_tick)
+					AllianceCampaign.settle_relief(self, side, faction_id)
+					DiplomacyState.Aftermath.begin(self, side, result)
+					_war_review_record("diplomacy", side, "campaign_won", treaties.ally_of(side), result)
+					if runtime.human_faction in result.members:
+						if is_instance_valid(_player_command_panel):
+							_player_command_panel.joint_banner.victory(result)
+						if result.joint_kill:
+							_show_center_banner("联军大捷", "%s完成最后一击 · %s出局" % [
+								GameConfig.faction_name(result.killer), GameConfig.faction_name(faction_id)
+							], Color("#ffda8b"), true)
+						if result.joint_kill and is_instance_valid(battle_fx) and is_instance_valid(source):
+							battle_fx.joint_win(source, result.attackers)
 			var former_ally: int = runtime.diplomacy.on_faction_eliminated(faction_id)
 			if former_ally >= 0:
 				_war_review_record("diplomacy", faction_id, "dissolve ally=%d eliminated" % former_ally, 0, {
@@ -2781,6 +3188,8 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 				})
 			if _local_gravity_target_faction == faction_id:
 				_cancel_local_gravity_targeting()
+	# First reserve land for a possible postwar negotiation.
+	_court_finish(faction_id, source, eliminated)
 	if runtime.chambers.has(faction_id):
 		var chamber: ControlChamber = runtime.chambers[faction_id]
 		if eliminated:
@@ -2791,6 +3200,8 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 			# it must point to a living representative, not a dead primary.
 			if runtime.turrets.get(faction_id) == source:
 				runtime.turrets[faction_id] = survivor
+				if player_view != null and player_view.faction == faction_id:
+					player_view.bind(runtime, faction_id, player_view.angle, battle_fx_enabled)
 			if chamber.linked_turret == source:
 				# Destroyed turret already emitted zero progress/unlock.
 				# Unfired shots are lost, as in classic; no extra batch/refund.
@@ -2801,7 +3212,36 @@ func _on_turret_destroyed(faction_id: int, source: Turret = null) -> void:
 		_on_scores_changed(current_score_counts)
 	_check_winner()
 
+# Both primary hits in a single physics step must be seen together.
+func _settle_contest() -> void:
+	var c = runtime.contest
+	if c == null or is_game_over or _restore_barrier_active or match_tick <= c.settled or match_tick == 0:
+		return
+	c.settled = match_tick
+	if c.mode == Contest.THRONE:
+		var before: int = c.king
+		c.count_tiles(runtime.battlefield)
+		c.advance(runtime.turret_roster.live_factions())
+		if before != c.king:
+			_on_scores_changed(current_score_counts)
+			_show_center_banner("王座易主" if c.king >= 0 else "王座失守",
+				GameConfig.faction_name(c.king) + "开始守城" if c.king >= 0 else "重夺 9 格即可称王", Color("#ffd178"), true)
+	var result: Dictionary = c.verdict(runtime)
+	if court_trial != null:
+		if court_trial.step(self, result.ended):
+			_finish_court_trial()
+		elif bounty_active() and match_tick % MatchClock.TICKS_PER_SECOND == 0:
+			_update_battle_meta()
+		return
+	if c is Royal and c.trained:
+		c.settle_training(self, result.ended)
+	if result.ended:
+		_end_match(result)
+
+
 func _check_winner() -> void:
+	if runtime.contest != null:
+		return
 	if is_game_over:
 		return
 	if game_layer == null or runtime.battlefield == null or runtime.turrets.is_empty():
@@ -2817,11 +3257,48 @@ func _check_winner() -> void:
 
 	if not result.ended:
 		return
+	_end_match(result)
+
+
+func _end_match(result: Dictionary) -> void:
 	# Sample the real final state before any presentation cleanup clears bullets.
 	_war_review_summary(match_tick)
 	_cancel_pending_industrialization_at_end(match_tick)
 	_terminate_gravity_at_end(match_tick)
 	_terminate_local_gravity_at_end(match_tick)
+	if runtime.contest is Royal:
+		var teams: String = runtime.contest.reveal()
+		var title := "我方胜利" if runtime.human_faction in result.winners else "我方落败"
+		var keep = runtime.turret_roster.entity(1)
+		var decisive: String = result.sub_text
+		if keep.is_destroyed and keep.final_shooter >= 0:
+			decisive += "  ·  %s最后一击" % GameConfig.faction_name(keep.final_shooter)
+		var victors := PackedStringArray()
+		for f in result.winners:
+			victors.append(GameConfig.faction_name(f))
+		var credit := "、".join(victors) + (" 共同获胜" if victors.size() > 1 else " 独胜")
+		if runtime.formal_config.has("career_id") and first_siege == null:
+			var me: int = runtime.human_faction
+			var reward := CourtBuild.settle(runtime.formal_config.career_id, me in result.winners, me in runtime.contest.owners)
+			credit += "  ·  " + reward
+		_war_review_record("end", result.winner, Royal.MODE, 0, {"draw": false, "court": true,
+			"winners": result.winners, "teams": teams, "sub_text": decisive, "fallen": keep.is_destroyed})
+		presentation_events.finished.emit(result.winner)
+		GameStateCoordinator._apply_game_over(self, _hud_ref("winner_label"), title, decisive + "\n" + credit + "\n" + teams, Color("#ffda8b"))
+		if first_siege == null and runtime.battlefield.court_art_enabled() and runtime.human_faction >= 0:
+			BannerController.court_letter(_hud_ref("opening_banner"), runtime, result.winners)
+		return
+	if runtime.contest != null and runtime.contest.mode == Contest.CAPITALS:
+		var c = runtime.contest
+		var winners := []
+		for f in 6:
+			if c.patron[f] == result.winner:
+				winners.append(f)
+		var title := "双都同陷 · 平局" if result.draw else ("我方胜利" if runtime.human_faction in winners else "我方落败")
+		_war_review_record("end", result.winner, "capitals", 0, {"draw": result.draw, "winners": winners, "teams": c.reveal(), "sub_text": result.sub_text})
+		presentation_events.finished.emit(result.winner)
+		GameStateCoordinator._apply_game_over(self, _hud_ref("winner_label"), title, c.reveal(), Color("#ffda8b"))
+		return
 	if result.draw:
 		_war_review_record("end", -1, "draw", 0, {"draw": true, "sub_text": result.sub_text})
 		_finish_as_draw(result.sub_text)
@@ -2938,6 +3415,8 @@ func _on_scores_changed(counts: Dictionary) -> void:
 	if runtime.formal_mode:
 		for faction_id in range(runtime.faction_count):
 			var alive: bool = runtime.turret_roster == null or not runtime.turret_roster.live_ids(faction_id).is_empty()
+			if runtime.current_layout.get("court_strip", false) and runtime.turret_roster != null:
+				turret_states[faction_id] = not alive
 			var label_text: String = "存活"
 			if not alive:
 				label_text = "已淘汰"
@@ -2948,12 +3427,36 @@ func _on_scores_changed(counts: Dictionary) -> void:
 					label_text = "观察"
 				if runtime.diplomacy != null:
 					var dsum: Dictionary = get_diplomacy_summary(faction_id)
-					if int(dsum.get("ally", -1)) >= 0 and label_text != "我方":
-						label_text = "盟友"
+					var partner := int(dsum.get("ally", -1))
+					var human := int(runtime.human_faction)
+					if human >= 0 and runtime.diplomacy.goal(human) == faction_id:
+						label_text = "合围目标"
+					elif human >= 0 and runtime.diplomacy.goal(faction_id) == human:
+						label_text = "围攻我方"
+					elif partner >= 0:
+						if runtime.diplomacy.are_allies(faction_id, human):
+							label_text = "援军" if runtime.diplomacy.support[faction_id] >= 0 else "盟友"
+						else:
+							label_text = "我方" if faction_id == human else "盟·" + _v07_short_faction_name(partner)
 					elif int(dsum.get("pending_in", -1)) >= 0:
 						label_text += "·待复"
 					elif int(dsum.get("pending_out", -1)) >= 0:
 						label_text += "·已提"
+			if runtime.contest is Royal:
+				if not alive:
+					label_text = "出局·" + runtime.contest.visible_role(faction_id, runtime.human_faction, false)
+				elif faction_id == 0:
+					label_text = "君主"
+				elif label_text == "存活" and runtime.contest.targets[faction_id] >= 0:
+					label_text = runtime.contest.clue(faction_id)
+			elif alive and runtime.contest != null:
+				if runtime.contest.mode == Contest.CAPITALS and faction_id in [0, 3]:
+					label_text = "我方首都" if runtime.contest.patron[runtime.human_faction] == faction_id else "敌方首都"
+				elif runtime.contest.king == faction_id:
+					label_text = "守擂中"
+			if alive and faction_id == runtime.human_faction and runtime.multi_turret_lab \
+					and runtime.turret_roster.live_ids(faction_id).size() > 1:
+				label_text = "切换·" + _lab_turret_role(_next_lab_turret(faction_id), faction_id)
 			status_texts[faction_id] = label_text
 	RuntimeHudController.update_top_bar(
 		counts,
@@ -2970,11 +3473,37 @@ func _on_scores_changed(counts: Dictionary) -> void:
 		int(runtime.human_faction) if runtime.formal_mode else -1,
 		int(runtime.observed_faction) if runtime.formal_mode else -1
 	)
-	RuntimeHudController.update_meta(_hud_ref("timer_label"), _hud_ref("stage_label"), _hud_ref("leader_label"), current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count, _faction_display_names())
+	if runtime.current_layout.get("court_strip", false):
+		var canvas = _hud_ref("ui_canvas")
+		if is_instance_valid(canvas):
+			canvas.update_court_strip(counts, runtime.human_faction, turret_states, runtime.observed_faction)
+	_update_battle_meta()
+
+
+func _update_battle_meta() -> void:
+	var clock = _hud_ref("timer_label")
+	var leader = null if runtime.current_layout.get("court_strip", false) else _hud_ref("leader_label")
+	RuntimeHudController.update_meta(clock, _hud_ref("stage_label"), leader, current_score_counts, game_elapsed_time, _battlefield_total_cells(), runtime.faction_count, _faction_display_names(), runtime.turrets)
+	if runtime.contest is Royal and is_instance_valid(leader):
+		leader.text = leader.text.replace("领先：", "领土 ").replace("并列：", "领土并列 ")
+	if court_trial != null and is_instance_valid(clock):
+		clock.text = court_trial.clock_text()
+		clock.add_theme_font_size_override("font_size",16)
+	elif is_instance_valid(clock) and runtime.fire_system != null and runtime.fire_system.opening_ticks_left > 0:
+		clock.text = "首轮 %d秒" % ceili(float(runtime.fire_system.opening_ticks_left) / MatchClock.TICKS_PER_SECOND)
 
 
 func _faction_display_names(nickname: bool = false) -> Dictionary:
-	return MapRules.faction_display_names(runtime.map_id, runtime.faction_count, nickname)
+	var names := MapRules.faction_display_names(runtime.map_id, runtime.faction_count, nickname)
+	if nickname and MapRules.faction_setup(runtime.map_id).is_empty():
+		for f in names:
+			names[f] = commander_name(f)
+	return names
+
+
+func commander_name(f: int) -> String:
+	return FormalMatchConfigScript.commander_name(GameConfig.faction_nickname(f), f,
+		runtime.human_faction, runtime.formal_config.get("callsign", ""))
 
 func _show_center_banner(title_text: String, sub_text: String, accent: Color, auto_hide: bool) -> void:
 	_set_hud_ref(
@@ -3012,17 +3541,35 @@ func _toggle_pause() -> void:
 		return
 	_cancel_construction_placement()
 	_cancel_local_gravity_targeting()
+	if is_instance_valid(_player_command_panel):
+		_player_command_panel.field_orders.close()
 	GameStateCoordinator.apply_pause_toggle(
 		get_tree(),
 		_hud_ref("pause_overlay"),
 		_hud_ref("pause_button"),
-		Callable(self, "_save_game_progress")
+		Callable(self, "_save_on_pause")
 	)
 	_set_formal_panel_paused(get_tree().paused)
 	# Pausing must not leave battle sounds ringing, and resuming must not replay
 	# a backlog: events are played immediately, so stopping is the whole story.
 	if audio_manager != null:
 		audio_manager.on_pause_changed(get_tree().paused)
+
+func _save_on_pause() -> void:
+	var hint := "教学不存档，退出后可重新练习。"
+	if court_trial is Bounty:
+		hint = "赏金行动已独立保存，可从残局挑战继续。" if _save_game_progress().ok else "行动保存失败，请恢复战斗后重试。"
+	elif court_trial != null:
+		hint = "挑战不占用普通存档，退出后重新挑战。"
+		if court_trial.series != null:
+			hint = "退出后保留远征比分和补给，本场从头开始。"
+	elif first_siege == null:
+		var result := _save_game_progress()
+		hint = "进度已保存，可以继续或退出。" if result.get("ok", false) else "保存失败，请稍后重试。"
+	var canvas = _hud_ref("ui_canvas")
+	if is_instance_valid(canvas):
+		canvas.pause_panel.get_node("PauseHintLabel").text = hint
+
 
 func _set_formal_panel_paused(paused_now: bool) -> void:
 	if game_layer == null:
@@ -3035,10 +3582,42 @@ func _set_formal_panel_paused(paused_now: bool) -> void:
 		panel.visible = not paused_now
 
 
+func court_surface() -> int:
+	return maxi(0, PlayerSettingsStore.SURFACES.find(player_settings.get("court_surface", "frost")))
+
+
+func select_court_surface(mode: int) -> void:
+	if mode < 0 or mode >= PlayerSettingsStore.SURFACES.size() or mode == court_surface():
+		return
+	player_settings.court_surface = PlayerSettingsStore.SURFACES[mode]
+	var settings = _hud_ref("settings_panel")
+	if is_instance_valid(settings):
+		settings.sync_surface(mode)
+	PlayerSettingsStore.save_settings(player_settings)
+	court_surface_changed.emit(mode)
+
+
+func _apply_effect_setting() -> void:
+	var reduced := bool(player_settings.get("low_effect_mode", false))
+	if ArtStyleScript.player_low_effect == reduced:
+		return
+	ArtStyleScript.player_low_effect = reduced
+	if runtime != null and is_instance_valid(runtime.battlefield):
+		var board = runtime.battlefield
+		board.queue_redraw()
+		_refresh_chassis()
+		if is_instance_valid(board.fortress_renderer):
+			board.fortress_renderer.queue_redraw()
+
+
 func _on_player_settings_changed(settings: Dictionary) -> void:
+	var previous_surface := court_surface()
 	var event_log_changed: bool = bool(player_settings.get("show_event_log", true)) != bool(settings.get("show_event_log", true))
 	var previous_window_mode: String = DisplaySettings.window_mode_from_settings(player_settings)
 	player_settings = settings.duplicate()
+	_apply_effect_setting()
+	if previous_surface != court_surface():
+		court_surface_changed.emit(court_surface())
 	# Volume moves the bus graph immediately; the panel already wrote the value
 	# through, so a restart is not needed for any of these.
 	_apply_audio_settings()
@@ -3109,9 +3688,28 @@ func _format_war_feed_record(entry: Dictionary) -> String:
 	var fname: String = _v07_short_faction_name(fid)
 	match kind:
 		"diplomacy":
-			var partner: int = int(entry.get("entity_id", -1))
+			var partner: int = int(payload.get("ally", payload.get("b", entry.get("entity_id", -1))))
 			if payload.has("partner"):
 				partner = int(payload.get("partner", partner))
+			var foe := int(payload.get("objective", -1))
+			if detail == "settlement":
+				return str(payload.get("outcome", "边境划分"))
+			if detail == "reward":
+				return "%s 履约，给援军 %s %d 格" % [fname, _v07_short_faction_name(partner), payload.cells]
+			if detail == "relief":
+				return "%s 支援 %s，三方合围 %s" % [fname, _v07_short_faction_name(partner), _v07_short_faction_name(foe)]
+			if detail in ["peace", "renew", "mutual"]:
+				var action: String = DiplomacyState.Terms.LABELS[detail]
+				return "%s 与 %s %s" % [fname, _v07_short_faction_name(partner), action]
+			if detail == "aid":
+				return "%s 向 %s 增援 %d 火力" % [fname, _v07_short_faction_name(partner), payload.fire]
+			if detail == "counter":
+				return "%s 要求 %s 加价至 %d 格" % [fname, _v07_short_faction_name(partner), payload.cells]
+			if detail in ["campaign_end", "campaign_won"]:
+				var outcome := "合围告捷" if payload.get("joint_kill", false) else "目标出局"
+				return "%s 与 %s %s" % [fname, _v07_short_faction_name(partner), "合围期满" if detail == "campaign_end" else outcome]
+			if foe >= 0 and detail.contains("accept"):
+				return "%s 与 %s 合围 %s" % [fname, _v07_short_faction_name(partner), _v07_short_faction_name(foe)]
 			if detail.contains("accept"):
 				return "%s 与 %s 结盟" % [fname, _v07_short_faction_name(partner)]
 			if detail.contains("betray"):
@@ -3124,6 +3722,13 @@ func _format_war_feed_record(entry: Dictionary) -> String:
 			if detail.contains("expire"):
 				return "一项结盟提案已过期"
 			if detail.contains("reject"):
+				var reason := str(payload.get("reason", ""))
+				if reason.begins_with("terms_changed"):
+					return "补偿地块已变化，提案失效"
+				if reason == "two_left":
+					return "仅余两方，无法结盟"
+				if reason == "counter_refused":
+					return "对方拒绝加价"
 				return "一项结盟提案被拒绝"
 			return "外交关系发生变化"
 		"build":
@@ -3175,7 +3780,7 @@ func _bottom_event_text_for_ui() -> String:
 					break
 	items.reverse()
 	if items.is_empty():
-		return "战争事件：战局展开中"
+		return "战争事件：对局结束" if is_game_over else "战争事件：战局展开中"
 	return "战争事件：" + "  ·  ".join(items)
 
 func _refresh_event_log() -> void:
@@ -3274,7 +3879,7 @@ func reset_menu_preferences() -> void:
 	_create_start_menu()
 
 func _save_and_exit_to_menu() -> void:
-	if runtime.battlefield != null:
+	if runtime.battlefield != null and first_siege == null and (court_trial == null or (court_trial is Bounty and not is_game_over)):
 		var save_result: Dictionary = _save_game_progress()
 		if not bool(save_result.get("ok", true)):
 			# 退出是用户明确动作，恢复未完成时只能取消保存；把原因留在菜单上，
@@ -3293,7 +3898,19 @@ func _cleanup_menu() -> void:
 	menu_continue_button = null
 	menu_status_label = null
 
+# Desk-sized windows have room for a taller logical canvas. Keep the
+# window's own stretch mode and restore the original canvas on exit.
+func _fit_court_canvas() -> void:
+	var window := get_window()
+	var roomy := window.size.x >= 1440 and window.size.y >= 810
+	var target := Vector2i(1194, 768) if roomy else _court_canvas_base
+	if window.content_scale_size != target:
+		window.content_scale_size = target
+
+
 func _cleanup_game_layer() -> void:
+	court_trial = null
+	first_siege = null
 	if is_instance_valid(battle_fx):
 		battle_fx.free()
 	battle_fx = null
@@ -3317,13 +3934,23 @@ func _cleanup_game_layer() -> void:
 		game_layer.process_mode = Node.PROCESS_MODE_DISABLED
 		game_layer.queue_free()
 		game_layer = null
+	if _court_canvas_base != Vector2i.ZERO:
+		# The scale change schedules a redraw before queued controls are freed.
+		if is_instance_valid(_player_command_panel):
+			_player_command_panel.hide()
+		var base := _court_canvas_base
+		_court_canvas_base = Vector2i.ZERO
+		get_window().content_scale_size = base
+		_view_size = _resolve_view_size()
 	board_root = null
+	chamber_layer = null
+	player_view = null
 	board_chassis = null
 	_player_command_panel = null
 	# A fresh match must not inherit the previous one's sound tail. Connections
 	# themselves die with the turrets and chambers, which are recreated per match.
 	if audio_manager != null:
-		audio_manager.stop_all()
+		audio_manager.leave_battle()
 	if presentation_events != null:
 		presentation_events.reset_counts()
 	if runtime.phase_event != null and is_instance_valid(runtime.phase_event):
@@ -3627,7 +4254,7 @@ func _diplomacy_validate_compensation_cells(proposer: int, target: int, cells: A
 	return ""
 
 
-func get_diplomacy_proposal_terms(proposer: int, target: int) -> Dictionary:
+func get_diplomacy_proposal_terms(proposer: int, target: int, tier: int = 1, foe: int = -1) -> Dictionary:
 	if runtime.diplomacy == null:
 		return {"ok": false, "reason": "no_diplomacy", "cells": [], "eligible": [], "count": 0}
 	var state = runtime.diplomacy
@@ -3647,6 +4274,10 @@ func get_diplomacy_proposal_terms(proposer: int, target: int) -> Dictionary:
 		return {"ok": false, "reason": "blocked", "cells": [], "eligible": [], "count": 0}
 	if state.has_pending_for(proposer) or state.has_pending_for(target):
 		return {"ok": false, "reason": "pending", "cells": [], "eligible": [], "count": 0}
+	if tier < 0 or tier > 2 or ((tier != 1 or foe != -1) and not AllianceCampaign.enabled(runtime)) \
+			or not DiplomacyState.valid_objective(runtime.faction_count, proposer, target, foe) \
+			or (foe >= 0 and not _diplomacy_faction_alive(foe)):
+		return {"ok": false, "reason": "objective", "cells": [], "eligible": [], "count": 0}
 	var eligible: Array[Vector2i] = _diplomacy_border_cells(proposer, target)
 	if eligible.is_empty():
 		# A border that is entirely covered by turrets has no deal to offer.
@@ -3657,6 +4288,10 @@ func get_diplomacy_proposal_terms(proposer: int, target: int) -> Dictionary:
 	var desired: int = DiplomacyState.compensation_cell_count(proposer_cells, target_cells, eligible.size())
 	if desired <= 0:
 		return {"ok": false, "reason": "no_compensation", "cells": [], "eligible": eligible, "count": 0}
+	if AllianceCampaign.enabled(runtime):
+		desired = AllianceCampaign.price(desired, tier, mini(eligible.size(), proposer_cells - 1))
+		if desired <= 0:
+			return {"ok": false, "reason": "no_compensation", "cells": [], "eligible": eligible, "count": 0}
 	var chosen: Array[Vector2i] = []
 	for i in range(desired):
 		chosen.append(eligible[i])
@@ -3678,6 +4313,7 @@ func get_diplomacy_pending_terms(proposer: int, target: int) -> Dictionary:
 		"cells": (cells as Array).size() if cells is Array else 0,
 		"expiry_tick": expiry,
 		"remaining_ticks": maxi(0, expiry - match_tick),
+		"objective": int(entry.get("objective", -1)),
 		"protection_ticks": GameConfig.DIPLOMACY_PROTECTION_TICKS,
 	}
 
@@ -3696,12 +4332,14 @@ func _diplomacy_third_party_dominant_cells(snapshot: BattleSnapshot, proposer: i
 	return best
 
 
-func _diplomacy_ai_evaluation(proposer: int, target: int, land_count: int) -> Dictionary:
+func _diplomacy_ai_evaluation(proposer: int, target: int, land_count: int, foe: int = -1) -> Dictionary:
+	if runtime.contest != null and runtime.contest.conflicts(target, proposer, foe):
+		return {"accept": false, "score": -1.0, "reason": "另有打算，换个目标"}
 	var snapshot: BattleSnapshot = battle_snapshot()
 	var pdata: Dictionary = snapshot.faction(proposer)
 	var tdata: Dictionary = snapshot.faction(target)
 	var personality: int = int(runtime.ai_state.personality[target]) if runtime.ai_state != null else -1
-	return DiplomacyAI.evaluate_proposal(
+	var verdict := DiplomacyAI.evaluate_proposal(
 		int(pdata.get("territory_cells", 0)),
 		int(tdata.get("territory_cells", 0)),
 		float(tdata.get("health_total", 0)) / float(maxi(1, int(tdata.get("health_max_total", 1)))),
@@ -3712,6 +4350,7 @@ func _diplomacy_ai_evaluation(proposer: int, target: int, land_count: int) -> Di
 		personality,
 		_diplomacy_third_party_dominant_cells(snapshot, proposer, target)
 	)
+	return AllianceCampaign.evaluate(verdict, snapshot, runtime.diplomacy, proposer, target, foe) if foe >= 0 else verdict
 
 
 func _note_diplomacy_proposal_failed(proposer: int) -> void:
@@ -3725,7 +4364,7 @@ func _note_diplomacy_proposal_failed(proposer: int) -> void:
 # Bilateral proposal. Target AI decides immediately; a human/script target
 # stores a pending proposal (expires after DIPLOMACY_PROPOSAL_EXPIRY_TICKS)
 # and answers through respond_alliance(). No land moves before acceptance.
-func propose_alliance(proposer: int, target: int, actor: int = 0) -> Dictionary:
+func propose_alliance(proposer: int, target: int, actor: int = 0, tier: int = 1, foe: int = -1) -> Dictionary:
 	if runtime.diplomacy == null or not runtime.formal_mode or is_game_over or _restore_barrier_active or is_simulation_frozen():
 		return {"ok": false, "reason": "inactive", "accepted": false, "pending": false, "cells": 0}
 	var state = runtime.diplomacy
@@ -3733,19 +4372,19 @@ func propose_alliance(proposer: int, target: int, actor: int = 0) -> Dictionary:
 		return {"ok": false, "reason": "faction", "accepted": false, "pending": false, "cells": 0}
 	if not _actor_allowed(proposer, actor):
 		return {"ok": false, "reason": "actor", "accepted": false, "pending": false, "cells": 0}
-	var terms: Dictionary = get_diplomacy_proposal_terms(proposer, target)
+	var terms: Dictionary = get_diplomacy_proposal_terms(proposer, target, tier, foe)
 	if not bool(terms.get("ok", false)):
 		return {"ok": false, "reason": str(terms.get("reason", "terms")), "accepted": false, "pending": false, "cells": 0}
 	var cells: Array = terms.get("cells", [])
 	var expiry_tick: int = match_tick + GameConfig.DIPLOMACY_PROPOSAL_EXPIRY_TICKS
-	if not state.add_pending(proposer, target, expiry_tick, cells.duplicate()):
+	if not state.add_pending(proposer, target, expiry_tick, cells.duplicate(), foe):
 		return {"ok": false, "reason": "pending", "accepted": false, "pending": false, "cells": 0}
 	presentation_events.proposal.emit(proposer, target)
 	_war_review_record("diplomacy", proposer, "propose target=%d cells=%d" % [target, cells.size()], target, {
-		"phase": "propose", "proposer": proposer, "target": target, "cells": cells.size(),
+		"phase": "propose", "objective": foe, "proposer": proposer, "target": target, "cells": cells.size(),
 	})
 	if runtime.ai_state != null and runtime.ai_state.is_ai(target):
-		var evaluation: Dictionary = _diplomacy_ai_evaluation(proposer, target, cells.size())
+		var evaluation: Dictionary = _diplomacy_ai_evaluation(proposer, target, cells.size(), foe)
 		var resolved: Dictionary = _resolve_diplomacy_proposal(
 			proposer, target, bool(evaluation.get("accept", false)),
 			int(FactionAIState.Controller.AI), str(evaluation.get("reason", ""))
@@ -3761,7 +4400,7 @@ func propose_alliance(proposer: int, target: int, actor: int = 0) -> Dictionary:
 	}
 
 
-func respond_alliance(proposer: int, target: int, accept: bool, actor: int = 0) -> Dictionary:
+func respond_alliance(proposer: int, target: int, accept: bool, actor: int = 0, counter: bool = false) -> Dictionary:
 	if runtime.diplomacy == null or not runtime.formal_mode or is_game_over or _restore_barrier_active or is_simulation_frozen():
 		return {"ok": false, "reason": "inactive", "accepted": false, "pending": false, "cells": 0}
 	var state = runtime.diplomacy
@@ -3779,15 +4418,27 @@ func respond_alliance(proposer: int, target: int, accept: bool, actor: int = 0) 
 		})
 		_note_diplomacy_proposal_failed(proposer)
 		return {"ok": false, "reason": "expired", "accepted": false, "pending": false, "cells": 0}
+	if counter:
+		if not accept or int(entry.get("objective", -1)) < 0 or not runtime.ai_state.is_ai(proposer) or target != runtime.human_faction:
+			return {"ok": false, "reason": "invalid_counter", "accepted": false}
+		var revised := AllianceCampaign.counter(self, proposer, target, entry)
+		_war_review_record("diplomacy", target, "counter", proposer,
+			{"phase": "counter", "partner": proposer, "cells": ceili(entry.cells.size() * 1.5)})
+		if revised.is_empty():
+			return _resolve_diplomacy_proposal(proposer, target, false, actor, "counter_refused")
+		return _resolve_diplomacy_proposal(proposer, target, true, actor, "", revised)
 	return _resolve_diplomacy_proposal(proposer, target, accept, actor, "")
 
 
-func _resolve_diplomacy_proposal(proposer: int, target: int, accept: bool, responder_actor: int, reason: String) -> Dictionary:
+func _resolve_diplomacy_proposal(proposer: int, target: int, accept: bool, responder_actor: int, reason: String, revised: Array = []) -> Dictionary:
 	var state = runtime.diplomacy
 	var entry: Dictionary = state.remove_pending(proposer, target)
+	var foe := int(entry.get("objective", -1))
 	if entry.is_empty():
 		return {"ok": false, "reason": "no_proposal", "accepted": false, "pending": false, "cells": 0}
 	if not accept:
+		if foe >= 0 and runtime.ai_state.is_ai(proposer):
+			state.set_proposal_block(proposer, target, match_tick + AllianceCampaign.REPEAT_BLOCK)
 		_war_review_record("diplomacy", proposer, "reject target=%d %s" % [target, reason], target, {
 			"phase": "reject", "proposer": proposer, "target": target, "reason": reason,
 		})
@@ -3797,7 +4448,7 @@ func _resolve_diplomacy_proposal(proposer: int, target: int, accept: bool, respo
 	if state.has_ally(proposer) or state.has_ally(target):
 		_note_diplomacy_proposal_failed(proposer)
 		return {"ok": false, "reason": "has_ally", "accepted": false, "pending": false, "cells": 0}
-	if not _diplomacy_faction_alive(proposer) or not _diplomacy_faction_alive(target):
+	if not _diplomacy_faction_alive(proposer) or not _diplomacy_faction_alive(target) or (foe >= 0 and not _diplomacy_faction_alive(foe)):
 		_note_diplomacy_proposal_failed(proposer)
 		return {"ok": false, "reason": "dead", "accepted": false, "pending": false, "cells": 0}
 	if _diplomacy_live_count() <= 2:
@@ -3806,7 +4457,7 @@ func _resolve_diplomacy_proposal(proposer: int, target: int, accept: bool, respo
 		})
 		_note_diplomacy_proposal_failed(proposer)
 		return {"ok": false, "reason": "two_left", "accepted": false, "pending": false, "cells": 0}
-	var cells: Array = entry.get("cells", [])
+	var cells: Array = entry.get("cells", []) if revised.is_empty() else revised
 	# The original proposed cells must still satisfy every condition; if the map
 	# changed we reject the original deal instead of substituting new cells.
 	var cell_issue: String = _diplomacy_validate_compensation_cells(proposer, target, cells)
@@ -3825,19 +4476,20 @@ func _resolve_diplomacy_proposal(proposer: int, target: int, accept: bool, respo
 			runtime.battlefield.transfer_cells(cells, target, proposer)
 		_note_diplomacy_proposal_failed(proposer)
 		return {"ok": false, "reason": "transfer_failed", "accepted": false, "pending": false, "cells": 0}
-	if not state.activate_alliance(proposer, target, match_tick, GameConfig.DIPLOMACY_PROTECTION_TICKS):
+	if not state.activate_alliance(proposer, target, match_tick, GameConfig.DIPLOMACY_PROTECTION_TICKS, foe):
 		runtime.battlefield.transfer_cells(cells, target, proposer)
 		_note_diplomacy_proposal_failed(proposer)
 		return {"ok": false, "reason": "activate_failed", "accepted": false, "pending": false, "cells": 0}
 	_war_review_record("diplomacy", proposer, "accept target=%d cells=%d" % [target, transferred], target, {
-		"phase": "accept", "proposer": proposer, "target": target, "cells": transferred,
+		"phase": "accept", "objective": foe, "proposer": proposer, "target": target, "cells": transferred,
 		"protection_end_tick": int(state.protection_end_tick[target]),
 	})
+	_on_scores_changed(current_score_counts)
 	_show_center_banner(
-		"外交结盟",
-		"%s 与 %s 结盟；%s 获得 %d 格土地补偿" % [
-			GameConfig.faction_nickname(proposer), GameConfig.faction_nickname(target),
-			GameConfig.faction_nickname(target), transferred,
+		"合围盟约" if foe >= 0 else "外交结盟",
+		("%s 与 %s 合围 %s · 60 秒" % [_v07_short_faction_name(proposer), _v07_short_faction_name(target), _v07_short_faction_name(foe)]) if foe >= 0 else "%s 与 %s 结盟；%s 获得 %d 格土地补偿" % [
+			commander_name(proposer), commander_name(target),
+			commander_name(target), transferred,
 		],
 		GameConfig.faction_color(proposer).lightened(0.25),
 		true
@@ -3874,10 +4526,11 @@ func betray_alliance(faction_id: int, actor: int = 0) -> Dictionary:
 		"phase": "betray", "faction": faction_id, "partner": partner,
 		"betrayal_count": int(state.betrayal_count[faction_id]),
 	})
+	_on_scores_changed(current_score_counts)
 	_show_center_banner(
 		"外交背叛",
 		"%s 背叛了 %s！盟约解除，土地不退" % [
-			GameConfig.faction_nickname(faction_id), GameConfig.faction_nickname(partner),
+			commander_name(faction_id), commander_name(partner),
 		],
 		Color(1.0, 0.52, 0.32),
 		true
@@ -3924,6 +4577,7 @@ func _diplomacy_enforce_final_two() -> bool:
 	var live: Array = runtime.turret_roster.live_factions()
 	if live.size() > 2:
 		return false
+	state.talks.clear()
 	var dropped: Array = state.clear_pending()
 	for entry in dropped:
 		var proposer: int = int(entry.get("proposer", -1))
@@ -3955,6 +4609,7 @@ func _tick_diplomacy() -> void:
 	var state = runtime.diplomacy
 	if _restore_barrier_active:
 		return
+	state.combat_tick = match_tick
 	var expired_proposals: Array = state.expire_pending(match_tick)
 	for entry in expired_proposals:
 		var proposer: int = int(entry.get("proposer", -1))
@@ -3971,6 +4626,13 @@ func _tick_diplomacy() -> void:
 	# allied, the alliance ends (no shared victory, no land return) and normal
 	# war resumes; new alliances are permanently forbidden from this point on.
 	_diplomacy_enforce_final_two()
+	if AllianceCampaign.enabled(runtime):
+		AllianceCampaign.update(self)
+		if not state.talks.is_empty():
+			DiplomacyState.Aftermath.tick(self)
+	FieldOrders.update(self)
+	if runtime.contest != null:
+		runtime.contest.aim(self)
 
 
 func _maybe_ai_diplomacy(faction_id: int, snapshot) -> void:
@@ -3988,6 +4650,9 @@ func _maybe_ai_diplomacy(faction_id: int, snapshot) -> void:
 	var delta: int = int(data.get("territory_delta", 0))
 	var delta_ok: bool = bool(data.get("territory_delta_ok", false))
 	if not state.has_ally(faction_id):
+		if AllianceCampaign.enabled(runtime):
+			AllianceCampaign.try_offer(self, faction_id, snapshot)
+			return
 		if state.has_pending_for(faction_id) or match_tick < GameConfig.DIPLOMACY_AI_MIN_PROPOSAL_TICK:
 			return
 		if state.ai_proposal_cooling(faction_id, match_tick):
@@ -4029,19 +4694,35 @@ func _maybe_ai_diplomacy(faction_id: int, snapshot) -> void:
 		if best_target >= 0:
 			propose_alliance(faction_id, best_target, int(FactionAIState.Controller.AI))
 		return
-	# Initiated-alliance AI betrayal: only after a long alliance, only from the
-	# initiator side, only when safe and the ally is clearly faltering.
-	if not state.is_initiator(faction_id):
+	if AllianceCampaign.enabled(runtime):
+		AllianceCampaign.coordinate(self, faction_id)
+		DiplomacyState.Terms.ai_review(self, faction_id)
+		if state.support[faction_id] >= 0:
+			return
+	# Campaigns also allow the receiver to turn against a runaway ally.
+	var foe := int(state.objective[faction_id])
+	if not state.is_initiator(faction_id) and foe < 0:
 		return
 	if match_tick - int(state.alliance_started_tick[faction_id]) < GameConfig.DIPLOMACY_AI_BETRAY_MIN_TICKS:
 		return
 	var ally_id: int = state.ally_of(faction_id)
 	if ally_id < 0 or not _diplomacy_faction_alive(ally_id):
 		return
+	if runtime.contest is Royal and ally_id == 0 and runtime.contest.protects(faction_id):
+		return
+	if runtime.contest != null and runtime.contest.mode == Contest.CAPITALS and runtime.contest.patron[faction_id] == ally_id:
+		return
 	var ally_data: Dictionary = snapshot.faction(ally_id)
 	var ally_health: float = float(ally_data.get("health_total", 0)) / float(maxi(1, int(ally_data.get("health_max_total", 1))))
 	var own_safe: bool = health_ratio > 0.60 and (not delta_ok or delta >= -10)
-	if own_safe and ally_health < 0.35:
+	var runaway := foe >= 0 and int(ally_data.territory_cells) > int(data.territory_cells) * 1.55 \
+		and int(ally_data.territory_cells) > int(snapshot.faction(foe).territory_cells) * 1.25
+	var betrayal := own_safe and (ally_health < 0.35 or runaway)
+	if foe >= 0:
+		if state.protection_remaining(faction_id, match_tick) > 0:
+			return
+		betrayal = DiplomacyState.Joint.weighs_betrayal(self, faction_id, ally_id, ally_health < 0.35, runaway, own_safe)
+	if betrayal:
 		betray_alliance(faction_id, int(FactionAIState.Controller.AI))
 
 
@@ -4256,6 +4937,7 @@ func _confirm_local_gravity_targeting(center_local: Vector2) -> bool:
 	var faction_id: int = _local_gravity_target_faction
 	var result: Dictionary = activate_local_gravity(faction_id, center_local, int(FactionAIState.Controller.HUMAN))
 	if bool(result.get("ok", false)):
+		_confirm_player_action(faction_id, int(FactionAIState.Controller.HUMAN), "引力")
 		_cancel_local_gravity_targeting()
 		return true
 	_update_local_gravity_preview(center_local)
@@ -4342,11 +5024,11 @@ func _maybe_ai_local_gravity(faction_id: int, snapshot) -> void:
 	var field = runtime.battlefield
 	if field == null or not is_instance_valid(field):
 		return
-	var ally_id: int = runtime.diplomacy.ally_of(faction_id) if runtime.diplomacy != null else -1
+	var relations: DiplomacyState = runtime.diplomacy
 	var best_enemy: int = -1
 	var best_cells: int = -1
 	for other in range(snapshot.faction_count()):
-		if other == faction_id or other == ally_id:
+		if other == faction_id or (relations != null and relations.are_allies(faction_id, other)):
 			continue
 		var odata: Dictionary = snapshot.faction(other)
 		if not bool(odata.get("alive", false)):
@@ -4516,6 +5198,8 @@ func set_faction_controller(faction_id: int, kind: int) -> bool:
 		return false
 	if not runtime.ai_state.set_controller(faction_id, kind, match_tick):
 		return false
+	if player_view != null:
+		_sync_player_view()
 	# A new owner cancels the old owner's unfinished placement preview. No
 	# balance, turret or bullet is touched.
 	if _construction_faction == faction_id:
@@ -4575,12 +5259,13 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 		push_warning("[Formal] invalid config: %s" % str(check.get("error", "unknown")))
 		return false
 	var clean: Dictionary = check.get("config", {})
-	# M1-0 review: the definition's formal_available flag is the only gate.
-	# `experimental_map` is kept for caller compatibility but can never let an
-	# unimplemented map (6/8-faction or planned) enter the four-faction runtime.
+	if clean.has("scenario"):
+		clean.initial_personalities = Contest.personalities(clean.seed, MapRules.faction_count(clean.map_id))
+	# Lab-only maps need both the lab mode and a playable definition. Apply
+	# this to restarts too, without inferring eligibility from a UI flag.
 	var map_id_clean: String = str(clean.get("map_id", MapRules.DEFAULT_MAP))
-	if not MapRules.is_formal_available(map_id_clean):
-		if not (experimental_map and MapRules.is_experimental_available(map_id_clean)):
+	if not MapRules.is_formal_available(map_id_clean) and not MapRules.is_scenario(map_id_clean):
+		if str(clean.get("play_mode", "")) != FormalMatchConfigScript.PLAY_LAB or not MapRules.is_experimental_available(map_id_clean):
 			if experimental_map:
 				push_warning("[Formal] experimental map is not implemented: %s" % map_id_clean)
 			else:
@@ -4669,9 +5354,11 @@ func start_formal_match(config: Dictionary, experimental_map: bool = false) -> b
 		enable_war_review()
 		# A real opening sample, not a zero placeholder.
 		_war_review_summary(0)
+	if clean.has("scenario"):
+		runtime.contest = Royal.new(clean) if clean.scenario == Royal.MODE else Contest.new(clean)
 	_create_formal_panel()
 	_show_center_banner(
-		FormalMatchConfigScript.play_mode_label(str(clean.get("play_mode", ""))),
+		"首轮装填 · %d 火力" % (FormalMatchConfigScript.OPENING_FIRE + (CourtBuild.opening_bonus(clean.training) if clean.has("training") else 0)) if clean.get("opening_volley", false) else FormalMatchConfigScript.play_mode_label(play_mode),
 		_formal_banner_subtitle(clean),
 		GameConfig.faction_color(runtime.observed_faction).lightened(0.25),
 		true
@@ -4694,6 +5381,8 @@ func _dynamic_event_is_public(config: Dictionary) -> bool:
 
 
 func _formal_banner_subtitle(config: Dictionary) -> String:
+	if runtime.contest != null:
+		return runtime.contest.role(runtime.human_faction)
 	if str(config.get("rule_preset", FormalMatchConfigScript.RULE_STANDARD)) == FormalMatchConfigScript.RULE_DYNAMIC:
 		if not _dynamic_event_is_public(config):
 			return "动态战争 · 三种事件等概率 · 预告时揭晓 · 经典平原"
@@ -4706,6 +5395,8 @@ func _formal_banner_subtitle(config: Dictionary) -> String:
 	var play_mode: String = str(config.get("play_mode", ""))
 	var subtitle_factions: int = MapRules.faction_count(str(config.get("map_id", MapRules.DEFAULT_MAP)))
 	var subtitle_map: String = str(config.get("map_id", MapRules.DEFAULT_MAP))
+	if subtitle_map == MapRules.RING_MAZE:
+		return "环形迷宫 · 击破铜色闸门，争夺中央 64 格"
 	var subtitle_custom: bool = not MapRules.faction_setup(subtitle_map).is_empty()
 	if play_mode == FormalMatchConfigScript.PLAY_SPECTATE:
 		var observed_name: String = MapRules.faction_display_name(subtitle_map, int(config.get("observed_faction", 0))) \
@@ -4713,7 +5404,7 @@ func _formal_banner_subtitle(config: Dictionary) -> String:
 		return "%d 阵营自主战争 · 观察对象 %s" % [subtitle_factions, observed_name]
 	if play_mode == FormalMatchConfigScript.PLAY_COMMAND:
 		var human_name: String = MapRules.faction_display_name(subtitle_map, int(config.get("human_faction", 0))) \
-			if subtitle_custom else FormalMatchConfigScript.faction_name(int(config.get("human_faction", 0)))
+			if subtitle_custom else config.get("callsign", FormalMatchConfigScript.faction_name(int(config.get("human_faction", 0))))
 		return "你控制 %s；其余 %d 个阵营由 AI 指挥" % [human_name, maxi(0, subtitle_factions - 1)]
 	return "战争实验室 · 自定义控制者与性格"
 
@@ -4769,6 +5460,9 @@ func _apply_map_initial_setup() -> bool:
 		return true
 	var entries: Array = MapRules.faction_setup(runtime.map_id)
 	var symmetric_fire: int = MapRules.initial_fire_inventory(runtime.map_id)
+	if runtime.formal_config.get("opening_volley", false):
+		symmetric_fire = FormalMatchConfigScript.OPENING_FIRE
+		runtime.fire_system.opening_ticks_left = FormalMatchConfigScript.OPENING_TICKS
 	if entries.is_empty() and symmetric_fire <= 0:
 		runtime.map_initial_setup_applied = true
 		return true
@@ -4779,7 +5473,15 @@ func _apply_map_initial_setup() -> bool:
 		if runtime.fire_system == null:
 			return false
 		for faction_id in range(runtime.faction_count):
-			if not runtime.fire_system.grant_initial_inventory(faction_id, symmetric_fire):
+			var amount := symmetric_fire
+			if runtime.formal_config.has("training") and faction_id == runtime.human_faction:
+				amount += CourtBuild.opening_bonus(runtime.formal_config.training)
+				if not runtime.development.apply_initial_resources(faction_id, {
+					"reserve": CourtBuild.reserve(runtime.formal_config),
+					"materials": CourtBuild.materials(runtime.formal_config)
+				}):
+					return false
+			if not runtime.fire_system.grant_initial_inventory(faction_id, amount):
 				return false
 		runtime.map_initial_setup_applied = true
 		return true
@@ -4820,6 +5522,19 @@ func _apply_map_initial_setup() -> bool:
 func _create_formal_panel() -> void:
 	if game_layer == null:
 		return
+	for f in runtime.chambers:
+		var chamber: ControlChamber = runtime.chambers[f]
+		chamber.commander_name = commander_name(f)
+		chamber._update_label()
+	_sync_player_view()
+	if runtime.contest != null and not runtime.contest.is_inside_tree():
+		runtime.contest.battle = self
+		game_layer.add_child(runtime.contest)
+		if runtime.contest is Royal:
+			runtime.battlefield.neutral_captured.connect(runtime.contest.spread)
+		if runtime.contest is Royal and (runtime.contest.trained or runtime.contest.ai_level == Royal.STRATEGIC):
+			runtime.contest.bind_guns(runtime)
+			runtime.contest.siege.feedback.connect(presentation_events.siege.emit)
 	for node_name in ["DevelopmentLabPanel", "PlayerCommandPanel"]:
 		var existing = game_layer.get_node_or_null(node_name)
 		if existing != null and is_instance_valid(existing):
@@ -4834,8 +5549,16 @@ func _create_formal_panel() -> void:
 	panel.setup(self, true, runtime.human_faction)
 	var play_mode: String = str(runtime.formal_config.get("play_mode", ""))
 	if play_mode != FormalMatchConfigScript.PLAY_LAB:
+		# Keep the compatibility controls and explicit _refresh() for probes.
+		# Relayout of every hidden faction row otherwise stalls every 13th frame.
+		# Populate localized labels once before the first container layout.
+		# Later explicit debug refreshes must not expand a still-empty panel.
+		panel._refresh()
+		panel.set_process(false)
 		panel.set_meta("v071_legacy_hidden", true)
 		_hide_legacy_formal_panel_visuals(panel)
+	elif runtime.map_id == MapRules.RING_MAZE and not panel.is_panel_collapsed():
+		panel._toggle_panel_visibility()
 	if panel.has_method("refit"):
 		panel.refit(_view_size)
 	if play_mode != FormalMatchConfigScript.PLAY_LAB:
@@ -4844,6 +5567,10 @@ func _create_formal_panel() -> void:
 		game_layer.add_child(player_panel)
 		player_panel.setup(self)
 		_player_command_panel = player_panel
+		if runtime.contest != null:
+			var hud = preload("res://scripts/ui/CourtHUD.gd").new() if runtime.contest is Royal else preload("res://scripts/ui/ContestHUD.gd").new()
+			player_panel.add_child(hud)
+			hud.setup(self)
 		_apply_event_log_setting()
 		_apply_performance_setting()
 		_on_scores_changed(current_score_counts)
@@ -5130,12 +5857,14 @@ func open_war_review() -> bool:
 	var meta: Dictionary = {
 		"compacted": runtime.war_review.compacted_count(),
 		"match_tick": match_tick,
-		"seed": match_seed,
+		"seed": int(runtime.match_random.root_seed) if runtime.match_random != null else match_seed,
 		"play_mode_label": FormalMatchConfigScript.play_mode_label(str(runtime.formal_config.get("play_mode", "")))
 			if runtime.formal_mode else "经典战争",
 		"map_label": MapRules.display_name(runtime.map_id),
 		"faction_names": _faction_display_names(true),
 	}
+	if runtime.contest is Royal:
+		meta.court_sides = _faction_display_names()
 	var summary: Dictionary = WarReviewSummaryScript.build(runtime.war_review.records, meta)
 	_war_review_paused_before = get_tree().paused
 	if not _war_review_paused_before:
@@ -5155,7 +5884,15 @@ func open_war_review() -> bool:
 	_war_review_page.name = "WarReviewPage"
 	layer.add_child(_war_review_page)
 	_war_review_page.setup(summary, meta, Callable(self, "close_war_review"))
+	if is_game_over and runtime.formal_mode:
+		_war_review_page.offer_rematch(_rematch_from_review)
 	return true
+
+
+func _rematch_from_review() -> void:
+	if is_game_over and runtime.formal_mode and is_instance_valid(_war_review_page):
+		close_war_review()
+		restart_formal_match()
 
 
 func close_war_review() -> void:
@@ -5274,6 +6011,8 @@ func _war_review_summary(tick: int) -> void:
 	var best: int = -1
 	var tied: bool = false
 	for faction in range(runtime.faction_count):
+		if faction_records[str(faction)].live <= 0:
+			continue
 		var territory: int = int(faction_records[str(faction)].get("territory", 0))
 		if territory > best:
 			best = territory
@@ -5345,23 +6084,130 @@ func _formal_war_review_by_default() -> bool:
 	return play_mode == FormalMatchConfigScript.PLAY_SPECTATE or play_mode == FormalMatchConfigScript.PLAY_COMMAND
 
 
+func start_court_trial(trial) -> bool:
+	if not start_formal_match(trial.config(selected_save_slot)):
+		return false
+	_close_formal_setup()
+	court_trial = trial
+	trial.deploy(runtime)
+	if trial is Bounty:
+		trial.saved = Bounty.retire()
+		if not trial.saved:
+			pending_menu_status_message = "旧赏金行动未能关闭，请检查存档目录。"
+		_show_center_banner("赏金撤离  ·  60 秒", "点选不同敌炮集火，攒够 32 金后撤离", Color("#ffda8b"), true)
+		_update_battle_meta()
+		return true
+	var title := "双门坚守  ·  90 秒"
+	if trial.series != null:
+		title = "远征第 %d 战  ·  %s" % [trial.series.record.length()+1,trial.series.score()]
+	_show_center_banner(title,"点击乙门集火，连续控制两门 20 秒",Color("#ffda8b"),true)
+	_hud_ref("ui_canvas").save_exit_button.text = "退出挑战"
+	_update_battle_meta()
+	return true
+
+
+func bounty_active() -> bool:
+	return court_trial is Bounty
+
+
+func resume_bounty() -> bool:
+	var prepared := Bounty.checkpoint()
+	var run := Bounty.new()
+	if not prepared.get("ok", false) or not run.restore(prepared.data):
+		return false
+	_continue_from_prepared_payload(prepared)
+	if runtime.battlefield == null or not runtime.contest is Royal:
+		return false
+	court_trial = run
+	_close_formal_setup()
+	_update_battle_meta()
+	return true
+
+
+func _finish_court_trial() -> void:
+	if is_game_over:
+		return
+	is_game_over = true
+	if court_trial is Bounty:
+		court_trial.saved = Bounty.retire()
+	if court_trial.series != null:
+		court_trial.series.settle(court_trial.won)
+		court_trial.series.save()
+	_war_review_summary(match_tick)
+	_stop_all_actions_for_game_over()
+	var layer := CanvasLayer.new()
+	layer.layer = 125
+	game_layer.add_child(layer)
+	var panel = preload("res://scripts/ui/CourtTrialPanel.gd").new()
+	panel.name = "TrialResult"
+	layer.add_child(panel)
+	panel.open(self,court_trial)
+
+
 func restart_formal_match() -> bool:
+	if court_trial is Bounty:
+		return start_court_trial(Bounty.new())
+	if court_trial != null:
+		if court_trial.series != null and is_game_over:
+			return false
+		return start_court_trial(preload("res://scripts/CourtTrial.gd").new(court_trial.series))
+	if first_siege != null:
+		return _start_first_siege()
 	if not runtime.formal_mode or runtime.formal_config.is_empty():
 		return false
 	var config: Dictionary = runtime.formal_config.duplicate(true)
 	if runtime.match_random != null:
 		config["seed"] = int(runtime.match_random.root_seed)
 	config["overwrite_confirmed"] = runtime.formal_overwrite_confirmed
+	if config.has("career_id"):
+		config.career_id = CourtBuild.new_run()
 	return start_formal_match(config)
 
 
-func _show_formal_setup() -> void:
+func _start_first_siege() -> bool:
+	const Lesson = preload("res://scripts/ui/FirstSiege.gd")
+	if first_siege == null and (not is_instance_valid(menu_layer) or not menu_layer.visible or is_instance_valid(_formal_setup_panel)):
+		return false
+	if not start_formal_match(Lesson.config(selected_save_slot)):
+		return false
+	first_siege = Lesson.new()
+	game_layer.add_child(first_siege)
+	first_siege.setup(self)
+	_apply_board_transform()
+	_refresh_chassis()
+	return true
+
+
+func _quick_slot() -> int:
+	# Keep the selected slot when possible. Even an interrupted save is reserved.
+	for offset in SAVE_SLOT_COUNT:
+		var slot := 1 + posmod(selected_save_slot - 1 + offset, SAVE_SLOT_COUNT)
+		if _has_save_file(slot) or FileAccess.file_exists(SaveFlowController.get_temp_path(_get_save_path(slot))):
+			continue
+		return slot
+	return -1
+
+
+func _quick_start(map_id: String, seat: int, match_seed: int, scenario: String) -> void:
+	if not is_instance_valid(menu_layer) or not menu_layer.visible or is_instance_valid(_formal_setup_panel):
+		return
+	var slot := _quick_slot()
+	if slot < 0:
+		_show_menu_status("没有空存档槽。可继续对局，或在自定义部署中选择要覆盖的存档。")
+		return
+	_show_formal_setup(map_id, 1, seat, match_seed, scenario)
+	_formal_setup_panel.start_quick(slot)
+
+
+func _show_formal_setup(map_id: String = "", mode: int = 1, seat: int = 0, match_seed: int = 0, scenario: String = "") -> void:
 	if _formal_setup_panel != null and is_instance_valid(_formal_setup_panel):
 		_formal_setup_panel.queue_free()
 	_formal_setup_panel = FormalPlaySetupPanelScript.new()
 	_formal_setup_panel.name = "FormalPlaySetupPanel"
 	add_child(_formal_setup_panel)
 	_formal_setup_panel.setup(self)
+	if not map_id.is_empty():
+		_formal_setup_panel.apply_entry(map_id, mode, seat, match_seed, scenario)
 	if _formal_setup_panel.has_method("refit"):
 		_formal_setup_panel.refit(_view_size)
 	if menu_layer != null and is_instance_valid(menu_layer):
@@ -5374,6 +6220,14 @@ func _close_formal_setup() -> void:
 	_formal_setup_panel = null
 	if menu_layer != null and is_instance_valid(menu_layer):
 		menu_layer.visible = true
+
+
+func _start_flank_drill() -> void:
+	var enemy: Turret = runtime.turrets[1]
+	enemy.take_damage(maxi(0, enemy.health - 12))
+	runtime.diplomacy.activate_alliance(0, 2, match_tick, GameConfig.DIPLOMACY_PROTECTION_TICKS, 1)
+	_on_scores_changed(current_score_counts)
+	_show_center_banner("合围残局", "联手击毁%s，决定如何划界" % GameConfig.faction_name(1), Color("#ffda8b"), true)
 
 
 func _start_formal_from_setup(config: Dictionary) -> bool:
@@ -5669,6 +6523,7 @@ func _formal_save_state() -> Dictionary:
 		"territory_rule": runtime.territory_rule,
 		"initial_config": runtime.formal_config.duplicate(true),
 		"formal_match_started": true,
+		"contest": runtime.contest.save() if runtime.contest != null else null,
 	}
 
 
@@ -5742,6 +6597,18 @@ func _restore_formal_state(data) -> bool:
 	runtime.formal_slot_was_occupied = true
 	runtime.formal_overwrite_confirmed = true
 	runtime.formal_save_written = true
+	if clean.get("scenario") == Royal.MODE:
+		if not Royal.valid_court(state.get("contest"), match_tick, clean.human_faction, clean.has("training"), clean.get("stratagem", -1), clean.get("court_ai", Royal.STANDARD), clean.get("training", {})):
+			return false
+	elif not Contest.valid(clean, state.get("contest"), match_tick):
+		return false
+	if clean.has("scenario"):
+		if clean.scenario == Royal.MODE:
+			runtime.contest = Royal.new(clean, state.contest)
+			runtime.contest.measure(runtime.battlefield, runtime.turret_roster.live_factions())
+		else:
+			runtime.contest = Contest.new(clean, state.contest)
+		runtime.contest.settled = match_tick
 	_create_formal_panel()
 	return true
 
@@ -5793,16 +6660,19 @@ func _restore_central_collapse(data, match_tick: int = -1) -> bool:
 	return true
 
 
-# F2: attach the shared fire inventory to a formal match. Called once the match
-# identity is final; classic/lab matches never call it and keep the locked
-# chamber pipeline.
+func _bind_fire_presentation() -> void:
+	_bind_shot(runtime.fire_system.flood_shot)
+	runtime.fire_system.event_sink = Callable(self, "_on_fire_flood_event")
+	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
+		runtime.bullet_pool.fire_system = runtime.fire_system
+
+
+# F2: attach shared inventory only to formal matches. Classic and lab keep the locked chamber pipeline.
 func _ensure_fire_system() -> void:
 	if runtime.fire_system == null:
 		runtime.fire_system = FireSystem.new()
 		runtime.fire_system.set_faction_count(runtime.faction_count)
-	runtime.fire_system.event_sink = Callable(self, "_on_fire_flood_event")
-	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
-		runtime.bullet_pool.fire_system = runtime.fire_system
+	_bind_fire_presentation()
 	# F2-C1: the new fire pipeline decouples material production from the
 	# auxiliary-built state (upgrades need materials too). Classic/lab matches
 	# never call this and keep the old economy rule.
@@ -5837,9 +6707,9 @@ func _restore_fire_system(block) -> bool:
 		runtime.fire_system.set_faction_count(runtime.faction_count)
 	if not runtime.fire_system.import_state(block, runtime.faction_count):
 		return false
-	runtime.fire_system.event_sink = Callable(self, "_on_fire_flood_event")
-	if runtime.bullet_pool != null and is_instance_valid(runtime.bullet_pool):
-		runtime.bullet_pool.fire_system = runtime.fire_system
+	if runtime.formal_config.get("opening_volley", false):
+		runtime.fire_system.opening_ticks_left = maxi(0, FormalMatchConfigScript.OPENING_TICKS - match_tick)
+	_bind_fire_presentation()
 	# New-pipeline save: material production stays open after the auxiliary is
 	# built. A save without this block is restored on the legacy economy.
 	if runtime.development != null:
@@ -5876,6 +6746,12 @@ func _validate_restored_diplomacy() -> bool:
 	var alive: Array = []
 	for faction_id in range(runtime.faction_count):
 		alive.append(_diplomacy_faction_alive(faction_id))
+	var order: Dictionary = runtime.diplomacy.sector
+	if not order.is_empty() and (order.side != runtime.human_faction or runtime.formal_config.get("play_mode") != "command" \
+			or not runtime.battlefield.is_effective_cell(Vector2i(order.x, order.y))):
+		return false
+	if not runtime.diplomacy.compatible_terms(runtime.map_id):
+		return false
 	var check: Dictionary = runtime.diplomacy.validate_against_match(match_tick, alive)
 	if not bool(check.get("ok", false)):
 		push_warning("[Diplomacy] restored state rejected: %s" % str(check.get("error", "unknown")))
@@ -5916,13 +6792,18 @@ func _restore_gravity_lens(data, match_tick: int = -1) -> bool:
 
 
 func _save_game_progress() -> Dictionary:
+	var raid := court_trial is Bounty
+	if court_trial != null and (not raid or is_game_over):
+		return {"ok": false,"error_message":"挑战不占普通存档"}
+	if first_siege != null:
+		return {"ok": false, "error_message": "首局教学不占存档"}
 	if _restore_barrier_active or bullet_restore_queue.pending_count() > 0:
 		# 恢复未完成时存档只会写出半个战场，不能覆盖已有的有效存档。
 		return {"ok": false, "error_message": "恢复尚未完成，暂不能保存"}
 	if runtime.central_collapse != null and runtime.central_collapse.has_failed():
 		# A failed neutralization transaction must never replace a valid save.
 		return {"ok": false, "error_message": "中央崩塌状态失败，不能覆盖存档"}
-	if runtime.formal_mode and runtime.formal_slot_was_occupied \
+	if not raid and runtime.formal_mode and runtime.formal_slot_was_occupied \
 		and not runtime.formal_overwrite_confirmed and not runtime.formal_save_written:
 		return {"ok": false, "error_message": "目标存档槽已有存档，请确认覆盖或选择空槽"}
 	var extra_state: Dictionary = {
@@ -5959,10 +6840,12 @@ func _save_game_progress() -> Dictionary:
 		"last_dispatched_turret": runtime.last_dispatched_turret,
 		"fortress": runtime.battlefield.fortress if runtime.battlefield != null else null,
 	}
+	if raid:
+		extra_state.bounty = court_trial.snapshot()
 	var result: Dictionary = SaveFlowController.write_game_progress_result(
 		selected_save_slot,
-		SAVE_PATH_TEMPLATE,
-		SAVE_SLOT_COUNT,
+		Bounty.PATH if raid else SAVE_PATH_TEMPLATE,
+		1 if raid else SAVE_SLOT_COUNT,
 		runtime.chambers,
 		runtime.turrets,
 		runtime.battlefield,
@@ -5980,7 +6863,7 @@ func _save_game_progress() -> Dictionary:
 		push_warning(pending_menu_status_message)
 		if _hud_ref("ui_canvas") != null:
 			_show_center_banner("保存失败", pending_menu_status_message, Color(1.0, 0.50, 0.36), true)
-	else:
+	elif not raid:
 		runtime.formal_save_written = true
 	return result
 
@@ -6600,6 +7483,8 @@ func _apply_saved_state(restore_input) -> bool:
 
 	is_game_over = SaveStateApplier.apply_game_over_state(restore_plan.game_over_state, _hud_ref("winner_label"))
 	if is_game_over:
+		if audio_manager != null:
+			audio_manager.leave_battle()
 		_stop_all_actions_for_game_over()
 	return true
 

@@ -24,6 +24,7 @@ func _run() -> void:
 	_t = TestAssert.new()
 	print("[ArtRefactorTest] V07-2 miniature palette, cached frontier, renderers")
 	_test_palette()
+	_test_court_shell()
 	_test_style_switch()
 	await _test_battlefield_cache_and_frontiers()
 	await _test_runtime_art_contracts()
@@ -60,6 +61,17 @@ func _spread(c: Color) -> float:
 
 func _dist(a: Color, b: Color) -> float:
 	return Vector3(a.r - b.r, a.g - b.g, a.b - b.b).length()
+
+
+func _test_court_shell() -> void:
+	const Renderer = preload("res://scripts/render/BulletRenderer.gd")
+	var tint := GameConfig.faction_color(0)
+	var shell := Renderer._court_shell(tint)
+	_t.that(shell == Renderer._court_shell(tint), "identical court shots reuse the same texture")
+	_t.that(shell != Renderer._court_shell(GameConfig.faction_color(1)), "factions retain independent tints")
+	var ramp := shell.gradient
+	_t.that(ramp.sample(0.0).get_luminance() > ramp.sample(0.78).get_luminance(), "bright shot inside dark rim")
+	_t.eq(ramp.sample(1.0).a, 0.0, "no square edge on court shot")
 
 
 func _test_palette() -> void:
@@ -144,14 +156,14 @@ func _brute_frontier_edges(field, horizontal: bool) -> Dictionary:
 				var a: int = field._cell_border_state(x, y - 1)
 				var b: int = field._cell_border_state(x, y)
 				if a != b and not (a == field.CELL_EXCLUDED and b == field.CELL_EXCLUDED):
-					out[Vector2i(x, y)] = true
+					out[Vector2i(x, y)] = a >= 0 and b >= 0
 	else:
 		for y in range(g):
 			for x in range(g + 1):
 				var a2: int = field._cell_border_state(x - 1, y)
 				var b2: int = field._cell_border_state(x, y)
 				if a2 != b2 and not (a2 == field.CELL_EXCLUDED and b2 == field.CELL_EXCLUDED):
-					out[Vector2i(x, y)] = true
+					out[Vector2i(x, y)] = a2 >= 0 and b2 >= 0
 	return out
 
 
@@ -161,10 +173,10 @@ func _frontier_matches(field) -> bool:
 	if field._frontier_h.size() != bh.size() or field._frontier_v.size() != bv.size():
 		return false
 	for key in bh.keys():
-		if not field._frontier_h.has(key):
+		if field._frontier_h.get(key) != bh[key]:
 			return false
 	for key in bv.keys():
-		if not field._frontier_v.has(key):
+		if field._frontier_v.get(key) != bv[key]:
 			return false
 	return true
 
@@ -235,6 +247,27 @@ func _test_battlefield_cache_and_frontiers() -> void:
 	_t.that(_frontier_matches(poly), "octagon polygon frontier cache matches brute force")
 	_t.that(poly._frontier_h.size() + poly._frontier_v.size() > 0, "polygon outer frontier exists")
 	_dispose_node(poly)
+
+	# The court shader compares neighbouring texels before shading the rim.
+	var court = Battlefield.new()
+	court.court_study = true
+	court.configure(72, MapRules.shape_id(MapRules.ROYAL_COURT), 7, MapRules.ROYAL_COURT)
+	root.add_child(court)
+	await process_frame
+	var colors := {}
+	var uniform_pixels := true
+	for x in court.grid_size:
+		for y in court.grid_size:
+			var px: Color = court.cell_image.get_pixel(x, y)
+			if not court.is_effective_cell(Vector2i(x, y)):
+				uniform_pixels = uniform_pixels and px.a == 0.0
+				continue
+			var owner_id: int = court.owners[x][y]
+			uniform_pixels = uniform_pixels and px == colors.get(owner_id, px)
+			colors[owner_id] = px
+	_t.that(colors.size() >= 7 and uniform_pixels, "court bevel has no false interior grid")
+	_t.that(_frontier_matches(court), "court edges match ownership")
+	_dispose_node(court)
 
 	# Strategic crossroads: neutral area gets neutral territory colour and its
 	# own frontier against factions.

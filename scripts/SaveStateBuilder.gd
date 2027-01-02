@@ -224,4 +224,6 @@ static func build_save_payload(chambers: Dictionary, turrets: Dictionary, battle
 			"specs": fortress.export_specs(),
 			"wall_health": fortress.export_wall_health(),
 		}
+	if extra_state.has("bounty"):
+		core_payload.bounty = extra_state.bounty
 	return SaveGameCodec.attach_payload_hash(core_payload)

@@ -2,13 +2,15 @@ extends RefCounted
 class_name PlayerSettingsStore
 
 const SETTINGS_PATH := "user://player_settings.json"
+const SURFACES := ["frost", "liquid", "matte", "crystal", "titanium", "paired"]
 
 static func default_settings() -> Dictionary:
 	return {
 		# V07-1: developer FPS/telemetry is opt-in via the debug/settings entry.
 		"show_performance_info": false,
-		"low_effect_mode": false,
+		"low_effect_mode": OS.has_feature("android"),
 		"show_event_log": true,
+		"court_surface": "paired",
 		"fps_limit": DisplaySettings.FPS_DEFAULT,
 		"vsync_enabled": true,
 		# V07-0: first desktop launch defaults to maximized; explicit user
@@ -61,7 +63,9 @@ static func _write_settings_atomically(path: String, clean: Dictionary) -> bool:
 
 static func sanitize_settings(settings: Dictionary) -> Dictionary:
 	var defaults := default_settings()
+	var surface = settings.get("court_surface")
 	return {
+		"court_surface": surface if surface is String and surface in SURFACES else defaults.court_surface,
 		"show_performance_info": _coerce_bool(settings.get("show_performance_info", defaults["show_performance_info"]), bool(defaults["show_performance_info"])),
 		"low_effect_mode": _coerce_bool(settings.get("low_effect_mode", defaults["low_effect_mode"]), bool(defaults["low_effect_mode"])),
 		"show_event_log": _coerce_bool(settings.get("show_event_log", defaults["show_event_log"]), bool(defaults["show_event_log"])),

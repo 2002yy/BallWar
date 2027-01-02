@@ -222,6 +222,16 @@ static func _timed_winner(battlefield) -> int:
 
 # ---- node cleanup -----------------------------------------------------
 
+static func cleanup_main(node: Node) -> void:
+	if not is_instance_valid(node):
+		return
+	node.process_mode = Node.PROCESS_MODE_DISABLED
+	var audio = node.get("audio_manager")
+	if is_instance_valid(audio):
+		await audio.drain_for_exit()
+	cleanup_node(node)
+
+
 static func cleanup_node(node: Node) -> void:
 	if node == null or not is_instance_valid(node):
 		return

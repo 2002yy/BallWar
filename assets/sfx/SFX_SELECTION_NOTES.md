@@ -9,7 +9,13 @@
 - 原始下载压缩包和许可证页仍保留在 `art_reference/asset_gap_downloads/`；2026-11-22 经逐文件 SHA-256 校验后，235 个可以从归档恢复的历史解包音频已从 Git 工作区移除（详见 `art_reference/README.md`）。
 - 需要试听被移除的候选时请临时解压原始 ZIP / 7z；Kenney 的三个非等价文本文件不应被覆盖。
 
+## V14-24 炮战音效
+
+assets/sfx/artillery 内五段单声道 32 kHz PCM 由本项目原创合成，不含外部采样。普通开火 cannon、齐射和重弹 barrage、击甲 armor、领地爆破 blast、炮塔崩毁 wreck。使用滤波噪声、衰减振荡和错时碎屑，未改原有音乐。普通开火和齐射共享限频，本地与远处各自计时。导入后的时长和基础电平可用 tools/tests/audio_sfx_table.gd 查看。合成脚本和对照试听保存在本机 v1424 验收目录。
+
 ## 当前目录结构
+
+- `assets/sfx/siege/` 七方王城合击的原创音效，项目内生成，无外部采样、音乐或第三方授权依赖。court_volley 为相隔 88 毫秒的两次低频冲击，court_rubble 为滤波噪声和错落的短促碰撞声。均为单声道 32 kHz PCM。王城命中沿用 turret_destroy_explosion_02。
 
 - `assets/sfx/bullets/`
   - 子弹发射候选

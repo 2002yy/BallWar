@@ -44,6 +44,10 @@ func _run() -> void:
 		if child.name == "StagePanel":
 			stage_panel_count += 1
 	t.eq(stage_panel_count, 1, "setup should reuse scene StagePanel")
+	instance.setup(Vector2(1120, 720), {"court_column": Rect2(), "court_cabinets": {1: Rect2(830, 95, 57, 140)}}, false)
+	t.that(panel.position.x > 887 and panel.get_rect().end.x <= 1120 and instance._stage_shown_y > 550, "wheel clears court and letter")
+	instance.setup(Vector2(1120, 720), {}, false)
+	t.that(instance.header_label.visible and panel.position.x < 800, "restore standard wheel")
 
 	# V03.2C: removing the decorative header must not change the persisted
 	# history window or discard the latest result on restore.
@@ -51,6 +55,21 @@ func _run() -> void:
 	GameConfig.set_game_mode_by_name(GameConfig.GAME_MODE_BASIC)
 	var controller := EventRouletteController.new()
 	controller.reset_for_new_game()
+	var live := ControlChamber.new()
+	var out := ControlChamber.new()
+	out.is_damaged = true
+	controller.chambers = {0: out, 1: live, 3: live}
+	var names := controller._faction_item_names(3)
+	t.eq(names, [GameConfig.faction_name(1), GameConfig.faction_name(3)], "skip eliminated seats during animation")
+	instance.play_event({"faction_id": 3, "faction_items": names, "effect_sequence": [EventRouletteController.EFFECT_ADD_BALL]})
+	t.eq(instance._color_target_index, 1, "filtered wheel lands on the selected faction")
+	instance.cancel_event()
+	var resolved := {"faction_id": 0, "final_effect": EventRouletteController.EFFECT_ADD_BALL}
+	controller._apply_resolved_event(resolved)
+	t.that(resolved.get("cancelled", false) and out.balls.is_empty() and controller.last_event_faction == -1, "no reward after elimination")
+	controller.chambers.clear()
+	live.free()
+	out.free()
 	t.eq(controller.event_history.size(), 0, "mode header no longer occupies event history")
 	for i in range(EventRouletteController.MAX_EVENT_HISTORY + 1):
 		controller._finish_event_round({"faction_id": 0, "final_effect": EventRouletteController.EFFECT_ADD_BALL, "result_text": "event %d" % i})

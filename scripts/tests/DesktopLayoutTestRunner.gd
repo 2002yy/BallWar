@@ -75,8 +75,8 @@ func _test_window_rect_geometry() -> void:
 	# 1080p work area minus a 40 px taskbar.
 	var usable := Rect2i(0, 0, 1920, 1040)
 	var centered: Rect2i = DisplaySettingsScript.sanitize_window_rect([], usable)
-	_t.eq(centered.size, Vector2i(1280, 720), "default windowed size is 1280x720")
-	_t.eq(centered.position, Vector2i(320, 160), "default windowed rect centered in work area")
+	_t.eq(centered.size, Vector2i(1600, 900), "default windowed size is 1600x900")
+	_t.eq(centered.position, Vector2i(160, 70), "default windowed rect centered in work area")
 	_t.that(usable.encloses(centered), "default windowed rect stays inside taskbar work area")
 
 	var huge: Rect2i = DisplaySettingsScript.sanitize_window_rect([0, 0, 5000, 4000], usable)
@@ -106,15 +106,15 @@ func _test_window_rect_geometry() -> void:
 	var stored: Rect2i = DisplaySettingsScript.windowed_rect({"windowed_rect": [100, 120, 1366, 768]}, usable)
 	_t.eq(stored, Rect2i(100, 120, 1366, 768), "windowed_rect reads a valid stored rect")
 
-	# Windows DPI scaling: a 150% display gets a 1920x1080 default windowed
-	# client (not a tiny 1280x720 physical window); the rect still clamps to the
+	# Windows DPI scaling: a 150% display gets a 2400x1350 default windowed
+	# client. The rect still clamps to the
 	# DPI-scaled work area instead of assuming 1920x1080 on every machine.
-	_t.eq(DisplaySettingsScript.default_windowed_size(1.0), Vector2i(1280, 720), "100% DPI windowed default 1280x720")
-	_t.eq(DisplaySettingsScript.default_windowed_size(1.5), Vector2i(1920, 1080), "150% DPI windowed default 1920x1080")
+	_t.eq(DisplaySettingsScript.default_windowed_size(1.0), Vector2i(1600, 900), "100% DPI windowed default 1600x900")
+	_t.eq(DisplaySettingsScript.default_windowed_size(1.5), Vector2i(2400, 1350), "150% DPI windowed default 2400x1350")
 	var dpi_usable := Rect2i(0, 0, 2560, 1528)
 	var dpi_rect: Rect2i = DisplaySettingsScript.windowed_rect({}, dpi_usable, DisplaySettingsScript.default_windowed_size(1.5))
-	_t.eq(dpi_rect.size, Vector2i(1920, 1080), "DPI-scaled windowed default size")
-	_t.eq(dpi_rect.position, Vector2i(320, 224), "DPI-scaled windowed default centered in work area")
+	_t.eq(dpi_rect.size, Vector2i(2400, 1350), "DPI-scaled windowed default size")
+	_t.eq(dpi_rect.position, Vector2i(80, 89), "DPI-scaled windowed default centered in work area")
 	_t.that(dpi_usable.encloses(dpi_rect), "DPI-scaled default remains inside work area")
 	var laptop := Rect2i(0, 0, 1920, 1040)
 	var laptop_rect: Rect2i = DisplaySettingsScript.windowed_rect({}, laptop, DisplaySettingsScript.default_windowed_size(1.25))
@@ -415,7 +415,11 @@ func _test_menu_and_formal_refit() -> void:
 	main._apply_view_size(Vector2(1280, 720))
 	await process_frame
 	await process_frame
-	_t.that(setup_rect.size.x <= 480.0 and setup._panel.position.x >= 0.0, "formal setup panel geometry clamped on re-expand")
+	var expanded: Rect2 = setup._panel.get_global_rect()
+	_t.that(_inside(expanded, Vector2(1280, 720), 2.0), "formal setup stays inside re-expanded viewport")
+	_t.that(expanded.size.x > setup_rect.size.x and expanded.size.x <= 1200.0, "three columns use the extra width up to the desktop cap")
+	_t.that(expanded.encloses(setup._start.get_global_rect()) and expanded.encloses(setup._map_preview.get_global_rect()),
+		"start action and preview remain visible after re-expand")
 	main._close_formal_setup()
 	await process_frame
 	_t.that(main.menu_layer.visible, "closing formal setup restores refit menu")

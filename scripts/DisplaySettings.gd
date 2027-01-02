@@ -24,7 +24,7 @@ const WINDOW_MODES: Array[String] = [
 	WINDOW_MODE_BORDERLESS,
 ]
 const WINDOW_MODE_LABELS: Array[String] = ["窗口化", "最大化", "无边框全屏"]
-const WINDOWED_DEFAULT_SIZE := Vector2i(1280, 720)
+const WINDOWED_DEFAULT_SIZE := Vector2i(1600, 900)
 const WINDOWED_MIN_SIZE := Vector2i(960, 600)
 # Opt-out for automated real-window probes that need an exact --resolution.
 const WINDOW_AUTOCONFIG_ENV := "BALLWAR_DISABLE_WINDOW_AUTOCONFIG"
@@ -82,8 +82,8 @@ static func should_auto_apply_window_mode() -> bool:
 # tested without touching a real window. `usable` uses the same desktop pixel
 # coordinate space as DisplayServer.window_set_position/size (negative origins
 # are legal on multi-monitor setups).
-# Windowed default follows the monitor DPI scale: a 1280x720 client area on a
-# 100% display becomes 1920x1080 on a 150% display instead of looking tiny.
+# Windowed default follows the monitor DPI scale: a 1600x900 client area on a
+# 100% display becomes 2400x1350 on a 150% display instead of looking tiny.
 static func default_windowed_size(dpi_scale: float) -> Vector2i:
 	var s: float = 1.0
 	if is_finite(dpi_scale):
@@ -149,6 +149,8 @@ static func _screen_usable_rect(screen_index: int) -> Rect2i:
 # Apply the stored display mode to the real desktop window. `force=true` is
 # only for an explicit in-game setting change / dedicated real-window probe.
 static func apply_window_mode(settings: Dictionary, force: bool = false) -> Dictionary:
+	if OS.has_feature("mobile"):
+		return {"applied": false, "reason": "mobile"}
 	if DisplayServer.get_name().to_lower() == "headless":
 		return {"applied": false, "reason": "headless"}
 	if not force and not should_auto_apply_window_mode():

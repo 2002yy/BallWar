@@ -26,8 +26,7 @@ const PAGE_CONFIG := "config"
 const PAGE_HELP := "help"
 const PAGE_CONTINUE := "continue"
 
-# 退出时的平台惯例：桌面直接退出；安卓/iOS 先确认，且**只有**在根页按返回键
-# 才询问退出 —— 内页的返回键一律先回上一级（见 _handle_back）。
+# 桌面和移动端都先确认退出，内页返回则按进入路径回退（见 _handle_back）。
 const MOBILE_PLATFORMS := ["Android", "iOS"]
 
 # 地图显示名。MatchConfig 目前只有一张图，这里也就只有一条：
@@ -125,11 +124,74 @@ var _menu_layout: Dictionary = {}
 var _current_page: String = PAGE_MAIN
 var _page_nodes: Dictionary = {}
 var _slot_buttons: Dictionary = {}
+var _selected_playable := false
+var _selected_route := ""
+var battle_entry: Control
+const Glass = preload("res://scripts/ui/CourtGlass.gd")
+var surface_picker: OptionButton
 var _mode_cards: Dictionary = {}
 var _view_size: Vector2 = Vector2(1120.0, 720.0)
 var _fitting: bool = false
+var _config_parent := PAGE_MODE
 # 程序化同步选中态时会触发 toggled，用它挡掉回写，免得每次 setup 都落一次偏好。
 var _syncing: bool = false
+
+
+func install_battle_entry() -> void:
+	for node in [stage_chrome, stage_header_title, stage_header_sub, preview_container, preview_chip]:
+		node.hide()
+	preview_container.process_mode = Node.PROCESS_MODE_DISABLED
+	nav_start_button.icon = MechThemeScript.nav_icon(1)
+	nav_start_button.toggle_mode = true
+	nav_start_button.set_pressed_no_signal(_current_page == PAGE_MODE)
+	nav_config_button.text = "经典设置"
+	nav_continue_button.text = "继续游戏   ·   存档"
+	mode_next_button.text = "配置经典对局"
+	help_start_button.text = "部署四方入门"
+	mode_page_hint.add_theme_font_size_override("font_size", 15)
+	mode_page_hint.add_theme_color_override("font_color", Color("#c7d6e4"))
+	battle_entry = preload("res://scripts/ui/BattleEntry.gd").new()
+	main_menu_page.add_child(battle_entry)
+	battle_entry.install_navigation(action_column, {
+		"继续与存档": _on_nav_continue_pressed, "玩法说明": _on_nav_help_pressed,
+		"经典对局": _on_nav_start_pressed, "退出游戏": _request_quit,
+	})
+	_sync_home_navigation(_current_page)
+	battle_entry.deploy_requested.connect(_owner._show_formal_setup)
+	battle_entry.quick_requested.connect(_owner._quick_start)
+	battle_entry.lesson_requested.connect(_owner._start_first_siege)
+	battle_entry.resume_requested.connect(_owner._continue_saved_game)
+	battle_entry.refresh_palette(str(_owner.selected_palette_name), str(_owner.selected_quality_name))
+	battle_entry.refresh_resume(_owner.selected_save_slot, _selected_playable, slot_detail_label.tooltip_text, _selected_route)
+	if OS.get_environment("BALLWAR_COURT_STUDY") == "1" and not _owner.is_mobile_layout:
+		var shell := root_panel.get_theme_stylebox("panel").duplicate() as StyleBoxFlat
+		shell.set_border_width_all(0)
+		root_panel.add_theme_stylebox_override("panel", shell)
+		var row := version_label.get_parent()
+		var caption := Label.new()
+		caption.text = "界面   F6"
+		caption.theme_type_variation = &"FooterLabel"
+		row.add_child(caption)
+		row.move_child(caption, 1)
+		surface_picker = Glass.selector()
+		surface_picker.flat = true
+		for state in ["normal", "hover", "pressed", "focus"]:
+			var trim := StyleBoxFlat.new()
+			trim.bg_color = Color.TRANSPARENT if state == "normal" else Color("#354c60")
+			trim.set_corner_radius_all(4)
+			trim.content_margin_left = 6
+			trim.content_margin_right = 6
+			surface_picker.add_theme_stylebox_override(state, trim)
+		row.add_child(surface_picker)
+		row.move_child(surface_picker, 2)
+		surface_picker.item_selected.connect(_owner.select_court_surface)
+		_owner.court_surface_changed.connect(_surface_changed)
+		_surface_changed(_owner.court_surface())
+
+
+func _surface_changed(mode: int) -> void:
+	surface_picker.select(mode)
+	%ShellArt.set_surface(mode)
 
 
 # ------------------------------------------------------------------ 静态文案
@@ -232,12 +294,19 @@ func setup(p_owner, view_size: Vector2, save_summaries: Array, current_layout: D
 	_owner = p_owner
 	_owner.selected_save_slot = clampi(int(_owner.selected_save_slot), 1, int(_owner.SAVE_SLOT_COUNT))
 	_owner.selected_grid_size = LayoutProfiles.sanitize_grid_size(int(_owner.selected_grid_size))
+	if _owner.selected_grid_size == 72:
+		_owner.selected_grid_size = 40  # 72 belongs only to the throne scenario.
 	_menu_layout = current_layout.get("start_menu_layout", {})
 
 	# 主题必须早于布局：容器的尺寸是按字号算出来的，先布局再换主题会差一档。
 	# 挂在 RootPanel 上而不是自己身上 —— CanvasLayer 不是 Control，没有 theme；
 	# 挂在面板根节点后，所有 Control 后代都会继承。
 	root_panel.theme = MechThemeScript.build()
+	nav_start_button.icon = MechThemeScript.nav_icon(0)
+	nav_continue_button.icon = MechThemeScript.nav_icon(2)
+	nav_config_button.icon = MechThemeScript.nav_icon(3)
+	nav_help_button.icon = MechThemeScript.nav_icon(4)
+	nav_quit_button.icon = MechThemeScript.nav_icon(5)
 	# 退出确认框与覆盖存档确认框都是 Window，不是 Control 后代，
 	# 不会继承 RootPanel 的主题，得单独挂。
 	quit_dialog.theme = root_panel.theme
@@ -395,6 +464,11 @@ func _apply_layout(view_size: Vector2) -> void:
 	_fix_wrapped_label_widths(action_rect.size.x)
 	action_column.position = action_rect.position
 	action_column.size = action_rect.size
+	brand_title.add_theme_font_size_override("font_size", clampi(int(action_rect.size.x * 0.134), 30, 44))
+	tagline_label.add_theme_font_size_override("font_size", 14 if action_rect.size.x < 300 else 16)
+	%ShellArt.divider_x = columns.position.x + action_rect.end.x + float(layout.get("column_gap", 16.0)) * 0.5
+	%ShellArt.queue_redraw()
+	MechThemeScript.fit_navigation(root_panel.theme, action_rect.size.x)
 
 	var gap: float = float(layout.get("column_gap", 16.0))
 	var stage_rect: Rect2 = layout.get(
@@ -439,6 +513,8 @@ func _apply_layout(view_size: Vector2) -> void:
 	stage_header_title.position = Vector2(side_pad + 4.0, 0.0)
 	stage_header_title.size = Vector2(146.0, header_height - 3.0)
 	var sub_x: float = side_pad + 4.0 + 150.0
+	stage_header_sub.add_theme_font_size_override("font_size", 15)
+	stage_header_sub.add_theme_color_override("font_color", Color("#d2dfe9"))
 	stage_header_sub.position = Vector2(sub_x, 0.0)
 	stage_header_sub.size = Vector2(
 		maxf(60.0, stage_rect.size.x - sub_x - side_pad - 56.0),
@@ -548,6 +624,8 @@ func _init_mode_cards() -> void:
 		rule.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 		rule.offset_left = 17.0
 		rule.offset_right = -16.0
+		rule.add_theme_font_size_override("font_size", 15)
+		rule.add_theme_color_override("font_color", Color("#dae4ef"))
 		rule.offset_top = -32.0
 		rule.offset_bottom = -13.0
 		card.add_child(rule)
@@ -618,7 +696,7 @@ func _sync_options_from_owner() -> void:
 	_update_mode_tip()
 	_refresh_match_summary()
 	_refresh_stage_caption()
-	_refresh_action_labels(_owner._has_save_file(_owner.selected_save_slot))
+	_refresh_action_labels(_selected_playable)
 
 
 func _refresh_slots(save_summaries: Array) -> void:
@@ -660,9 +738,13 @@ func _refresh_slots(save_summaries: Array) -> void:
 
 	_syncing = false
 
-	_refresh_action_labels(bool(selected_summary.get("is_playable", false)))
+	_selected_playable = bool(selected_summary.get("is_playable", false))
+	_selected_route = preload("res://scripts/ui/BattleEntry.gd").saved_route(selected_summary)
+	_refresh_action_labels(_selected_playable)
 	_refresh_menu_status_label(bool(selected_summary.get("has_data", false)))
 	_refresh_slot_detail(selected_summary)
+	if battle_entry != null:
+		battle_entry.refresh_resume(_owner.selected_save_slot, _selected_playable, slot_detail_label.tooltip_text, _selected_route)
 	# 槽位变了，设置页概要里的"存档槽"也要跟着变。
 	_refresh_match_summary()
 
@@ -682,6 +764,10 @@ func _refresh_action_labels(has_selected_save: bool) -> void:
 
 
 func _refresh_menu_status_label(has_save_data: bool) -> void:
+	if battle_entry != null and _current_page == PAGE_MAIN:
+		var slot: int = _owner._quick_slot()
+		menu_status_label.text = "快速开局使用空槽 %d  ·  保留已有存档" % slot if slot > 0 else "存档槽已满  ·  继续对局或自定义部署"
+		return
 	menu_status_label.text = StartMenu.build_status_label(_owner.selected_save_slot, has_save_data)
 
 
@@ -764,14 +850,36 @@ func _compact_mode_name(mode_name: String) -> String:
 
 func _sync_nav_state(page_key: String) -> void:
 	_syncing = true
+	if nav_start_button.toggle_mode:
+		nav_start_button.set_pressed_no_signal(page_key == PAGE_MODE)
 	nav_continue_button.button_pressed = page_key == PAGE_CONTINUE
 	nav_config_button.button_pressed = page_key == PAGE_CONFIG
 	nav_help_button.button_pressed = page_key == PAGE_HELP
 	_syncing = false
 
 
+func _sync_home_navigation(page_key: String) -> void:
+	if battle_entry == null:
+		return
+	var home := page_key == PAGE_MAIN
+	_refresh_menu_status_label(_owner._has_save_file(_owner.selected_save_slot))
+	for item in ["NavList", "NavSpacer", "SummaryPanel"]:
+		action_column.get_node(item).visible = not home
+	battle_entry.choices.visible = home
+	battle_entry.utilities.visible = home
+	battle_entry.navigation.visible = home
+
+
 func _on_page_shown(page_key: String) -> void:
+	_sync_home_navigation(page_key)
+	if _is_mobile_platform():
+		mobile_hint_label.text = "建议横屏游玩"
+	else:
+		mobile_hint_label.text = "Esc  退出确认" if page_key == PAGE_MAIN else "Esc  返回上一级"
 	match page_key:
+		PAGE_MAIN:
+			if battle_entry != null:
+				battle_entry.refresh_palette(str(_owner.selected_palette_name), str(_owner.selected_quality_name))
 		PAGE_CONFIG:
 			# 从"选择玩法"进来时，摘要和"恢复默认"的可用态都要重算。
 			_refresh_match_summary()
@@ -780,10 +888,10 @@ func _on_page_shown(page_key: String) -> void:
 			_update_mode_tip()
 		PAGE_MODE:
 			var grid: int = int(_owner.selected_grid_size)
-			mode_page_hint.text = "四种玩法共用同一张 %d × %d 战场 —— 规则不同，胜负条件不同。" % [grid, grid]
+			mode_page_hint.text = "四方战场   ·   %d × %d   ·   选择获胜方式" % [grid, grid]
 			_update_mode_tip()
 		PAGE_CONTINUE:
-			_refresh_action_labels(_owner._has_save_file(_owner.selected_save_slot))
+			_refresh_action_labels(_selected_playable)
 		_:
 			pass
 
@@ -821,8 +929,8 @@ func _connect_signals() -> void:
 		continue_back_button.pressed.connect(_on_continue_back_pressed)
 	if not help_back_button.pressed.is_connected(_on_help_back_pressed):
 		help_back_button.pressed.connect(_on_help_back_pressed)
-	if not help_start_button.pressed.is_connected(_on_nav_start_pressed):
-		help_start_button.pressed.connect(_on_nav_start_pressed)
+	if not help_start_button.pressed.is_connected(_on_help_start):
+		help_start_button.pressed.connect(_on_help_start)
 	lab_button.visible = OS.is_debug_build()
 	if not lab_button.pressed.is_connected(_on_lab_pressed):
 		lab_button.pressed.connect(_on_lab_pressed)
@@ -844,6 +952,14 @@ func _connect_signals() -> void:
 
 # ------------------------------------------------------------------ 页面导航
 
+func _on_help_start() -> void:
+	if battle_entry == null:
+		show_page(PAGE_MODE)
+		return
+	show_page(PAGE_MAIN)
+	battle_entry.deploy_intro()
+
+
 func _on_nav_start_pressed() -> void:
 	show_page(PAGE_MODE)
 
@@ -853,6 +969,7 @@ func _on_nav_continue_pressed() -> void:
 
 
 func _on_nav_config_pressed() -> void:
+	_config_parent = PAGE_MAIN
 	show_page(PAGE_CONFIG)
 
 
@@ -865,11 +982,12 @@ func _on_mode_back_pressed() -> void:
 
 
 func _on_mode_next_pressed() -> void:
+	_config_parent = PAGE_MODE
 	show_page(PAGE_CONFIG)
 
 
 func _on_config_back_pressed() -> void:
-	show_page(PAGE_MODE)
+	show_page(_config_parent)
 
 
 func _on_continue_back_pressed() -> void:
@@ -932,6 +1050,9 @@ func _on_quit_confirmed() -> void:
 	# 先落一次偏好，再退出：玩家在设置页改过的选项不该因为退出而丢。
 	if _owner != null and _owner.has_method("_save_menu_preferences"):
 		_owner._save_menu_preferences()
+	if _owner != null and _owner.has_method("quit_after_audio"):
+		_owner.quit_after_audio()
+		return
 	get_tree().quit()
 
 
@@ -947,18 +1068,35 @@ func _notification(what: int) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if surface_picker != null and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F6:
+		if visible or (is_instance_valid(_owner._formal_setup_panel) and _owner._formal_setup_panel._training.visible):
+			var current := Glass.resolve(_owner.court_surface(), false)
+			_owner.select_court_surface((current + 1) % Glass.PLATES.size())
+			get_viewport().set_input_as_handled()
+			return
 	if event.is_action_pressed("ui_cancel"):
 		if _handle_back():
 			get_viewport().set_input_as_handled()
 
 
 func _handle_back() -> bool:
+	for dialog in [quit_dialog, overwrite_dialog]:
+		if is_instance_valid(dialog) and dialog.visible:
+			dialog.hide()
+			return true
+	if not visible:
+		if is_instance_valid(_owner) and is_instance_valid(_owner.get("_formal_setup_panel")):
+			if _owner._formal_setup_panel.close_subpage():
+				return true
+			_owner._close_formal_setup()
+			return true
+		return false
 	match _current_page:
 		PAGE_MODE:
 			show_page(PAGE_MAIN)
 			return true
 		PAGE_CONFIG:
-			show_page(PAGE_MODE)
+			_on_config_back_pressed()
 			return true
 		PAGE_HELP:
 			show_page(PAGE_MAIN)

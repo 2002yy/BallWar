@@ -11,6 +11,11 @@ This folder is a curated, import-ready asset tree.
 
 ## 2. Folder Layout / 目录结构
 
+- `assets/ui/court_dock.png` — original in-game resource and command symbols, authored for BallWar. No third-party inputs. Published from `art_reference/court_dock` by the project vector_ui pipeline.
+- `assets/landscape/` — V14-25 Royal Court
+  - `highland.png`, `sea.png`, `citadel.png` are original 2D scenery generated with OpenAI ImageGen for this game. No third-party source images or licensed packs were used.
+  - Use under the applicable OpenAI output terms. The game draws ownership, damage and moving pieces at runtime.
+
 - `assets/ui/`
   - curated UI frames, overlays, fonts, and icon sets
 - `assets/sfx/`
@@ -109,6 +114,12 @@ Decision:
 The project now includes a first-pass curated audio subset under `assets/sfx/`.
 当前项目已经导入第一轮筛选后的音频子集，位于 `assets/sfx/`。
 
+### Original score · Contour Lines / 等高线
+
+The four V07-4 Ogg files in `assets/sfx/music/` are original project music under the repository license. They use synthesized oscillators, filtered noise, envelopes and generated reverb, with no third-party samples. `council.ogg` is the menu theme, `front.ogg` and `march.ogg` are synchronized 96 BPM battle stems and `coda.ogg` plays once at match end. The older Space Echo and Space Dungeon files remain unused alternatives.
+
+### Imported sound library
+
 Imported categories:
 
 - `bullets/`
@@ -149,6 +160,20 @@ Local source and license evidence:
   - the three standalone music downloads have exact-byte copies retained under `assets/sfx/`; see [reference asset deduplication mapping](../art_reference/README.md#已去重的音乐源文件2026-11-22)
 - saved source pages and license snapshots:
   - `art_reference/asset_gap_downloads/licenses/`
+
+### Interface fonts / 界面字体
+
+The two variable TTFs in `assets/ui/fonts/` are unmodified upstream files.
+Both use the SIL Open Font License 1.1. The export presets include the two
+copyright and license files alongside the imported fonts.
+
+| Local file | Distribution and upstream filename | License | SHA-256 of TTF |
+| --- | --- | --- | --- |
+| Inter.ttf | [Google Fonts](https://github.com/google/fonts/tree/main/ofl/inter) · `Inter[opsz,wght].ttf` | Inter-OFL.txt | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` |
+| NotoSansSC.ttf | [Google Fonts](https://github.com/google/fonts/tree/main/ofl/notosanssc) · `NotoSansSC[wght].ttf` | NotoSansSC-OFL.txt | `a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da` |
+
+`Body.tres` and `Strong.tres` select weights at runtime. `Headline.tres`
+requests a local Chinese serif face when available. No system font file is redistributed.
 
 ## 6. Feature Mapping / 功能映射建议
 

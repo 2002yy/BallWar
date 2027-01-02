@@ -57,7 +57,10 @@ func play_event(payload: Dictionary, start_timeline: float = 0.0) -> void:
 	_effect_sequence = payload.get("effect_sequence", []).duplicate(true)
 	_color_items = payload.get("faction_items", ["蓝方", "红方", "绿方", "黄方"]).duplicate(true)
 	_effect_items = payload.get("effect_items", ["重转", "本次 +10", "本次 x2", "本次 x3", "加 1 球", "控制仓短路"]).duplicate(true)
-	_color_target_index = clampi(int(payload.get("faction_id", 0)), 0, max(_color_items.size() - 1, 0))
+	var target := int(payload.get("faction_id", 0))
+	_color_target_index = _color_items.find(GameConfig.faction_name(target))
+	if _color_target_index < 0:
+		_color_target_index = clampi(target, 0, max(_color_items.size() - 1, 0))
 	_final_effect_index = int(payload.get("final_effect_index", 0))
 	_compute_effect_rounds()
 	_layout_stage()
@@ -151,15 +154,42 @@ func _bind_scene_nodes() -> void:
 
 func _layout_stage() -> void:
 	var stage_rect: Rect2 = current_layout.get("roulette_stage_rect", Rect2(Vector2((size.x - 448.0) * 0.5, 96.0), Vector2(448.0, 168.0)))
+	var free := 0.0
+	if not mobile_mode and current_layout.has("court_column") and size.y >= 700:
+		free = 260
+		for cabinet in current_layout.get("court_cabinets", {}).values():
+			free = minf(free, size.x - cabinet.end.x - 16)
+	var docked := free >= 206
+	if docked:
+		stage_rect = Rect2(size.x - free - 10, size.y - 155, free, 92)
 	var stage_size: Vector2 = stage_rect.size
 	stage_panel.size = stage_size
 	_stage_shown_y = stage_rect.position.y
-	_stage_hidden_y = -stage_size.y - 20.0
+	_stage_hidden_y = size.y + 4 if docked else -stage_size.y - 20.0
 	stage_panel.position = Vector2(stage_rect.position.x, _stage_hidden_y)
 
 	var bg: ColorRect = stage_panel.get_node("Bg") as ColorRect
 	bg.position = Vector2(4.0, 4.0)
 	bg.size = stage_size - Vector2(8.0, 8.0)
+	for control in [stage_panel, bg, header_label, left_title_label, right_title_label, left_value_label, right_value_label, left_pointer, right_pointer, result_label]:
+		control.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for caption in [header_label, left_title_label, right_title_label]:
+		caption.visible = not docked
+	left_value_label.add_theme_font_size_override("font_size", 19 if docked else 28)
+	right_value_label.add_theme_font_size_override("font_size", 18 if docked else 26)
+	result_label.add_theme_font_size_override("font_size", 15 if docked else 24)
+	if docked:
+		left_value_label.position = Vector2(8, 7)
+		left_value_label.size = Vector2(64, 36)
+		right_value_label.position = Vector2(76, 7)
+		right_value_label.size = Vector2(free - 84, 36)
+		left_pointer.position = Vector2(14, 44)
+		left_pointer.size = Vector2(52, 3)
+		right_pointer.position = Vector2(82, 44)
+		right_pointer.size = Vector2(free - 96, 3)
+		result_label.position = Vector2(5, 50)
+		result_label.size = Vector2(free - 10, 32)
+		return
 
 	header_label.position = Vector2(0.0, 8.0)
 	header_label.size = Vector2(stage_size.x, 28.0)
@@ -332,6 +362,12 @@ func _ease_out_back(t: float) -> float:
 
 func _ease_in_quad(t: float) -> float:
 	return t * t
+
+func cancel_event() -> void:
+	_is_playing = false
+	visible = false
+	_payload.clear()
+
 
 func _finish_presentation() -> void:
 	_is_playing = false

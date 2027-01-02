@@ -157,9 +157,10 @@ static func _ball_value(balls: int) -> float:
 
 static func _enemy_territory_max(snapshot: BattleSnapshot, faction: int) -> int:
 	var best: int = 0
-	var ally: int = int(snapshot.faction(faction).get("ally_id", -1))
+	var data := snapshot.faction(faction)
+	var allies: Array = data.get("allies", [data.get("ally_id", -1)])
 	for other in range(snapshot.faction_count()):
-		if other == faction or other == ally:
+		if other == faction or other in allies:
 			continue
 		best = maxi(best, int(snapshot.faction(other).get("territory_cells", 0)))
 	return best

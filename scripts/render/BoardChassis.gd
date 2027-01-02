@@ -2,6 +2,32 @@ extends Node2D
 class_name BoardChassis
 
 const ArtStyle = preload("res://scripts/render/ArtStyle.gd")
+const TIDE = preload("res://assets/landscape/sea.png")
+const Glass = preload("res://scripts/ui/CourtGlass.gd")
+var court_glass: Glass
+var glass_mode := Glass.FROST
+var _surf: Sprite2D
+var _surf_tick := -1
+
+
+func set_tide_tick(tick: int) -> void:
+	if _surf != null and _surf.visible and not _low and tick != _surf_tick:
+		_surf_tick = tick
+		_surf.material.set_shader_parameter("seconds", float(tick) / MatchClock.TICKS_PER_SECOND)
+
+
+func refresh_glass(mode: int) -> void:
+	glass_mode = mode
+	if _layout.has("court_column"):
+		if not is_instance_valid(court_glass):
+			court_glass = Glass.new()
+			add_child(court_glass)
+		court_glass.fit(_layout.court_column, mode)
+	elif is_instance_valid(court_glass):
+		court_glass.hide()
+	queue_redraw()
+
+
 const LEGACY_CHASSIS_ENV: String = "BALLWAR_LEGACY_CHASSIS"
 
 # Full-screen mechanical chassis behind the board. Presentation only.
@@ -87,13 +113,30 @@ func setup(
 	var same_layout: bool = sig_size == _layout.get("viewport_size", Vector2.ZERO) \
 		and sig_grid == int(_layout.get("grid_size", 0))
 	if size == _size and board_rect == _board and chamber_rects == _chambers \
-			and low_effect == _low and same_layout:
+			and low_effect == _low and same_layout \
+			and layout.get("court_frame") == _layout.get("court_frame"):
 		return
 	_size = size
 	_board = board_rect
 	_chambers = chamber_rects.duplicate()
 	_low = low_effect
 	_layout = layout.duplicate(true)
+	if _layout.has("court_frame") and _surf == null:
+		_surf = Sprite2D.new()
+		_surf.centered = false
+		_surf.texture = TIDE
+		_surf.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		_surf.region_enabled = true
+		add_child(_surf)
+	if _surf != null:
+		_surf.self_modulate = Color(0.75, 0.75, 0.75) if _low else Color.WHITE
+		if _low:
+			_surf.material = null
+		elif _surf.material == null:
+			_surf.material = ShaderMaterial.new()
+			_surf.material.shader = preload("res://scripts/render/CourtSurf.gdshader")
+			_surf_tick = -1
+	refresh_glass(glass_mode)
 	setup_count += 1
 	_update_transform()
 	queue_redraw()
@@ -110,6 +153,8 @@ func _update_transform() -> void:
 
 
 func _draw() -> void:
+	if _surf != null:
+		_surf.hide()
 	if _size.x <= 1.0 or _size.y <= 1.0:
 		return
 	redraw_count += 1
@@ -119,6 +164,11 @@ func _draw() -> void:
 		return
 	if ArtStyle.miniature_enabled():
 		_draw_miniature()
+		if _layout.has("court_column") and glass_mode == Glass.MATTE:
+			var paper := StyleBoxFlat.new()
+			paper.bg_color = Color("#101e29")
+			paper.set_corner_radius_all(7)
+			draw_style_box(paper, _layout.court_column)
 		return
 	_draw_legacy()
 
@@ -184,18 +234,40 @@ func _draw_miniature() -> void:
 		well_style.shadow_size = 14
 		well_style.shadow_offset = Vector2(0.0, 6.0)
 		draw_style_box(well_style, well)
-		for i in range(1, 80):
-			var t := i / 80.0
-			var length := 4.0 if i % 5 == 0 else 1.8
-			var color := Color("#c9ac77") if i % 5 == 0 else Color("#667883")
-			for side in [-1, 1]:
-				var a := _board.get_center() + _board.size * Vector2(t - 0.5, side * 0.5)
-				var b := _board.get_center() + _board.size * Vector2(side * 0.5, t - 0.5)
-				draw_line(a + Vector2(0, side), a + Vector2(0, side * (length + 1)), color)
-				draw_line(b + Vector2(side, 0), b + Vector2(side * (length + 1), 0), color)
+		if _layout.has("court_frame"):
+			_draw_coast(_layout.court_frame)
+		else:
+			_draw_well_ticks()
 
 	# Bottom scrim keeps the war-event line readable without a metal dock.
 	draw_rect(Rect2(0.0, _size.y - 46.0, _size.x, 46.0), Color(0.03, 0.05, 0.07, 0.22))
+
+
+func _draw_coast(frame: Rect2) -> void:
+	# The square frame and the fitted recess have different aspect ratios.
+	# Crop in board space to keep the shoreline registered at any window size.
+	var ratio := frame.size.x / TIDE.get_width()
+	var span := TIDE.get_size() * ratio
+	var image := Rect2(frame.get_center() - span * 0.5, span)
+	var visible_area := image.intersection(_board)
+	if visible_area.has_area():
+		var uv := Rect2((visible_area.position - image.position) / ratio, visible_area.size / ratio)
+		_surf.region_rect = uv
+		_surf.position = visible_area.position
+		_surf.scale = Vector2.ONE * ratio
+		_surf.show()
+
+
+func _draw_well_ticks() -> void:
+	for i in range(1, 80):
+		var t := i / 80.0
+		var length := 4.0 if i % 5 == 0 else 1.8
+		var color := Color("#c9ac77") if i % 5 == 0 else Color("#667883")
+		for side in [-1, 1]:
+			var a := _board.get_center() + _board.size * Vector2(t - 0.5, side * 0.5)
+			var b := _board.get_center() + _board.size * Vector2(side * 0.5, t - 0.5)
+			draw_line(a + Vector2(0, side), a + Vector2(0, side * (length + 1)), color)
+			draw_line(b + Vector2(side, 0), b + Vector2(side * (length + 1), 0), color)
 
 
 func _draw_fittings(mat: Rect2) -> void:
@@ -221,6 +293,8 @@ func _draw_miniature_flat() -> void:
 	var well: Rect2 = _board.grow(6.0)
 	if well.size.x > 20.0 and well.size.y > 20.0:
 		draw_style_box(_flat_style(ArtStyle.BOARD_BASE, ArtStyle.BOARD_EDGE, 12), well)
+		if _layout.has("court_frame"):
+			_draw_coast(_layout.court_frame)
 	for side in 2:
 		var tray: Rect2 = _miniature_side_tray_rect(side)
 		if tray.size.x > 30.0 and tray.size.y > 40.0:
@@ -237,6 +311,9 @@ func _flat_style(bg: Color, border: Color, radius: int) -> StyleBoxFlat:
 
 
 func _miniature_mat_rect() -> Rect2:
+	# The dock already frames the cabinet and the arena separately.
+	if _layout.has("court_column") or _layout.get("field_desk", false):
+		return Rect2()
 	var union := Rect2(_board.position, _board.size)
 	var positions: Dictionary = _layout.get("chamber_positions", {})
 	for fid in positions.keys():
@@ -358,6 +435,8 @@ func _louver(r: Rect2, slats: int) -> void:
 
 # ------------------------------------------------------------------ geometry
 func _chamber_design(fid: int) -> Rect2:
+	if _layout.has("court_cabinets"):
+		return _layout.court_cabinets.get(fid, Rect2())
 	# Authoritative: keyed by faction, never by array order.
 	var positions: Dictionary = _layout.get("chamber_positions", {})
 	var pos: Vector2 = positions.get(fid, Vector2.ZERO)
@@ -374,6 +453,8 @@ func _chamber_screen(fid: int) -> Rect2:
 
 
 func _button_screen(fid: int) -> Rect2:
+	if _layout.get("field_desk", false) and _layout.get("hide_add_ball_buttons", false):
+		return Rect2()
 	# The +ball buttons are re-positioned by the same board transform in Main,
 	# so a layout position maps to the screen exactly like a chamber does.
 	# Every consumer goes through this helper (recess, socket pad, collision
@@ -387,6 +468,19 @@ func _button_screen(fid: int) -> Rect2:
 
 
 func _side_factions(side: int) -> Array:
+	if _layout.get("field_desk", false):
+		var column := []
+		for id in _layout.chamber_positions:
+			if (_chamber_screen(id).get_center().x < _board.get_center().x) == (side == 0):
+				column.append(id)
+		return column
+	if _layout.has("court_cabinets"):
+		var ids := []
+		for id in _layout.court_cabinets:
+			var rect: Rect2 = _layout.court_cabinets[id]
+			if id != _layout.docked_faction and (rect.get_center().x < _board.get_center().x) == (side == 0):
+				ids.append(id)
+		return ids
 	# Left stanchion braces the left column, right stanchion the right column.
 	if side == 0:
 		return [GameConfig.Faction.BLUE, GameConfig.Faction.GREEN]

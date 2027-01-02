@@ -97,7 +97,11 @@ var queued_round_modifiers: Array = []
 var event_receipts: Array = []
 var event_receipt_sink: Callable
 
+var court_font: Font
+var _last_paint: Dictionary
+var _restyle_paused := false
 var name_label
+var commander_name := ""
 # V03.3：76px 待发数字退役，改由渲染层在铭牌右侧画固定格计数器。
 # 这里只保留"该显示什么"这件事本身（仍是权威文案），不再持有 Label 节点。
 var pending_display: String = "0"
@@ -403,6 +407,30 @@ func _apply_queued_round_modifiers() -> void:
 	if had_modifiers:
 		_update_label()
 
+# Six/eight-player rails scale the entire cabinet down. Keep the slots
+# fixed in chamber space so the text never moves a peg or a gate.
+func _compact_type() -> bool:
+	# The court dock magnifies a cabinet with the same short status labels.
+	return (scale.x <= 0.60 or court_font != null) and ArtStyleScript.miniature_enabled()
+
+
+var _other_seat := false
+
+
+func set_court_font(face: Font, other_seat := false) -> void:
+	_other_seat = other_seat
+	_restyle_paused = get_tree().paused and not _last_paint.is_empty()
+	court_font = face
+	for label in [name_label, ball_label]:
+		if face != null:
+			label.add_theme_font_override("font", face)
+			label.add_theme_constant_override("outline_size", 0 if label == name_label else 2)
+		else:
+			label.remove_theme_font_override("font")
+			label.add_theme_constant_override("outline_size", 4 if label == ball_label and _compact_type() else 2)
+	queue_redraw()
+
+
 func _create_labels() -> void:
 	# 名字左对齐，把铭牌右半让给计数器。字号与配色不变。
 	name_label = Label.new()
@@ -444,6 +472,14 @@ func _create_labels() -> void:
 	mode_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mode_badge.visible = false
 	add_child(mode_badge)
+	if _compact_type():
+		name_label.position = Vector2(10, 1)
+		name_label.size = Vector2(42, 30)
+		name_label.add_theme_font_size_override("font_size", 20)
+		ball_label.position.y = chamber_size.y - gate_height - 37
+		ball_label.size.y = 30
+		ball_label.add_theme_font_size_override("font_size", 20)
+		ball_label.add_theme_constant_override("outline_size", 4)
 
 	_update_label()
 
@@ -454,7 +490,7 @@ func set_development_badge(text: String, highlight_own: bool = false) -> void:
 		_force_visual_redraw()
 	if mode_badge == null or not is_instance_valid(mode_badge):
 		return
-	mode_badge.visible = text != ""
+	mode_badge.visible = text != "" and not _compact_type()
 	mode_badge.text = text
 	mode_badge.add_theme_color_override("font_color",
 		GameConfig.faction_color(faction_id).lightened(0.65) if highlight_own else Color(0.78, 0.86, 0.94, 0.92))
@@ -839,7 +875,7 @@ func _update_label() -> void:
 	if name_label == null:
 		return
 
-	name_label.text = GameConfig.faction_nickname(faction_id)
+	name_label.text = commander_name.left(2) if not commander_name.is_empty() else GameConfig.faction_nickname(faction_id)
 	name_label.add_theme_color_override("font_color", GameConfig.faction_color(faction_id).lightened(0.62))
 
 	if is_damaged:
@@ -860,7 +896,7 @@ func _update_label() -> void:
 	if submit_cd_left > 0.0:
 		pending_display = str(pending_count)
 		pending_value = pending_count
-		ball_label.text = "\u63d0\u4ea4\u51b7\u5374 %.1fs" % submit_cd_left
+		ball_label.text = ("冷却 %.1f" if _compact_type() else "提交冷却 %.1fs") % submit_cd_left
 		return
 
 	if is_locked:
@@ -872,7 +908,7 @@ func _update_label() -> void:
 	else:
 		pending_display = str(pending_count)
 		pending_value = pending_count
-		ball_label.text = "\u5f85\u547d \u00b7 %d\u7403" % balls.size()
+		ball_label.text = ("待命 %d球" if _compact_type() else "待命 · %d球") % balls.size()
 
 func set_game_elapsed_time(value: float) -> void:
 	game_elapsed_time = maxf(0.0, value)
@@ -1010,4 +1046,13 @@ func _build_draw_snapshot() -> Dictionary:
 	})
 
 func _draw() -> void:
-	ChamberRendererScript.draw(self, _build_draw_snapshot())
+	# A paused F7 comparison must reuse the same gate ramp and blink phase.
+	if not _restyle_paused:
+		_last_paint = _build_draw_snapshot()
+	_restyle_paused = false
+	if court_font != null:
+		_last_paint["court_font"] = court_font
+		_last_paint["other_seat"] = _other_seat
+	else:
+		_last_paint.erase("court_font")
+	ChamberRendererScript.draw(self, _last_paint)

@@ -47,8 +47,16 @@ func _check_origin(gun, p: Vector2, dir: Vector2, weight: int, wave: int) -> voi
 	shots += 1
 	var active: Array = gun.bullet_container.active_bullets
 	var shell = active.back()
+	# Check independently that only the overhanging part of a square-board
+	# muzzle was clipped. The presentation event must still match the pool.
+	var field: Battlefield = gun.battlefield
+	var expected: Vector2 = gun.global_position + dir * (GameConfig.TURRET_RADIUS + 17.0)
+	if field.shape_id == "":
+		var local := field.to_local(expected)
+		var side := field.map_pixel_size()
+		expected = field.to_global(Vector2(clampf(local.x, 0, side), clampf(local.y, 0, side)))
 	if not shell.global_position.is_equal_approx(p) or weight != shell.fire_weight \
-			or not (gun.global_position + dir * (GameConfig.TURRET_RADIUS + 17.0)).is_equal_approx(p):
+			or not expected.is_equal_approx(p) or not shell.direction.is_equal_approx(dir):
 		invalid_shots += 1
 	if wave >= 0:
 		seen_waves[wave] = true
@@ -94,6 +102,9 @@ func _play(enabled: bool) -> Dictionary:
 			frame.append([b.spawn_serial, b.faction_id, b.global_position, b.direction, b.age,
 				b.fire_weight, b.remaining_fire, b.last_cell, b.is_flood])
 		trace.append([m.match_tick, frame])
+	var audio = m.audio_manager
+	t.gt(audio.play_counts().barrage,0,"successful flood is audible independently of graphics")
+	t.eq(audio._pool.size(),audio.POOL_SIZE,"voice budget stays fixed")
 	var result := {"trajectories": trace}
 	t.that(m._save_game_progress().get("ok", false), "write real mid-match save")
 	var payload: Dictionary = Saves._read_save_dictionary(path).get("data", {})
@@ -115,11 +126,23 @@ func _play(enabled: bool) -> Dictionary:
 		fx._process(3.0)
 		t.eq(fx.effects.size(), 0, "temporary ink reclaimed")
 		t.eq(fx.get_child_count(), 0, "no particle nodes")
+		var prefs: Dictionary = m.player_settings.duplicate()
+		prefs.low_effect_mode = true
+		m._on_player_settings_changed(prefs)
+		t.that(Art.low_effect(), "player preference reaches battle renderer")
+		bus.peg.emit(0, Vector2.ZERO)
+		t.eq(fx.effects.size(), 0, "player preference suppresses contact dust")
 		Art.set_low_effect(true)
+		prefs.low_effect_mode = false
+		m._on_player_settings_changed(prefs)
+		t.that(Art.low_effect(), "player setting preserves capture override")
 		bus.peg.emit(0, Vector2.ZERO)
 		t.eq(fx.effects.size(), 0, "low effects skip contact dust")
 		Art.set_low_effect(false)
+		t.that(not Art.low_effect(), "restore normal effects")
+		var previous: int = audio.play_counts().blast
 		bus.blast.emit(Vector2i.ONE, 3, 0)
+		t.eq(audio.play_counts().blast, previous+1, "territorial blast has its own sound")
 		m._continue_saved_game()
 		for i in 180:
 			await physics_frame
@@ -154,8 +177,17 @@ func _play(enabled: bool) -> Dictionary:
 	result["final"] = [m.match_tick, m._hud_ref("winner_label").text, m.runtime.battlefield.owners.duplicate(true),
 		m.runtime.match_random.simulation_states()]
 	Saves._remove_if_exists(path)
-	m.audio_manager.stop_all()
-	m.audio_manager.set_enabled(false)
+	# The last physics tick starts both destruction and result audio. Keep
+	# players active until the mixer releases their stopped playbacks.
+	var voices: Array[WeakRef] = []
+	for player in m.audio_manager._pool:
+		if player.playing and player.has_stream_playback():
+			voices.append(weakref(player.get_stream_playback()))
+	await m.audio_manager.drain_for_exit()
+	var deadline := Time.get_ticks_msec() + 600
+	while voices.any(func(ref): return ref.get_ref() != null) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	t.that(voices.all(func(ref): return ref.get_ref() == null), "last battle voices released")
 	m._cleanup_game_layer()
 	m.queue_free()
 	await process_frame

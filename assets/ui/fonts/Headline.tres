@@ -1,0 +1,10 @@
+[gd_resource type="FontVariation" load_steps=2 format=3]
+
+[sub_resource type="SystemFont" id="SystemFont_serif"]
+font_names = PackedStringArray("Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong")
+font_weight = 650
+
+[resource]
+base_font = SubResource("SystemFont_serif")
+variation_opentype = {2003265652: 650.0}
+spacing_glyph = 1

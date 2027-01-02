@@ -202,6 +202,13 @@ func _test_sweeps() -> void:
 	_check(terrain.wall_rect(1) == Rect2(150, 150, 20, 20) and terrain.wall_rect(3) == Rect2(230, 150, 20, 20), "same four-wall layout as prototype")
 	var hit: Dictionary = terrain.first_contact(Vector2(200, 160), Vector2(50, 0))
 	_check(hit.get("ok", false) and hit.get("wall_id", 0) == 3 and is_equal_approx(float(hit.get("fraction", 0)), 0.6) and hit.get("normal", Vector2.ZERO) == Vector2.LEFT, "swept first contact fraction and normal")
+	# A broad-phase rejection must keep both segment endpoints inclusive.
+	for face in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+		var edge: Vector2 = terrain.wall_rect(1).get_center() + face * 10.0
+		var end_hit := terrain.first_contact(edge + face * 2.0, -face * 2.0)
+		_check(end_hit.wall_id == 1 and end_hit.fraction == 1.0, "exact end contact on %s" % face)
+		var miss := terrain.first_contact(edge + face * 2.0, -face * 1.99)
+		_check(miss.wall_id == 0, "short of face on %s" % face)
 	var reflected: Dictionary = terrain.reflect_motion(Vector2(200, 160), Vector2(50, 0))
 	var position: Vector2 = reflected.get("position", Vector2.ZERO)
 	_check(reflected.get("ok", false) and position.distance_to(Vector2(209.99, 160)) < 0.002 and reflected.get("heading") == Vector2.LEFT, "reflection preserves remaining distance except contact offset")
