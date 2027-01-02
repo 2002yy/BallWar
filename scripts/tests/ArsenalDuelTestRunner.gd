@@ -9,6 +9,15 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	const PanelUI = preload("res://scripts/ui/ArsenalPanel.gd")
+	for side in 2:
+		t.eq(PanelUI.attack_label(side,side,0),"我方攻北门","north stays north")
+		t.eq(PanelUI.attack_label(side,1-side,1),"对方攻南门","south stays south")
+		var mine: String = "我方攻右炮" if side == 0 else "我方攻左炮"
+		var theirs: String = "对方攻左炮" if side == 0 else "对方攻右炮"
+		t.eq(PanelUI.attack_label(side,side,2),mine,"opposite gun")
+		t.that(PanelUI.command_text([2,2,0],side,1-side).begins_with(theirs),"rival target in footer")
+		t.that(PanelUI.command_text([2,2,0],side).begins_with("敌炮"),"selection stays relative")
 	var cases := []
 	for target in 3:
 		for ammo in 3:

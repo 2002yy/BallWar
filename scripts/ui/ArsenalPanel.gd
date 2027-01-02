@@ -160,8 +160,19 @@ func _process(_delta: float) -> void:
 		overlay.queue_redraw()
 
 
-func _command(a: Array) -> String:
-	return "%s  ·  %s  ·  %s" % [D.TARGET[a[0]],D.AMMO[a[1]],D.ITEM[a[2]]]
+# A gun target is relative to the shooter, even in the rival's summary.
+static func attack_label(viewer: int, side: int, target: int) -> String:
+	var place: String = NAMES[1-side] if target == 2 else D.TARGET[target]
+	return ("我方攻" if side == viewer else "对方攻") + place
+
+
+static func command_text(a: Array, viewer: int, side := -1) -> String:
+	var target: String = D.TARGET[a[0]] if side < 0 else attack_label(viewer,side,a[0])
+	return "%s  ·  %s  ·  %s" % [target,D.AMMO[a[1]],D.ITEM[a[2]]]
+
+
+func _side_color(side: int) -> Color:
+	return A.MINT if side == me else Color("#ffad91")
 
 
 func _paint() -> void:
@@ -182,7 +193,7 @@ func _paint() -> void:
 	A.center(sheet,"终局" if duel.finished() else ("第 %d / 4 轮" % duel.round_no if duel.running else "等待下令"),560,82,16,A.TEXT,145)
 	for f in 2:
 		var x := 396 + f*328
-		var tint: Color = GameConfig.faction_color(f).lightened(0.30)
+		var tint: Color = _side_color(f) if duel.running or duel.finished() else GameConfig.faction_color(f).lightened(0.30)
 		A.center(sheet,("我方" if me==f else "对方")+" %s   %d 分" % [NAMES[f],duel.scores[f]],x,54,25,tint,185)
 		A.center(sheet,"耐久 %d   %s +%d" % [duel.guns[f].health,"末轮" if duel.finished() else "上轮",duel.last[f]],x,83,16,A.TEXT,180)
 	A.rule(sheet,35,1085,100,A.BRASS)
@@ -198,13 +209,13 @@ func _paint() -> void:
 	A.center(sheet,"每轮 16 火力   ·   储备 %d" % duel.reserve.balance(me),163,566,18,A.TEXT,260)
 	A.center(sheet,"四轮累计得分高者胜",163,599,18,A.GOLD,260)
 	A.center(sheet,ITEM_NOTE[order[2]],956,505,17,A.MINT,256)
-	A.center(sheet,_command(order),956,535,17,A.GOLD,252)
+	A.center(sheet,command_text(order,me),956,535,17,A.GOLD,252)
 	A.rule(sheet,35,1085,623,A.BRASS)
 	A.center(sheet,"每轮结算   /   门内占格领先 +8 分，平手 0 分     ·     击伤敌炮每点 +1 分",560,656,19,A.TEXT,1030)
 	var footer := "先选目标和弹药，可加一件道具。双方同时开火 5 秒，领地保留到下一轮。"
 	if not duel.orders.is_empty():
 		var prefix := "本轮" if duel.running or duel.finished() else "上轮"
-		footer = prefix+"    我方  "+_summary(me)+"        对方  "+_summary(1-me)
+		footer = prefix+"    "+_summary(me)+"        "+_summary(1-me)
 	if replay and duel.orders.is_empty():
 		footer = "两名 DeepSeek 玩家的首局实战记录  ·  以左炮视角逐轮重演  ·  离线播放"
 	A.center(sheet,footer,560,690,18,A.MINT,1040)
@@ -214,7 +225,7 @@ func _report() -> void:
 	var final: bool = duel.finished()
 	for f in 2:
 		var x := 163+793*f
-		var tint: Color = GameConfig.faction_color(f).lightened(0.32)
+		var tint: Color = _side_color(f)
 		var shot: Array = duel.orders[f]
 		var gates: int = 0
 		for g in 2:
@@ -232,15 +243,16 @@ func _report() -> void:
 			A.center(sheet,"炮击得分   %d" % damage,x,426,21,A.TEXT,240)
 			A.center(sheet,"剩余耐久   %d" % duel.guns[f].health,x,483,18,A.DIM,235)
 		else:
-			A.center(sheet,D.AMMO[shot[1]]+"   →   "+D.TARGET[shot[0]],x,312,26,A.TEXT,250,true)
-			A.center(sheet,"道具   "+D.ITEM[shot[2]],x,359,20,A.DIM,248)
+			var aim := attack_label(me,f,shot[0])
+			A.center(sheet,aim,x,315,31,tint,250,true)
+			A.center(sheet,"弹药 "+D.AMMO[shot[1]]+"    道具 "+D.ITEM[shot[2]],x,360,19,A.TEXT,248)
 			A.center(sheet,"本轮预估   +%d" % delta,x,435,27,A.GOLD,254,true)
 			A.center(sheet,"门楼 +%d     炮击 +%d" % [gates,delta-gates],x,478,18,A.TEXT,246)
 			A.center(sheet,"在场弹丸   %d" % _in_flight(f),x,543,19,tint,230)
 	A.rule(sheet,35,1085,623,A.BRASS)
 	var line := "四轮结算   ·   门楼得分与炮击得分相加" if final else "自动交火中   ·   计时结束时结算两门，平手不得分"
 	A.center(sheet,line,560,656,20,A.TEXT,1040)
-	A.center(sheet,("末轮" if final else "本轮")+"    我方  "+_summary(me)+"        对方  "+_summary(1-me),560,692,17,A.MINT,1040)
+	A.center(sheet,("末轮" if final else "本轮")+"    "+_summary(me)+"        "+_summary(1-me),560,692,17,A.MINT,1040)
 
 
 func _in_flight(f: int) -> int:
@@ -257,7 +269,7 @@ func _summary(f: int) -> String:
 	if a[2] == 3:
 		var blocked: int = duel.guns[f].absorbed
 		feedback = "  挡下 %d 点" % blocked if blocked else ("  待命" if duel.running else "  未受击")
-	return _command(a)+feedback
+	return command_text(a,me,f)+feedback
 
 
 func _marks() -> void:
@@ -271,24 +283,28 @@ func _marks() -> void:
 			active = i == duel.orders[0][0] or i == duel.orders[1][0]
 		A.frame(overlay,rect.grow(3),A.INK,5)
 		A.frame(overlay,rect.grow(2),A.GOLD if active else A.TEXT,3 if active else 1)
+		var nameplate: String = D.TARGET[i]
+		var tone := A.GOLD if active else A.TEXT
 		if active and duel.running:
-			var label_y: float = rect.position.y-17 if i == 0 else rect.end.y+18
 			var mine: bool = duel.orders[me][0] == i
 			var theirs: bool = duel.orders[1-me][0] == i
-			var who := "双方" if mine and theirs else ("我方" if mine else "对方")
-			var tone := A.GOLD if mine and theirs else (A.MINT if mine else Color("#ffad91"))
-			overlay.draw_rect(Rect2(510,label_y-14,100,27),A.INK)
-			A.center(overlay,who+"攻"+D.TARGET[i],560,label_y+6,16,tone,98)
+			if mine and theirs:
+				nameplate = "双方攻" + D.TARGET[i]
+			else:
+				var side := me if mine else 1-me
+				tone = _side_color(side)
+				nameplate = attack_label(me,side,i)
 		var value := "平手  0" if c[0]==c[1] else ("我 +8" if c[me]>c[1-me] else "敌 +8")
-		overlay.draw_rect(Rect2(441,y-25,238,34),Color("#081224ef"))
-		A.center(overlay,"%s   我 %d   敌 %d    %s" % [D.TARGET[i],c[me],c[1-me],value],560,y,18,A.GOLD if active else A.TEXT,230)
+		var width := 310 if active and duel.running else 248
+		overlay.draw_rect(Rect2(560-width*0.5,y-25,width,34),Color("#081224ef"))
+		A.center(overlay,"%s   我 %d   敌 %d    %s" % [nameplate,c[me],c[1-me],value],560,y,18,tone,width-8)
 		for k in range(1,4):
 			var line := Color("#10192f99")
 			var corner := rect.position
 			overlay.draw_line(corner+Vector2(16*k,0),corner+Vector2(16*k,64),line)
 			overlay.draw_line(corner+Vector2(0,16*k),corner+Vector2(64,16*k),line)
 		var p := Vector2(376+i*368,359)
-		var side_color := A.MINT if me == i else Color("#ffad91")
+		var side_color := _side_color(i)
 		overlay.draw_arc(p+Vector2(0,3),25,0,TAU,48,Color(A.INK,0.65),6,true)
 		overlay.draw_arc(p,28,0,TAU,48,side_color,3,true)
 		overlay.draw_rect(Rect2(p.x-25,389,50,7),A.INK)
@@ -309,7 +325,7 @@ func _marks() -> void:
 		var v := (dest-src).normalized()
 		var tint := A.GOLD
 		if duel.running:
-			tint = A.MINT if side == me else Color("#ffad91")
+			tint = _side_color(side)
 			if target == 2:
 				src.y += 12 if side==0 else -12
 		var tip := src+v*(dest.distance_to(src)-47)

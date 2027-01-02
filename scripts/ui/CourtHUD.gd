@@ -61,16 +61,11 @@ func setup(battle) -> void:
 	# The text sits outside the gun's normal hit radius. Both open the same order.
 	add_child(keep_hint)
 	keep_hint.hide()
-	keep_hint.text = "点王城"
+	keep_hint.text = "先点王城"
 	keep_hint.focus_mode = FOCUS_NONE
-	keep_hint.mouse_default_cursor_shape = CURSOR_POINTING_HAND
-	for state in ["normal", "hover", "pressed"]:
-		keep_hint.add_theme_stylebox_override(state, StyleBoxEmpty.new())
-	keep_hint.add_theme_font_size_override("font_size", 19)
-	keep_hint.add_theme_constant_override("outline_size", 6)
-	keep_hint.add_theme_color_override("font_outline_color", INK)
-	keep_hint.add_theme_color_override("font_color", GOLD)
-	keep_hint.size = Vector2(72, 30)
+	ActionSkin.dress(keep_hint, ActionSkin.Kind.PRIMARY)
+	keep_hint.add_theme_font_size_override("font_size", 20)
+	keep_hint.size = Vector2(100, 34)
 	keep_hint.pressed.connect(front._inspect.bind(0))
 	get_parent()._court_dock.keep_hint = keep_hint
 	add_child(dispatch)
@@ -609,7 +604,7 @@ func _process(delta: float) -> void:
 			and c.ready(main, me) and is_instance_valid(keep) and not keep.is_destroyed and keep.health * 4 > keep.max_health
 	if keep_hint.visible:
 		keep_point = get_global_transform_with_canvas().affine_inverse() * keep.get_global_transform_with_canvas().origin
-		keep_hint.position = (keep_point - Vector2(0, 46) - keep_hint.size * 0.5).round()
+		keep_hint.position = (keep_point - Vector2(0, 49) - keep_hint.size * 0.5).round()
 	queue_redraw()
 
 
