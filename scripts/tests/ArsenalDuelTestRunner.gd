@@ -4,6 +4,11 @@ const Duel = preload("res://scripts/ArsenalDuel.gd")
 var t := TestAssert.new()
 
 
+class PanelHost extends Control:
+	func _leave() -> void:
+		pass
+
+
 func _initialize() -> void:
 	call_deferred("_run")
 
@@ -19,6 +24,7 @@ func _run() -> void:
 		t.that(PanelUI.command_text([2,2,0],side,1-side).begins_with(theirs),"rival target in footer")
 		t.that(PanelUI.command_text([2,2,0],side).begins_with("敌炮"),"selection stays relative")
 	await _check_projections()
+	await _check_contest()
 	var cases := []
 	for target in 3:
 		for ammo in 3:
@@ -82,6 +88,44 @@ func _run() -> void:
 	await process_frame
 	t.report("ArsenalDuelTest")
 	quit(0 if t.failures.is_empty() else 1)
+
+# Exercise the panel with real physics steps. A one-tick lead must survive
+# even if there is no rendered frame between two ties.
+func _check_contest() -> void:
+	var host := PanelHost.new()
+	root.add_child(host)
+	var panel := preload("res://scripts/ui/ArsenalPanel.gd").new()
+	host.add_child(panel)
+	var d = panel.duel
+	for round_index in 2:
+		t.that(d.start([1,1,0],[1,1,0]),"both attack south")
+		panel._refresh()
+		if round_index == 1:
+			t.eq(panel._gate_trail,[0],"initial lead comes from carried cells")
+			var trail := [0,-1,1,-1,0]
+			var lengths := {117:2, 122:3, 123:4, 127:5, 174:5, 175:5}
+			for tick in lengths:
+				while d.running and d.tick < tick:
+					await physics_frame
+				t.eq(panel._gate_trail,trail.slice(0,lengths[tick]),"lead changes at %d" % tick)
+				t.eq(panel._swaps,int(tick>=122)+int(tick>=127),"ties do not count as transfers")
+				t.eq(panel._show_trail(),tick>=175,"compact until stable")
+		while d.running:
+			await physics_frame
+		t.that(panel._gate_trail.is_empty() and panel._swaps==0,"settling clears contest")
+	t.eq(d.scores,[16,0],"a brief lead is not banked")
+	for leader in [-1,0,-1,0,-1,1,1,-1]:
+		panel._record_lead(leader)
+	t.eq(panel._gate_trail,[-1,0,-1,1,-1],"bounded recent history")
+	t.that(panel._truncated and panel._swaps==1,"reclaim after tie keeps the same leader")
+	panel.reset()
+	t.that(panel._gate_trail.is_empty() and not panel._truncated,"retry clears earlier changes")
+	t.that(panel.duel.start([0,1,0],[1,1,0]),"separate gates")
+	panel._refresh()
+	t.eq(panel._contested,-1,"no shared gate")
+	host.queue_free()
+	await process_frame
+
 
 # These second rounds respectively reverse the lead, preserve it and draw.
 func _check_projections() -> void:

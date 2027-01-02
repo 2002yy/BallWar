@@ -23,6 +23,12 @@ var me := 0
 var _sources := Vector4i.ZERO
 var _accent_until := Vector4i.ZERO
 const ACCENT_TICKS := 48
+const TRAIL_LIMIT := 5
+var _contested := -1
+var _gate_trail: Array[int] = []
+var _last_leader := -1
+var _swaps := 0
+var _truncated := false
 
 
 func _ready() -> void:
@@ -82,6 +88,8 @@ func reset() -> void:
 	duel.position = Vector2(320,119)
 	sheet.add_child(duel)
 	duel.settled.connect(_settled)
+	# Sample after the duel, even when several physics steps share one draw.
+	process_physics_priority = duel.process_physics_priority + 1
 	order = REPLAY[0][0].duplicate() if replay else [0,0,0]
 	_refresh()
 
@@ -116,9 +124,19 @@ func _go() -> void:
 
 
 func _refresh() -> void:
+	if not duel.running or duel.tick == 0:
+		_contested = -1
+		_gate_trail.clear()
+		_last_leader = -1
+		_swaps = 0
+		_truncated = false
 	if duel.running and duel.tick == 0:
 		_sources = score_sources(duel)
 		_accent_until = Vector4i.ZERO
+		var target: int = duel.orders[0][0]
+		_contested = target if target < 2 and target == duel.orders[1][0] else -1
+		if _contested >= 0:
+			_record_lead(_sources[_contested])
 	for group in 3:
 		for i in buttons[group].size():
 			var b: Button = buttons[group][i]
@@ -161,9 +179,26 @@ func _dress_choice(b: Button, selected: bool) -> void:
 	b.add_theme_font_size_override("font_size",18 if selected else 17)
 
 
-func _process(_delta: float) -> void:
+func _record_lead(leader: int) -> void:
+	if not _gate_trail.is_empty() and _gate_trail.back() == leader:
+		return
+	# A tie is a visible step, but taking the lead back from a tie alone
+	# does not transfer the gate. Count only a change of leading side.
+	if leader >= 0:
+		if _last_leader >= 0 and _last_leader != leader:
+			_swaps += 1
+		_last_leader = leader
+	_gate_trail.append(leader)
+	if _gate_trail.size() > TRAIL_LIMIT:
+		_truncated = true
+		_gate_trail.pop_front()
+
+
+func _physics_process(_delta: float) -> void:
 	if duel.running:
 		var current := score_sources(duel)
+		if _contested >= 0:
+			_record_lead(current[_contested])
 		for i in 4:
 			if current[i] != _sources[i]:
 				_accent_until[i] = duel.tick + ACCENT_TICKS
@@ -347,6 +382,40 @@ func _summary(f: int) -> String:
 	return command_text(a,me,f)+feedback
 
 
+func _show_trail() -> bool:
+	return _contested >= 0 and _gate_trail.size() > 1 and duel.tick >= _accent_until[_contested]
+
+
+func _draw_contest(y: int, counts: Array) -> void:
+	var gap: int = absi(counts[0]-counts[1])
+	var leader := gate_owner(counts)
+	var side_name := "我方" if leader == me else "对方"
+	var ink := A.TEXT if leader < 0 else _side_color(leader)
+	overlay.draw_rect(Rect2(342,y-25,436,35),Color("#081224f5"))
+	# Keep the live readout short for the entire accent. Use the same space
+	# for the recent sequence only once the gate has stopped changing hands.
+	if not _show_trail():
+		var lead := "双方占格持平" if leader < 0 else side_name+"多占 %d 格" % gap
+		A.center(overlay,"本轮易手 %d 次    ·    %s" % [_swaps,lead],560,y,20,ink,420)
+		return
+	A.center(overlay,"易手 %d 次" % _swaps if _swaps else "占格走势",395,y,18,A.GOLD,96)
+	A.center(overlay,"占格持平" if leader < 0 else side_name+"多 %d 格" % gap,719,y,18,ink,110)
+	if _truncated:
+		A.center(overlay,"…",451,y,15,A.DIM,18)
+	for j in _gate_trail.size():
+		var side := _gate_trail[j]
+		var text := "平" if side<0 else ("我" if side==me else "敌")
+		var tint := A.TEXT if side<0 else _side_color(side)
+		var x := 557 + (2*j-_gate_trail.size()+1)*21
+		if j > 0:
+			var tip := Vector2(x-16,y-8)
+			overlay.draw_line(tip-Vector2(11,0),tip,A.DIM,2,true)
+			overlay.draw_polyline(PackedVector2Array([tip-Vector2(5,5),tip,tip-Vector2(5,-5)]),A.DIM,2,true)
+		if j == _gate_trail.size()-1:
+			overlay.draw_rect(Rect2(x-14,y-21,28,27),Color(tint,0.24))
+		A.center(overlay,text,x,y,18,tint,28)
+
+
 func _marks() -> void:
 	for i in 2:
 		var box: Rect2i = D.BOXES[i]
@@ -381,6 +450,8 @@ func _marks() -> void:
 		if duel.running and duel.tick < _accent_until[i]:
 			overlay.draw_rect(Rect2(646,y-24,130,32),Color(award_color,0.19))
 		A.center(overlay,value,710,y,18,award_color,130)
+		if i == _contested and _gate_trail.size() > 1:
+			_draw_contest(y + (36 if i==0 else -36),c)
 		for k in range(1,4):
 			var line := Color("#10192f99")
 			var corner := rect.position
